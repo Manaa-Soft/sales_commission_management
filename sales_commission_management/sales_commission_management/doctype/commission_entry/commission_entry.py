@@ -536,6 +536,8 @@ def _insert_entry(
     commission_rate_source=None,
     employee_override=None,
     supplier_override=None,
+    employee_override_present=False,
+    supplier_override_present=False,
 ):
     """Persist a Commission Entry with idempotency key."""
     item_code = getattr(item, "item_code", None)
@@ -546,7 +548,7 @@ def _insert_entry(
     employee = None
     supplier = None
     if beneficiary_type == "Sales Person":
-        if employee_override is not None:
+        if employee_override_present:
             employee = employee_override
         else:
             try:
@@ -554,7 +556,7 @@ def _insert_entry(
             except Exception:
                 employee = None
     elif beneficiary_type == "Sales Partner":
-        if supplier_override is not None:
+        if supplier_override_present:
             supplier = supplier_override
         else:
             try:
@@ -876,16 +878,38 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
             if _sp:
                 try:
                     _emp = frappe.get_cached_value("Sales Person", _sp, "employee")
-                except Exception:
-                    _emp = None
+                except Exception as ex:
+                    frappe.log_error(
+                        "Failed to freeze employee mapping for {0}: {1}".format(_sp, str(ex)),
+                        "Commission Attribution",
+                    )
+                    frappe.throw(
+                        _("Could not resolve employee mapping for Sales Person {0}: {1}").format(_sp, str(ex))
+                    )
+            _partner = getattr(pc, "sales_partner", None)
+            _supplier = None
+            if _partner:
+                try:
+                    _supplier = frappe.get_cached_value("Sales Partner", _partner, "supplier")
+                except Exception as ex:
+                    frappe.log_error(
+                        "Failed to freeze supplier mapping for {0}: {1}".format(_partner, str(ex)),
+                        "Commission Attribution",
+                    )
+                    frappe.throw(
+                        _("Could not resolve supplier mapping for Sales Partner {0}: {1}").format(_partner, str(ex))
+                    )
             contributors.append(
                 {
                     "sales_person": _sp,
-                    "sales_partner": getattr(pc, "sales_partner", None),
+                    "sales_partner": _partner,
                     "contributor_type": getattr(pc, "contributor_type", "Sales Person"),
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
                     "employee": _emp,
+                    "employee_mapping_frozen": 1,
+                    "supplier": _supplier,
+                    "supplier_mapping_frozen": 1 if _partner else 0,
                 }
             )
     elif contributor_source == "Sales Invoice Sales Team":
@@ -895,8 +919,14 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
             if _sp:
                 try:
                     _emp = frappe.get_cached_value("Sales Person", _sp, "employee")
-                except Exception:
-                    _emp = None
+                except Exception as ex:
+                    frappe.log_error(
+                        "Failed to freeze employee mapping for {0}: {1}".format(_sp, str(ex)),
+                        "Commission Attribution",
+                    )
+                    frappe.throw(
+                        _("Could not resolve employee mapping for Sales Person {0}: {1}").format(_sp, str(ex))
+                    )
             contributors.append(
                 {
                     "sales_person": _sp,
@@ -905,6 +935,9 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
                     "allocated_percentage": flt(getattr(st, "allocated_percentage", 0)),
                     "pool_code": "INTERNAL_SALES",
                     "employee": _emp,
+                    "employee_mapping_frozen": 1,
+                    "supplier": None,
+                    "supplier_mapping_frozen": 0,
                 }
             )
     invoice_partner = getattr(doc, "sales_partner", None)
@@ -913,8 +946,14 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     if invoice_partner:
         try:
             _invoice_partner_supplier = frappe.get_cached_value("Sales Partner", invoice_partner, "supplier")
-        except Exception:
-            _invoice_partner_supplier = None
+        except Exception as ex:
+            frappe.log_error(
+                "Failed to freeze supplier mapping for {0}: {1}".format(invoice_partner, str(ex)),
+                "Commission Attribution",
+            )
+            frappe.throw(
+                _("Could not resolve supplier mapping for Sales Partner {0}: {1}").format(invoice_partner, str(ex))
+            )
     # Resolve the partner commission rate and record its SOURCE so the
     # snapshot (and later audit) can distinguish Sales Invoice vs Sales
     # Partner Master vs Commission Rule (F-15).
@@ -974,6 +1013,7 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
             "invoice_partner_rate": invoice_partner_rate,
             "invoice_partner_rate_source": invoice_partner_rate_source,
             "invoice_partner_supplier": _invoice_partner_supplier,
+            "invoice_partner_supplier_mapping_frozen": 1 if invoice_partner else 0,
             "plan": getattr(plan, "name", None),
             "earning_event": getattr(plan, "earning_event", None) or "On Invoice Submit",
         }
@@ -1059,70 +1099,87 @@ def _load_invoice_attribution(doc, required=False):
                 )
             )
         return None
-    # Strict snapshot validation (F-20).
+    # Strict snapshot validation (F-20). Two-stage: inspect version/earning
+    # event first, then run complete mandatory validation whenever the snapshot
+    # is required or represents an On Payment agreement.
     _allowed_contributor_sources = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     _allowed_earning_events = ("On Invoice Submit", "On Payment")
-    if required or True:
-        # schema_version
-        _sv = parsed.get("schema_version", None)
-        if _sv is None:
-            if required:
-                frappe.throw(_("Commission attribution snapshot for {0} is missing schema_version.").format(getattr(doc, "name", None)))
-        elif _sv != 2:
-            if required:
-                frappe.throw(_("Unsupported commission attribution snapshot schema_version {0} for {1}.").format(_sv, getattr(doc, "name", None)))
+    _run_mandatory = required or (parsed.get("earning_event") == "On Payment")
+    # schema_version
+    _sv = parsed.get("schema_version", None)
+    if _sv is None:
+        if _run_mandatory:
+            frappe.throw(_("Commission attribution snapshot for {0} is missing schema_version.").format(getattr(doc, "name", None)))
+    elif _sv != 2:
+        if _run_mandatory:
+            frappe.throw(_("Unsupported commission attribution snapshot schema_version {0} for {1}.").format(_sv, getattr(doc, "name", None)))
+        if _run_mandatory:
             return None
-        # earning_event
-        if "earning_event" in parsed and parsed.get("earning_event") is not None:
-            if parsed.get("earning_event") not in _allowed_earning_events:
-                if required:
-                    frappe.throw(_("Invalid earning_event in snapshot for {0}.").format(getattr(doc, "name", None)))
+    # earning_event
+    if "earning_event" in parsed and parsed.get("earning_event") is not None:
+        if parsed.get("earning_event") not in _allowed_earning_events:
+            if _run_mandatory:
+                frappe.throw(_("Invalid earning_event in snapshot for {0}.").format(getattr(doc, "name", None)))
+            return None
+    elif _run_mandatory:
+        frappe.throw(_("Commission attribution snapshot for {0} is missing earning_event.").format(getattr(doc, "name", None)))
+    # contributor_source
+    if "contributor_source" in parsed and parsed.get("contributor_source") is not None:
+        if parsed.get("contributor_source") not in _allowed_contributor_sources:
+            if _run_mandatory:
+                frappe.throw(_("Invalid contributor_source in snapshot for {0}.").format(getattr(doc, "name", None)))
+            return None
+    # invoice_partner_rate_source
+    if "invoice_partner_rate_source" in parsed and parsed.get("invoice_partner_rate_source") is not None:
+        if parsed.get("invoice_partner_rate_source") not in ("Sales Invoice", "Sales Partner Master", "Commission Rule"):
+            if _run_mandatory:
+                frappe.throw(_("Invalid invoice_partner_rate_source in snapshot for {0}.").format(getattr(doc, "name", None)))
+            return None
+    # invoice_partner_rate_source must be valid when a partner exists
+    if parsed.get("invoice_partner") and parsed.get("invoice_partner_rate_source") is None:
+        if _run_mandatory:
+            frappe.throw(_("Missing invoice_partner_rate_source for partner in snapshot for {0}.").format(getattr(doc, "name", None)))
+    # contributors must be a list of dicts
+    if "contributors" in parsed:
+        _contribs = parsed.get("contributors")
+        if _contribs is None:
+            _contribs = []
+            parsed["contributors"] = _contribs
+        if not isinstance(_contribs, list):
+            if _run_mandatory:
+                frappe.throw(_("contributors in snapshot for {0} must be a list.").format(getattr(doc, "name", None)))
+            return None
+        for _c in _contribs:
+            if not isinstance(_c, dict):
+                if _run_mandatory:
+                    frappe.throw(_("Each contributor in snapshot for {0} must be an object.").format(getattr(doc, "name", None)))
                 return None
-        # contributor_source
-        if "contributor_source" in parsed and parsed.get("contributor_source") is not None:
-            if parsed.get("contributor_source") not in _allowed_contributor_sources:
-                if required:
-                    frappe.throw(_("Invalid contributor_source in snapshot for {0}.").format(getattr(doc, "name", None)))
-                return None
-        # invoice_partner_rate_source
-        if "invoice_partner_rate_source" in parsed and parsed.get("invoice_partner_rate_source") is not None:
-            if parsed.get("invoice_partner_rate_source") not in ("Sales Invoice", "Sales Partner Master", "Commission Rule"):
-                if required:
-                    frappe.throw(_("Invalid invoice_partner_rate_source in snapshot for {0}.").format(getattr(doc, "name", None)))
-                return None
-        # contributors must be a list of dicts
-        if "contributors" in parsed:
-            _contribs = parsed.get("contributors")
-            if _contribs is None:
-                _contribs = []
-                parsed["contributors"] = _contribs
-            if not isinstance(_contribs, list):
-                if required:
-                    frappe.throw(_("contributors in snapshot for {0} must be a list.").format(getattr(doc, "name", None)))
-                return None
-            for _c in _contribs:
-                if not isinstance(_c, dict):
-                    if required:
-                        frappe.throw(_("Each contributor in snapshot for {0} must be an object.").format(getattr(doc, "name", None)))
-                    return None
-        # invoice_partner_rate numeric 0..100
-        if "invoice_partner_rate" in parsed and parsed.get("invoice_partner_rate") is not None:
-            try:
-                _rate = flt(parsed.get("invoice_partner_rate"))
-            except Exception:
-                _rate = None
-            if _rate is None or _rate < 0 or _rate > 100:
-                if required:
-                    frappe.throw(_("Invalid invoice_partner_rate in snapshot for {0}.").format(getattr(doc, "name", None)))
-                return None
-        # Required payload fields.
-        if required:
-            for _field in ("contributor_source", "contributors", "invoice_partner", "invoice_partner_rate", "plan"):
-                if _field not in parsed:
-                    frappe.throw(
-                        _("Commission attribution snapshot for {0} is incomplete "
-                          "(missing {1}).").format(getattr(doc, "name", None), _field)
-                    )
+    # invoice_partner_rate numeric 0..100
+    if "invoice_partner_rate" in parsed and parsed.get("invoice_partner_rate") is not None:
+        try:
+            _rate = flt(parsed.get("invoice_partner_rate"))
+        except Exception:
+            _rate = None
+        if _rate is None or _rate < 0 or _rate > 100:
+            if _run_mandatory:
+                frappe.throw(_("Invalid invoice_partner_rate in snapshot for {0}.").format(getattr(doc, "name", None)))
+            return None
+    # beneficiary mapping presence indicators (F-24)
+    for _c in (parsed.get("contributors") or []):
+        if isinstance(_c, dict) and "employee" in _c:
+            _c.setdefault("employee_mapping_frozen", 1)
+        if isinstance(_c, dict) and "supplier" in _c:
+            _c.setdefault("supplier_mapping_frozen", 1)
+    if "invoice_partner_supplier" in parsed:
+        parsed.setdefault("invoice_partner_supplier_mapping_frozen", 1)
+    # Required payload fields.
+    if _run_mandatory:
+        for _field in ("schema_version", "earning_event", "contributor_source", "contributors", "invoice_partner", "invoice_partner_rate", "plan"):
+            if _field not in parsed:
+                frappe.throw(
+                    _("Commission attribution snapshot for {0} is incomplete "
+                      "(missing {1}).").format(getattr(doc, "name", None), _field)
+                )
     return parsed
 
 
@@ -1148,6 +1205,19 @@ def generate_commission_entries(doc, method=None, force=False):
         getattr(doc, "company", None),
         getattr(doc, "posting_date", None),
     )
+    # If the current resolver found nothing, try the frozen snapshot plan
+    # before giving up, so a later plan deletion cannot orphan an invoice
+    # whose attribution was already frozen (F-18).
+    if not plan:
+        try:
+            _snap = _load_invoice_attribution(doc, required=False)
+        except Exception:
+            _snap = None
+        if _snap and _snap.get("plan"):
+            try:
+                plan = frappe.get_doc("Commission Plan", _snap.get("plan"))
+            except Exception:
+                plan = None
     if not plan:
         return
 
@@ -1165,11 +1235,16 @@ def generate_commission_entries(doc, method=None, force=False):
         else:
             contributor_source = "Sales Invoice Sales Team"
 
-    if not force and earning_event != "On Invoice Submit":
+    _is_pos_invoice = getattr(doc, "doctype", "") == "POS Invoice"
+    if earning_event != "On Invoice Submit" and not force:
         # Freeze the invoice attribution snapshot so payment-time generation
         # uses the original agreement even if the Sales Team is later edited.
         _freeze_invoice_attribution(doc, plan, contributor_source)
-        return
+        if not _is_pos_invoice:
+            return
+        # POS Invoices settle payment at submission time, so commission can
+        # be generated immediately rather than waiting for a Payment Entry.
+        force = True
 
     contributors = []
     if contributor_source == "Plan Contributors":
@@ -1317,11 +1392,20 @@ def generate_commission_entries(doc, method=None, force=False):
     if _snapshot and _snapshot.get("plan"):
         try:
             _frozen_plan = frappe.get_doc("Commission Plan", _snapshot.get("plan"))
-            if _frozen_plan:
-                plan = _frozen_plan
-                earning_event = getattr(plan, "earning_event", None) or earning_event
-        except Exception:
-            pass
+        except Exception as ex:
+            frappe.log_error(
+                "Failed to load frozen Commission Plan {0}: {1}".format(_snapshot.get("plan"), str(ex)),
+                "Commission Attribution",
+            )
+            frappe.throw(
+                _("Could not load frozen Commission Plan {0}: {1}").format(_snapshot.get("plan"), str(ex))
+            )
+        if not _frozen_plan:
+            frappe.throw(
+                _("Frozen Commission Plan {0} could not be loaded.").format(_snapshot.get("plan"))
+            )
+        plan = _frozen_plan
+        earning_event = getattr(plan, "earning_event", None) or earning_event
 
     company_currency = _company_currency(doc.company)
     txn_currency = getattr(doc, "currency", None) or company_currency
@@ -1488,6 +1572,7 @@ def generate_commission_entries(doc, method=None, force=False):
                     attainment_before_pct=_prev_att_item,
                     attainment_after_pct=_after_att_item,
                     supplier_override=rep.get("supplier") if isinstance(rep, dict) else None,
+                    supplier_override_present=isinstance(rep, dict) and "supplier" in rep,
                 )
                 continue
 
@@ -1525,6 +1610,7 @@ def generate_commission_entries(doc, method=None, force=False):
                 attainment_before_pct=_prev_att_item,
                 attainment_after_pct=_after_att_item,
                 employee_override=rep.get("employee") if isinstance(rep, dict) else None,
+                employee_override_present=isinstance(rep, dict) and "employee" in rep,
             )
 
     # (External partner handled in separate pass below.)
@@ -1582,7 +1668,74 @@ def generate_commission_entries(doc, method=None, force=False):
                         commission_rate_override=invoice_partner_rate,
                         commission_rate_source=invoice_partner_rate_source,
                         supplier_override=_snapshot_partner_supplier if _snapshot_partner_supplier_present else None,
+                        supplier_override_present=_snapshot_partner_supplier_present,
                     )
+
+    if getattr(doc, "doctype", "") == "POS Invoice":
+        _update_pos_collection_eligibility(doc)
+
+def _update_pos_collection_eligibility(doc):
+    """Establish collection eligibility for a fully-paid POS Invoice.
+
+    POS Invoices settle payment inside their own payments child table, so
+    there is no separate Payment Entry to drive update_commission_payment_status.
+    """
+    if frappe.db.exists("DocType", "Commission Settings"):
+        settings = frappe.get_single("Commission Settings")
+        if not cint(getattr(settings, "enabled", 1)):
+            return
+        if not cint(getattr(settings, "enable_payment_entry", 1)):
+            return
+    invoice_total = abs(flt(getattr(doc, "base_grand_total", 0) or getattr(doc, "base_rounded_total", 0)))
+    if invoice_total <= 0:
+        return
+    cumulative = 0.0
+    for p in (doc.get("payments") or []):
+        base_amt = flt(getattr(p, "base_amount", 0))
+        if not base_amt:
+            base_amt = flt(getattr(p, "amount", 0)) * flt(getattr(doc, "conversion_rate", 1) or 1)
+        cumulative += abs(base_amt)
+    cumulative = min(cumulative, invoice_total)
+    ratio = (cumulative / invoice_total) if invoice_total > 0 else 0.0
+    ratio = min(max(ratio, 0.0), 1.0)
+
+    entries = frappe.get_all(
+        "Commission Entry",
+        filters={"source_doctype": getattr(doc, "doctype", "POS Invoice"), "source_name": doc.name, "docstatus": 1},
+        fields=["name", "earned_commission", "collection_eligible_amount", "settled_amount", "paid_amount", "status", "collection_status", "commission_currency", "company_currency"],
+    )
+    for e in entries:
+        locked = frappe.db.sql(
+            "SELECT name, earned_commission, collection_eligible_amount, commission_currency, company_currency FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+            (e.name,), as_dict=True,
+        )
+        if not locked:
+            continue
+        le = locked[0]
+        earned = flt(le.earned_commission)
+        target_eligible = earned * ratio
+        if target_eligible < 0:
+            target_eligible = 0.0
+        if target_eligible > earned:
+            target_eligible = earned
+        settled = flt(e.settled_amount or e.paid_amount)
+        if target_eligible <= 0:
+            coll_status = "Not Eligible"
+        elif target_eligible < earned:
+            coll_status = "Partially Eligible"
+        else:
+            coll_status = "Eligible"
+        if settled > 0:
+            new_status = "Partially Paid" if target_eligible > settled else "Paid"
+        elif target_eligible > 0:
+            new_status = "Payable"
+        else:
+            new_status = "Earned"
+        frappe.db.set_value("Commission Entry", e.name, {
+            "collection_eligible_amount": target_eligible,
+            "collection_status": coll_status,
+            "status": new_status,
+        }, update_modified=False)
 
 def _calculate_slab_amount(
     basis_amount,
@@ -2471,7 +2624,7 @@ def handle_return_invoice(doc, method=None):
         clawback_accrued = -1 * flt(_orig_accrued) * ratio
 
         ev_key = _event_key(
-            "Sales Invoice",
+            getattr(doc, "doctype", "Sales Invoice"),
             doc.name,
             orig.get("name"),
             orig.get("plan"),
@@ -2672,7 +2825,7 @@ def handle_return_invoice(doc, method=None):
         clawback_accrued = -1 * min(abs(_orig_accrued) * ratio, _remaining_accrued)
 
         ev_key = _event_key(
-            "Sales Invoice",
+            getattr(doc, "doctype", "Sales Invoice"),
             doc.name,
             orig.get("name"),
             orig.get("plan"),
@@ -2741,9 +2894,18 @@ def handle_return_invoice(doc, method=None):
         entry.submit()
 def reverse_commission_entries(doc, method=None):
     """Triggered on Sales Invoice cancellation: full clawback of all entries."""
+    _rev_filters = {"docstatus": 1}
+    if getattr(doc, "doctype", "Sales Invoice") == "Sales Invoice":
+        _rev_or = [
+            {"sales_invoice": doc.name},
+            {"source_doctype": getattr(doc, "doctype", "Sales Invoice"), "source_name": doc.name},
+        ]
+    else:
+        _rev_or = [{"source_doctype": getattr(doc, "doctype", "Sales Invoice"), "source_name": doc.name}]
     existing_entries = frappe.get_all(
         "Commission Entry",
-        filters={"sales_invoice": doc.name, "docstatus": 1},
+        filters=_rev_filters,
+        or_filters=_rev_or,
         fields=[
             "name",
             "earned_commission",
@@ -2767,9 +2929,18 @@ def reverse_commission_entries(doc, method=None):
             _locked.get("name"),
         )
     # Re-read the latest state while holding the locks.
+    _rev_filters = {"docstatus": 1}
+    if getattr(doc, "doctype", "Sales Invoice") == "Sales Invoice":
+        _rev_or = [
+            {"sales_invoice": doc.name},
+            {"source_doctype": getattr(doc, "doctype", "Sales Invoice"), "source_name": doc.name},
+        ]
+    else:
+        _rev_or = [{"source_doctype": getattr(doc, "doctype", "Sales Invoice"), "source_name": doc.name}]
     existing_entries = frappe.get_all(
         "Commission Entry",
-        filters={"sales_invoice": doc.name, "docstatus": 1},
+        filters=_rev_filters,
+        or_filters=_rev_or,
         fields=[
             "name",
             "earned_commission",
@@ -2836,7 +3007,7 @@ def reverse_commission_entries(doc, method=None):
         _already_reclassified = _reclassified_for_entry(original.name, use_company_amount=True)
         _orig_accrued = flt(_total_accrued - _already_reclassified)
         ev_key = _event_key(
-            "Sales Invoice",
+            getattr(doc, "doctype", "Sales Invoice"),
             doc.name,
             entry.get("source_row"),
             entry.get("plan"),
@@ -3281,14 +3452,15 @@ def lock_referenced_invoices(payment_entry, method=None):
     references = payment_entry.get("references") or []
     invoices = sorted(
         {
-            ref.reference_name
+            (ref.reference_doctype, ref.reference_name)
             for ref in references
-            if ref.reference_doctype == "Sales Invoice" and ref.reference_name
+            if ref.reference_doctype in ("Sales Invoice", "POS Invoice") and ref.reference_name
         }
     )
-    for invoice in invoices:
+    for rdt, invoice in invoices:
+        table = "tabSales Invoice" if rdt == "Sales Invoice" else "tabPOS Invoice"
         frappe.db.sql(
-            "SELECT name FROM `tabSales Invoice` WHERE name = %s FOR UPDATE",
+            "SELECT name FROM `{0}` WHERE name = %s FOR UPDATE".format(table),
             (invoice,),
         )
 
@@ -3318,13 +3490,14 @@ def update_commission_payment_status(payment_entry, method=None):
     references = payment_entry.get("references") or []
     invoices = set()
     for ref in references:
-        if ref.reference_doctype == "Sales Invoice" and ref.reference_name:
-            invoices.add(ref.reference_name)
+        if ref.reference_doctype in ("Sales Invoice", "POS Invoice") and ref.reference_name:
+            invoices.add((ref.reference_doctype, ref.reference_name))
 
-    for invoice in sorted(invoices):
+    for rdt, invoice in sorted(invoices):
         # Read invoice total via locking read after acquiring the invoice lock.
+        _table = "tabSales Invoice" if rdt == "Sales Invoice" else "tabPOS Invoice"
         locked_inv = frappe.db.sql(
-            "SELECT base_grand_total FROM `tabSales Invoice` WHERE name = %s FOR UPDATE",
+            "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total FROM `{0}` WHERE name = %s FOR UPDATE".format(_table),
             (invoice,),
             as_dict=True,
         )
@@ -3349,7 +3522,7 @@ def update_commission_payment_status(payment_entry, method=None):
                 AND reference_name = %s
             FOR UPDATE
             """,
-            ("Sales Invoice", invoice),
+            (rdt, invoice),
             as_dict=True,
         )
         # Cache PE details using a locking read to get current committed data.
@@ -3414,13 +3587,16 @@ def update_commission_payment_status(payment_entry, method=None):
 
         cumulative_ratio = min(max(cumulative_allocated / invoice_total, 0.0), 1.0)
 
-        entries = frappe.get_all(
-            "Commission Entry",
-            filters={
-                "sales_invoice": invoice,
-                "docstatus": 1,
-            },
-            fields=[
+        if rdt == "Sales Invoice":
+            _entry_filters = {"docstatus": 1}
+            _or_filters = [
+                {"sales_invoice": invoice},
+                {"source_doctype": rdt, "source_name": invoice},
+            ]
+        else:
+            _entry_filters = {"source_doctype": rdt, "source_name": invoice, "docstatus": 1}
+            _or_filters = None
+        _get_all_kwargs = {"filters": _entry_filters, "fields": [
                 "name",
                 "earned_commission",
                 "collection_eligible_amount",
@@ -3432,8 +3608,10 @@ def update_commission_payment_status(payment_entry, method=None):
                 "settlement_status",
                 "commission_currency",
                 "company_currency",
-            ],
-        )
+            ]}
+        if _or_filters:
+            _get_all_kwargs["or_filters"] = _or_filters
+        entries = frappe.get_all("Commission Entry", **_get_all_kwargs)
         for e in entries:
             # Lock the entry row and retrieve current values in one locking read.
             locked = frappe.db.sql(
