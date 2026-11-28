@@ -1132,19 +1132,35 @@ def _load_invoice_attribution(doc, required=False):
     elif _run_mandatory:
         frappe.throw(_("Commission attribution snapshot for {0} is missing earning_event.").format(getattr(doc, "name", None)))
     # contributor_source
-    if "contributor_source" in parsed and parsed.get("contributor_source") is not None:
-        if parsed.get("contributor_source") not in _allowed_contributor_sources:
-            # F-31: do not silently accept an invalid historical snapshot as a
-            # valid frozen agreement. Reject the whole snapshot instead of
-            # nulling the field (which would let downstream fall back to the
-            # current plan configuration).
+    if "contributor_source" in parsed:
+        _cs = parsed.get("contributor_source")
+        if _cs is None:
+            if _run_mandatory:
+                frappe.throw(_("Commission attribution snapshot for {0} is missing contributor_source.").format(getattr(doc, "name", None)))
+            return None
+        if _cs not in _allowed_contributor_sources:
+            if _run_mandatory:
+                frappe.throw(_("Invalid contributor_source in snapshot for {0}.").format(getattr(doc, "name", None)))
             frappe.log_error(
                 "Invalid contributor_source {0!r} in snapshot for {1}; rejecting snapshot.".format(
-                    parsed.get("contributor_source"), getattr(doc, "name", None)
+                    _cs, getattr(doc, "name", None)
                 ),
                 "Commission Attribution",
             )
             return None
+    # plan
+    if "plan" in parsed:
+        _pl = parsed.get("plan")
+        if _pl is None:
+            if _run_mandatory:
+                frappe.throw(_("Commission attribution snapshot for {0} is missing plan.").format(getattr(doc, "name", None)))
+            return None
+    # invoice_partner_rate
+    if "invoice_partner_rate" in parsed:
+        _r = parsed.get("invoice_partner_rate")
+        if _r is None:
+            if _run_mandatory:
+                frappe.throw(_("Commission attribution snapshot for {0} is missing invoice_partner_rate.").format(getattr(doc, "name", None)))
     # invoice_partner_rate_source
     if "invoice_partner_rate_source" in parsed and parsed.get("invoice_partner_rate_source") is not None:
         if parsed.get("invoice_partner_rate_source") not in ("Sales Invoice", "Sales Partner Master", "Commission Rule"):
@@ -1191,11 +1207,26 @@ def _load_invoice_attribution(doc, required=False):
     # Required payload fields.
     if _run_mandatory:
         for _field in ("schema_version", "earning_event", "contributor_source", "contributors", "invoice_partner", "invoice_partner_rate", "plan"):
-            if _field not in parsed:
+            if _field not in parsed or parsed.get(_field) is None:
                 frappe.throw(
                     _("Commission attribution snapshot for {0} is incomplete "
                       "(missing {1}).").format(getattr(doc, "name", None), _field)
                 )
+        # Validate types / consistency.
+        if not isinstance(parsed.get("contributors"), list):
+            frappe.throw(_("contributors in snapshot for {0} must be a list.").format(getattr(doc, "name", None)))
+        if parsed.get("contributor_source") not in _allowed_contributor_sources:
+            frappe.throw(_("Invalid contributor_source in snapshot for {0}.").format(getattr(doc, "name", None)))
+        if parsed.get("earning_event") not in _allowed_earning_events:
+            frappe.throw(_("Invalid earning_event in snapshot for {0}.").format(getattr(doc, "name", None)))
+        try:
+            _rate = flt(parsed.get("invoice_partner_rate"))
+        except Exception:
+            _rate = None
+        if _rate is None or _rate < 0 or _rate > 100:
+            frappe.throw(_("Invalid invoice_partner_rate in snapshot for {0}.").format(getattr(doc, "name", None)))
+        if not parsed.get("plan"):
+            frappe.throw(_("Commission attribution snapshot for {0} is missing plan.").format(getattr(doc, "name", None)))
     return parsed
 
 
@@ -1283,8 +1314,12 @@ def generate_commission_entries(doc, method=None, force=False):
     if _snapshot and _snapshot.get("plan"):
         try:
             _effective_plan = frappe.get_doc("Commission Plan", _snapshot.get("plan"))
-        except Exception:
-            _effective_plan = plan
+        except Exception as ex:
+            frappe.throw(
+                _("Frozen Commission Plan {0} could not be loaded for {1}: {2}").format(
+                    _snapshot.get("plan"), getattr(doc, "name", None), str(ex)
+                )
+            )
     # Enforce the plan's Beneficiary Type as a mandatory switch: it decides
     # which commission pools may be generated, regardless of what attribution
     # the invoice carries (F-beneficiary).
@@ -1615,9 +1650,20 @@ def generate_commission_entries(doc, method=None, force=False):
                 partner = rep.get("sales_partner")
                 if not partner:
                     continue
-                # Use the common calculation pipeline; do not skip fixed/slab
-                # rules whose base rate_percentage is zero.
-                rep_commission = item_commission * split_share
+                # F-34: a Sales Partner must use its OWN resolved commission
+                # rate, never the internal Commission Rule rate. Compute from
+                # the matched rule's basis using the contributor's rate.
+                _partner_rate = flt(rep.get("commission_rate", 0))
+                if _partner_rate <= 0 and not flt(getattr(rule, "fixed_amount", 0)):
+                    # Fall back to the rule rate only if no partner rate is set,
+                    # to preserve legacy behaviour for incomplete data.
+                    _partner_rate = flt(getattr(rule, "rate_percentage", 0) or getattr(rule, "rate", 0))
+                rep_commission = basis_company * (_partner_rate / 100.0) * split_share
+                if flt(getattr(rule, "fixed_amount", 0)):
+                    rep_commission += flt(getattr(rule, "fixed_amount", 0)) * flt(item.qty) * split_share
+                if commission_to_company_rate and commission_to_company_rate != 1.0:
+                    rep_commission = flt(rep_commission) / commission_to_company_rate
+                rep_commission = _apply_floor_cap(rep_commission, rule)
                 if rep_commission <= 0 and not flt(getattr(rule, "fixed_amount", 0)):
                     continue
                 _insert_entry(
@@ -1643,6 +1689,8 @@ def generate_commission_entries(doc, method=None, force=False):
                     selected_slab_rate=_selected_slab_rate_val,
                     attainment_before_pct=_prev_att_item,
                     attainment_after_pct=_after_att_item,
+                    commission_rate_override=_partner_rate,
+                    commission_rate_source="Commission Rule",
                     supplier_override=rep.get("supplier") if isinstance(rep, dict) else None,
                     supplier_override_present=isinstance(rep, dict) and "supplier" in rep,
                 )
@@ -1766,7 +1814,7 @@ def _update_pos_collection_eligibility(doc):
         settings = frappe.get_single("Commission Settings")
         if not cint(getattr(settings, "enabled", 1)):
             return
-        if not cint(getattr(settings, "enable_payment_entry", 1)):
+        if not cint(getattr(settings, "enable_pos_invoice", 1)):
             return
     invoice_total = abs(flt(getattr(doc, "base_grand_total", 0) or getattr(doc, "base_rounded_total", 0)))
     if invoice_total <= 0:
@@ -1784,11 +1832,11 @@ def _update_pos_collection_eligibility(doc):
     entries = frappe.get_all(
         "Commission Entry",
         filters={"source_doctype": getattr(doc, "doctype", "POS Invoice"), "source_name": doc.name, "docstatus": 1},
-        fields=["name", "earned_commission", "collection_eligible_amount", "settled_amount", "paid_amount", "status", "collection_status", "commission_currency", "company_currency"],
+        fields=["name", "earned_commission", "collection_eligible_amount", "settled_amount", "paid_amount", "status", "collection_status", "commission_currency", "company_currency", "plan", "accrued_amount", "payable_amount", "outstanding_amount"],
     )
     for e in entries:
         locked = frappe.db.sql(
-            "SELECT name, earned_commission, collection_eligible_amount, commission_currency, company_currency FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+            "SELECT name, earned_commission, collection_eligible_amount, commission_currency, company_currency, plan, accrued_amount, payable_amount, outstanding_amount FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
             (e.name,), as_dict=True,
         )
         if not locked:
@@ -1800,6 +1848,20 @@ def _update_pos_collection_eligibility(doc):
             target_eligible = 0.0
         if target_eligible > earned:
             target_eligible = earned
+        # F-35: enforce payout basis. For Accrued plans, settlement eligibility
+        # is capped by the accrued amount; zero accrued => not payable.
+        _payout_basis = "Accrued"
+        try:
+            if le.get("plan"):
+                _payout_basis = frappe.get_cached_value("Commission Plan", le.get("plan"), "payout_basis") or "Accrued"
+        except Exception:
+            _payout_basis = "Accrued"
+        accrued = flt(le.get("accrued_amount"))
+        if _payout_basis == "Accrued":
+            if accrued <= 0:
+                target_eligible = 0.0
+            else:
+                target_eligible = min(target_eligible, accrued)
         settled = flt(e.settled_amount or e.paid_amount)
         if target_eligible <= 0:
             coll_status = "Not Eligible"
@@ -1809,15 +1871,23 @@ def _update_pos_collection_eligibility(doc):
             coll_status = "Eligible"
         if settled > 0:
             new_status = "Partially Paid" if target_eligible > settled else "Paid"
-        elif target_eligible > 0:
+        elif target_eligible > 0 and (_payout_basis != "Accrued" or accrued > 0):
             new_status = "Payable"
         else:
             new_status = "Earned"
+        payable_amount = target_eligible
+        outstanding = payable_amount - settled
+        if outstanding < 0:
+            outstanding = 0.0
         frappe.db.set_value("Commission Entry", e.name, {
             "collection_eligible_amount": target_eligible,
             "collection_status": coll_status,
             "status": new_status,
+            "payable_amount": payable_amount,
+            "payable_eligible_delta": target_eligible,
+            "outstanding_amount": outstanding,
         }, update_modified=False)
+
 
 def _calculate_slab_amount(
     basis_amount,
@@ -1997,16 +2067,31 @@ def generate_commission_on_payment(payment_entry, method=None):
             if plan_name:
                 try:
                     plan = frappe.get_doc("Commission Plan", plan_name)
-                except Exception:
-                    plan = None
+                except Exception as ex:
+                    frappe.throw(
+                        _("Frozen Commission Plan {0} could not be loaded for {1}: {2}").format(
+                            plan_name, getattr(inv, "name", None), str(ex)
+                        )
+                    )
         if plan is None:
-            plan = _resolve_plan(
-                getattr(inv, "customer", None),
-                getattr(inv, "customer_group", None),
-                getattr(inv, "territory", None),
-                getattr(inv, "company", None),
-                getattr(inv, "posting_date", None),
-            )
+            # F-32: do NOT substitute the currently resolved plan when a frozen
+            # snapshot plan exists but could not be loaded. Only resolve a
+            # current plan when there is no frozen plan reference at all.
+            if not (snapshot and snapshot.get("plan")):
+                plan = _resolve_plan(
+                    getattr(inv, "customer", None),
+                    getattr(inv, "customer_group", None),
+                    getattr(inv, "territory", None),
+                    getattr(inv, "company", None),
+                    getattr(inv, "posting_date", None),
+                )
+            else:
+                # Frozen plan reference present but unloadable: fail closed.
+                frappe.throw(
+                    _("Frozen Commission Plan {0} could not be loaded for {1}.").format(
+                        snapshot.get("plan"), getattr(inv, "name", None)
+                    )
+                )
         if not plan:
             continue
         earning_event = frozen_earning_event or getattr(plan, "earning_event", None) or "On Invoice Submit"
@@ -3730,8 +3815,13 @@ def update_commission_payment_status(payment_entry, method=None):
                     or "On Collection"
                 )
             if payout_basis == "Accrued":
-                # Commission is eligible immediately upon earning (no payment gate).
-                target_eligible = earned
+                # F-35: Accrued plans only become settlement-eligible up to the
+                # accrued amount. Zero accrued => not payable.
+                _accrued = flt(getattr(e, "accrued_amount", 0))
+                if _accrued <= 0:
+                    target_eligible = 0.0
+                else:
+                    target_eligible = min(earned, _accrued)
             else:
                 target_eligible = earned * cumulative_ratio
             # clamp
@@ -3751,7 +3841,7 @@ def update_commission_payment_status(payment_entry, method=None):
                 coll_status = "Eligible"
             if settled > 0:
                 new_status = "Partially Paid" if target_eligible > settled else "Paid"
-            elif target_eligible > 0:
+            elif target_eligible > 0 and (payout_basis != "Accrued" or flt(getattr(e, "accrued_amount", 0)) > 0):
                 new_status = "Payable"
             else:
                 new_status = "Earned"
