@@ -859,6 +859,12 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     Used for On Payment plans so payment-time generation honours the
     original invoice agreement even if the Sales Team is later edited.
     """
+    _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
+    if contributor_source not in _allowed_cs:
+        if getattr(plan, "contributors", None):
+            contributor_source = "Plan Contributors"
+        else:
+            contributor_source = "Sales Invoice Sales Team"
     # Fail closed: the snapshot column must exist for On Payment plans.
     try:
         _dt = getattr(doc, "doctype", "Sales Invoice")
@@ -1126,9 +1132,15 @@ def _load_invoice_attribution(doc, required=False):
     # contributor_source
     if "contributor_source" in parsed and parsed.get("contributor_source") is not None:
         if parsed.get("contributor_source") not in _allowed_contributor_sources:
-            if _run_mandatory:
-                frappe.throw(_("Invalid contributor_source in snapshot for {0}.").format(getattr(doc, "name", None)))
-            return None
+            # Tolerate legacy/unknown values instead of aborting generation:
+            # drop the field so downstream falls back to the plan's value.
+            frappe.log_error(
+                "Invalid contributor_source {0!r} in snapshot for {1}; ignoring.".format(
+                    parsed.get("contributor_source"), getattr(doc, "name", None)
+                ),
+                "Commission Attribution",
+            )
+            parsed["contributor_source"] = None
     # invoice_partner_rate_source
     if "invoice_partner_rate_source" in parsed and parsed.get("invoice_partner_rate_source") is not None:
         if parsed.get("invoice_partner_rate_source") not in ("Sales Invoice", "Sales Partner Master", "Commission Rule"):
@@ -1228,7 +1240,14 @@ def generate_commission_entries(doc, method=None, force=False):
     # Resolve contributor source up-front so the invoice's actual attribution
     # (Sales Team + partner rate) can be frozen at submission time, even when
     # commission is only earned later on payment.
+    _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     contributor_source = getattr(plan, "contributor_source", None) or ""
+    if contributor_source not in _allowed_cs:
+        # Normalize legacy/unknown plan values to a safe default.
+        if plan.get("contributors"):
+            contributor_source = "Plan Contributors"
+        else:
+            contributor_source = "Sales Invoice Sales Team"
     if not contributor_source:
         if plan.get("contributors"):
             contributor_source = "Plan Contributors"

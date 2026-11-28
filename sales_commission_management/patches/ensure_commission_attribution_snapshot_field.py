@@ -46,7 +46,8 @@ def execute():
                 "Commission Contributor", {"parent": pname, "parenttype": "Commission Plan"}
             )
         )
-        if current in (None, ""):
+        _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
+        if current in (None, "") or current not in _allowed_cs:
             inferred = "Plan Contributors" if has_contribs else "Sales Invoice Sales Team"
             frappe.db.set_value(
                 "Commission Plan",
