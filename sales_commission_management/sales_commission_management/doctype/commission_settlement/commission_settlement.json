@@ -105,14 +105,16 @@
       "fieldtype": "Link",
       "label": "Sales Person",
       "options": "Sales Person",
-      "depends_on": "eval:doc.beneficiary_type=='Sales Person'"
+      "depends_on": "eval:doc.beneficiary_type=='Sales Person'",
+      "allow_in_quick_entry": 1
     },
     {
       "fieldname": "sales_partner",
       "fieldtype": "Link",
       "label": "Sales Partner",
       "options": "Sales Partner",
-      "depends_on": "eval:doc.beneficiary_type=='Sales Partner'"
+      "depends_on": "eval:doc.beneficiary_type=='Sales Partner'",
+      "allow_in_quick_entry": 1
     },
     {
       "fieldname": "column_break_2",
