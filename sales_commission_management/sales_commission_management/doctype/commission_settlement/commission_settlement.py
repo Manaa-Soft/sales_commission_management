@@ -818,7 +818,6 @@ class CommissionSettlement(Document):
                     )
                 )
             fx_rate = rate
-            from sales_commission_management.sales_commission_management.utils import currency_precision as _cp
             amount = flt(amount * rate, _cp(salary_currency))
 
         # Persist FX snapshot on the settlement for audit.
@@ -916,7 +915,6 @@ class CommissionSettlement(Document):
                         )
                     )
                 pi_fx_rate = rate
-                from sales_commission_management.sales_commission_management.utils import currency_precision as _cp
                 pi_amount = flt(total_company_amount / rate, _cp(settlement_currency))
             else:
                 # Same currency: no conversion needed.
