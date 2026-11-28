@@ -216,16 +216,36 @@ def get_supplier_settlement_for_reference(payment_entry, payment_reference):
     if pi_supplier != pe_supplier:
         return None
 
-    # --- Exactly one submitted Commission Settlement linked to that PI. ---
-    rows = frappe.get_all(
-        "Commission Settlement",
-        filters={
-            "docstatus": 1,
-            "settlement_document_type": "Purchase Invoice",
-            "settlement_document": pi_name,
-        },
-        fields=["name", "settlement_method", "company", "supplier"],
-    )
+    # --- Resolve the linked Commission Settlement. ---
+    # F-39: Prefer the PI's own commission_settlement link (supports multiple
+    # PIs per settlement). Fall back to the legacy settlement_document field.
+    pi_settlement = None
+    try:
+        pi_settlement = frappe.db.get_value("Purchase Invoice", pi_name, "commission_settlement")
+    except Exception:
+        pi_settlement = None
+
+    rows = []
+    if pi_settlement:
+        # Direct link from PI to settlement.
+        sett_doc = frappe.db.get_value(
+            "Commission Settlement", pi_settlement,
+            ["name", "settlement_method", "company", "supplier", "docstatus"],
+            as_dict=True,
+        )
+        if sett_doc and getattr(sett_doc, "docstatus", 0) == 1:
+            rows = [sett_doc]
+    else:
+        # Legacy fallback: settlement_document field.
+        rows = frappe.get_all(
+            "Commission Settlement",
+            filters={
+                "docstatus": 1,
+                "settlement_document_type": "Purchase Invoice",
+                "settlement_document": pi_name,
+            },
+            fields=["name", "settlement_method", "company", "supplier"],
+        )
 
     candidates = []
     for r in rows or []:

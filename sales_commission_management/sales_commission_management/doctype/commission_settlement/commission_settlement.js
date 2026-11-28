@@ -30,6 +30,38 @@ frappe.ui.form.on("Commission Settlement", {
         }
 
         // Create group — native ERPNext-style Payment action.
+        // Create Purchase Invoice button (F-39)
+        var can_create_pi =
+            frm.doc.docstatus === 1 &&
+            frm.doc.settlement_method === "Supplier Purchase Invoice" &&
+            frappe.model.can_create("Purchase Invoice") &&
+            (frappe.session.user === "Administrator" ||
+                frappe.user.has_role([
+                    "System Manager",
+                    "Accounts Manager",
+                    "Commission Manager",
+                ]));
+        if (can_create_pi) {
+            frm.add_custom_button(__("Create Purchase Invoice"), function () {
+                frappe.call({
+                    method: "sales_commission_management.sales_commission_management.doctype.commission_settlement.commission_settlement.create_purchase_invoice",
+                    args: { settlement_name: frm.doc.name },
+                    freeze: true,
+                    freeze_message: __("Creating Purchase Invoice..."),
+                    callback: function (r) {
+                        if (r.message) {
+                            frappe.set_route("Form", "Purchase Invoice", r.message);
+                            frappe.show_alert({
+                                message: __("Draft Purchase Invoice created."),
+                                indicator: "green",
+                            });
+                        }
+                    },
+                });
+            }, __("Create"));
+            frm.page.set_inner_btn_group_as_primary(__("Create"));
+        }
+
         var can_make_payment =
             frm.doc.docstatus === 1 &&
             frm.doc.settlement_method === "Manual Approved Route" &&

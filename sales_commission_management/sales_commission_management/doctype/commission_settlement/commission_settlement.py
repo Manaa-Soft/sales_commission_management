@@ -704,7 +704,10 @@ class CommissionSettlement(Document):
         if self.settlement_method == "Additional Salary":
             self._create_additional_salary()
         elif self.settlement_method == "Supplier Purchase Invoice":
-            self._create_purchase_invoice()
+            # F-39: Do NOT auto-create a Purchase Invoice on submit.
+            # The settlement is approved/reserved only. The PI is created
+            # later via the "Create Purchase Invoice" button (draft only).
+            pass
         else:
             # Manual Approved Route: no settlement document is created, but the
             # settlement FX snapshot must still be initialized (fail closed)
@@ -860,7 +863,20 @@ class CommissionSettlement(Document):
         _settings = _commission_settings()
         item_code = getattr(_settings, "default_commission_item", None) if _settings else None
         if not item_code:
-            item_code = frappe.db.get_value("Item", {"item_name": "Commission"}, "name")
+            frappe.throw(
+                _("Default Commission Item is not configured in Commission Settings. "
+                  "Please set it before creating a Purchase Invoice.")
+            )
+        # Validate item is a non-stock service item.
+        item_info = frappe.get_cached_value(
+            "Item", item_code, ["is_stock_item", "item_group"], as_dict=True
+        )
+        if not item_info:
+            frappe.throw(_("Commission item {0} does not exist.").format(item_code))
+        if frappe.utils.cint(getattr(item_info, "is_stock_item", 0)):
+            frappe.throw(
+                _("Commission item {0} must be a non-stock service item.").format(item_code)
+            )
 
         accrued_account, payable_account_pi, expense_account, _cc, _payroll = _resolve_settlement_accounts(
             self.company
@@ -975,9 +991,20 @@ class CommissionSettlement(Document):
             }
         )
         doc.insert(ignore_permissions=True)
-        doc.submit()
-        self.settlement_document_type = "Purchase Invoice"
-        self.settlement_document = doc.name
+        # F-39: Create as DRAFT only. Do NOT submit automatically.
+        # Set legacy fields for backward compatibility (first PI only).
+        if not getattr(self, "settlement_document", None):
+            self.settlement_document_type = "Purchase Invoice"
+            self.settlement_document = doc.name
+            frappe.db.set_value(
+                "Commission Settlement", self.name,
+                {
+                    "settlement_document_type": "Purchase Invoice",
+                    "settlement_document": doc.name,
+                },
+                update_modified=False,
+            )
+        return doc.name
 
     def _cancel_settlement_document(self):
         if not self.settlement_document or not self.settlement_document_type:
@@ -1689,6 +1716,49 @@ def make_commission_payment_entry(source_name=None, *args, **kwargs):
         pe.paid_amount = 0
 
     return pe
+
+@frappe.whitelist()
+def create_purchase_invoice(settlement_name=None, *args, **kwargs):
+    """F-39: Create a DRAFT Purchase Invoice for a submitted Commission
+    Settlement (Supplier Purchase Invoice method). Does not submit the PI.
+    Returns the PI name so the client can open it.
+    """
+    if not settlement_name:
+        settlement_name = kwargs.get("settlement_name") or kwargs.get("name")
+    if not settlement_name:
+        frappe.throw(_("Commission Settlement is required."))
+
+    if not frappe.db.exists("Commission Settlement", settlement_name):
+        frappe.throw(_("Commission Settlement {0} does not exist.").format(settlement_name))
+
+    sett = frappe.get_doc("Commission Settlement", settlement_name)
+
+    if sett.docstatus != 1:
+        frappe.throw(_("Commission Settlement {0} is not submitted.").format(settlement_name))
+    if getattr(sett, "settlement_method", None) != "Supplier Purchase Invoice":
+        frappe.throw(
+            _("Purchase Invoice creation is only available for settlements "
+              "using the Supplier Purchase Invoice method.")
+        )
+
+    # Check for existing active draft PI for this settlement.
+    existing_drafts = frappe.get_all(
+        "Purchase Invoice",
+        filters={
+            "commission_settlement": settlement_name,
+            "docstatus": 0,
+        },
+        fields=["name"],
+    )
+    if existing_drafts:
+        # Return the existing draft instead of creating a duplicate.
+        return existing_drafts[0]["name"]
+
+    # Call _create_purchase_invoice on the doc (inserts draft).
+    pi_name = sett._create_purchase_invoice()
+    frappe.db.commit()
+    return pi_name
+
 
 def _authorized_repair_user():
     user = frappe.session.user

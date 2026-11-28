@@ -380,6 +380,19 @@ def refresh_settlement_payout_status(settlement):
     ps = compute_payout_status(sett_doc)
     currency = ps.get("currency")
     precision = _cp(currency) if currency else 2
+    # Determine main status from payout status.
+    payout_status = ps.get("payout_status") or "Not Paid"
+    total_payable = flt(ps.get("total_payable", 0), precision)
+    actual_paid = flt(ps.get("actual_paid_amount", 0), precision)
+    if getattr(sett_doc, "status", None) == "Cancelled":
+        main_status = "Cancelled"
+    elif actual_paid <= 0:
+        main_status = "Submitted"
+    elif actual_paid < total_payable:
+        main_status = "Partly Settled"
+    else:
+        main_status = "Settled"
+
     frappe.db.set_value(
         "Commission Settlement",
         sett_name,
@@ -388,8 +401,9 @@ def refresh_settlement_payout_status(settlement):
             "total_paid": flt(ps.get("actual_paid_amount", 0), precision),
             "outstanding_payout_amount": flt(ps.get("outstanding_payout_amount", 0), precision),
             "recoverable_amount": flt(ps.get("recoverable_amount", 0), precision),
-            "payout_status": ps.get("payout_status") or "Not Paid",
+            "payout_status": payout_status,
             "outstanding": flt(ps.get("outstanding_payout_amount", 0), precision),
+            "status": main_status,
         },
         update_modified=False,
     )
