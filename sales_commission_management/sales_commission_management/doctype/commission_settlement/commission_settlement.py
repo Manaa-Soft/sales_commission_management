@@ -1305,7 +1305,18 @@ def get_eligible_commission_entries(
         "beneficiary_type": beneficiary_type,
     }
     if beneficiary_type == "Sales Person":
-        filters["sales_person"] = beneficiary
+        # Expand Sales Person groups so a team-level beneficiary returns its members' entries.
+        try:
+            from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+                _expand_sales_person,
+            )
+            expanded = _expand_sales_person(beneficiary) or [beneficiary]
+        except Exception:
+            expanded = [beneficiary]
+        if len(expanded) > 1:
+            filters["sales_person"] = ["in", expanded]
+        else:
+            filters["sales_person"] = beneficiary
     else:
         filters["sales_partner"] = beneficiary
 
@@ -1317,9 +1328,8 @@ def get_eligible_commission_entries(
         elif period_to:
             filters["posting_date"] = ["<=", period_to]
 
-    # exclude reversed/cancelled entries
-    filters["status"] = ["not in", ["Reversed", "Cancelled"]]
-
+    # NOTE: reversed/cancelled entries are filtered in Python below, not via a
+    # SQL "not in" filter, so rows with a NULL status are not silently dropped.
     entries = frappe.get_all(
         "Commission Entry",
         filters=filters,
@@ -1336,12 +1346,15 @@ def get_eligible_commission_entries(
             "beneficiary_type",
             "sales_person",
             "sales_partner",
+            "status",
         ],
         order_by="posting_date asc, name asc",
     )
 
     result = []
     for e in entries:
+        if e.get("status") in ("Reversed", "Cancelled"):
+            continue
         if commission_currency and e.get("commission_currency") and \
                 e.get("commission_currency") != commission_currency:
             continue
