@@ -1336,6 +1336,24 @@ def generate_commission_entries(doc, method=None, force=False):
         contributor_source = _snapshot.get("contributor_source") or contributor_source
         if _snapshot.get("contributors") is not None:
             contributors = list(_snapshot.get("contributors") or [])
+        # Defensive: if the frozen snapshot carried no internal contributors but
+        # the invoice actually has a Sales Team and the plan allows the internal
+        # pool, rebuild them from the invoice's Sales Team so per-sales-person
+        # commission entries are not silently dropped (only partner entries
+        # would otherwise be created).
+        if not contributors and _allow_internal and contributor_source == "Sales Invoice Sales Team":
+            for st in getattr(doc, "sales_team", None) or []:
+                contributors.append(
+                    {
+                        "sales_person": getattr(st, "sales_person", None),
+                        "sales_partner": None,
+                        "contributor_type": "Sales Person",
+                        "allocated_percentage": flt(getattr(st, "allocated_percentage", 0)),
+                        "commission_rate": flt(getattr(st, "commission_rate", 0)),
+                        "pool_code": "INTERNAL_SALES",
+                        "_from_plan": False,
+                    }
+                )
         if "invoice_partner_rate" in _snapshot:
             _snapshot_partner_rate = flt(_snapshot.get("invoice_partner_rate"))
             _snapshot_partner_rate_present = True
