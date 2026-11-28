@@ -1246,21 +1246,34 @@ def generate_commission_entries(doc, method=None, force=False):
         # be generated immediately rather than waiting for a Payment Entry.
         force = True
 
+    # Enforce the plan's Beneficiary Type as a mandatory switch: it decides
+    # which commission pools may be generated, regardless of what attribution
+    # the invoice carries (F-beneficiary).
+    _plan_bt = getattr(plan, "beneficiary_type", "Sales Person") or "Sales Person"
+    _allow_internal = _plan_bt in ("Sales Person", "Both")
+    _allow_external = _plan_bt in ("Sales Partner", "Both")
+
     contributors = []
     if contributor_source == "Plan Contributors":
         for pc in (plan.get("contributors") or []):
+            _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
+            # Respect Beneficiary Type: drop contributors of excluded pools.
+            if _pc_type == "Sales Person" and not _allow_internal:
+                continue
+            if _pc_type == "Sales Partner" and not _allow_external:
+                continue
             contributors.append(
                 {
                     "sales_person": getattr(pc, "sales_person", None),
                     "sales_partner": getattr(pc, "sales_partner", None),
-                    "contributor_type": getattr(pc, "contributor_type", "Sales Person"),
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "commission_rate": flt(getattr(pc, "commission_rate", 0)),
                     "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
                     "_from_plan": True,
                 }
             )
-    elif contributor_source == "Sales Invoice Sales Team":
+    elif contributor_source == "Sales Invoice Sales Team" and _allow_internal:
         # The Sales Invoice is the source of truth for who participated in
         # this particular sale and their contribution percentages.
         for st in doc.get("sales_team") or []:
@@ -1275,6 +1288,7 @@ def generate_commission_entries(doc, method=None, force=False):
                     "_from_plan": False,
                 }
             )
+    # contributor_source == "No Internal Contributors": leave contributors empty.
     # contributor_source == "No Internal Contributors": leave contributors empty.
 
     # Prefer a frozen invoice attribution snapshot when present (payment-time
@@ -1384,7 +1398,10 @@ def generate_commission_entries(doc, method=None, force=False):
         invoice_partner_rate = flt(invoice_partner_rate)
     if invoice_partner_rate_source is None:
         invoice_partner_rate_source = "Sales Partner Master" if external_partner else "Commission Rule"
-    if not contributors and not external_partner:
+    # Respect Beneficiary Type: an external partner on the invoice does not
+    # generate commission for a Sales Person-only plan, and vice versa.
+    _effective_external = external_partner if _allow_external else None
+    if not contributors and not _effective_external:
         return
 
     # Prefer the frozen plan referenced by the invoice snapshot when present
@@ -1406,6 +1423,10 @@ def generate_commission_entries(doc, method=None, force=False):
             )
         plan = _frozen_plan
         earning_event = getattr(plan, "earning_event", None) or earning_event
+        # Recompute Beneficiary Type flags from the (possibly frozen) plan.
+        _plan_bt = getattr(plan, "beneficiary_type", "Sales Person") or "Sales Person"
+        _allow_internal = _plan_bt in ("Sales Person", "Both")
+        _allow_external = _plan_bt in ("Sales Partner", "Both")
 
     company_currency = _company_currency(doc.company)
     txn_currency = getattr(doc, "currency", None) or company_currency
@@ -1540,6 +1561,8 @@ def generate_commission_entries(doc, method=None, force=False):
             pool_code = rep.get("pool_code") or "INTERNAL_SALES"
 
             if ctype == "Sales Partner":
+                if not _allow_external:
+                    continue
                 partner = rep.get("sales_partner")
                 if not partner:
                     continue
@@ -1576,6 +1599,8 @@ def generate_commission_entries(doc, method=None, force=False):
                 )
                 continue
 
+            if not _allow_internal:
+                continue
             # Plan rule rate is the single commission-rate source; do not silently
             # substitute the native Sales Person master rate.
             rep_commission = item_commission * split_share
@@ -1616,7 +1641,9 @@ def generate_commission_entries(doc, method=None, force=False):
     # (External partner handled in separate pass below.)
 
     # --- Independent external Sales Partner pass (F-14) ---
-    if external_partner and external_partner not in plan_partner_beneficiaries:
+    # Enforce Beneficiary Type: only Sales Partner / Both plans generate the
+    # external partner pool.
+    if _allow_external and external_partner and external_partner not in plan_partner_beneficiaries:
         if invoice_partner_rate is not None and flt(invoice_partner_rate) > 0:
             for item in doc.items or []:
                 # Respect the invoice item's commission eligibility flag:
@@ -1624,52 +1651,58 @@ def generate_commission_entries(doc, method=None, force=False):
                 # the partner calculation (ERPNext native behaviour, F-16).
                 if not cint(getattr(item, "grant_commission", 1)):
                     continue
-                partner_basis_company = flt(getattr(item, 'base_net_amount', None))
-                if not partner_basis_company:
-                    if exchange_rate and flt(exchange_rate) > 0:
-                        partner_basis_company = flt(item.net_amount) * flt(exchange_rate)
-                    else:
-                        frappe.throw(
-                            _('Cannot resolve company-currency basis for partner commission on item {0}.').format(
-                                getattr(item, 'item_code', '')
-                            )
-                        )
-                partner_basis_txn = flt(item.net_amount)
-                if partner_basis_company <= 0:
+                _partner_rule = _match_rule(plan, item.item_code, item.item_group)
+                if not _partner_rule:
                     continue
-                partner_commission = partner_basis_company * (flt(invoice_partner_rate) / 100.0)
+                # Respect the matched rule's calculation basis (Gross Profit /
+                # Net Total / etc.) instead of always using Net Total.
+                basis_name, basis_company, basis_txn, source_qty, source_uom = _calculate_basis(
+                    item, _partner_rule, doc
+                )
+                if basis_company <= 0:
+                    continue
+                partner_commission = basis_company * (flt(invoice_partner_rate) / 100.0)
                 if commission_to_company_rate and commission_to_company_rate != 1.0:
                     partner_commission = flt(partner_commission) / commission_to_company_rate
-                if partner_commission > 0:
-                    _partner_rule = _match_rule(plan, item.item_code, item.item_group)
-                    _insert_entry(
-                        doc,
-                        plan,
-                        _partner_rule,
-                        item,
-                        'Sales Partner',
-                        external_partner,
-                        'EXTERNAL_PARTNER',
-                        'Net Total',
-                        partner_basis_company,
-                        partner_basis_txn,
-                        flt(item.qty),
-                        getattr(item, 'uom', None),
-                        partner_commission,
-                        1.0,
-                        company_currency,
-                        txn_currency,
-                        exchange_rate,
-                        commission_currency=commission_currency,
-                        commission_to_company_rate=commission_to_company_rate,
-                        selected_slab_rate=0.0,
-                        attainment_before_pct=0.0,
-                        attainment_after_pct=0.0,
-                        commission_rate_override=invoice_partner_rate,
-                        commission_rate_source=invoice_partner_rate_source,
-                        supplier_override=_snapshot_partner_supplier if _snapshot_partner_supplier_present else None,
-                        supplier_override_present=_snapshot_partner_supplier_present,
-                    )
+                partner_commission = _apply_floor_cap(partner_commission, _partner_rule)
+                if partner_commission <= 0:
+                    continue
+                _insert_entry(
+                    doc,
+                    plan,
+                    _partner_rule,
+                    item,
+                    'Sales Partner',
+                    external_partner,
+                    'EXTERNAL_PARTNER',
+                    basis_name,
+                    basis_company,
+                    basis_txn,
+                    source_qty,
+                    source_uom,
+                    partner_commission,
+                    1.0,
+                    company_currency,
+                    txn_currency,
+                    exchange_rate,
+                    commission_currency=commission_currency,
+                    commission_to_company_rate=commission_to_company_rate,
+                    selected_slab_rate=0.0,
+                    attainment_before_pct=0.0,
+                    attainment_after_pct=0.0,
+                    commission_rate_override=invoice_partner_rate,
+                    commission_rate_source=invoice_partner_rate_source,
+                    supplier_override=_snapshot_partner_supplier if _snapshot_partner_supplier_present else None,
+                    supplier_override_present=_snapshot_partner_supplier_present,
+                )
+
+        else:
+            frappe.logger("sales_commission_management").warning(
+                "Sales Partner %s on %s has no resolvable commission rate; "
+                "no partner commission generated.",
+                external_partner,
+                getattr(doc, "name", None),
+            )
 
     if getattr(doc, "doctype", "") == "POS Invoice":
         _update_pos_collection_eligibility(doc)
