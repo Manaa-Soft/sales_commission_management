@@ -861,10 +861,12 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     """
     _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     if contributor_source not in _allowed_cs:
-        if getattr(plan, "contributors", None):
-            contributor_source = "Plan Contributors"
-        else:
-            contributor_source = "Sales Invoice Sales Team"
+        frappe.throw(
+            _("Invalid contributor_source {0!r} on Commission Plan {1}. "
+              "Set an explicit contributor source.").format(
+                contributor_source, getattr(plan, "name", None)
+            )
+        )
     # Fail closed: the snapshot column must exist for On Payment plans.
     try:
         _dt = getattr(doc, "doctype", "Sales Invoice")
@@ -1132,15 +1134,17 @@ def _load_invoice_attribution(doc, required=False):
     # contributor_source
     if "contributor_source" in parsed and parsed.get("contributor_source") is not None:
         if parsed.get("contributor_source") not in _allowed_contributor_sources:
-            # Tolerate legacy/unknown values instead of aborting generation:
-            # drop the field so downstream falls back to the plan's value.
+            # F-31: do not silently accept an invalid historical snapshot as a
+            # valid frozen agreement. Reject the whole snapshot instead of
+            # nulling the field (which would let downstream fall back to the
+            # current plan configuration).
             frappe.log_error(
-                "Invalid contributor_source {0!r} in snapshot for {1}; ignoring.".format(
+                "Invalid contributor_source {0!r} in snapshot for {1}; rejecting snapshot.".format(
                     parsed.get("contributor_source"), getattr(doc, "name", None)
                 ),
                 "Commission Attribution",
             )
-            parsed["contributor_source"] = None
+            return None
     # invoice_partner_rate_source
     if "invoice_partner_rate_source" in parsed and parsed.get("invoice_partner_rate_source") is not None:
         if parsed.get("invoice_partner_rate_source") not in ("Sales Invoice", "Sales Partner Master", "Commission Rule"):
@@ -1203,10 +1207,10 @@ def generate_commission_entries(doc, method=None, force=False):
         handle_return_invoice(doc, method)
         return
 
-    # idempotency at document level
-    if _entries_exist(doc.name, getattr(doc, "doctype", None)):
-        return
-
+    # Entry-level idempotency (F-31): do NOT abort the whole document when
+    # some entries already exist. Calculate the expected entries and create
+    # only the missing ones; _insert_entry() event_key protection prevents
+    # duplicates.
     # native commission overlap guard
     _native_overlap_guard(doc)
 
@@ -1243,16 +1247,12 @@ def generate_commission_entries(doc, method=None, force=False):
     _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     contributor_source = getattr(plan, "contributor_source", None) or ""
     if contributor_source not in _allowed_cs:
-        # Normalize legacy/unknown plan values to a safe default.
-        if plan.get("contributors"):
-            contributor_source = "Plan Contributors"
-        else:
-            contributor_source = "Sales Invoice Sales Team"
-    if not contributor_source:
-        if plan.get("contributors"):
-            contributor_source = "Plan Contributors"
-        else:
-            contributor_source = "Sales Invoice Sales Team"
+        frappe.throw(
+            _("Invalid contributor_source {0!r} on Commission Plan {1}. "
+              "Set an explicit contributor source (Sales Invoice Sales Team, "
+              "Plan Contributors, or No Internal Contributors).")
+            .format(contributor_source, getattr(plan, "name", None))
+        )
 
     _is_pos_invoice = getattr(doc, "doctype", "") == "POS Invoice"
     if earning_event != "On Invoice Submit" and not force:
@@ -1265,12 +1265,34 @@ def generate_commission_entries(doc, method=None, force=False):
         # be generated immediately rather than waiting for a Payment Entry.
         force = True
 
+    # F-31/F-8: resolve the frozen agreement BEFORE contributor resolution.
+    # Prefer the frozen plan recorded in the invoice attribution snapshot when
+    # present, so a later change to the plan's beneficiary type cannot alter
+    # the original invoice agreement.
+    _snapshot = _load_invoice_attribution(doc, required=False)
+    _requires_snapshot = (earning_event == "On Payment") or bool(
+        _snapshot and _snapshot.get("earning_event") == "On Payment"
+    )
+    if _requires_snapshot and not _snapshot:
+        frappe.throw(
+            _("Commission attribution snapshot is missing for {0}. "
+              "Cannot generate On Payment commission without the frozen "
+              "attribution.").format(getattr(doc, "name", None))
+        )
+    _effective_plan = plan
+    if _snapshot and _snapshot.get("plan"):
+        try:
+            _effective_plan = frappe.get_doc("Commission Plan", _snapshot.get("plan"))
+        except Exception:
+            _effective_plan = plan
     # Enforce the plan's Beneficiary Type as a mandatory switch: it decides
     # which commission pools may be generated, regardless of what attribution
     # the invoice carries (F-beneficiary).
-    _plan_bt = getattr(plan, "beneficiary_type", "Sales Person") or "Sales Person"
+    _plan_bt = getattr(_effective_plan, "beneficiary_type", "Sales Person") or "Sales Person"
     _allow_internal = _plan_bt in ("Sales Person", "Both")
     _allow_external = _plan_bt in ("Sales Partner", "Both")
+    if _snapshot and _snapshot.get("contributor_source"):
+        contributor_source = _snapshot.get("contributor_source") or contributor_source
 
     contributors = []
     if contributor_source == "Plan Contributors":
@@ -1315,16 +1337,8 @@ def generate_commission_entries(doc, method=None, force=False):
     # For On Payment plans, generation only happens at payment time and the
     # snapshot is mandatory: a missing/malformed/unreadable snapshot must
     # abort generation rather than silently fall back to live fields (F-12).
-    _snapshot = _load_invoice_attribution(doc, required=False)
-    _requires_snapshot = (earning_event == "On Payment") or bool(
-        _snapshot and _snapshot.get("earning_event") == "On Payment"
-    )
-    if _requires_snapshot and not _snapshot:
-        frappe.throw(
-            _("Commission attribution snapshot is missing for {0}. "
-              "Cannot generate On Payment commission without the frozen "
-              "attribution.").format(getattr(doc, "name", None))
-        )
+    # Snapshot already loaded earlier (F-31); reuse it. Recompute the
+    # required-check is already done above.
     _snapshot_partner_rate = None
     _snapshot_partner_rate_present = False
     _snapshot_partner_rate_source = None
@@ -1336,24 +1350,22 @@ def generate_commission_entries(doc, method=None, force=False):
         contributor_source = _snapshot.get("contributor_source") or contributor_source
         if _snapshot.get("contributors") is not None:
             contributors = list(_snapshot.get("contributors") or [])
-        # Defensive: if the frozen snapshot carried no internal contributors but
-        # the invoice actually has a Sales Team and the plan allows the internal
-        # pool, rebuild them from the invoice's Sales Team so per-sales-person
-        # commission entries are not silently dropped (only partner entries
-        # would otherwise be created).
-        if not contributors and _allow_internal and contributor_source == "Sales Invoice Sales Team":
-            for st in getattr(doc, "sales_team", None) or []:
-                contributors.append(
-                    {
-                        "sales_person": getattr(st, "sales_person", None),
-                        "sales_partner": None,
-                        "contributor_type": "Sales Person",
-                        "allocated_percentage": flt(getattr(st, "allocated_percentage", 0)),
-                        "commission_rate": flt(getattr(st, "commission_rate", 0)),
-                        "pool_code": "INTERNAL_SALES",
-                        "_from_plan": False,
-                    }
-                )
+        # F-31/F-8: apply the frozen beneficiary-type gating to snapshot
+        # contributors as well, so a frozen plan that only allows partners
+        # does not generate internal entries (and vice versa).
+        _filtered = []
+        for _rep in contributors:
+            _ct = _rep.get("contributor_type") or "Sales Person"
+            if _ct == "Sales Person" and not _allow_internal:
+                continue
+            if _ct == "Sales Partner" and not _allow_external:
+                continue
+            _filtered.append(_rep)
+        contributors = _filtered
+        # F-31: do NOT rebuild missing historical attribution from live
+        # invoice Sales Team rows during normal generation. An empty frozen
+        # snapshot is not proof the original allocation was lost; it may
+        # mean no eligible contributors existed at submission.
         if "invoice_partner_rate" in _snapshot:
             _snapshot_partner_rate = flt(_snapshot.get("invoice_partner_rate"))
             _snapshot_partner_rate_present = True
@@ -2000,8 +2012,8 @@ def generate_commission_on_payment(payment_entry, method=None):
         earning_event = frozen_earning_event or getattr(plan, "earning_event", None) or "On Invoice Submit"
         if earning_event != "On Payment":
             continue
-        if _entries_exist(inv.name, getattr(inv, "doctype", None)):
-            continue
+        # Entry-level idempotency (F-31): do not skip the whole invoice
+        # when some entries already exist; _insert_entry() dedups per entry.
         # generate (force=True bypasses the earning_event check)
         generate_commission_entries(inv, method=method, force=True)
 
