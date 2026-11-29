@@ -270,6 +270,19 @@ class CommissionAccrualBatch(Document):
         frappe.db.set_value(
             "Commission Accrual Batch", self.name, update, update_modified=False
         )
+        # Refresh collection/payable eligibility for affected Accrued entries so
+        # a posted accrual unlocks commission without waiting for a payment.
+        try:
+            from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+                refresh_accrued_collection_eligibility,
+            )
+
+            for row in (self.items or []):
+                en = getattr(row, "commission_ledger_entry", None)
+                if en:
+                    refresh_accrued_collection_eligibility(en)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "refresh_accrued_collection_eligibility on submit")
 
     def on_cancel(self):
         self._cancel_journal_entry()
@@ -277,6 +290,18 @@ class CommissionAccrualBatch(Document):
             "Commission Accrual Batch", self.name,
             {"status": "Cancelled"}, update_modified=False
         )
+        # Re-evaluate eligibility after the accrual is withdrawn.
+        try:
+            from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+                refresh_accrued_collection_eligibility,
+            )
+
+            for row in (self.items or []):
+                en = getattr(row, "commission_ledger_entry", None)
+                if en:
+                    refresh_accrued_collection_eligibility(en)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "refresh_accrued_collection_eligibility on cancel")
 
     def _set_defaults(self):
         if not self.company:

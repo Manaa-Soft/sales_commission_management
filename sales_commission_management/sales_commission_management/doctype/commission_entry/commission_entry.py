@@ -3817,7 +3817,14 @@ def update_commission_payment_status(payment_entry, method=None):
             if payout_basis == "Accrued":
                 # F-35: Accrued plans only become settlement-eligible up to the
                 # accrued amount. Zero accrued => not payable.
-                _accrued = flt(getattr(e, "accrued_amount", 0))
+                try:
+                    from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+                        _accrued_for_entry,
+                    )
+
+                    _accrued = flt(_accrued_for_entry(e.name))
+                except Exception:
+                    _accrued = flt(getattr(e, "accrued_amount", 0))
                 if _accrued <= 0:
                     target_eligible = 0.0
                 else:
@@ -3841,7 +3848,7 @@ def update_commission_payment_status(payment_entry, method=None):
                 coll_status = "Eligible"
             if settled > 0:
                 new_status = "Partially Paid" if target_eligible > settled else "Paid"
-            elif target_eligible > 0 and (payout_basis != "Accrued" or flt(getattr(e, "accrued_amount", 0)) > 0):
+            elif target_eligible > 0 and (payout_basis != "Accrued" or flt(_accrued) > 0):
                 new_status = "Payable"
             else:
                 new_status = "Earned"
@@ -3943,6 +3950,172 @@ def update_commission_payment_status(payment_entry, method=None):
                     "eligibility_delta": flt(ref_delta, 6),
                     "is_reversal": 1 if is_cancel else 0,
                 }).insert(ignore_permissions=True)
+
+def refresh_accrued_collection_eligibility(entry_name):
+    """Recompute collection/payable eligibility for an Accrued-basis entry.
+
+    Called when a Commission Accrual Batch is submitted or cancelled so that
+    the entry's eligibility tracks the authoritative posted accrued amount
+    instead of staying stale until the next customer payment.
+
+    Only Accrued payout-basis entries are affected; On Collection entries
+    depend on customer payments and are untouched here. No collection event
+    is recorded (this is not a payment).
+    """
+    if not entry_name or not frappe.db.exists("Commission Entry", entry_name):
+        return
+    try:
+        locked = frappe.db.sql(
+            "SELECT name, earned_commission, collection_eligible_amount, "
+            "settled_amount, paid_amount, commission_currency, company_currency "
+            "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+            (entry_name,),
+            as_dict=True,
+        )
+    except Exception:
+        return
+    if not locked:
+        return
+    le = locked[0]
+    earned = flt(le.get("earned_commission"))
+    entry_doc_name = le.get("name")
+    plan_name = frappe.get_cached_value("Commission Entry", entry_doc_name, "plan")
+    payout_basis = "On Collection"
+    if plan_name:
+        payout_basis = (
+            frappe.get_cached_value("Commission Plan", plan_name, "payout_basis")
+            or "On Collection"
+        )
+    if payout_basis != "Accrued":
+        return
+    try:
+        from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+            _accrued_for_entry,
+        )
+
+        accrued = flt(_accrued_for_entry(entry_doc_name))
+    except Exception:
+        accrued = 0.0
+    if accrued <= 0:
+        target_eligible = 0.0
+    else:
+        target_eligible = min(earned, accrued)
+    if target_eligible < 0:
+        target_eligible = 0.0
+    if target_eligible > earned:
+        target_eligible = earned
+    settled = flt(le.get("settled_amount") or le.get("paid_amount"))
+    outstanding = target_eligible - settled
+    if outstanding < 0:
+        outstanding = 0.0
+    if target_eligible <= 0:
+        coll_status = "Not Eligible"
+    elif target_eligible < earned:
+        coll_status = "Partially Eligible"
+    else:
+        coll_status = "Eligible"
+    if settled > 0:
+        new_status = "Partially Paid" if target_eligible > settled else "Paid"
+    elif target_eligible > 0 and accrued > 0:
+        new_status = "Payable"
+    else:
+        new_status = "Earned"
+    frappe.db.set_value(
+        "Commission Entry",
+        entry_doc_name,
+        {
+            "collection_eligible_amount": flt(target_eligible, 6),
+            "payable_amount": flt(target_eligible, 6),
+            "outstanding_amount": flt(outstanding, 6),
+            "status": new_status,
+            "collection_status": coll_status,
+        },
+        update_modified=False,
+    )
+
+
+def refresh_accrued_collection_eligibility(entry_name):
+    """Recompute collection/payable eligibility for an Accrued-basis entry.
+
+    Called when a Commission Accrual Batch is submitted or cancelled so that
+    the entry's eligibility tracks the authoritative posted accrued amount
+    instead of staying stale until the next customer payment.
+
+    Only Accrued payout-basis entries are affected; On Collection entries
+    depend on customer payments and are untouched here. No collection event
+    is recorded (this is not a payment).
+    """
+    if not entry_name or not frappe.db.exists("Commission Entry", entry_name):
+        return
+    try:
+        locked = frappe.db.sql(
+            "SELECT name, earned_commission, collection_eligible_amount, "
+            "settled_amount, paid_amount, commission_currency, company_currency "
+            "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+            (entry_name,),
+            as_dict=True,
+        )
+    except Exception:
+        return
+    if not locked:
+        return
+    le = locked[0]
+    earned = flt(le.get("earned_commission"))
+    entry_doc_name = le.get("name")
+    plan_name = frappe.get_cached_value("Commission Entry", entry_doc_name, "plan")
+    payout_basis = "On Collection"
+    if plan_name:
+        payout_basis = (
+            frappe.get_cached_value("Commission Plan", plan_name, "payout_basis")
+            or "On Collection"
+        )
+    if payout_basis != "Accrued":
+        return
+    try:
+        from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+            _accrued_for_entry,
+        )
+
+        accrued = flt(_accrued_for_entry(entry_doc_name))
+    except Exception:
+        accrued = 0.0
+    if accrued <= 0:
+        target_eligible = 0.0
+    else:
+        target_eligible = min(earned, accrued)
+    if target_eligible < 0:
+        target_eligible = 0.0
+    if target_eligible > earned:
+        target_eligible = earned
+    settled = flt(le.get("settled_amount") or le.get("paid_amount"))
+    outstanding = target_eligible - settled
+    if outstanding < 0:
+        outstanding = 0.0
+    if target_eligible <= 0:
+        coll_status = "Not Eligible"
+    elif target_eligible < earned:
+        coll_status = "Partially Eligible"
+    else:
+        coll_status = "Eligible"
+    if settled > 0:
+        new_status = "Partially Paid" if target_eligible > settled else "Paid"
+    elif target_eligible > 0 and accrued > 0:
+        new_status = "Payable"
+    else:
+        new_status = "Earned"
+    frappe.db.set_value(
+        "Commission Entry",
+        entry_doc_name,
+        {
+            "collection_eligible_amount": flt(target_eligible, 6),
+            "payable_amount": flt(target_eligible, 6),
+            "outstanding_amount": flt(outstanding, 6),
+            "status": new_status,
+            "collection_status": coll_status,
+        },
+        update_modified=False,
+    )
+
 
 def recompute_period_slabs():
     """Scheduled daily job: recompute period attainment per beneficiary and metric.
