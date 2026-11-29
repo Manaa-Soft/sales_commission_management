@@ -3999,7 +3999,7 @@ def refresh_accrued_collection_eligibility(entry_name):
     locked = frappe.db.sql(
         "SELECT name, earned_commission, collection_eligible_amount, "
         "settled_amount, paid_amount, commission_currency, company_currency, "
-        "event_type "
+        "event_type, status "
         "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
         (entry_name,),
         as_dict=True,
@@ -4043,7 +4043,11 @@ def refresh_accrued_collection_eligibility(entry_name):
         coll_status = "Partially Eligible"
     else:
         coll_status = "Eligible"
-    if settled > 0:
+    if is_return_adjustment:
+        # Preserve the Return Adjustment lifecycle status (Adjusted/Reversed)
+        # during accrual refresh; only balances are updated.
+        new_status = le.get("status") or "Adjusted"
+    elif settled > 0:
         new_status = "Partially Paid" if target_eligible > settled else "Paid"
     elif target_eligible > 0 and accrued > 0:
         new_status = "Payable"
