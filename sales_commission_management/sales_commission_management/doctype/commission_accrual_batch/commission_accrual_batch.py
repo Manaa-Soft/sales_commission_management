@@ -128,6 +128,12 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
         fields=["name", "docstatus", "journal_entry", "company", "accrual_date"],
     )
     batch_map = {b.get("name"): b for b in (batches or [])}
+    # Validate all requested parent batches exist.
+    for pname in batch_names:
+        if pname not in batch_map:
+            frappe.throw(
+                _("Commission Accrual Batch {0} not found.").format(pname)
+            )
     submitted = set()
     for b in batches or []:
         if flt(b.get("docstatus")) != 1:
@@ -172,8 +178,8 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
             filters={"parent": je_name},
             fields=[
                 "account",
-                "debit_in_account_currency",
-                "credit_in_account_currency",
+                "debit",
+                "credit",
             ],
         )
         je_net_by_acct = {}
@@ -181,8 +187,8 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
             acct = line.get("account")
             if acct in item_by_acct:
                 je_net_by_acct[acct] = je_net_by_acct.get(acct, 0.0) + flt(
-                    line.get("credit_in_account_currency")
-                ) - flt(line.get("debit_in_account_currency"))
+                    line.get("credit")
+                ) - flt(line.get("debit"))
         for acct, amt in item_by_acct.items():
             je_amt = je_net_by_acct.get(acct, 0.0)
             if abs(je_amt - amt) > 0.01:
@@ -262,46 +268,90 @@ class CommissionAccrualBatch(Document):
             frappe.throw(_("Total accrual amount must be non-zero."))
         self._validate_items()
 
+    def _refresh_affected_entries(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            refresh_accrued_collection_eligibility,
+        )
+
+        entry_names = sorted(
+            {
+                row.commission_ledger_entry
+                for row in (self.items or [])
+                if getattr(row, "commission_ledger_entry", None)
+            }
+        )
+        for entry_name in entry_names:
+            refresh_accrued_collection_eligibility(entry_name)
+
     def on_submit(self):
         self._create_journal_entry()
-        update = {"status": "Submitted"}
-        if getattr(self, "journal_entry", None):
-            update["journal_entry"] = self.journal_entry
         frappe.db.set_value(
-            "Commission Accrual Batch", self.name, update, update_modified=False
+            "Commission Accrual Batch",
+            self.name,
+            {
+                "status": "Submitted",
+                "journal_entry": self.journal_entry,
+            },
+            update_modified=False,
         )
-        # Refresh collection/payable eligibility for affected Accrued entries so
-        # a posted accrual unlocks commission without waiting for a payment.
-        try:
-            from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
-                refresh_accrued_collection_eligibility,
-            )
-
-            for row in (self.items or []):
-                en = getattr(row, "commission_ledger_entry", None)
-                if en:
-                    refresh_accrued_collection_eligibility(en)
-        except Exception:
-            frappe.log_error(frappe.get_traceback(), "refresh_accrued_collection_eligibility on submit")
+        self._refresh_affected_entries()
 
     def on_cancel(self):
+        # Guard: reject cancellation when accrued amounts have already been
+        # consumed by settlements or payouts for any affected entry.
+        self._guard_cancellation_allowed()
         self._cancel_journal_entry()
         frappe.db.set_value(
-            "Commission Accrual Batch", self.name,
-            {"status": "Cancelled"}, update_modified=False
+            "Commission Accrual Batch",
+            self.name,
+            {"status": "Cancelled"},
+            update_modified=False,
         )
-        # Re-evaluate eligibility after the accrual is withdrawn.
-        try:
-            from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
-                refresh_accrued_collection_eligibility,
-            )
+        self._refresh_affected_entries()
 
-            for row in (self.items or []):
-                en = getattr(row, "commission_ledger_entry", None)
-                if en:
-                    refresh_accrued_collection_eligibility(en)
-        except Exception:
-            frappe.log_error(frappe.get_traceback(), "refresh_accrued_collection_eligibility on cancel")
+    def _guard_cancellation_allowed(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _reclassified_for_entry,
+        )
+
+        entry_names = sorted(
+            {
+                row.commission_ledger_entry
+                for row in (self.items or [])
+                if getattr(row, "commission_ledger_entry", None)
+            }
+        )
+        for entry_name in entry_names:
+            if not frappe.db.exists("Commission Entry", entry_name):
+                continue
+            # Check reclassified amounts (settlement reclassification).
+            reclassified = flt(_reclassified_for_entry(entry_name))
+            if reclassified and abs(reclassified) > 0.005:
+                frappe.throw(
+                    _(
+                        "Cannot cancel Commission Accrual Batch {0}: accrued amount "
+                        "for Commission Entry {1} has already been reclassified "
+                        "by a settlement ({2})."
+                    ).format(self.name, entry_name, reclassified)
+                )
+            # Check paid amounts.
+            paid = flt(
+                frappe.get_cached_value(
+                    "Commission Entry", entry_name, "paid_amount"
+                )
+            )
+            settled = flt(
+                frappe.get_cached_value(
+                    "Commission Entry", entry_name, "settled_amount"
+                )
+            )
+            if abs(paid) > 0.005 or abs(settled) > 0.005:
+                frappe.throw(
+                    _(
+                        "Cannot cancel Commission Accrual Batch {0}: accrued amount "
+                        "for Commission Entry {1} has already been settled/paid."
+                    ).format(self.name, entry_name, entry_name)
+                )
 
     def _set_defaults(self):
         if not self.company:

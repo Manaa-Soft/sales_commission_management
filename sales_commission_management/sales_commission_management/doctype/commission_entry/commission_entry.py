@@ -3817,14 +3817,11 @@ def update_commission_payment_status(payment_entry, method=None):
             if payout_basis == "Accrued":
                 # F-35: Accrued plans only become settlement-eligible up to the
                 # accrued amount. Zero accrued => not payable.
-                try:
-                    from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
-                        _accrued_for_entry,
-                    )
+                from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+                    _accrued_for_entry,
+                )
 
-                    _accrued = flt(_accrued_for_entry(e.name))
-                except Exception:
-                    _accrued = flt(getattr(e, "accrued_amount", 0))
+                _accrued = flt(_accrued_for_entry(e.name))
                 if _accrued <= 0:
                     target_eligible = 0.0
                 else:
@@ -3964,16 +3961,13 @@ def refresh_accrued_collection_eligibility(entry_name):
     """
     if not entry_name or not frappe.db.exists("Commission Entry", entry_name):
         return
-    try:
-        locked = frappe.db.sql(
-            "SELECT name, earned_commission, collection_eligible_amount, "
-            "settled_amount, paid_amount, commission_currency, company_currency "
-            "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
-            (entry_name,),
-            as_dict=True,
-        )
-    except Exception:
-        return
+    locked = frappe.db.sql(
+        "SELECT name, earned_commission, collection_eligible_amount, "
+        "settled_amount, paid_amount, commission_currency, company_currency "
+        "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+        (entry_name,),
+        as_dict=True,
+    )
     if not locked:
         return
     le = locked[0]
@@ -3988,14 +3982,17 @@ def refresh_accrued_collection_eligibility(entry_name):
         )
     if payout_basis != "Accrued":
         return
-    try:
-        from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
-            _accrued_for_entry,
-        )
+    from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+        _accrued_for_entry,
+    )
 
-        accrued = flt(_accrued_for_entry(entry_doc_name))
-    except Exception:
-        accrued = 0.0
+    accrued = flt(_accrued_for_entry(entry_doc_name))
+    if abs(accrued) <= 0.005:
+        accrual_status = "Not Accrued"
+    elif abs(earned) > 0.005 and abs(accrued) < abs(earned) - 0.005:
+        accrual_status = "Partially Accrued"
+    else:
+        accrual_status = "Accrued"
     if accrued <= 0:
         target_eligible = 0.0
     else:
@@ -4024,8 +4021,13 @@ def refresh_accrued_collection_eligibility(entry_name):
         "Commission Entry",
         entry_doc_name,
         {
+            "accrued_amount": flt(accrued, 6),
+            "accrual_status": accrual_status,
             "collection_eligible_amount": flt(target_eligible, 6),
             "payable_amount": flt(target_eligible, 6),
+            "payable_eligible_delta": flt(
+                target_eligible - flt(le.get("collection_eligible_amount")), 6
+            ),
             "outstanding_amount": flt(outstanding, 6),
             "status": new_status,
             "collection_status": coll_status,
@@ -4047,16 +4049,13 @@ def refresh_accrued_collection_eligibility(entry_name):
     """
     if not entry_name or not frappe.db.exists("Commission Entry", entry_name):
         return
-    try:
-        locked = frappe.db.sql(
-            "SELECT name, earned_commission, collection_eligible_amount, "
-            "settled_amount, paid_amount, commission_currency, company_currency "
-            "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
-            (entry_name,),
-            as_dict=True,
-        )
-    except Exception:
-        return
+    locked = frappe.db.sql(
+        "SELECT name, earned_commission, collection_eligible_amount, "
+        "settled_amount, paid_amount, commission_currency, company_currency "
+        "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+        (entry_name,),
+        as_dict=True,
+    )
     if not locked:
         return
     le = locked[0]
@@ -4071,14 +4070,17 @@ def refresh_accrued_collection_eligibility(entry_name):
         )
     if payout_basis != "Accrued":
         return
-    try:
-        from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
-            _accrued_for_entry,
-        )
+    from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+        _accrued_for_entry,
+    )
 
-        accrued = flt(_accrued_for_entry(entry_doc_name))
-    except Exception:
-        accrued = 0.0
+    accrued = flt(_accrued_for_entry(entry_doc_name))
+    if abs(accrued) <= 0.005:
+        accrual_status = "Not Accrued"
+    elif abs(earned) > 0.005 and abs(accrued) < abs(earned) - 0.005:
+        accrual_status = "Partially Accrued"
+    else:
+        accrual_status = "Accrued"
     if accrued <= 0:
         target_eligible = 0.0
     else:
@@ -4107,8 +4109,13 @@ def refresh_accrued_collection_eligibility(entry_name):
         "Commission Entry",
         entry_doc_name,
         {
+            "accrued_amount": flt(accrued, 6),
+            "accrual_status": accrual_status,
             "collection_eligible_amount": flt(target_eligible, 6),
             "payable_amount": flt(target_eligible, 6),
+            "payable_eligible_delta": flt(
+                target_eligible - flt(le.get("collection_eligible_amount")), 6
+            ),
             "outstanding_amount": flt(outstanding, 6),
             "status": new_status,
             "collection_status": coll_status,
