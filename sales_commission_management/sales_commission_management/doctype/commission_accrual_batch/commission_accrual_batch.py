@@ -281,6 +281,12 @@ class CommissionAccrualBatch(Document):
         self._refresh_affected_entries()
 
     def _guard_cancellation_allowed(self):
+        # Intentional conservative design: the guard is evaluated at the
+        # Commission Entry level, not per accrual batch. If an entry has
+        # multiple accrual batches and any portion has already been consumed
+        # (reclassified/paid/settled), cancellation of ANY other batch for
+        # that same entry is also blocked. Batch-level consumption allocation
+        # is not yet supported. See audit note "Cancellation guard behavior".
         from sales_commission_management.sales_commission_management.doctype.commission_settlement.commission_settlement import (
             _reclassified_for_entry,
         )

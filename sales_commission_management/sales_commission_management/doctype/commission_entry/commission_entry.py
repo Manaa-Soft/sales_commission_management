@@ -3206,7 +3206,13 @@ def reverse_commission_entries(doc, method=None):
         # Reverse all financial balances, not just earned.
         clawback.collection_eligible_amount = -1 * flt(original.collection_eligible_amount)
         clawback.payable_amount = -1 * flt(original.payable_amount)
-        clawback.payable_eligible_delta = -1 * flt(original.payable_eligible_delta)
+        # Derive the full reversed payable-eligible amount from the original's
+        # aggregate eligibility, not just the latest event delta (which is an
+        # incremental change and would understate multi-payment reversals).
+        _orig_eligible = flt(original.collection_eligible_amount)
+        if _orig_eligible == 0:
+            _orig_eligible = flt(original.payable_amount)
+        clawback.payable_eligible_delta = -1 * _orig_eligible
         clawback.reserved_delta = -1 * flt(original.reserved_delta)
         clawback.paid_delta = -1 * flt(original.paid_delta)
         clawback.settled_amount = -1 * flt(original.settled_amount)
@@ -3948,6 +3954,35 @@ def update_commission_payment_status(payment_entry, method=None):
                     "is_reversal": 1 if is_cancel else 0,
                 }).insert(ignore_permissions=True)
 
+def _compute_refresh_target_eligible(earned, accrued, is_return_adjustment=False):
+    """Pure helper: compute target collection/payable eligibility for refresh.
+
+    For ordinary (positive) entries: eligibility tracks accrued, capped at
+    earned, and never goes negative. For Return Adjustment entries (negative
+    values), preserve the negative eligibility capped by the actual negative
+    accrued amount; do not apply the positive-entry zero clamp.
+    """
+    earned = flt(earned)
+    accrued = flt(accrued)
+    if is_return_adjustment:
+        if accrued >= 0 or earned >= 0:
+            return 0.0
+        # max() gives the less-negative value, capping magnitude at min(|earned|, |accrued|).
+        target = max(earned, accrued)
+        if target > 0:
+            target = 0.0
+        return flt(target, 6)
+    if accrued <= 0:
+        target = 0.0
+    else:
+        target = min(earned, accrued)
+    if target < 0:
+        target = 0.0
+    if target > earned:
+        target = earned
+    return flt(target, 6)
+
+
 def refresh_accrued_collection_eligibility(entry_name):
     """Recompute collection/payable eligibility for an Accrued-basis entry.
 
@@ -3963,7 +3998,8 @@ def refresh_accrued_collection_eligibility(entry_name):
         return
     locked = frappe.db.sql(
         "SELECT name, earned_commission, collection_eligible_amount, "
-        "settled_amount, paid_amount, commission_currency, company_currency "
+        "settled_amount, paid_amount, commission_currency, company_currency, "
+        "event_type "
         "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
         (entry_name,),
         as_dict=True,
@@ -3972,6 +4008,7 @@ def refresh_accrued_collection_eligibility(entry_name):
         return
     le = locked[0]
     earned = flt(le.get("earned_commission"))
+    is_return_adjustment = le.get("event_type") == "Return Adjustment"
     entry_doc_name = le.get("name")
     plan_name = frappe.get_cached_value("Commission Entry", entry_doc_name, "plan")
     payout_basis = "On Collection"
@@ -3993,14 +4030,9 @@ def refresh_accrued_collection_eligibility(entry_name):
         accrual_status = "Partially Accrued"
     else:
         accrual_status = "Accrued"
-    if accrued <= 0:
-        target_eligible = 0.0
-    else:
-        target_eligible = min(earned, accrued)
-    if target_eligible < 0:
-        target_eligible = 0.0
-    if target_eligible > earned:
-        target_eligible = earned
+    target_eligible = _compute_refresh_target_eligible(
+        earned, accrued, is_return_adjustment
+    )
     settled = flt(le.get("settled_amount") or le.get("paid_amount"))
     outstanding = target_eligible - settled
     if outstanding < 0:
