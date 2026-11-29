@@ -1884,7 +1884,7 @@ def _update_pos_collection_eligibility(doc):
             "collection_status": coll_status,
             "status": new_status,
             "payable_amount": payable_amount,
-            "payable_eligible_delta": target_eligible,
+            "payable_eligible_delta": flt(target_eligible - flt(le.get("collection_eligible_amount")), 6),
             "outstanding_amount": outstanding,
         }, update_modified=False)
 
@@ -3872,7 +3872,7 @@ def update_commission_payment_status(payment_entry, method=None):
             # payment entry (not a stale ref from an earlier loop).
             matching_refs = [
                 r for r in (payment_entry.get("references") or [])
-                if r.reference_doctype == "Sales Invoice" and r.reference_name == invoice
+                if r.reference_doctype == rdt and r.reference_name == invoice
             ]
 
             # The eligibility delta for THIS payment event.
@@ -3893,7 +3893,7 @@ def update_commission_payment_status(payment_entry, method=None):
                 ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0)) if matching_ref else 0.0
                 # Fail closed: do not fall back to raw amount on conversion failure.
                 ref_allocated = payment_entry.get_allocated_amount_in_transaction_currency(
-                    ref_allocated_raw, "Sales Invoice", invoice
+                    ref_allocated_raw, rdt, invoice
                 )
 
                 # Proportional share of the eligibility delta.
@@ -3937,7 +3937,7 @@ def update_commission_payment_status(payment_entry, method=None):
                     "payment_reference": getattr(matching_ref, "name", None),
                     "posting_date": getattr(payment_entry, "posting_date", None),
                     "party_account_currency": getattr(payment_entry, "party_account_currency", None),
-                    "invoice_currency": frappe.get_value("Sales Invoice", invoice, "currency"),
+                    "invoice_currency": frappe.get_value(rdt, invoice, "currency"),
                     "commission_currency": getattr(e, "commission_currency", None),
                     "company_currency": getattr(e, "company_currency", None),
                     "allocated_amount": flt(ref_allocated_raw, 6),
@@ -4025,105 +4025,12 @@ def refresh_accrued_collection_eligibility(entry_name):
             "accrual_status": accrual_status,
             "collection_eligible_amount": flt(target_eligible, 6),
             "payable_amount": flt(target_eligible, 6),
-            "payable_eligible_delta": flt(
-                target_eligible - flt(le.get("collection_eligible_amount")), 6
-            ),
             "outstanding_amount": flt(outstanding, 6),
             "status": new_status,
             "collection_status": coll_status,
         },
         update_modified=False,
     )
-
-
-def refresh_accrued_collection_eligibility(entry_name):
-    """Recompute collection/payable eligibility for an Accrued-basis entry.
-
-    Called when a Commission Accrual Batch is submitted or cancelled so that
-    the entry's eligibility tracks the authoritative posted accrued amount
-    instead of staying stale until the next customer payment.
-
-    Only Accrued payout-basis entries are affected; On Collection entries
-    depend on customer payments and are untouched here. No collection event
-    is recorded (this is not a payment).
-    """
-    if not entry_name or not frappe.db.exists("Commission Entry", entry_name):
-        return
-    locked = frappe.db.sql(
-        "SELECT name, earned_commission, collection_eligible_amount, "
-        "settled_amount, paid_amount, commission_currency, company_currency "
-        "FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
-        (entry_name,),
-        as_dict=True,
-    )
-    if not locked:
-        return
-    le = locked[0]
-    earned = flt(le.get("earned_commission"))
-    entry_doc_name = le.get("name")
-    plan_name = frappe.get_cached_value("Commission Entry", entry_doc_name, "plan")
-    payout_basis = "On Collection"
-    if plan_name:
-        payout_basis = (
-            frappe.get_cached_value("Commission Plan", plan_name, "payout_basis")
-            or "On Collection"
-        )
-    if payout_basis != "Accrued":
-        return
-    from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
-        _accrued_for_entry,
-    )
-
-    accrued = flt(_accrued_for_entry(entry_doc_name))
-    if abs(accrued) <= 0.005:
-        accrual_status = "Not Accrued"
-    elif abs(earned) > 0.005 and abs(accrued) < abs(earned) - 0.005:
-        accrual_status = "Partially Accrued"
-    else:
-        accrual_status = "Accrued"
-    if accrued <= 0:
-        target_eligible = 0.0
-    else:
-        target_eligible = min(earned, accrued)
-    if target_eligible < 0:
-        target_eligible = 0.0
-    if target_eligible > earned:
-        target_eligible = earned
-    settled = flt(le.get("settled_amount") or le.get("paid_amount"))
-    outstanding = target_eligible - settled
-    if outstanding < 0:
-        outstanding = 0.0
-    if target_eligible <= 0:
-        coll_status = "Not Eligible"
-    elif target_eligible < earned:
-        coll_status = "Partially Eligible"
-    else:
-        coll_status = "Eligible"
-    if settled > 0:
-        new_status = "Partially Paid" if target_eligible > settled else "Paid"
-    elif target_eligible > 0 and accrued > 0:
-        new_status = "Payable"
-    else:
-        new_status = "Earned"
-    frappe.db.set_value(
-        "Commission Entry",
-        entry_doc_name,
-        {
-            "accrued_amount": flt(accrued, 6),
-            "accrual_status": accrual_status,
-            "collection_eligible_amount": flt(target_eligible, 6),
-            "payable_amount": flt(target_eligible, 6),
-            "payable_eligible_delta": flt(
-                target_eligible - flt(le.get("collection_eligible_amount")), 6
-            ),
-            "outstanding_amount": flt(outstanding, 6),
-            "status": new_status,
-            "collection_status": coll_status,
-        },
-        update_modified=False,
-    )
-
-
 def recompute_period_slabs():
     """Scheduled daily job: recompute period attainment per beneficiary and metric.
 

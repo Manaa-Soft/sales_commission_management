@@ -106,36 +106,53 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
     Journal Entry is submitted and belongs to the same company. Missing,
     cancelled or mismatched vouchers raise rather than being silently skipped.
 
-    Item amounts are verified against the linked Journal Entry lines: the
-    net credit (credit - debit) to each accrued liability account must match
-    the batch item total for that account. Any mismatch raises.
+    Reconciliation is performed at the whole-batch level: a Journal Entry is
+    created for the entire batch and its liability lines are aggregated across
+    all Commission Entries in that batch. The helper therefore reconciles the
+    complete batch (all items) against its linked Journal Entry, aggregated by
+    liability account. Only after that succeeds are the amounts belonging to
+    the requested Commission Entry returned.
     """
     field_name = "company_amount" if use_company_amount else "accrual_amount"
     filters = {"commission_ledger_entry": entry_name, "docstatus": 1}
     if exclude_batch:
         filters["parent"] = ["!=", exclude_batch]
-    items = frappe.get_all(
+    entry_items = frappe.get_all(
         "Commission Accrual Batch Item",
         filters=filters,
-        fields=[field_name, "parent", "accrued_liability_account"],
+        fields=[field_name, "parent", "accrued_liability_account", "commission_ledger_entry"],
     )
-    if not items:
+    if not entry_items:
         return {}
-    batch_names = list({i.get("parent") for i in items if i.get("parent")})
+    batch_names = list({i.get("parent") for i in entry_items if i.get("parent")})
     batches = frappe.get_all(
         "Commission Accrual Batch",
         filters={"name": ["in", batch_names]},
         fields=["name", "docstatus", "journal_entry", "company", "accrual_date"],
     )
     batch_map = {b.get("name"): b for b in (batches or [])}
-    # Validate all requested parent batches exist.
     for pname in batch_names:
         if pname not in batch_map:
             frappe.throw(
                 _("Commission Accrual Batch {0} not found.").format(pname)
             )
+    # Fetch ALL items for these batches so whole-batch reconciliation works.
+    all_items_filters = {"parent": ["in", batch_names], "docstatus": 1}
+    if exclude_batch:
+        all_items_filters = {
+            "parent": ["in", [b for b in batch_names if b != exclude_batch]],
+            "docstatus": 1,
+        }
+        batch_names = [b for b in batch_names if b != exclude_batch]
+    all_items = frappe.get_all(
+        "Commission Accrual Batch Item",
+        filters=all_items_filters,
+        fields=[field_name, "parent", "accrued_liability_account", "commission_ledger_entry"],
+    )
     submitted = set()
     for b in batches or []:
+        if b.get("name") not in batch_names:
+            continue
         if flt(b.get("docstatus")) != 1:
             frappe.throw(
                 _("Commission Accrual Batch {0} is not submitted.").format(b.get("name"))
@@ -161,10 +178,12 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
                     je_name, b.get("company")
                 )
             )
-        # Verify item amounts against the linked Journal Entry lines.
-        batch_items = [i for i in items if i.get("parent") == b.get("name")]
+        # Whole-batch reconciliation: aggregate ALL batch items by liability
+        # account and compare against the linked Journal Entry. Only meaningful
+        # in company currency (JE is in company currency).
+        batch_all_items = [i for i in (all_items or []) if i.get("parent") == b.get("name")]
         item_by_acct = {}
-        for i in batch_items:
+        for i in batch_all_items:
             acct = i.get("accrued_liability_account")
             if not acct:
                 frappe.throw(
@@ -173,34 +192,31 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
                     )
                 )
             item_by_acct[acct] = item_by_acct.get(acct, 0.0) + flt(i.get(field_name))
-        je_lines = frappe.get_all(
-            "Journal Entry Account",
-            filters={"parent": je_name},
-            fields=[
-                "account",
-                "debit",
-                "credit",
-            ],
-        )
-        je_net_by_acct = {}
-        for line in je_lines or []:
-            acct = line.get("account")
-            if acct in item_by_acct:
-                je_net_by_acct[acct] = je_net_by_acct.get(acct, 0.0) + flt(
-                    line.get("credit")
-                ) - flt(line.get("debit"))
-        for acct, amt in item_by_acct.items():
-            je_amt = je_net_by_acct.get(acct, 0.0)
-            if abs(je_amt - amt) > 0.01:
-                frappe.throw(
-                    _(
-                        "Accrual batch {0}: Journal Entry {1} net credit to {2} "
-                        "({3}) does not match batch item amount ({4})."
-                    ).format(b.get("name"), je_name, acct, je_amt, amt)
-                )
+        if use_company_amount:
+            je_lines = frappe.get_all(
+                "Journal Entry Account",
+                filters={"parent": je_name},
+                fields=["account", "debit", "credit"],
+            )
+            je_net_by_acct = {}
+            for line in je_lines or []:
+                acct = line.get("account")
+                if acct in item_by_acct:
+                    je_net_by_acct[acct] = je_net_by_acct.get(acct, 0.0) + flt(
+                        line.get("credit")
+                    ) - flt(line.get("debit"))
+            for acct, amt in item_by_acct.items():
+                je_amt = je_net_by_acct.get(acct, 0.0)
+                if abs(je_amt - amt) > 0.01:
+                    frappe.throw(
+                        _(
+                            "Accrual batch {0}: Journal Entry {1} net credit to {2} "
+                            "({3}) does not match batch item amount ({4})."
+                        ).format(b.get("name"), je_name, acct, je_amt, amt)
+                    )
         submitted.add(b.get("name"))
     result = {}
-    for i in items or []:
+    for i in (entry_items or []):
         if i.get("parent") not in submitted:
             continue
         acct = i.get("accrued_liability_account")
@@ -208,51 +224,6 @@ def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_am
             continue
         result[acct] = flt(result.get(acct, 0.0)) + flt(i.get(field_name))
     return result
-
-def _reclassified_for_entry(entry_name, exclude_settlement=None):
-    """Sum of accrued liability already reclassified to payable by other settlements."""
-    total = 0.0
-    sett_filters = {"docstatus": 1}
-    if exclude_settlement:
-        sett_filters["name"] = ["!=", exclude_settlement]
-    settlements = frappe.get_all(
-        "Commission Settlement",
-        filters=sett_filters,
-        fields=["name", "settlement_journal_entry"],
-    )
-    if not settlements:
-        return total
-    valid_names = []
-    for s in settlements:
-        je_name = getattr(s, "settlement_journal_entry", None)
-        if je_name:
-            je_status = frappe.get_cached_value(
-                "Journal Entry", je_name, "docstatus"
-            )
-            if je_status != 1:
-                continue
-        else:
-            continue
-        valid_names.append(s.name)
-    if not valid_names:
-        return total
-    items = frappe.get_all(
-        "Commission Settlement Item",
-        filters={
-            "commission_ledger_entry": entry_name,
-            "parent": ["in", valid_names],
-        },
-        fields=["amount_included", "reclassified_amount"],
-    )
-    for r in items or []:
-        ra = r.get("reclassified_amount")
-        if ra is None or ra == "":
-            total += flt(r.get("amount_included"))
-        else:
-            total += flt(ra)
-    return flt(total, 6)
-
-
 class CommissionAccrualBatch(Document):
     def validate(self):
         self._set_defaults()
@@ -310,7 +281,7 @@ class CommissionAccrualBatch(Document):
         self._refresh_affected_entries()
 
     def _guard_cancellation_allowed(self):
-        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+        from sales_commission_management.sales_commission_management.doctype.commission_settlement.commission_settlement import (
             _reclassified_for_entry,
         )
 
@@ -325,7 +296,7 @@ class CommissionAccrualBatch(Document):
             if not frappe.db.exists("Commission Entry", entry_name):
                 continue
             # Check reclassified amounts (settlement reclassification).
-            reclassified = flt(_reclassified_for_entry(entry_name))
+            reclassified = flt(_reclassified_for_entry(entry_name, use_company_amount=True))
             if reclassified and abs(reclassified) > 0.005:
                 frappe.throw(
                     _(
