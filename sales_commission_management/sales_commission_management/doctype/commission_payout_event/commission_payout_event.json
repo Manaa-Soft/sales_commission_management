@@ -2,6 +2,7 @@
   "actions": [],
   "allow_rename": 0,
   "autoname": "naming_series:",
+  "naming_rule": "By \"Naming Series\" field",
   "creation": "2026-01-01 00:00:00.000000",
   "doctype": "DocType",
   "editable_grid": 0,
@@ -510,5 +511,5 @@
   "sort_order": "DESC",
   "states": [],
   "track_changes": 1,
-  "title_field": "event_key"
+  "title_field": null
 }

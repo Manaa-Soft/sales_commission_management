@@ -158,5 +158,6 @@
   "states": [],
   "track_changes": 1,
   "autoname": "naming_series:",
+  "naming_rule": "By \"Naming Series\" field",
   "icon": "target"
 }

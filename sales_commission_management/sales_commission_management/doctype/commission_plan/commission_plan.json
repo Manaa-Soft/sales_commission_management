@@ -387,6 +387,7 @@
   "title_field": "plan_name",
   "track_changes": 1,
   "autoname": "field:plan_name",
+  "naming_rule": "By fieldname",
   "icon": "target",
   "search_fields": "company, enabled, applies_to",
   "quick_entry": 1,

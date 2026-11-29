@@ -760,9 +760,10 @@
   "sort_field": "modified",
   "sort_order": "DESC",
   "states": [],
-  "title_field": "sales_invoice",
+  "title_field": null,
   "track_changes": 1,
   "autoname": "naming_series:",
+  "naming_rule": "By \"Naming Series\" field",
   "icon": "file-text",
   "search_fields": "company, event_type, status, sales_person, sales_partner",
   "track_seen": 1

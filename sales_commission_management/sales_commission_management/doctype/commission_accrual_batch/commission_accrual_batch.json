@@ -258,8 +258,9 @@
   "states": [],
   "track_changes": 1,
   "autoname": "naming_series:",
+  "naming_rule": "By \"Naming Series\" field",
   "icon": "receipt",
-  "title_field": "naming_series",
+  "title_field": null,
   "search_fields": "company, period_from, period_to, status",
   "quick_entry": 1
 }
