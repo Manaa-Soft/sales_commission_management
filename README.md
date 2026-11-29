@@ -12,7 +12,7 @@ Commission engine for ERPNext v15/v16. Calculates sales commission when a Sales 
 - **Clawback** — `on_cancel` reverses entries (negative commission); returns create proportional adjustments
 - **Payment allocation** — `Payment Entry` submit/cancel updates collection eligibility on entries
 - **Collection event audit trail** — immutable `Commission Collection Event` records track each payment event with proportional eligibility deltas, currency conversion, and idempotency keys
-- **Settlement** — settlement runs create Additional Salary (internal) or Purchase Invoice (external) documents; separate settlement currency with explicit FX snapshots
+- **Settlement** — supports Additional Salary creation, supplier Purchase Invoice workflows, and manual approved payouts, with separate settlement currencies and FX snapshots
 - **Actual payout tracking** — immutable `Commission Payout Event` ledger records real beneficiary payouts, reversals, recoveries, and recovery reversals with idempotency keys
 - **GL idempotency** — `Commission GL Idempotency` DocType enforces DB-level uniqueness for recovery GL postings
 - **Accrual batches** — periodic GL accrual batches with balanced Journal Entries, reclassification, and cancellation reversal
@@ -79,21 +79,24 @@ bench --site <site> migrate
 
 Defined in `sales_commission_management/hooks.py`:
 
+- `doc_events["Sales Invoice"]["before_submit"]` → `neutralize_native_commission`
 - `doc_events["Sales Invoice"]["on_submit"]` → `generate_commission_entries`
-- `doc_events["Sales Invoice"]["on_cancel"]` → `reverse_commission_entries`
+- `doc_events["Sales Invoice"]["on_cancel"]` → `reverse_commission_entries`, `reconcile_return_cancellation`
+- `doc_events["Sales Invoice"]["before_update_after_submit"]` → `neutralize_native_commission_on_update`
 - `doc_events["POS Invoice"]["on_submit"]` → `generate_commission_entries`
 - `doc_events["POS Invoice"]["on_cancel"]` → `reverse_commission_entries`
 - `doc_events["Payment Entry"]["before_submit"]` → `lock_referenced_invoices`
-- `doc_events["Payment Entry"]["on_submit"]` → `generate_commission_on_payment`, `update_commission_payment_status`, `process_payment_entry_for_commission`
-- `doc_events["Payment Entry"]["on_cancel"]` → `update_commission_payment_status`, `reverse_payment_entry_payouts`
-- `doc_events["Payment Entry"]["before_cancel"]` → `lock_referenced_invoices`
-- `doc_events["Journal Entry"]["on_submit"]` → `generate_commission_on_payment`, `update_commission_payment_status`, `process_supplier_payment_entry`
+- `doc_events["Payment Entry"]["on_submit"]` → `generate_commission_on_payment`, `update_commission_payment_status`, `process_payment_entry_for_commission`, `process_supplier_payment_entry`
+- `doc_events["Payment Entry"]["on_cancel"]` → `update_commission_payment_status`
+- `doc_events["Payment Entry"]["before_cancel"]` → `lock_referenced_invoices`, `reverse_payment_entry_payouts`
+- `doc_events["Journal Entry"]["on_submit"]` → `generate_commission_on_payment`, `update_commission_payment_status`
+- `doc_events["Journal Entry"]["on_cancel"]` → `update_commission_payment_status`
 - `doc_events["Journal Entry"]["before_cancel"]` → `reverse_journal_entry_payouts`
 - `scheduler_events["daily"]` → `recompute_period_slabs`
 
 ## API
 
-```python
+```javascript
 frappe.call({
   method: "sales_commission_management.sales_commission_management.api.get_commission_summary",
   args: { sales_person: "SP-001", from_date: "2026-01-01", to_date: "2026-01-31" }
