@@ -377,7 +377,22 @@ class CommissionSettlement(Document):
                     row.reclassified_amount,
                     update_modified=False,
                 )
+        # Refresh linked Commission Entry payout/reservation projections.
+        try:
+            from sales_commission_management.sales_commission_management.payout.status import (
+                refresh_commission_entry_payout_projection,
+            )
 
+            for row in (self.entries or []):
+                ce = getattr(row, "commission_ledger_entry", None)
+                if ce:
+                    refresh_commission_entry_payout_projection(ce)
+        except Exception:
+            frappe.log_error(
+                frappe.get_traceback(),
+                "Commission Settlement: entry projection refresh failed for {0}".format(self.name),
+            )
+            raise
     def _clear_accrued_liability(self):
         # In Subledger Until Settlement mode there is no prior accrual posting,
         # so no reclassification Journal Entry should be created.
@@ -672,7 +687,22 @@ class CommissionSettlement(Document):
             "Commission Settlement", self.name,
             {"status": "Cancelled"}, update_modified=False
         )
+        # Refresh linked Commission Entry projections after cancellation.
+        try:
+            from sales_commission_management.sales_commission_management.payout.status import (
+                refresh_commission_entry_payout_projection,
+            )
 
+            for row in (self.entries or []):
+                ce = getattr(row, "commission_ledger_entry", None)
+                if ce:
+                    refresh_commission_entry_payout_projection(ce)
+        except Exception:
+            frappe.log_error(
+                frappe.get_traceback(),
+                "Commission Settlement: entry projection refresh failed for {0}".format(self.name),
+            )
+            raise
     def _compute_totals(self):
         total_earned = 0.0
         total_payable = 0.0

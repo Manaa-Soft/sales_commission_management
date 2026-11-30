@@ -723,9 +723,12 @@ class CommissionPayoutEvent(Document):
             try:
                 from sales_commission_management.sales_commission_management.payout.status import (
                     refresh_settlement_payout_status,
+                    refresh_commission_entry_payout_projection,
                 )
 
                 refresh_settlement_payout_status(self.settlement)
+                if getattr(self, "commission_entry", None):
+                    refresh_commission_entry_payout_projection(self.commission_entry)
             except Exception:
                 frappe.log_error(
                     frappe.get_traceback(),

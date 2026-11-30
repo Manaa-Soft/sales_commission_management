@@ -411,6 +411,274 @@ def refresh_settlement_payout_status(settlement):
 
 
 # ---------------------------------------------------------------------------
+# Centralized Commission Entry payout projection refresh.
+# ---------------------------------------------------------------------------
+_TOL = 0.005
+
+
+def _resolve_commission_entry(commission_entry):
+    if commission_entry is None or commission_entry == "":
+        frappe.throw(_("Commission Entry is required."))
+    if isinstance(commission_entry, dict):
+        name = commission_entry.get("name")
+    elif hasattr(commission_entry, "name") and hasattr(commission_entry, "doctype"):
+        name = commission_entry.name
+    else:
+        name = str(commission_entry)
+    if not name:
+        frappe.throw(_("Commission Entry is required."))
+    if not frappe.db.exists("Commission Entry", name):
+        frappe.throw(_("Commission Entry {0} does not exist.").format(name))
+    return name
+
+
+def refresh_commission_entry_payout_projection(commission_entry, for_update=True):
+    """Recompute and persist payout projections on a Commission Entry.
+
+    Derives paid_amount / settled_amount / outstanding_amount / status /
+    settlement_status from the submitted Commission Payout Event ledger and
+    the submitted Commission Settlement reservations. Fail closed.
+    """
+    name = _resolve_commission_entry(commission_entry)
+
+    if for_update:
+        rows = frappe.db.sql(
+            "SELECT name FROM `tabCommission Entry` WHERE name = %s FOR UPDATE",
+            (name,),
+        )
+        if not rows:
+            frappe.throw(_("Commission Entry {0} does not exist.").format(name))
+
+    entry = frappe.get_doc("Commission Entry", name)
+
+    currency = getattr(entry, "commission_currency", None)
+    precision = _cp(currency) if currency else 2
+
+    payable = flt(getattr(entry, "payable_amount", 0) or 0, precision)
+    earned = flt(getattr(entry, "earned_commission", 0) or 0, precision)
+
+    # Read all submitted payout events for this entry.
+    events = frappe.get_all(
+        "Commission Payout Event",
+        filters={"commission_entry": name, "docstatus": 1},
+        fields=[
+            "name", "event_type", "commission_amount", "commission_currency",
+            "reversal_of", "recovery_of",
+        ],
+        order_by="posting_date asc, name asc",
+    ) or []
+
+    # Validate currencies.
+    for e in events:
+        ec = e.get("commission_currency") if isinstance(e, dict) else getattr(e, "commission_currency", None)
+        if ec and currency and ec != currency:
+            frappe.throw(
+                _("Currency mismatch in payout event {0}.").format(
+                    e.get("name") if isinstance(e, dict) else getattr(e, "name", None)
+                )
+            )
+
+    payout_total = 0.0
+    reversal_total = 0.0
+    for e in events:
+        et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
+        amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
+        amt = flt(amt or 0, precision)
+        if et == "Payout":
+            payout_total += amt
+        elif et == "Payout Reversal":
+            reversal_total += amt
+        # Recovery events do not reduce historical disbursements.
+
+    net_paid = flt(payout_total - reversal_total, precision)
+    if net_paid < 0:
+        net_paid = 0.0
+    outstanding = flt(max(0.0, payable - net_paid), precision)
+
+    tol = 1.0 / (10 ** precision) if precision else 0.005
+    # Status derivation.
+    if payable <= tol:
+        if earned > tol:
+            new_status = "Earned"
+        else:
+            new_status = getattr(entry, "status", None) or "Earned"
+    elif net_paid >= payable - tol:
+        new_status = "Paid"
+    elif net_paid > tol:
+        new_status = "Partially Paid"
+    else:
+        new_status = "Payable"
+
+    # Settlement reservation status derivation.
+    # Submitted settlements referencing this entry.
+    submitted_items = frappe.get_all(
+        "Commission Settlement Item",
+        filters={"commission_ledger_entry": name},
+        fields=["parent", "reserved_amount", "amount_included"],
+    ) or []
+    submitted_settlements = []
+    for it in submitted_items:
+        pname = it.get("parent") if isinstance(it, dict) else getattr(it, "parent", None)
+        if pname and frappe.db.exists("Commission Settlement", pname):
+            ds = frappe.db.get_value("Commission Settlement", pname, "docstatus")
+            if ds == 1:
+                submitted_settlements.append((pname, it))
+
+    if payable <= tol:
+        settlement_status = getattr(entry, "settlement_status", None) or "Not Reserved"
+    elif net_paid >= payable - tol:
+        settlement_status = "Paid"
+    elif net_paid > tol:
+        settlement_status = "Partially Paid"
+    elif submitted_settlements:
+        total_included = 0.0
+        for pname, it in submitted_settlements:
+            amt = it.get("amount_included") if isinstance(it, dict) else getattr(it, "amount_included", 0)
+            total_included += flt(amt or 0, precision)
+        if total_included >= payable - tol:
+            settlement_status = "Reserved"
+        else:
+            settlement_status = "Partially Reserved"
+    else:
+        settlement_status = "Not Reserved"
+
+    # Persist.
+    frappe.db.set_value(
+        "Commission Entry",
+        name,
+        {
+            "paid_amount": flt(net_paid, precision),
+            "settled_amount": flt(net_paid, precision),
+            "outstanding_amount": flt(outstanding, precision),
+            "status": new_status,
+            "settlement_status": settlement_status,
+        },
+        update_modified=False,
+    )
+    return {
+        "commission_entry": name,
+        "paid_amount": flt(net_paid, precision),
+        "settled_amount": flt(net_paid, precision),
+        "outstanding_amount": flt(outstanding, precision),
+        "status": new_status,
+        "settlement_status": settlement_status,
+    }
+
+
+def reconcile_commission_entry_payout_projections(dry_run=True):
+    """Recompute projections for all submitted Commission Entries.
+
+    Returns a list of dicts describing differences. When dry_run is False,
+    persists updates.
+    """
+    entries = frappe.get_all(
+        "Commission Entry",
+        filters={"docstatus": 1},
+        fields=["name"],
+        order_by="name asc",
+    ) or []
+    results = []
+    for e in entries:
+        name = e.get("name") if isinstance(e, dict) else getattr(e, "name", None)
+        if not name:
+            continue
+        # Capture before.
+        before = frappe.db.get_value(
+            "Commission Entry",
+            name,
+            ["paid_amount", "settled_amount", "outstanding_amount", "status", "settlement_status"],
+            as_dict=True,
+        ) or {}
+        if dry_run:
+            # Compute without persisting: temporarily mimic by reading events.
+            # We'll call the function logic by invoking a non-persisting path.
+            # Simpler: compute expected via direct event aggregation.
+            pass
+        # Use the real function but in dry_run we need avoid persisting.
+        # Implement by calling function then revert? Instead, compute expected here.
+        entry = frappe.get_doc("Commission Entry", name)
+        currency = getattr(entry, "commission_currency", None)
+        precision = _cp(currency) if currency else 2
+        payable = flt(getattr(entry, "payable_amount", 0) or 0, precision)
+        events = frappe.get_all(
+            "Commission Payout Event",
+            filters={"commission_entry": name, "docstatus": 1},
+            fields=["event_type", "commission_amount", "commission_currency"],
+        ) or []
+        payout_total = 0.0
+        reversal_total = 0.0
+        for ev in events:
+            et = ev.get("event_type")
+            amt = flt(ev.get("commission_amount") or 0, precision)
+            if et == "Payout":
+                payout_total += amt
+            elif et == "Payout Reversal":
+                reversal_total += amt
+        net_paid = flt(payout_total - reversal_total, precision)
+        if net_paid < 0:
+            net_paid = 0.0
+        outstanding = flt(max(0.0, payable - net_paid), precision)
+        tol = 1.0 / (10 ** precision) if precision else 0.005
+        if payable <= tol:
+            new_status = "Earned"
+        elif net_paid >= payable - tol:
+            new_status = "Paid"
+        elif net_paid > tol:
+            new_status = "Partially Paid"
+        else:
+            new_status = "Payable"
+        # settlement status
+        items = frappe.get_all(
+            "Commission Settlement Item",
+            filters={"commission_ledger_entry": name},
+            fields=["parent", "amount_included"],
+        ) or []
+        submitted = []
+        for it in items:
+            pname = it.get("parent")
+            if pname and frappe.db.exists("Commission Settlement", pname):
+                if frappe.db.get_value("Commission Settlement", pname, "docstatus") == 1:
+                    submitted.append((pname, it))
+        if payable <= tol:
+            new_ss = before.get("settlement_status") or "Not Reserved"
+        elif net_paid >= payable - tol:
+            new_ss = "Paid"
+        elif net_paid > tol:
+            new_ss = "Partially Paid"
+        elif submitted:
+            total_inc = sum(flt((it.get("amount_included") if isinstance(it, dict) else getattr(it, "amount_included", 0)) or 0, precision) for pname, it in submitted)
+            new_ss = "Reserved" if total_inc >= payable - tol else "Partially Reserved"
+        else:
+            new_ss = "Not Reserved"
+
+        after = {
+            "paid_amount": flt(net_paid, precision),
+            "settled_amount": flt(net_paid, precision),
+            "outstanding_amount": flt(outstanding, precision),
+            "status": new_status,
+            "settlement_status": new_ss,
+        }
+        changed = {}
+        for k in after:
+            if k in ("paid_amount", "settled_amount", "outstanding_amount"):
+                is_changed = flt(before.get(k), precision) != flt(after[k], precision)
+            else:
+                is_changed = before.get(k) != after[k]
+            if is_changed:
+                changed[k] = {"before": before.get(k), "after": after[k]}
+        if changed:
+            results.append({"commission_entry": name, "changed": changed, "before": before, "after": after})
+            if not dry_run:
+                frappe.db.set_value("Commission Entry", name, after, update_modified=False)
+    return results
+
+
+# Aliases for alternate naming conventions used by callers / tests.
+refresh_commission_entry_payout_projections = refresh_commission_entry_payout_projection
+reconcile_commission_entries = reconcile_commission_entry_payout_projections
+
+
+# ---------------------------------------------------------------------------
 # Privileged roles that may read any settlement's payout status.
 # ---------------------------------------------------------------------------
 _PRIVILEGED_ROLES = {"System Manager", "Accounts Manager", "Sales Manager"}
