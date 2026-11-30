@@ -404,7 +404,7 @@ class CommissionSettlement(Document):
                 total_company_amount = flt(self.total_payable)
             if total_company_amount <= 0.005:
                 return
-            company_currency = self.company_currency or _company_currency(self.company)
+            company_currency = _company_currency(self.company)
             precision = _cp(company_currency)
             je = frappe.get_doc(
                 {
@@ -568,7 +568,7 @@ class CommissionSettlement(Document):
                     accrued_accounts_to_debit[first_acct] + (reclassify_total - debit_sum), 6
                 )
 
-        precision = _cp(self.company_currency or frappe.db.get_value("Company", self.company, "default_currency"))
+        precision = _cp(_company_currency(self.company) or frappe.db.get_value("Company", self.company, "default_currency"))
         accounts_lines = []
         for acct, amt in accrued_accounts_to_debit.items():
             if flt(amt) <= 0.005:
