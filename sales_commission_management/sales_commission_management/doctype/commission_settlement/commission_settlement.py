@@ -49,12 +49,13 @@ def _get_accounting_mode():
 def _resolve_settlement_accounts(company):
     """Resolve GL accounts from the Commission Account Mapping child table.
 
-    Returns (accrued_account, payable_account, expense_account, cost_center,
-    payroll_expense_account). Falls back to Commission Settings single-doc fields
-    for backward compat.
+    Returns (accrued_account, payable_account, clearing_account, expense_account,
+    cost_center, payroll_expense_account). Falls back to Commission Settings
+    single-doc fields for backward compat.
     """
     accrued = None
     payable = None
+    clearing = None
     expense = None
     cost_center = None
     payroll_expense = None
@@ -64,6 +65,7 @@ def _resolve_settlement_accounts(company):
             if getattr(row, "company", None) == company and getattr(row, "enabled", 1):
                 accrued = getattr(row, "accrued_commission_payable_account", None) or accrued
                 payable = getattr(row, "commission_payable_account", None) or payable
+                clearing = getattr(row, "commission_settlement_clearing_account", None) or clearing
                 expense = getattr(row, "commission_expense_account", None) or expense
                 payroll_expense = getattr(row, "payroll_commission_expense_account", None) or payroll_expense
                 cost_center = getattr(row, "cost_center", None) or cost_center
@@ -72,12 +74,14 @@ def _resolve_settlement_accounts(company):
             accrued = getattr(settings, "default_accrued_liability_account", None)
         if not payable:
             payable = getattr(settings, "default_commission_payable_account", None)
+        if not clearing:
+            clearing = getattr(settings, "default_commission_settlement_clearing_account", None)
         if not expense:
             expense = getattr(settings, "default_commission_expense_account", None)
         if not cost_center:
             cost_center = getattr(settings, "default_cost_center", None)
     # Validate accounts belong to the settlement company and are usable ledgers.
-    for acct in (accrued, payable, expense, payroll_expense):
+    for acct in (accrued, payable, clearing, expense, payroll_expense):
         if not acct or not company:
             continue
         if not frappe.db.exists("Account", acct):
@@ -115,6 +119,7 @@ def _resolve_settlement_accounts(company):
     _expected_root = {
         accrued: "Liability",
         payable: "Liability",
+        clearing: "Liability",
         expense: "Expense",
         payroll_expense: "Expense",
     }
@@ -128,7 +133,7 @@ def _resolve_settlement_accounts(company):
                     acct, expected, root_type
                 )
             )
-    return accrued, payable, expense, cost_center, payroll_expense
+    return accrued, payable, clearing, expense, cost_center, payroll_expense
 
 
 class CommissionSettlement(Document):
@@ -386,7 +391,7 @@ class CommissionSettlement(Document):
         if accounting_mode == "Subledger Until Settlement" and getattr(
             self, "settlement_method", None
         ) == "Manual Approved Route":
-            _acc, payable_account, expense_account, _cc, _payroll = (
+            _acc, payable_account, _clearing, expense_account, _cc, _payroll = (
                 _resolve_settlement_accounts(self.company)
             )
             if not expense_account or not payable_account:
@@ -525,14 +530,14 @@ class CommissionSettlement(Document):
 
         if reclassify_total <= 0.005:
             return
-        accrued_account, payable_account, _expense, _cc, _payroll = _resolve_settlement_accounts(
+        accrued_account, payable_account, clearing_account, _expense, _cc, _payroll = _resolve_settlement_accounts(
             self.company
         )
-        if not accrued_account or not payable_account:
+        if not accrued_account or not clearing_account:
             frappe.throw(
                 _(
-                    "Accrued liability and commission payable accounts must be configured "
-                    "in Commission Settings (account mappings) before settlement."
+                    "Accrued liability and commission settlement clearing accounts must be "
+                    "configured in Commission Settings (account mappings) before settlement."
                 )
             )
 
@@ -599,12 +604,14 @@ class CommissionSettlement(Document):
                     "debit_in_account_currency": flt(amt, precision),
                 }
             )
+        # The reclassified liability lands on the general Commission Settlement
+        # Clearing account (no party attribution), NOT on the party-specific
+        # Commission Payable control account. The party-specific payable is only
+        # touched by the Manual Approved Route recognition and Payment Entries.
         accounts_lines.append(
             {
-                "account": payable_account,
+                "account": clearing_account,
                 "credit_in_account_currency": flt(reclassify_total, precision),
-                "party_type": payable_party_type,
-                "party": payable_party,
             }
         )
         je = frappe.get_doc(
@@ -900,7 +907,7 @@ class CommissionSettlement(Document):
                 _("Commission item {0} must be a non-stock service item.").format(item_code)
             )
 
-        accrued_account, payable_account_pi, expense_account, _cc, _payroll = _resolve_settlement_accounts(
+        accrued_account, payable_account_pi, clearing_account_pi, expense_account, _cc, _payroll = _resolve_settlement_accounts(
             self.company
         )
 
@@ -908,11 +915,14 @@ class CommissionSettlement(Document):
         accounting_mode = _get_accounting_mode()
 
         # Subledger Until Settlement: record expense directly against the supplier.
-        # Periodic Accrual: the accrued liability was already debited by the
-        # separate reclassification Journal Entry, so the Purchase Invoice must
-        # debit the Commission Payable account (not the accrued liability again).
+        # Periodic Accrual: the accrued liability was already reclassified into the
+        # Commission Settlement Clearing account by the separate reclassification
+        # Journal Entry, so the Purchase Invoice must debit that clearing account
+        # (a general liability, no party) -- NOT the party-specific Commission
+        # Payable control account. The Supplier Payable row is generated by
+        # ERPNext with the Supplier party.
         if accounting_mode == "Periodic Accrual":
-            debit_account = payable_account_pi
+            debit_account = clearing_account_pi
         else:
             debit_account = expense_account
 

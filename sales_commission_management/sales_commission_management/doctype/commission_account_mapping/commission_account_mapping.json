@@ -10,6 +10,7 @@
     "accrued_commission_payable_account",
     "column_break_1",
     "commission_payable_account",
+    "commission_settlement_clearing_account",
     "payroll_commission_expense_account",
     "commission_recovery_receivable_account",
     "cost_center",
@@ -49,6 +50,13 @@
       "fieldname": "commission_payable_account",
       "fieldtype": "Link",
       "label": "Commission Payable Account",
+      "options": "Account",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "commission_settlement_clearing_account",
+      "fieldtype": "Link",
+      "label": "Commission Settlement Clearing Account",
       "options": "Account",
       "in_list_view": 1
     },

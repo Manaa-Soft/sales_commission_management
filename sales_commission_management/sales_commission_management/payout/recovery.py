@@ -1007,14 +1007,17 @@ def create_recovery_receivable_gl_entry(
             frappe.throw(
                 _("Account {0} must be an {1} account.").format(acct, expected_root)
             )
-        if acct == receivable_account and acct_info.account_type in ("Receivable", "Payable"):
-            frappe.throw(
-                _(
-                    "Commission Recovery Receivable Account {0} is a {1} control "
-                    "account. Use a general Asset account (not Receivable/Payable) "
-                    "for the recovery subledger."
-                ).format(acct, acct_info.account_type)
-            )
+        if acct == receivable_account:
+            _allowed_types = ("", None, "Current Asset")
+            if acct_info.account_type not in _allowed_types:
+                frappe.throw(
+                    _(
+                        "Commission Recovery Receivable Account {0} has account type "
+                        "{1!r}, which is not permitted. Use a general Asset account "
+                        "with a blank account type or 'Current Asset' (not "
+                        "Receivable/Payable/Bank/Cash/Stock/Fixed Asset)."
+                    ).format(acct, acct_info.account_type)
+                )
         if acct_info.account_currency != currency:
             frappe.throw(
                 _("Account {0} currency ({1}) does not match posting currency ({2}).").format(
@@ -1287,12 +1290,13 @@ def create_recovery_collection_gl_entry(
         frappe.throw(_("Receivable account {0} is disabled.").format(receivable_account))
     if rec_info.root_type != "Asset":
         frappe.throw(_("Receivable account {0} must be an Asset account.").format(receivable_account))
-    if getattr(rec_info, "account_type", None) in ("Receivable", "Payable"):
+    if getattr(rec_info, "account_type", None) not in ("", None, "Current Asset"):
         frappe.throw(
             _(
-                "Commission Recovery Receivable Account {0} is a {1} control account. "
-                "Use a general Asset account (not Receivable/Payable) for the "
-                "recovery subledger."
+                "Commission Recovery Receivable Account {0} has account type "
+                "{1!r}, which is not permitted. Use a general Asset account with a "
+                "blank account type or 'Current Asset' (not "
+                "Receivable/Payable/Bank/Cash/Stock/Fixed Asset)."
             ).format(receivable_account, rec_info.account_type)
         )
     if rec_info.account_currency != currency:

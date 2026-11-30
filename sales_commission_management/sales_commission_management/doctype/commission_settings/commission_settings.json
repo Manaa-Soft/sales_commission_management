@@ -27,6 +27,7 @@
     "section_defaults",
     "default_commission_item",
     "default_commission_payable_account",
+    "default_commission_settlement_clearing_account",
     "column_break_4",
     "default_accrued_liability_account",
     "default_commission_expense_account",
@@ -155,6 +156,12 @@
       "fieldname": "default_commission_payable_account",
       "fieldtype": "Link",
       "label": "Default Commission Payable Account",
+      "options": "Account"
+    },
+    {
+      "fieldname": "default_commission_settlement_clearing_account",
+      "fieldtype": "Link",
+      "label": "Default Commission Settlement Clearing Account",
       "options": "Account"
     },
     {
