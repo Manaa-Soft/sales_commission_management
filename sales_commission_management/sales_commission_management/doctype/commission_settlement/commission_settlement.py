@@ -372,6 +372,14 @@ class CommissionSettlement(Document):
             update["settlement_fx_rate"] = self.settlement_fx_rate
         if getattr(self, "settlement_fx_date", None) is not None:
             update["settlement_fx_date"] = self.settlement_fx_date
+        if getattr(self, "settlement_currency", None) is not None:
+            update["settlement_currency"] = self.settlement_currency
+        if getattr(self, "settlement_fx_from_currency", None) is not None:
+            update["settlement_fx_from_currency"] = self.settlement_fx_from_currency
+        if getattr(self, "settlement_fx_to_currency", None) is not None:
+            update["settlement_fx_to_currency"] = self.settlement_fx_to_currency
+        if getattr(self, "settlement_fx_source", None) is not None:
+            update["settlement_fx_source"] = self.settlement_fx_source
         if getattr(self, "actual_paid_amount", None) is not None:
             update["actual_paid_amount"] = self.actual_paid_amount
         if getattr(self, "outstanding_payout_amount", None) is not None:
@@ -940,7 +948,8 @@ class CommissionSettlement(Document):
 
         # Convert amount to salary currency if needed.
         amount = flt(self.total_payable)
-        fx_rate = 1.0
+        company_currency = _company_currency(self.company)
+        commission_to_salary_rate = 1.0
         if salary_currency and self.commission_currency and salary_currency != self.commission_currency:
             from frappe.utils import get_exchange_rate
             rate = get_exchange_rate(self.commission_currency, salary_currency, fx_date)
@@ -953,15 +962,39 @@ class CommissionSettlement(Document):
                         self.commission_currency, salary_currency
                     )
                 )
-            fx_rate = rate
+            commission_to_salary_rate = rate
             amount = flt(amount * rate, _cp(salary_currency))
 
-        # Persist FX snapshot on the settlement for audit.
-        self.settlement_currency = salary_currency
-        self.settlement_fx_rate = fx_rate
+        # Persist the FX snapshot on the settlement for audit. The stored
+        # settlement_fx_rate follows the single project-wide convention:
+        # company units per 1 settlement unit, i.e. salary -> company. The
+        # commission -> salary rate used to size the Additional Salary is a
+        # different pair and is therefore not stored here.
+        settlement_currency = salary_currency
+        if settlement_currency == company_currency:
+            settlement_fx_rate = 1.0
+        else:
+            from frappe.utils import get_exchange_rate
+            settlement_fx_rate = get_exchange_rate(
+                settlement_currency, company_currency, fx_date
+            )
+            import math
+            if (
+                not settlement_fx_rate
+                or not math.isfinite(settlement_fx_rate)
+                or settlement_fx_rate <= 0
+            ):
+                frappe.throw(
+                    _("Missing exchange rate from {0} to {1}.").format(
+                        settlement_currency, company_currency
+                    )
+                )
+
+        self.settlement_currency = settlement_currency
+        self.settlement_fx_rate = settlement_fx_rate
         self.settlement_fx_date = fx_date
-        self.settlement_fx_from_currency = self.commission_currency
-        self.settlement_fx_to_currency = salary_currency
+        self.settlement_fx_from_currency = settlement_currency
+        self.settlement_fx_to_currency = company_currency
         self.settlement_fx_source = "HRMS Salary Structure Assignment"
 
         doc = frappe.get_doc(
@@ -1039,6 +1072,13 @@ class CommissionSettlement(Document):
             settlement_currency = frappe.db.get_value("Company", self.company, "default_currency")
 
         pi_date = frappe.utils.nowdate()
+        company_currency = (
+            frappe.db.get_value("Company", self.company, "default_currency")
+            if self.company
+            else None
+        )
+        if not company_currency:
+            frappe.throw(_("Missing company currency for {0}.").format(self.company))
 
         # Per-item company-currency amounts (already snapshotted during
         # validation). Sum them to get the authoritative company-currency total.
@@ -1048,37 +1088,56 @@ class CommissionSettlement(Document):
         if total_company_amount <= 0:
             total_company_amount = flt(self.total_payable)
 
-        # ERPNext convention: conversion_rate = company / settlement.
-        # settlement_amount = total_company_amount / conversion_rate
-        pi_amount = flt(self.total_payable)
-        pi_fx_rate = 1.0
-        if settlement_currency and self.company:
-            company_currency = frappe.db.get_value("Company", self.company, "default_currency")
-            if company_currency and settlement_currency != company_currency:
-                from frappe.utils import get_exchange_rate
-                rate = get_exchange_rate(settlement_currency, company_currency, pi_date)
-                import math
-                if rate and (not math.isfinite(rate) or rate <= 0):
-                    frappe.throw(_("Invalid exchange rate."))
-                if not rate or rate <= 0:
-                    frappe.throw(
-                        _("Missing exchange rate from {0} to {1}.").format(
-                            settlement_currency, company_currency
-                        )
+        # --- Settlement FX (single, project-wide convention) -----------------
+        # settlement_fx_rate is company units per 1 settlement unit, i.e.
+        # from = settlement_currency, to = company_currency. This is the same
+        # direction as the Purchase Invoice's own conversion_rate.
+        # Reuse an existing valid snapshot (e.g. a manual FX override) instead
+        # of silently replacing it; only resolve a new rate when the snapshot is
+        # missing or describes a different currency pair.
+        existing_rate = flt(getattr(self, "settlement_fx_rate", None) or 0)
+        existing_from = getattr(self, "settlement_fx_from_currency", None)
+        existing_to = getattr(self, "settlement_fx_to_currency", None)
+        snapshot_usable = (
+            existing_rate > 0
+            and existing_from == settlement_currency
+            and existing_to == company_currency
+            and (settlement_currency != company_currency or existing_rate == 1.0)
+        )
+
+        if snapshot_usable:
+            pi_fx_rate = existing_rate
+            fx_source = getattr(self, "settlement_fx_source", None) or "Settlement snapshot"
+            fx_date = getattr(self, "settlement_fx_date", None) or pi_date
+        elif settlement_currency == company_currency:
+            pi_fx_rate = 1.0
+            fx_source = "Same-currency settlement"
+            fx_date = pi_date
+        else:
+            from frappe.utils import get_exchange_rate
+            import math
+
+            rate = get_exchange_rate(settlement_currency, company_currency, pi_date)
+            if not rate or not math.isfinite(rate) or rate <= 0:
+                frappe.throw(
+                    _("Missing exchange rate from {0} to {1}.").format(
+                        settlement_currency, company_currency
                     )
-                pi_fx_rate = rate
-                pi_amount = flt(total_company_amount / rate, _cp(settlement_currency))
-            else:
-                # Same currency: no conversion needed.
-                pi_amount = flt(total_company_amount, _cp(settlement_currency))
+                )
+            pi_fx_rate = rate
+            fx_source = "ERPNext get_exchange_rate"
+            fx_date = pi_date
+
+        # Purchase Invoice amount in settlement currency, derived from the
+        # authoritative company-currency total through the same single rate.
+        pi_amount = flt(total_company_amount / pi_fx_rate, _cp(settlement_currency))
 
         self.settlement_currency = settlement_currency
         self.settlement_fx_rate = pi_fx_rate
-        self.settlement_fx_date = pi_date
-        # ERPNext convention: from=settlement, to=company, rate=company/settlement
+        self.settlement_fx_date = fx_date
         self.settlement_fx_from_currency = settlement_currency
-        self.settlement_fx_to_currency = frappe.db.get_value("Company", self.company, "default_currency")
-        self.settlement_fx_source = "ERPNext get_exchange_rate"
+        self.settlement_fx_to_currency = company_currency
+        self.settlement_fx_source = fx_source
 
         item_row = {
             "item_code": item_code,
@@ -1094,24 +1153,6 @@ class CommissionSettlement(Document):
         item_row["expense_account"] = debit_account
         if _cc:
             item_row["cost_center"] = _cc
-        # ERPNext convention: conversion_rate = company currency per settlement
-        # currency. Set it explicitly so ERPNext does not choose its own rate.
-        pi_conversion_rate = 1.0
-        if settlement_currency and self.company:
-            company_currency = frappe.db.get_value("Company", self.company, "default_currency")
-            if company_currency and settlement_currency != company_currency:
-                from frappe.utils import get_exchange_rate
-                r = get_exchange_rate(settlement_currency, company_currency, pi_date)
-                import math
-                if r and (not math.isfinite(r) or r <= 0):
-                    frappe.throw(_("Invalid exchange rate."))
-                if not r or r <= 0:
-                    frappe.throw(
-                        _("Missing exchange rate from {0} to {1}.").format(
-                            settlement_currency, company_currency
-                        )
-                    )
-                pi_conversion_rate = r
 
         doc = frappe.get_doc(
             {
@@ -1119,8 +1160,10 @@ class CommissionSettlement(Document):
                 "supplier": self.supplier,
                 "company": self.company,
                 "currency": settlement_currency,
-                "conversion_rate": pi_conversion_rate,
-                "posting_date": frappe.utils.nowdate(),
+                # conversion_rate = company units per settlement unit, matching
+                # settlement_fx_rate exactly.
+                "conversion_rate": pi_fx_rate,
+                "posting_date": pi_date,
                 "items": [item_row],
                 "remarks": f"Commission settlement {self.name}",
                 "commission_settlement": self.name,
@@ -1128,18 +1171,27 @@ class CommissionSettlement(Document):
         )
         doc.insert(ignore_permissions=True)
         # F-39: Create as DRAFT only. Do NOT submit automatically.
-        # Set legacy fields for backward compatibility (first PI only).
+        # Persist the FX snapshot unconditionally: the settlement currency and
+        # rate must be durable even when a settlement document was pre-linked
+        # elsewhere, otherwise later supplier payments read a NULL rate and
+        # fail with "Invalid or missing settlement FX rate".
+        patch = {
+            "settlement_currency": settlement_currency,
+            "settlement_fx_rate": pi_fx_rate,
+            "settlement_fx_date": fx_date,
+            "settlement_fx_from_currency": settlement_currency,
+            "settlement_fx_to_currency": company_currency,
+            "settlement_fx_source": fx_source,
+        }
+        # Legacy fields for backward compatibility (first PI only).
         if not getattr(self, "settlement_document", None):
             self.settlement_document_type = "Purchase Invoice"
             self.settlement_document = doc.name
-            frappe.db.set_value(
-                "Commission Settlement", self.name,
-                {
-                    "settlement_document_type": "Purchase Invoice",
-                    "settlement_document": doc.name,
-                },
-                update_modified=False,
-            )
+            patch["settlement_document_type"] = "Purchase Invoice"
+            patch["settlement_document"] = doc.name
+        frappe.db.set_value(
+            "Commission Settlement", self.name, patch, update_modified=False
+        )
         return doc.name
 
     def _cancel_settlement_document(self):
@@ -2067,8 +2119,13 @@ def repair_settlement_fx(
     reason=None,
     force=False,
 ):
-    """Controlled repair of an existing submitted Manual Approved Route
-    settlement's FX snapshot.
+    """Controlled repair of a submitted settlement's FX snapshot.
+
+    Supports Manual Approved Route settlements and Supplier Purchase Invoice
+    settlements that have a linked Purchase Invoice. For Supplier Purchase
+    Invoice settlements the authoritative currency and rate come from the
+    linked Purchase Invoice (currency and conversion_rate), since that document
+    already fixed the settlement-level currency pair when it was created.
 
     Idempotent: a settlement that already carries a valid FX snapshot is not
     modified unless an explicit new currency/rate is requested and no payout
@@ -2092,14 +2149,37 @@ def repair_settlement_fx(
 
     if getattr(sett, "docstatus", 0) != 1:
         frappe.throw(_("Commission Settlement {0} is not submitted.").format(settlement_name))
-    if getattr(sett, "settlement_method", None) != "Manual Approved Route":
+    method = getattr(sett, "settlement_method", None)
+    if method not in ("Manual Approved Route", "Supplier Purchase Invoice"):
         frappe.throw(
-            _("FX repair is only available for settlements using the Manual Approved Route method.")
+            _("FX repair is only available for Manual Approved Route and "
+              "Supplier Purchase Invoice settlements.")
         )
 
     company = sett.company
     company_currency = _company_currency(company)
     commission_currency = sett.commission_currency or company_currency
+
+    # For Supplier Purchase Invoice settlements, the linked Purchase Invoice
+    # is authoritative for the settlement currency and rate.
+    linked_pi = None
+    if method == "Supplier Purchase Invoice":
+        pi_name = None
+        if getattr(sett, "settlement_document_type", None) == "Purchase Invoice":
+            pi_name = getattr(sett, "settlement_document", None)
+        if not pi_name:
+            pi_name = frappe.db.get_value(
+                "Purchase Invoice",
+                {"commission_settlement": settlement_name},
+                "name",
+            )
+        if pi_name:
+            linked_pi = frappe.db.get_value(
+                "Purchase Invoice",
+                pi_name,
+                ["name", "currency", "conversion_rate", "posting_date"],
+                as_dict=True,
+            )
 
     # Reject if submitted payout events already exist.
     existing_events = frappe.get_all(
@@ -2116,10 +2196,16 @@ def repair_settlement_fx(
         )
 
     # Determine target settlement currency.
+    if linked_pi and linked_pi.get("currency"):
+        settlement_currency = linked_pi.get("currency")
     if not settlement_currency:
         settlement_currency = getattr(sett, "settlement_currency", None) or commission_currency
     if not settlement_currency:
         frappe.throw(_("Settlement currency is required for FX repair."))
+
+    # Default the FX date to the linked invoice's posting date when available.
+    if not fx_date and linked_pi and linked_pi.get("posting_date"):
+        fx_date = linked_pi.get("posting_date")
 
     # Preserve historical snapshot: if a valid snapshot already exists and the
     # caller did not request a change, do nothing.
@@ -2196,27 +2282,41 @@ def repair_settlement_fx(
         from frappe.utils import get_exchange_rate
 
         eff_date = fx_date or frappe.utils.nowdate()
-        r = get_exchange_rate(settlement_currency, company_currency, eff_date)
-        if r is None or (isinstance(r, float) and (not math.isfinite(r) or r <= 0)):
-            frappe.throw(
-                _("Missing exchange rate from {0} to {1} on {2}.").format(
-                    settlement_currency, company_currency, eff_date
+        # For Supplier Purchase Invoice settlements the linked invoice already
+        # fixed the settlement-currency -> company-currency rate. Reuse it so the
+        # repair snapshot matches the accounting document instead of drifting
+        # with the current Currency Exchange table.
+        pi_rate = linked_pi.get("conversion_rate") if linked_pi else None
+        if _is_finite_positive(pi_rate):
+            resolved_rate = float(pi_rate)
+            resolved_source = "Purchase Invoice conversion_rate"
+        else:
+            r = get_exchange_rate(settlement_currency, company_currency, eff_date)
+            if r is None or (isinstance(r, float) and (not math.isfinite(r) or r <= 0)):
+                frappe.throw(
+                    _("Missing exchange rate from {0} to {1} on {2}.").format(
+                        settlement_currency, company_currency, eff_date
+                    )
                 )
-            )
-        if not r or (hasattr(r, "__float__") and float(r) <= 0):
-            frappe.throw(
-                _("Missing exchange rate from {0} to {1} on {2}.").format(
-                    settlement_currency, company_currency, eff_date
+            if not r or (hasattr(r, "__float__") and float(r) <= 0):
+                frappe.throw(
+                    _("Missing exchange rate from {0} to {1} on {2}.").format(
+                        settlement_currency, company_currency, eff_date
+                    )
                 )
-            )
-        resolved_rate = float(r)
-        resolved_source = "ERPNext Currency Exchange"
+            resolved_rate = float(r)
+            resolved_source = "ERPNext Currency Exchange"
 
     eff_date = fx_date or frappe.utils.nowdate()
     if manual_override:
         resolved_source = "Manual Override"
     # Never trust a caller-supplied source label.
-    if resolved_source not in ("ERPNext Currency Exchange", "Manual Override"):
+    _allowed_sources = (
+        "ERPNext Currency Exchange",
+        "Manual Override",
+        "Purchase Invoice conversion_rate",
+    )
+    if resolved_source not in _allowed_sources:
         resolved_source = "ERPNext Currency Exchange" if not manual_override else "Manual Override"
 
     # Persist via controlled DB update (submitted doc).

@@ -1,10 +1,16 @@
+from unittest import mock
+
 from frappe.tests import IntegrationTestCase
 
 import frappe
 
+from sales_commission_management.sales_commission_management.payout import (
+    supplier_payment as sp_mod,
+)
 from sales_commission_management.sales_commission_management.payout.supplier_payment import (
     allocate_supplier_payment_across_items,
     get_supplier_settlement_for_reference,
+    resolve_supplier_payment_currencies,
 )
 
 
@@ -212,17 +218,23 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
         self.assertIsNone(get_supplier_settlement_for_reference(pe, pr))
 
     def test_amount_included_converted_through_fx_snapshot(self):
+        # Single project-wide convention: the FX snapshot is "company units per
+        # 1 settlement unit". The legacy single amount (amount_included) is
+        # denominated in commission currency, which equals company currency here.
+        # So 100 commission/company units -> 100 / 2 = 50 settlement units.
         items = [{"item": "A", "amount_included": 100, "previously_paid": 0}]
         res = allocate_supplier_payment_across_items(
-            payment_allocation=200,
-            source_allocation=200,
+            payment_allocation=50,
+            source_allocation=100,
             target_exchange_rate=1,
             settlement_fx_rate=2,
             items=items,
         )
         self.assertEqual(len(res), 1)
-        self.assertAlmostEqual(res[0]["settlement_amount"], 200, places=2)
+        self.assertAlmostEqual(res[0]["settlement_amount"], 50, places=2)
         self.assertAlmostEqual(res[0]["commission_amount"], 100, places=2)
+        self.assertAlmostEqual(res[0]["source_amount"], 100, places=2)
+        self.assertAlmostEqual(res[0]["company_amount"], 100, places=2)
 
     def test_previous_partial_payment_allocates_outstanding(self):
         items = [{"item": "A", "settlement_amount": 100, "previously_paid": 40}]
@@ -281,6 +293,168 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
                 settlement_fx_rate=float("nan"),
                 items=items,
             )
+
+
+# ---------------------------------------------------------------------------
+# Supplier payment currency / FX direction unit tests
+# ---------------------------------------------------------------------------
+
+
+class TestSupplierPaymentCurrencyResolution(IntegrationTestCase):
+    """Unit tests for resolve_supplier_payment_currencies().
+
+    These exercise the single project-wide FX convention without touching real
+    accounting documents: settlement_fx_rate is always "company units per 1
+    settlement unit", and a snapshot for a different currency pair must never
+    be reused.
+    """
+
+    def _settlement(self, **overrides):
+        values = {
+            "name": "FAKE-CS-FX",
+            "company": "FAKE-COMPANY-FX",
+            "commission_currency": "USD",
+            "settlement_currency": "EUR",
+            "settlement_fx_rate": None,
+            "settlement_fx_date": None,
+            "settlement_fx_from_currency": None,
+            "settlement_fx_to_currency": None,
+            "settlement_fx_source": None,
+            "entries": [],
+        }
+        values.update(overrides)
+        return frappe._dict(values)
+
+    def _payment_entry(self, settlement_amount=100.0):
+        pe = frappe._dict(
+            {
+                "name": "FAKE-PE-FX",
+                "company": "FAKE-COMPANY-FX",
+                "posting_date": "2026-01-01",
+                "paid_to_account_currency": "USD",
+                "paid_from_account_currency": "USD",
+                "source_exchange_rate": 1,
+                "target_exchange_rate": 1,
+            }
+        )
+        pe.get_allocated_amount_in_transaction_currency = (
+            lambda amount, doctype, name: settlement_amount
+        )
+        return pe
+
+    def _reference(self):
+        return frappe._dict(
+            {
+                "name": "FAKE-PER-FX",
+                "reference_doctype": "Purchase Invoice",
+                "reference_name": "FAKE-PI-FX",
+                "allocated_amount": 100,
+            }
+        )
+
+    @staticmethod
+    def _pi_lookup(currency="EUR", conversion_rate=1.25, posting_date="2026-01-01"):
+        def _get_value(doctype, name, fields, *args, **kwargs):
+            if doctype != "Purchase Invoice" or name != "FAKE-PI-FX":
+                return None
+            if fields == "currency":
+                return currency
+            if fields == "conversion_rate":
+                return conversion_rate
+            if fields == "posting_date":
+                return posting_date
+            return None
+
+        return _get_value
+
+    def test_inverse_snapshot_is_not_reused(self):
+        # Snapshot describes USD->EUR (the inverse direction) and must be
+        # ignored in favour of the linked Purchase Invoice's conversion_rate,
+        # which is company units per settlement unit.
+        settlement = self._settlement(
+            settlement_fx_rate=0.8,
+            settlement_fx_from_currency="USD",
+            settlement_fx_to_currency="EUR",
+            settlement_fx_date="2026-01-01",
+            settlement_fx_source="Legacy inverse snapshot",
+        )
+        with mock.patch.object(
+            sp_mod, "get_supplier_settlement_for_reference", return_value=settlement
+        ), mock.patch.object(
+            sp_mod, "_company_currency", return_value="USD"
+        ), mock.patch.object(
+            frappe.db, "get_value", side_effect=self._pi_lookup()
+        ), mock.patch(
+            "frappe.db.set_value"
+        ) as set_value, mock.patch(
+            "frappe.clear_cache"
+        ):
+            resolved = resolve_supplier_payment_currencies(
+                self._payment_entry(), self._reference()
+            )
+
+        self.assertAlmostEqual(resolved["settlement_fx_rate"], 1.25, places=6)
+        self.assertEqual(resolved["settlement_currency"], "EUR")
+        self.assertEqual(resolved["company_currency"], "USD")
+        set_value.assert_called_once()
+        persisted = set_value.call_args[0][2]
+        self.assertEqual(persisted["settlement_fx_from_currency"], "EUR")
+        self.assertEqual(persisted["settlement_fx_to_currency"], "USD")
+        self.assertAlmostEqual(persisted["settlement_fx_rate"], 1.25, places=6)
+
+    def test_same_currency_settlement_uses_rate_one(self):
+        settlement = self._settlement(settlement_currency="USD")
+        with mock.patch.object(
+            sp_mod, "get_supplier_settlement_for_reference", return_value=settlement
+        ), mock.patch.object(
+            sp_mod, "_company_currency", return_value="USD"
+        ), mock.patch.object(
+            frappe.db, "get_value", side_effect=self._pi_lookup(currency="USD", conversion_rate=1)
+        ), mock.patch(
+            "frappe.db.set_value"
+        ) as set_value, mock.patch(
+            "frappe.clear_cache"
+        ):
+            resolved = resolve_supplier_payment_currencies(
+                self._payment_entry(), self._reference()
+            )
+
+        self.assertEqual(resolved["settlement_fx_rate"], 1.0)
+        persisted = set_value.call_args[0][2]
+        self.assertEqual(persisted["settlement_fx_from_currency"], "USD")
+        self.assertEqual(persisted["settlement_fx_to_currency"], "USD")
+        self.assertEqual(persisted["settlement_fx_rate"], 1.0)
+
+    def test_unresolvable_foreign_pair_fails_closed(self):
+        # Settlement currency differs from company currency, the linked invoice
+        # rate is unusable, no Currency Exchange record exists, and the stored
+        # snapshot is for the wrong pair. The resolver must raise instead of
+        # falling back to rate 1 or reusing an unrelated rate.
+        settlement = self._settlement(
+            settlement_fx_rate=0.8,
+            settlement_fx_from_currency="USD",
+            settlement_fx_to_currency="EUR",
+            settlement_fx_date="2026-01-01",
+            settlement_fx_source="Legacy inverse snapshot",
+        )
+        with mock.patch.object(
+            sp_mod, "get_supplier_settlement_for_reference", return_value=settlement
+        ), mock.patch.object(
+            sp_mod, "_company_currency", return_value="USD"
+        ), mock.patch.object(
+            frappe.db, "get_value", side_effect=self._pi_lookup(conversion_rate=0)
+        ), mock.patch(
+            "frappe.utils.get_exchange_rate", return_value=None
+        ), mock.patch(
+            "frappe.db.set_value"
+        ), mock.patch(
+            "frappe.clear_cache"
+        ):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                resolve_supplier_payment_currencies(
+                    self._payment_entry(), self._reference()
+                )
+        self.assertIn("Invalid or missing settlement FX rate", str(ctx.exception))
 
 
 # ---------------------------------------------------------------------------
@@ -471,8 +645,14 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             "settlement_document_type": "Purchase Invoice",
             "settlement_document": self.purchase_invoice,
             "settlement_method": "Supplier Purchase Invoice",
+            # Complete FX snapshot. Every rate is "to-units per 1 from-unit",
+            # so a same-currency (USD->USD) snapshot must be exactly 1.
+            "settlement_currency": "USD",
             "settlement_fx_rate": 1,
             "settlement_fx_date": frappe.utils.nowdate(),
+            "settlement_fx_from_currency": "USD",
+            "settlement_fx_to_currency": "USD",
+            "settlement_fx_source": "Test fixture",
         }, update_modified=False)
 
     def _cleanup_uid_records(self, commit=False):

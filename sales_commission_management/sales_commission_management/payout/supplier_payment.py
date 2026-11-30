@@ -331,23 +331,143 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     commission_currency = _get_attr(settlement, "commission_currency", None)
     if not commission_currency:
         frappe.throw(_("Missing commission currency on settlement."))
-    settlement_fx_rate = _get_attr(settlement, "settlement_fx_rate", None)
-    if not _is_finite_positive(settlement_fx_rate):
-        frappe.throw(_("Invalid or missing settlement FX rate."))
-    settlement_fx_rate = flt(settlement_fx_rate)
-
-    # Commission amount = settlement amount / settlement FX rate.
-    commission_amount = flt(
-        settlement_amount / settlement_fx_rate, _cp(commission_currency)
-    )
-
-    # Company currency / target exchange rate.
     company = _get_attr(payment_entry, "company", None) or _get_attr(
         settlement, "company", None
     )
     company_currency = _company_currency(company)
     if not company_currency:
         frappe.throw(_("Missing company currency."))
+
+    # --- Settlement FX (single, project-wide convention) --------------------
+    # Every stored FX rate is "to-units per 1 from-unit":
+    #   settlement_fx_rate:          company units per 1 settlement unit
+    #                                (from = settlement_currency,
+    #                                 to = company_currency)
+    #   commission_to_company_rate:  company units per 1 commission unit
+    # The settled Purchase Invoice is issued in ``settlement_currency`` and its
+    # base/ledger amount is in company currency, so the settlement snapshot must
+    # describe settlement -> company. It must NOT describe settlement ->
+    # commission: those are different pairs whenever commission != company.
+    sett_name = _get_attr(settlement, "name", None)
+
+    try:
+        pi_posting_date = frappe.db.get_value("Purchase Invoice", pi_name, "posting_date")
+    except Exception:
+        pi_posting_date = None
+    fx_date = (
+        pi_posting_date
+        or _get_attr(payment_entry, "posting_date", None)
+        or frappe.utils.nowdate()
+    )
+
+    settlement_fx_rate = _get_attr(settlement, "settlement_fx_rate", None)
+    snapshot_from = _get_attr(settlement, "settlement_fx_from_currency", None)
+    snapshot_to = _get_attr(settlement, "settlement_fx_to_currency", None)
+    snapshot_currency_ok = True
+    if settlement_currency == company_currency:
+        # A same-currency pair can only ever have a rate of exactly 1.
+        snapshot_currency_ok = flt(settlement_fx_rate) == 1.0
+
+    snapshot_usable = (
+        _is_finite_positive(settlement_fx_rate)
+        and snapshot_from == settlement_currency
+        and snapshot_to == company_currency
+        and snapshot_currency_ok
+    )
+
+    fx_source_label = None
+    if snapshot_usable:
+        settlement_fx_rate = flt(settlement_fx_rate)
+    else:
+        settlement_fx_rate = None
+        # 1. Same currency needs no conversion.
+        if settlement_currency == company_currency:
+            settlement_fx_rate = 1.0
+            fx_source_label = "Same-currency settlement"
+        # 2. The linked Purchase Invoice's conversion_rate is company units per
+        #    invoice currency, i.e. exactly company per settlement unit.
+        if settlement_fx_rate is None:
+            try:
+                pi_conversion_rate = frappe.db.get_value(
+                    "Purchase Invoice", pi_name, "conversion_rate"
+                )
+            except Exception:
+                pi_conversion_rate = None
+            if _is_finite_positive(pi_conversion_rate):
+                settlement_fx_rate = flt(pi_conversion_rate)
+                fx_source_label = "Purchase Invoice conversion_rate"
+        # 3. ERPNext Currency Exchange (to-units per from-unit).
+        if settlement_fx_rate is None:
+            try:
+                from frappe.utils import get_exchange_rate
+
+                rate = get_exchange_rate(settlement_currency, company_currency, fx_date)
+            except Exception:
+                rate = None
+            if _is_finite_positive(rate):
+                settlement_fx_rate = flt(rate)
+                fx_source_label = "ERPNext get_exchange_rate"
+        # Fail closed: never guess or silently reuse a rate for another pair.
+        if settlement_fx_rate is None:
+            frappe.throw(
+                _("Invalid or missing settlement FX rate for settlement {0}: "
+                  "cannot resolve {1} -> {2} (company currency). Payment entry "
+                  "{3} (paid from {4}, paid to {5}).").format(
+                    sett_name,
+                    settlement_currency,
+                    company_currency,
+                    _get_attr(payment_entry, "name", None),
+                    _get_attr(payment_entry, "paid_from_account_currency", None),
+                    _get_attr(payment_entry, "paid_to_account_currency", None),
+                )
+            )
+
+    # Persist a resolved fallback rate so later payouts use the snapshot. The
+    # rate itself is already valid at this point, so a persistence failure is
+    # logged rather than aborting the payment.
+    if fx_source_label:
+        try:
+            frappe.db.set_value(
+                "Commission Settlement",
+                sett_name,
+                {
+                    "settlement_currency": settlement_currency,
+                    "settlement_fx_rate": settlement_fx_rate,
+                    "settlement_fx_date": fx_date,
+                    "settlement_fx_from_currency": settlement_currency,
+                    "settlement_fx_to_currency": company_currency,
+                    "settlement_fx_source": fx_source_label,
+                },
+                update_modified=False,
+            )
+            frappe.clear_cache(doctype="Commission Settlement")
+        except Exception:
+            frappe.log_error(
+                frappe.get_traceback(),
+                "Commission Settlement: could not persist supplier FX snapshot",
+            )
+
+    # Advisory commission amount (company pivot). The authoritative commission
+    # split is derived per allocation by ``process_supplier_payment_entry`` from
+    # each settlement item's own commission-to-company rate; this aggregate uses
+    # the same weighted ratio and is only a fallback for external callers.
+    company_equivalent = flt(
+        settlement_amount / settlement_fx_rate, _cp(company_currency)
+    )
+    entry_company = 0.0
+    entry_commission = 0.0
+    for row in (getattr(settlement, "entries", None) or []):
+        entry_company += flt(getattr(row, "base_currency_amount", 0) or 0)
+        entry_commission += flt(getattr(row, "amount_included", 0) or 0)
+    if entry_company > 0 and entry_commission > 0:
+        commission_amount = flt(
+            company_equivalent * (entry_commission / entry_company),
+            _cp(commission_currency),
+        )
+    else:
+        commission_amount = flt(company_equivalent, _cp(commission_currency))
+
+    # Payment-entry target exchange rate (source account -> company currency).
     target_exchange_rate = _get_attr(payment_entry, "target_exchange_rate", None)
     if not _is_finite_positive(target_exchange_rate):
         frappe.throw(_("Invalid or missing target exchange rate."))
@@ -388,9 +508,25 @@ def _allocate_core(
 
     ``payment_allocation`` is denominated in settlement (Purchase Invoice)
     currency. ``source_allocation`` is the same payment in source (party
-    account) currency. Item balances (``settlement_amount`` /
-    ``amount_included``) are denominated in commission currency and are
-    converted to settlement currency using ``settlement_fx_rate``.
+    account) currency.
+
+    Every FX rate here follows the single project-wide convention of
+    *to-units per 1 from-unit*:
+
+    * ``settlement_fx_rate`` is company units per 1 settlement unit.
+    * ``commission_to_company_rate`` (per item) is company units per 1
+      commission unit.
+
+    Each item is therefore pivoted through the company currency:
+
+    * ``settlement_balance = company_amount / settlement_fx_rate``
+    * ``commission_balance = company_amount / commission_to_company_rate``
+
+    When an item only carries the legacy single amount (``amount_included`` /
+    ``settlement_amount``, which is denominated in commission currency), that
+    amount is used as the commission balance and converted to settlement
+    currency through the same pivot, which is exact when the commission and
+    company currencies are identical.
 
     Returns a list of dicts with per-item amounts in all four currencies.
     Only items receiving a positive settlement allocation are included.
@@ -524,7 +660,9 @@ def _allocate_core(
             else:
                 commission_balance = flt(settlement_amount, prec)
         else:
-            # Legacy fallback: treat settlement_amount as commission amount.
+            # Legacy item: the single supplied amount is the commission-currency
+            # balance. Pivot it through the company currency (which is exact
+            # when commission currency == company currency).
             commission_balance = flt(settlement_amount, prec)
             settlement_balance = flt(flt(settlement_amount) / fx, prec)
         remaining = flt(settlement_balance - previously_paid, prec)
@@ -1112,6 +1250,80 @@ def process_supplier_payment_entry(payment_entry):
 
         resolved = resolve_supplier_payment_currencies(pe, pr)
 
+        # Build settlement items (with derived previous payments) and the
+        # per-item allocation before the idempotency check: the authoritative
+        # commission total is a weighted ratio derived from those allocations,
+        # not a single independently computed aggregate FX figure.
+        sett_items = _get_settlement_items(settlement)
+        if not sett_items:
+            frappe.throw(
+                _("Commission Settlement {0} has no items.").format(
+                    _get_attr(settlement, "name", None)
+                )
+            )
+        items = []
+        item_to_entry = {}
+        for si in sett_items:
+            si_name = _get_attr(si, "name", None)
+            ce_name = _get_attr(si, "commission_ledger_entry", None)
+            if not si_name or not ce_name:
+                continue
+            comm_balance = flt(_get_attr(si, "amount_included", 0))
+            company_balance = flt(_get_attr(si, "base_currency_amount", 0))
+            c2c_rate = flt(_get_attr(si, "commission_to_company_rate", 0))
+            prev_paid = _previously_paid_for_item(
+                si_name,
+                exclude_source_doctype="Payment Entry",
+                exclude_source_name=_get_attr(pe, "name", None),
+            )
+            items.append(
+                {
+                    "item": si_name,
+                    "settlement_amount": comm_balance,
+                    "company_amount": company_balance,
+                    "commission_to_company_rate": c2c_rate,
+                    "previously_paid": prev_paid,
+                }
+            )
+            item_to_entry[si_name] = ce_name
+
+        if not items:
+            frappe.throw(
+                _("Commission Settlement {0} has no eligible items.").format(
+                    _get_attr(settlement, "name", None)
+                )
+            )
+
+        allocations = allocate_supplier_payment_across_items(
+            payment_allocation=resolved["settlement_amount"],
+            source_allocation=resolved["source_amount"],
+            target_exchange_rate=resolved["target_exchange_rate"],
+            settlement_fx_rate=resolved["settlement_fx_rate"],
+            items=items,
+        )
+
+        from sales_commission_management.sales_commission_management.utils import (
+            currency_precision as _cp_id,
+        )
+
+        psrc = _cp_id(resolved["source_currency"])
+        psett = _cp_id(resolved["settlement_currency"])
+        pcomm = _cp_id(resolved["commission_currency"])
+        pcomp = _cp_id(resolved["company_currency"])
+
+        expected_src = flt(
+            sum(flt(a.get("source_amount", 0)) for a in allocations), psrc
+        )
+        expected_sett = flt(
+            sum(flt(a.get("settlement_amount", 0)) for a in allocations), psett
+        )
+        expected_comm = flt(
+            sum(flt(a.get("commission_amount", 0)) for a in allocations), pcomm
+        )
+        expected_comp = flt(
+            sum(flt(a.get("company_amount", 0)) for a in allocations), pcomp
+        )
+
         # --- Idempotency: validate existing events before skipping. ---
         # Narrow filters to the full source identity and event type.
         try:
@@ -1165,21 +1377,12 @@ def process_supplier_payment_entry(payment_entry):
             net_comm += sign * flt(_get_attr(r, "commission_amount", 0))
             net_comp += sign * flt(_get_attr(r, "company_amount", 0))
 
-        from sales_commission_management.sales_commission_management.utils import (
-            currency_precision as _cp_id,
-        )
-
-        psrc = _cp_id(resolved["source_currency"])
-        psett = _cp_id(resolved["settlement_currency"])
-        pcomm = _cp_id(resolved["commission_currency"])
-        pcomp = _cp_id(resolved["company_currency"])
-
         if has_existing:
             fully_reconciles = (
-                flt(net_src, psrc) == flt(resolved["source_amount"], psrc)
-                and flt(net_sett, psett) == flt(resolved["settlement_amount"], psett)
-                and flt(net_comm, pcomm) == flt(resolved["commission_amount"], pcomm)
-                and flt(net_comp, pcomp) == flt(resolved["company_amount"], pcomp)
+                flt(net_src, psrc) == expected_src
+                and flt(net_sett, psett) == expected_sett
+                and flt(net_comm, pcomm) == expected_comm
+                and flt(net_comp, pcomp) == expected_comp
             )
             if fully_reconciles:
                 # Idempotent: already fully processed.
@@ -1189,55 +1392,6 @@ def process_supplier_payment_entry(payment_entry):
                 _("Existing payout events for reference {0} do not fully reconcile; "
                   "refusing to process partially.").format(ref_name)
             )
-
-        # Build settlement items with derived previous payments.
-        sett_items = _get_settlement_items(settlement)
-        if not sett_items:
-            frappe.throw(
-                _("Commission Settlement {0} has no items.").format(
-                    _get_attr(settlement, "name", None)
-                )
-            )
-        items = []
-        item_to_entry = {}
-        for si in sett_items:
-            si_name = _get_attr(si, "name", None)
-            ce_name = _get_attr(si, "commission_ledger_entry", None)
-            if not si_name or not ce_name:
-                continue
-            comm_balance = flt(_get_attr(si, "amount_included", 0))
-            company_balance = flt(_get_attr(si, "base_currency_amount", 0))
-            c2c_rate = flt(_get_attr(si, "commission_to_company_rate", 0))
-            prev_paid = _previously_paid_for_item(
-                si_name,
-                exclude_source_doctype="Payment Entry",
-                exclude_source_name=_get_attr(pe, "name", None),
-            )
-            items.append(
-                {
-                    "item": si_name,
-                    "settlement_amount": comm_balance,
-                    "company_amount": company_balance,
-                    "commission_to_company_rate": c2c_rate,
-                    "previously_paid": prev_paid,
-                }
-            )
-            item_to_entry[si_name] = ce_name
-
-        if not items:
-            frappe.throw(
-                _("Commission Settlement {0} has no eligible items.").format(
-                    _get_attr(settlement, "name", None)
-                )
-            )
-
-        allocations = allocate_supplier_payment_across_items(
-            payment_allocation=resolved["settlement_amount"],
-            source_allocation=resolved["source_amount"],
-            target_exchange_rate=resolved["target_exchange_rate"],
-            settlement_fx_rate=resolved["settlement_fx_rate"],
-            items=items,
-        )
 
         # Create + submit one event per allocation.
         ref_event_names = []
@@ -1336,38 +1490,48 @@ def process_supplier_payment_entry(payment_entry):
                             "company_amount": _r[3] if len(_r) > 3 else 0,
                         }
                     )
-            # Use source currency precision.
-            from sales_commission_management.sales_commission_management.utils import currency_precision as _cp4
-            psrc = _cp4(resolved["source_currency"])
-            psett = _cp4(resolved["settlement_currency"])
-            pcomm = _cp4(resolved["commission_currency"])
-            pcomp = _cp4(resolved["company_currency"])
-            total_src = flt(sum(flt(_get_attr(r, "source_amount", 0)) for r in (ev_rows or [])), psrc)
-            total_sett = flt(sum(flt(_get_attr(r, "settlement_amount", 0)) for r in (ev_rows or [])), psett)
-            total_comm = flt(sum(flt(_get_attr(r, "commission_amount", 0)) for r in (ev_rows or [])), pcomm)
-            total_comp = flt(sum(flt(_get_attr(r, "company_amount", 0)) for r in (ev_rows or [])), pcomp)
-            if total_src != flt(resolved["source_amount"], psrc):
+            total_src = flt(
+                sum(flt(_get_attr(r, "source_amount", 0)) for r in (ev_rows or [])),
+                psrc,
+            )
+            total_sett = flt(
+                sum(flt(_get_attr(r, "settlement_amount", 0)) for r in (ev_rows or [])),
+                psett,
+            )
+            total_comm = flt(
+                sum(flt(_get_attr(r, "commission_amount", 0)) for r in (ev_rows or [])),
+                pcomm,
+            )
+            total_comp = flt(
+                sum(flt(_get_attr(r, "company_amount", 0)) for r in (ev_rows or [])),
+                pcomp,
+            )
+            # The submitted events must reproduce the allocation totals exactly:
+            # the commission total is a weighted ratio of the per-item balances,
+            # so it is compared against the allocation sum, not a single
+            # independently derived aggregate rate.
+            if total_src != expected_src:
                 frappe.throw(
-                    _("Aggregate source total {0} does not match reference {1}.").format(
-                        total_src, resolved["source_amount"]
+                    _("Aggregate source total {0} does not match allocations {1}.").format(
+                        total_src, expected_src
                     )
                 )
-            if total_sett != flt(resolved["settlement_amount"], psett):
+            if total_sett != expected_sett:
                 frappe.throw(
-                    _("Aggregate settlement total {0} does not match reference {1}.").format(
-                        total_sett, resolved["settlement_amount"]
+                    _("Aggregate settlement total {0} does not match allocations {1}.").format(
+                        total_sett, expected_sett
                     )
                 )
-            if total_comm != flt(resolved["commission_amount"], pcomm):
+            if total_comm != expected_comm:
                 frappe.throw(
-                    _("Aggregate commission total {0} does not match reference {1}.").format(
-                        total_comm, resolved["commission_amount"]
+                    _("Aggregate commission total {0} does not match allocations {1}.").format(
+                        total_comm, expected_comm
                     )
                 )
-            if total_comp != flt(resolved["company_amount"], pcomp):
+            if total_comp != expected_comp:
                 frappe.throw(
-                    _("Aggregate company total {0} does not match reference {1}.").format(
-                        total_comp, resolved["company_amount"]
+                    _("Aggregate company total {0} does not match allocations {1}.").format(
+                        total_comp, expected_comp
                     )
                 )
         except frappe.ValidationError:

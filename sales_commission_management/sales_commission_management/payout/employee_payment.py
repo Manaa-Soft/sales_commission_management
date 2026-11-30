@@ -149,56 +149,56 @@ def resolve_employee_payroll_currencies(settlement, additional_salary):
     if commission_amount <= 0 or not _is_finite_positive(commission_amount):
         frappe.throw(_("Settlement total payable must be a finite positive number."))
 
-    # Company amount: convert commission to company currency.
-    company_amount = commission_amount
-    commission_to_company_rate = 1.0
+    # Company amount: pivot the commission total through the settlement items'
+    # own commission -> company snapshot so the payroll posting matches the
+    # commission ledger. This is deliberately NOT ``settlement_fx_rate``:
+    # that rate converts settlement currency -> company currency, which is a
+    # different pair whenever settlement currency != commission currency.
+    entry_company = 0.0
+    entry_commission = 0.0
+    for row in (getattr(sett, "entries", None) or []):
+        entry_company += flt(getattr(row, "base_currency_amount", 0) or 0)
+        entry_commission += flt(getattr(row, "amount_included", 0) or 0)
+
     commission_to_company_date = payroll_date
-    if commission_currency != company_currency:
-        # Reuse saved settlement FX rate only when salary_currency == company_currency
-        # (meaning the saved rate is commission->company, not commission->salary).
-        if salary_currency == company_currency and flt(sett.settlement_fx_rate) > 0:
-            commission_to_company_rate = flt(sett.settlement_fx_rate)
+    if commission_currency == company_currency:
+        commission_to_company_rate = 1.0
+        company_amount = flt(commission_amount, currency_precision(company_currency))
+    else:
+        if entry_company > 0 and entry_commission > 0:
+            # Weighted commission -> company rate implied by the ledger.
+            commission_to_company_rate = flt(entry_company / entry_commission, 9)
         else:
             from frappe.utils import get_exchange_rate
-            rate = get_exchange_rate(commission_currency, company_currency, payroll_date)
-            if not rate or not _is_finite_positive(rate):
-                frappe.throw(
-                    _("Missing exchange rate from {0} to {1}.").format(commission_currency, company_currency)
-                )
-            commission_to_company_rate = rate
-        company_amount = flt(commission_amount * commission_to_company_rate, currency_precision(company_currency))
 
-    # Salary to commission rate.
+            commission_to_company_rate = get_exchange_rate(
+                commission_currency, company_currency, payroll_date
+            )
+        if not _is_finite_positive(commission_to_company_rate):
+            frappe.throw(
+                _("Missing exchange rate from {0} to {1}.").format(
+                    commission_currency, company_currency
+                )
+            )
+        company_amount = flt(
+            commission_amount * commission_to_company_rate,
+            currency_precision(company_currency),
+        )
+
+    # Salary -> commission rate (to-units per from-unit, ERPNext convention).
     salary_to_commission_rate = 1.0
     salary_to_commission_date = payroll_date
     if salary_currency != commission_currency:
-        # Reuse inverse of saved settlement FX rate when currencies are
-        # swapped (saved rate is commission->salary, need salary->commission).
-        saved_rate = flt(sett.settlement_fx_rate)
-        saved_date = getattr(sett, "settlement_fx_date", None)
-        if saved_rate > 0 and _is_finite_positive(saved_rate):
-            # Saved rate is commission->salary; inverse is salary->commission.
-            inverse = 1.0 / saved_rate
-            if _is_finite_positive(inverse):
-                salary_to_commission_rate = inverse
-                if saved_date:
-                    salary_to_commission_date = saved_date
-            else:
-                from frappe.utils import get_exchange_rate
-                rate = get_exchange_rate(salary_currency, commission_currency, payroll_date)
-                if not rate or not _is_finite_positive(rate):
-                    frappe.throw(
-                        _("Missing exchange rate from {0} to {1}.").format(salary_currency, commission_currency)
-                    )
-                salary_to_commission_rate = rate
-        else:
-            from frappe.utils import get_exchange_rate
-            rate = get_exchange_rate(salary_currency, commission_currency, payroll_date)
-            if not rate or not _is_finite_positive(rate):
-                frappe.throw(
-                    _("Missing exchange rate from {0} to {1}.").format(salary_currency, commission_currency)
+        from frappe.utils import get_exchange_rate
+
+        rate = get_exchange_rate(salary_currency, commission_currency, payroll_date)
+        if not _is_finite_positive(rate):
+            frappe.throw(
+                _("Missing exchange rate from {0} to {1}.").format(
+                    salary_currency, commission_currency
                 )
-            salary_to_commission_rate = rate
+            )
+        salary_to_commission_rate = rate
 
     # Validate finite amounts.
     if not _is_finite_positive(company_amount):
