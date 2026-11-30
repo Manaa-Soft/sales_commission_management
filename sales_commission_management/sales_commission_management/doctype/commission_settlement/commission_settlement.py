@@ -1184,10 +1184,22 @@ class CommissionSettlement(Document):
 
 
 def _reserved_for_entry(entry_name, exclude_settlement=None):
-    """Sum of amounts reserved by other (submitted) settlements for an entry.
+    """Outstanding (unpaid) reservation for an entry across other submitted
+    settlements.
 
-    Fails closed: any database error propagates instead of silently returning 0.
-    Uses a request-scoped cache to avoid N+1 queries across entries.
+    Unlike a historical sum of ``amount_included``, this computes the unpaid
+    portion of each submitted settlement item, using the Commission Payout
+    Event ledger as the source of truth:
+
+        remaining = max(0, amount_included - net_paid_for_item)
+
+    where ``net_paid_for_item`` = Payout - Payout Reversal for the events
+    linked to that settlement item.
+
+    Fail closed: a database/ledger error propagates. Ambiguous event
+    attribution (legacy events that cannot be unambiguously linked to a
+    single settlement item) keeps the full reservation rather than releasing
+    it. Uses a request-scoped cache.
     """
     cache = getattr(frappe.local, "commission_reserved_cache", None)
     if cache is None:
@@ -1217,10 +1229,87 @@ def _reserved_for_entry(entry_name, exclude_settlement=None):
                 "commission_ledger_entry": entry_name,
                 "parent": ["in", settlement_names],
             },
-            fields=["amount_included"],
-        )
-        for r in items or []:
-            total += flt(r.get("amount_included"))
+            fields=["name", "amount_included", "parent"],
+        ) or []
+        # All submitted payout events for the involved settlements.
+        all_events = frappe.get_all(
+            "Commission Payout Event",
+            filters={"settlement": ["in", settlement_names], "docstatus": 1},
+            fields=[
+                "name",
+                "event_type",
+                "commission_amount",
+                "settlement_item",
+                "commission_entry",
+                "settlement",
+            ],
+        ) or []
+
+        # Index events by settlement_item (primary, unambiguous link).
+        events_by_item = {}
+        for e in all_events:
+            si = e.get("settlement_item") if isinstance(e, dict) else getattr(e, "settlement_item", None)
+            if si:
+                events_by_item.setdefault(si, []).append(e)
+
+        # Count sibling items sharing the same (parent) for legacy ambiguity.
+        items_by_parent = {}
+        for it in items:
+            items_by_parent.setdefault(it.get("parent"), []).append(it)
+
+        for it in items:
+            amount_included = flt(it.get("amount_included"))
+            if amount_included <= 0:
+                continue
+            item_name = it.get("name")
+            parent = it.get("parent")
+
+            item_events = list(events_by_item.get(item_name, []))
+
+            # Legacy fallback: events without a settlement_item that match
+            # settlement + commission_entry. Only apply when unambiguous (a
+            # single settlement item for this entry in that settlement).
+            sibling_items = items_by_parent.get(parent) or []
+            legacy_candidates = []
+            for e in all_events:
+                si = e.get("settlement_item") if isinstance(e, dict) else getattr(e, "settlement_item", None)
+                if si:
+                    continue
+                sett = e.get("settlement") if isinstance(e, dict) else getattr(e, "settlement", None)
+                ce = e.get("commission_entry") if isinstance(e, dict) else getattr(e, "commission_entry", None)
+                if sett == parent and ce == entry_name:
+                    legacy_candidates.append(e)
+            if legacy_candidates and len(sibling_items) == 1:
+                item_events = item_events + legacy_candidates
+            # If ambiguous (multiple siblings), keep full reservation by
+            # ignoring legacy candidates (net_paid stays as primary only).
+
+            # Net paid for this item from the ledger. Fail closed on ambiguity
+            # by leaving net_paid at 0 when attribution is unreliable.
+            net_paid_item = 0.0
+            try:
+                payout_total = 0.0
+                reversal_total = 0.0
+                for e in item_events:
+                    et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
+                    amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
+                    amt = flt(amt or 0)
+                    if et == "Payout":
+                        payout_total += amt
+                    elif et == "Payout Reversal":
+                        reversal_total += amt
+                net_paid_item = flt(payout_total - reversal_total)
+                if net_paid_item < 0:
+                    net_paid_item = 0.0
+            except Exception:
+                # Fail closed: keep full reservation.
+                net_paid_item = 0.0
+
+            remaining = amount_included - net_paid_item
+            if remaining < 0:
+                remaining = 0.0
+            total += remaining
+
     result = flt(total, 6)
     if cache is not None:
         cache[cache_key] = result
@@ -1316,9 +1405,12 @@ def _reclassified_for_entry(entry_name, exclude_settlement=None, use_company_amo
 
 def _available_balance_for_entry(entry_name, exclude_settlement=None):
     entry = frappe.get_doc("Commission Entry", entry_name)
-    collection_eligible = flt(getattr(entry, "collection_eligible_amount", 0))
+    currency = getattr(entry, "commission_currency", None)
+    precision = _cp(currency) if currency else 2
+
+    collection_eligible = flt(getattr(entry, "collection_eligible_amount", 0), precision)
     if collection_eligible <= 0:
-        collection_eligible = flt(getattr(entry, "payable_amount", 0))
+        collection_eligible = flt(getattr(entry, "payable_amount", 0), precision)
 
     # Net in linked Return Adjustment events so returns reduce availability.
     # Fail closed: a database error must propagate, not be silently treated as
@@ -1338,14 +1430,41 @@ def _available_balance_for_entry(entry_name, exclude_settlement=None):
         ],
     )
     for r in returns or []:
-        ce = flt(r.get("collection_eligible_amount"))
+        ce = flt(r.get("collection_eligible_amount"), precision)
         if ce == 0:
-            ce = flt(r.get("payable_amount"))
+            ce = flt(r.get("payable_amount"), precision)
         collection_eligible += ce
 
-    settled = flt(getattr(entry, "settled_amount", 0))
+    # Net paid for this entry from the authoritative payout event ledger
+    # (Payout - Payout Reversal), including reversals. Do not rely on cached
+    # Commission Entry.paid_amount / settled_amount projections.
+    net_paid_entry = 0.0
+    payout_events = frappe.get_all(
+        "Commission Payout Event",
+        filters={"commission_entry": entry_name, "docstatus": 1},
+        fields=["event_type", "commission_amount", "commission_currency"],
+    ) or []
+    payout_total = 0.0
+    reversal_total = 0.0
+    for e in payout_events:
+        et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
+        amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
+        ec = e.get("commission_currency") if isinstance(e, dict) else getattr(e, "commission_currency", None)
+        if ec and currency and ec != currency:
+            frappe.throw(
+                _("Currency mismatch in payout event for entry {0}.").format(entry_name)
+            )
+        amt = flt(amt or 0, precision)
+        if et == "Payout":
+            payout_total += amt
+        elif et == "Payout Reversal":
+            reversal_total += amt
+    net_paid_entry = flt(payout_total - reversal_total, precision)
+    if net_paid_entry < 0:
+        net_paid_entry = 0.0
+
     reserved_other = _reserved_for_entry(entry_name, exclude_settlement=exclude_settlement)
-    collection_available = collection_eligible - reserved_other - settled
+    collection_available = collection_eligible - net_paid_entry - reserved_other
     if collection_available < 0:
         collection_available = 0.0
     # Determine accounting mode (fail closed).
@@ -1371,7 +1490,7 @@ def _available_balance_for_entry(entry_name, exclude_settlement=None):
         available = collection_available
     if available < 0:
         available = 0.0
-    return flt(available, 2)
+    return flt(available, precision)
 
 
 @frappe.whitelist()
