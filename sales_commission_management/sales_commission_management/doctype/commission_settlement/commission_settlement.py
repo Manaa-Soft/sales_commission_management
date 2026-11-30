@@ -707,7 +707,15 @@ class CommissionSettlement(Document):
         for e in events or []:
             et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
             amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
-            amt = flt(amt or 0, precision)
+            if amt is None:
+                frappe.throw(
+                    _(
+                        "Payout event {0} is missing a commission amount."
+                    ).format(
+                        e.get("name") if isinstance(e, dict) else getattr(e, "name", None)
+                    )
+                )
+            amt = flt(amt, precision)
             if et == "Payout":
                 payout_total += amt
             elif et == "Payout Reversal":
@@ -715,7 +723,7 @@ class CommissionSettlement(Document):
         payout_total = flt(payout_total, precision)
         reversal_total = flt(reversal_total, precision)
         net_paid = flt(payout_total - reversal_total, precision)
-        tol = 1.0 / (10 ** precision) if precision else 0.005
+        tol = 1.0 / (10 ** precision) if precision is not None else 0.005
         if net_paid > tol:
             frappe.throw(
                 _(
