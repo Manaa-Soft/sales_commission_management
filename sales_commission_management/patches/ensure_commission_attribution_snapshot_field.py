@@ -32,13 +32,14 @@ def execute():
     # - Genuinely unset values (NULL/empty, pre-schema) are inferred safely.
     # - Plans where contributor_source == "Sales Invoice Sales Team" but which
     #   already have Commission Contributor rows are AMBIGUOUS: the schema
-    #   default may have filled the value during synchronization. These are NOT
-    #   overwritten; they are recorded in an audit log for administrative
-    #   review.
+    #   default may have filled the value during synchronization. These are
+    #   resolved by inferring prior behaviour from the existing contributor rows
+    #   (a plan with contributors was a fixed-contributor plan) and recorded in
+    #   an audit log for traceability.
     if not frappe.db.has_column("Commission Plan", "contributor_source"):
         return
     all_plans = frappe.get_all("Commission Plan", pluck="name")
-    ambiguous = []
+    resolved = []
     for pname in all_plans:
         current = frappe.db.get_value("Commission Plan", pname, "contributor_source")
         has_contribs = bool(
@@ -58,11 +59,24 @@ def execute():
             )
             continue
         if current == "Sales Invoice Sales Team" and has_contribs:
-            ambiguous.append((pname, current))
-    if ambiguous:
-        lines = ["Commission Plan contributor_source migration audit (F-11):"]
-        lines.append("Commission Plan\tExisting contributors\tCurrent source\tSuggested action")
-        for pname, cur in ambiguous:
-            lines.append("{0}\tYes\t{1}\tReview".format(pname, cur))
+            # Ambiguous (F-11): the schema default may have filled
+            # "Sales Invoice Sales Team" on a plan that already carries fixed
+            # Commission Contributor rows. Infer prior behaviour from those rows:
+            # a plan with contributors was a fixed-contributor plan, so resolve to
+            # "Plan Contributors" instead of leaving it for manual review. Record
+            # the resolution for audit traceability.
+            frappe.db.set_value(
+                "Commission Plan",
+                pname,
+                "contributor_source",
+                "Plan Contributors",
+                update_modified=False,
+            )
+            resolved.append(pname)
+    if resolved:
+        lines = ["Commission Plan contributor_source migration resolved (F-11):"]
+        lines.append("Commission Plan\tExisting contributors\tResolved source")
+        for pname in resolved:
+            lines.append("{0}\tYes\tPlan Contributors".format(pname))
         frappe.log_error("\n".join(lines), "Commission Contributor Source Migration Audit")
     # Do not commit here; Frappe manages the transaction for patches/migrate.
