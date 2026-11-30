@@ -723,8 +723,7 @@ class CommissionSettlement(Document):
         payout_total = flt(payout_total, precision)
         reversal_total = flt(reversal_total, precision)
         net_paid = flt(payout_total - reversal_total, precision)
-        tol = 1.0 / (10 ** precision) if precision is not None else 0.005
-        if net_paid > tol:
+        if net_paid > 0:
             frappe.throw(
                 _(
                     "Cannot cancel settlement {0}: submitted payout events still "
@@ -732,7 +731,7 @@ class CommissionSettlement(Document):
                     "Entries first."
                 ).format(self.name, net_paid)
             )
-        if net_paid < -tol:
+        if net_paid < 0:
             # An impossible negative net payout indicates an accounting
             # integrity error; do not silently permit cancellation.
             frappe.throw(
