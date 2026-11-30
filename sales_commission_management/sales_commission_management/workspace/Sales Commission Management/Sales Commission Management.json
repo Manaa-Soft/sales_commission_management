@@ -295,8 +295,21 @@
   {
    "child": 0,
    "collapsible": 1,
-   "icon": "settings",
+   "icon": "chart-column",
    "indent": 0,
+   "keep_closed": 0,
+   "label": "Dashboard",
+   "link_to": "Sales Commission Management",
+   "link_type": "Dashboard",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "settings",
+   "indent": 1,
    "keep_closed": 0,
    "label": "Plans & Rules",
    "link_type": "",
@@ -307,6 +320,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Plan",
@@ -319,6 +333,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Rule",
@@ -331,6 +346,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Slab",
@@ -343,6 +359,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Contributor",
@@ -356,7 +373,7 @@
    "child": 0,
    "collapsible": 1,
    "icon": "file-text",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Commission Ledger",
    "link_type": "",
@@ -367,6 +384,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Entry",
@@ -380,7 +398,7 @@
    "child": 0,
    "collapsible": 1,
    "icon": "coins",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Settlements",
    "link_type": "",
@@ -391,6 +409,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Settlement",
@@ -403,6 +422,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Accrual Batch",
@@ -416,7 +436,7 @@
    "child": 0,
    "collapsible": 1,
    "icon": "calendar",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Periods & Targets",
    "link_type": "",
@@ -427,6 +447,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Period",
@@ -439,6 +460,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Target",
@@ -452,7 +474,7 @@
    "child": 0,
    "collapsible": 1,
    "icon": "settings",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Settings",
    "link_type": "",
@@ -463,6 +485,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Settings",
