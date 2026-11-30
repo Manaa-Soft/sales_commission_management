@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -59,7 +59,7 @@ def get_columns():
 
 
 def get_data(filters):
-    flt_filters = {"docstatus": ["!=", 2]}
+    flt_filters = {"docstatus": 1}
     if filters.get("beneficiary_type"):
         flt_filters["beneficiary_type"] = filters["beneficiary_type"]
 
@@ -84,10 +84,11 @@ def get_data(filters):
             r.sales_person if r.beneficiary_type == "Sales Person" else r.sales_partner
         )
         target = flt(r.target_value)
-        attainment = flt(
-            r.attainment_percentage
-        )  # placeholder until recompute_period_slabs is real
-        pct = (attainment / target * 100.0) if target else 0.0
+        # attainment_percentage is stored as a percent (0-100). Use it
+        # directly as the achievement percentage; the raw attainment amount is
+        # not yet computed by recompute_period_slabs.
+        achievement_pct = flt(r.attainment_percentage)
+        attainment = 0.0  # placeholder until recompute_period_slabs is real
         data.append(
             {
                 "beneficiary_type": r.beneficiary_type,
@@ -95,7 +96,7 @@ def get_data(filters):
                 "target_metric": r.target_metric,
                 "target_value": flt(target, 2),
                 "attainment": flt(attainment, 2),
-                "achievement_pct": flt(pct, 2),
+                "achievement_pct": flt(achievement_pct, 2),
                 "period_type": r.period_type,
             }
         )

@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -78,7 +78,7 @@ def get_columns():
 
 
 def get_data(filters):
-    flt_filters = {"beneficiary_type": "Sales Person", "docstatus": ["!=", 2]}
+    flt_filters = {"beneficiary_type": "Sales Person", "docstatus": 1}
     if filters.get("sales_person"):
         expanded = _expand_sales_person(filters["sales_person"])
         if len(expanded) == 1:

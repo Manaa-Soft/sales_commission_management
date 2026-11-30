@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -54,7 +54,7 @@ def get_columns():
 
 
 def get_data(filters):
-    flt_filters = {}
+    flt_filters = {"docstatus": 1, "status": ["!=", "Cancelled"]}
     if filters.get("company"):
         flt_filters["company"] = filters["company"]
 

@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -94,7 +94,6 @@ def get_data(filters):
             "company_basis_amount",
             "commission_basis",
             "earned_commission",
-            "earned_commission",
         ],
         limit_page_length=0,
     )
@@ -119,7 +118,6 @@ def get_data(filters):
             a["total_sales"] += flt(r.company_basis_amount)
         elif r.commission_basis == "Gross Profit":
             a["total_gp"] += flt(r.company_basis_amount)
-            a["total_sales"] += flt(r.company_basis_amount)
 
     # Look up targets
     for sp, a in agg.items():
@@ -129,15 +127,18 @@ def get_data(filters):
                 filters={
                     "beneficiary_type": "Sales Person",
                     "sales_person": sp,
-                    "docstatus": ["!=", 2],
+                    "docstatus": 1,
                 },
                 fields=["target_value", "target_metric"],
+                order_by="modified desc",
                 limit_page_length=1,
             )
             if targets:
                 a["target"] = flt(targets[0].target_value)
+                metric = (targets[0].get("target_metric") or "").lower()
+                base = a["total_gp"] if "gross" in metric else a["total_sales"]
                 a["achievement_pct"] = (
-                    (a["total_sales"] / a["target"] * 100.0) if a["target"] else 0.0
+                    (base / a["target"] * 100.0) if a["target"] else 0.0
                 )
             else:
                 a["target"] = 0.0

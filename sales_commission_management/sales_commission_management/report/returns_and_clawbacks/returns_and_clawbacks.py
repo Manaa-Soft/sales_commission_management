@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -18,6 +18,12 @@ def get_columns():
             "label": _("Date"),
             "fieldtype": "Date",
             "width": 100,
+        },
+        {
+            "fieldname": "event_type",
+            "label": _("Event Type"),
+            "fieldtype": "Data",
+            "width": 130,
         },
         {
             "fieldname": "original_invoice",
@@ -80,7 +86,7 @@ def get_columns():
 
 
 def get_data(filters):
-    flt_filters = {"event_type": "Return Adjustment", "docstatus": 1}
+    flt_filters = {"event_type": ["in", ["Return Adjustment", "Cancellation Reversal"]], "docstatus": 1}
     if filters.get("company"):
         flt_filters["company"] = filters["company"]
     if filters.get("from_date"):
@@ -95,12 +101,15 @@ def get_data(filters):
             ]
         else:
             flt_filters["posting_date"] = ["<=", filters["to_date"]]
+    if filters.get("event_type"):
+        flt_filters["event_type"] = filters["event_type"]
 
     rows = frappe.get_list(
         "Commission Entry",
         filters=flt_filters,
         fields=[
             "posting_date",
+            "event_type",
             "original_invoice",
             "return_invoice",
             "beneficiary_type",
@@ -129,6 +138,7 @@ def get_data(filters):
         data.append(
             {
                 "posting_date": r.posting_date,
+                "event_type": r.event_type,
                 "original_invoice": r.original_invoice,
                 "return_invoice": r.return_invoice,
                 "beneficiary_type": r.beneficiary_type,

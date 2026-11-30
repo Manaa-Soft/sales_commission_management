@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -81,11 +81,34 @@ def get_data(filters):
     rows = frappe.get_list(
         "Commission Entry",
         filters=flt_filters,
-        fields=["item_group", "company_basis_amount", "earned_commission"],
+        fields=[
+            "item_group",
+            "source_row",
+            "company_basis_amount",
+            "earned_commission",
+        ],
         limit_page_length=0,
     )
 
+    # Derive sales (and COGS) from the source Sales Invoice item so the GP %
+    # is meaningful. company_basis_amount is GP for Gross Profit basis. Dedupe
+    # by source_row so multi-beneficiary splits do not repeat the invoice value.
+    seen_rows = set()
+    source_sales = {}
+    for r in rows:
+        sr = r.source_row
+        if sr and sr not in seen_rows:
+            seen_rows.add(sr)
+            try:
+                base_net = frappe.get_cached_value(
+                    "Sales Invoice Item", sr, "base_net_amount"
+                )
+            except Exception:
+                base_net = None
+            source_sales[sr] = flt(base_net) if base_net is not None else 0.0
+
     agg = {}
+    seen_sales_keys = set()
     for r in rows:
         key = r.item_group or _("(none)")
         a = agg.setdefault(
@@ -96,22 +119,31 @@ def get_data(filters):
                 "cogs": 0.0,
                 "gp": 0.0,
                 "commission": 0.0,
+                "sales_rows": set(),
             },
         )
-        # company_basis_amount is GP for Gross Profit basis
         a["gp"] += flt(r.company_basis_amount)
         a["commission"] += flt(r.earned_commission)
+        sr = r.source_row
+        if sr and sr not in a["sales_rows"]:
+            a["sales_rows"].add(sr)
+            a["sales"] += source_sales.get(sr, 0.0)
 
     data = []
     for a in agg.values():
-        gp_pct = (a["gp"] / a["sales"] * 100.0) if a["sales"] else 0.0
-        comm_pct = (a["commission"] / a["gp"] * 100.0) if a["gp"] else 0.0
+        sales = flt(a["sales"])
+        gp = flt(a["gp"])
+        cogs = sales - gp
+        if cogs < 0:
+            cogs = 0.0
+        gp_pct = (gp / sales * 100.0) if sales else 0.0
+        comm_pct = (a["commission"] / gp * 100.0) if gp else 0.0
         data.append(
             {
                 "item_group": a["item_group"],
-                "sales": flt(a["sales"], 2),
-                "cogs": flt(a["cogs"], 2),
-                "gp": flt(a["gp"], 2),
+                "sales": flt(sales, 2),
+                "cogs": flt(cogs, 2),
+                "gp": flt(gp, 2),
                 "gp_pct": flt(gp_pct, 2),
                 "commission": flt(a["commission"], 2),
                 "commission_pct_gp": flt(comm_pct, 2),
