@@ -1618,13 +1618,20 @@ def generate_commission_entries(doc, method=None, force=False):
                     )
                 )
             if _target_value and _target_value > 0:
+                # Quantity targets are tracked in quantity units, not money.
+                # Use the item quantity delta for attainment while keeping the
+                # monetary basis_company for the commission amount (Phase A.1.1).
+                if getattr(plan, "target_metric", None) == "Quantity":
+                    _current_delta = flt(source_qty)
+                else:
+                    _current_delta = basis_company
                 _prev_att = (
                     (_db_cumulative_metric + _running_current_metric[0])
                     / _target_value
                     * 100.0
                 )
                 _after_att = (
-                    (_db_cumulative_metric + _running_current_metric[0] + basis_company)
+                    (_db_cumulative_metric + _running_current_metric[0] + _current_delta)
                     / _target_value
                     * 100.0
                 )
@@ -1661,8 +1668,12 @@ def generate_commission_entries(doc, method=None, force=False):
             item_commission = flt(item_commission) / commission_to_company_rate
 
         # Accumulate this item's basis into the period's running metric so
-        # subsequent items see the updated attainment.
-        _running_current_metric[0] += basis_company
+        # subsequent items see the updated attainment. Quantity targets track
+        # quantity units; monetary targets track the monetary basis (Phase A.1.1).
+        if getattr(plan, "target_metric", None) == "Quantity":
+            _running_current_metric[0] += flt(source_qty)
+        else:
+            _running_current_metric[0] += basis_company
 
         for rep in contributors:
             split_share = (flt(rep.get("allocated_percentage", 0)) or 0) / 100.0

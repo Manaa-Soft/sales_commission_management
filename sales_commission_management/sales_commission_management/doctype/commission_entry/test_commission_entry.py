@@ -10,6 +10,10 @@ from sales_commission_management.sales_commission_management.doctype.commission_
     _METRIC_TO_BASIS,
     _calculate_basis,
 )
+from sales_commission_management.sales_commission_management.doctype.commission_rule.commission_rule import (
+    _BASIS_TO_CALCULATION_BASIS,
+    synchronise_rule_basis_fields,
+)
 
 
 class TestCommissionEngine(IntegrationTestCase):
@@ -94,4 +98,62 @@ class TestCommissionEngine(IntegrationTestCase):
         self.assertNotEqual(
             _METRIC_TO_BASIS["Net Profit"], _METRIC_TO_BASIS["Gross Profit"]
         )
+
+    def test_sync_helper_net_profit(self):
+        # basis authoritative: Net Profit -> Net Profit
+        row = type("Row", (), {})()
+        row.basis = "Net Profit"
+        row.calculation_basis = "Net Sales"
+        synchronise_rule_basis_fields(row)
+        self.assertEqual(row.basis, "Net Profit")
+        self.assertEqual(row.calculation_basis, "Net Profit")
+
+    def test_sync_helper_gross_profit(self):
+        row = type("Row", (), {})()
+        row.basis = "Gross Profit"
+        row.calculation_basis = "Net Sales"
+        synchronise_rule_basis_fields(row)
+        self.assertEqual(row.basis, "Gross Profit")
+        self.assertEqual(row.calculation_basis, "Gross Profit")
+
+    def test_sync_helper_fixed_amount(self):
+        row = type("Row", (), {})()
+        row.basis = "Fixed Amount"
+        row.calculation_basis = None
+        synchronise_rule_basis_fields(row)
+        self.assertEqual(row.basis, "Fixed Amount")
+        self.assertEqual(row.calculation_basis, "Fixed")
+
+    def test_sync_helper_calculation_basis_backfills_basis(self):
+        row = type("Row", (), {})()
+        row.basis = None
+        row.calculation_basis = "Net Profit"
+        synchronise_rule_basis_fields(row)
+        self.assertEqual(row.basis, "Net Profit")
+        self.assertEqual(row.calculation_basis, "Net Profit")
+
+    def test_sync_helper_legacy_quantity_preserved(self):
+        # Legacy Quantity calculation_basis is preserved; basis defaults to
+        # Net Total (explicit compatibility policy, Phase A.1.1).
+        row = type("Row", (), {})()
+        row.basis = None
+        row.calculation_basis = "Quantity"
+        synchronise_rule_basis_fields(row)
+        self.assertEqual(row.calculation_basis, "Quantity")
+        self.assertEqual(row.basis, "Net Total")
+
+    def test_sync_helper_conflict_prefers_basis(self):
+        # Conflicting values resolve according to authoritative basis.
+        row = type("Row", (), {})()
+        row.basis = "Net Profit"
+        row.calculation_basis = "Gross Profit"
+        synchronise_rule_basis_fields(row)
+        self.assertEqual(row.basis, "Net Profit")
+        self.assertEqual(row.calculation_basis, "Net Profit")
+
+    def test_basis_to_calculation_mapping_complete(self):
+        self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Net Total"], "Net Sales")
+        self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Net Profit"], "Net Profit")
+        self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Gross Profit"], "Gross Profit")
+        self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Fixed Amount"], "Fixed")
 

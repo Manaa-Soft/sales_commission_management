@@ -20,36 +20,68 @@ _CALCULATION_BASIS_TO_BASIS = {
 }
 
 
+def synchronise_rule_basis_fields(rule):
+    """Synchronise ``basis`` and ``calculation_basis`` on a single Commission
+    Rule row. ``basis`` is authoritative for monetary bases.
+
+    Legacy ``Quantity`` calculation_basis values are preserved (they drive
+    quantity-based target attainment, not the monetary commission amount) and
+    ``basis`` defaults to ``Net Total`` in that case. This is an explicit
+    compatibility policy, not a silent fallback.
+    """
+    basis = getattr(rule, "basis", None)
+    calc = getattr(rule, "calculation_basis", None)
+
+    if basis in _BASIS_TO_CALCULATION_BASIS:
+        # basis authoritative: mirror to calculation_basis, unless the row
+        # deliberately keeps the legacy Quantity selector.
+        if calc != "Quantity":
+            try:
+                setattr(rule, "calculation_basis", _BASIS_TO_CALCULATION_BASIS[basis])
+            except Exception:
+                pass
+        return
+
+    if calc in _CALCULATION_BASIS_TO_BASIS:
+        try:
+            setattr(rule, "basis", _CALCULATION_BASIS_TO_BASIS[calc])
+        except Exception:
+            pass
+        return
+
+    if calc == "Quantity":
+        # Legacy quantity-only configuration: keep calculation_basis as
+        # Quantity and default basis to Net Total for the monetary commission
+        # amount. Explicit compatibility policy (Phase A.1.1).
+        if not basis:
+            try:
+                setattr(rule, "basis", "Net Total")
+            except Exception:
+                pass
+        return
+
+    # Defaults for fully unspecified rows.
+    if not basis:
+        try:
+            setattr(rule, "basis", "Net Total")
+        except Exception:
+            pass
+    if not calc:
+        try:
+            setattr(rule, "calculation_basis", "Net Sales")
+        except Exception:
+            pass
+
+
+def synchronise_plan_rule_basis_fields(plan):
+    """Synchronise basis fields for every rule in a Commission Plan."""
+    for rule in getattr(plan, "rules", None) or []:
+        synchronise_rule_basis_fields(rule)
+
+
 class CommissionRule(Document):
     def validate(self):
-        self._synchronise_basis_fields()
-
-    def _synchronise_basis_fields(self):
-        basis = getattr(self, "basis", None)
-        calc = getattr(self, "calculation_basis", None)
-
-        if basis and calc:
-            expected_calc = _BASIS_TO_CALCULATION_BASIS.get(basis)
-            # Quantity is a calculation_basis-only concept; do not force it.
-            if expected_calc is not None and calc != expected_calc and calc != "Quantity":
-                # Prefer the authoritative ``basis`` field and mirror it.
-                self.calculation_basis = expected_calc
-                return
-            # If calculation_basis implies a different basis, mirror it back.
-            expected_basis = _CALCULATION_BASIS_TO_BASIS.get(calc)
-            if expected_basis is not None and expected_basis != basis and calc != "Quantity":
-                self.basis = expected_basis
-                return
-        if basis and not calc:
-            mapped = _BASIS_TO_CALCULATION_BASIS.get(basis)
-            if mapped is not None:
-                self.calculation_basis = mapped
-        elif calc and not basis:
-            mapped = _CALCULATION_BASIS_TO_BASIS.get(calc)
-            if mapped is not None:
-                self.basis = mapped
-        # Defaults.
-        if not getattr(self, "basis", None):
-            self.basis = "Net Total"
-        if not getattr(self, "calculation_basis", None):
-            self.calculation_basis = "Net Sales"
+        # Kept for direct child validation; the authoritative sync runs in
+        # CommissionPlan.validate() because Frappe does not invoke child
+        # controllers' validate() during the normal parent save lifecycle.
+        synchronise_rule_basis_fields(self)

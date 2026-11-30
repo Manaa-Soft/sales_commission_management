@@ -3,8 +3,18 @@ from frappe import _
 from frappe.model.document import Document
 
 
+from sales_commission_management.sales_commission_management.doctype.commission_rule.commission_rule import (
+    synchronise_plan_rule_basis_fields,
+)
+
+
 class CommissionPlan(Document):
-    pass
+    def validate(self):
+        # Frappe runs validate() on the parent document only; child table rows'
+        # custom validate() methods are not invoked during the normal parent
+        # save lifecycle. Synchronise the Commission Rule basis fields here so
+        # `basis` (authoritative) and `calculation_basis` can never disagree.
+        synchronise_plan_rule_basis_fields(self)
 
 
 @frappe.whitelist()
