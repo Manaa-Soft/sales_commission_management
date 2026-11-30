@@ -672,6 +672,39 @@ class CommissionSettlement(Document):
                     update_modified=False,
                 )
 
+    def before_cancel(self):
+        # Guard: do not cancel a settlement while unreversed submitted payout
+        # events still count as paid. Require payout Payment Entries to be
+        # reversed first so GL recognition reversal never outruns disbursement.
+        from sales_commission_management.sales_commission_management.payout.status import (
+            _fetch_events,
+        )
+
+        try:
+            events = _fetch_events(self.name)
+        except Exception:
+            events = []
+        payout_total = 0.0
+        reversal_total = 0.0
+        for e in events or []:
+            et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
+            amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
+            amt = flt(amt or 0)
+            if et == "Payout":
+                payout_total += amt
+            elif et == "Payout Reversal":
+                reversal_total += amt
+        net_paid = payout_total - reversal_total
+        tol = 0.005
+        if net_paid > tol:
+            frappe.throw(
+                _(
+                    "Cannot cancel settlement {0}: submitted payout events still "
+                    "record a net paid amount of {1}. Reverse the payout Payment "
+                    "Entries first."
+                ).format(self.name, net_paid)
+            )
+
     def on_cancel(self):
         # Reverse linked financial documents first; abort (propagate) if any
         # required reversal fails so we never leave a cancelled settlement
