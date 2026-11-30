@@ -153,7 +153,7 @@
    "color": "#2980b9",
    "doc_view": "",
    "label": "Commission Payable & Aging",
-   "link_to": "Commission Payable & Aging",
+   "link_to": "Commission Payable Aging",
    "type": "Report",
    "url": ""
   },
@@ -161,7 +161,7 @@
    "color": "#2980b9",
    "doc_view": "",
    "label": "GL Reconciliation",
-   "link_to": "Commission GL Reconciliation",
+   "link_to": "Commission Gl Reconciliation",
    "type": "Report",
    "url": ""
   },
@@ -169,7 +169,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Collection-Based Commission",
-   "link_to": "Collection-Based Commission",
+   "link_to": "Collection Based Commission",
    "type": "Report",
    "url": ""
   },
@@ -185,7 +185,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Commission by Item",
-   "link_to": "Commission by Item",
+   "link_to": "Commission By Item",
    "type": "Report",
    "url": ""
   },
@@ -193,7 +193,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Commission by Item Group",
-   "link_to": "Commission by Item Group",
+   "link_to": "Commission By Item Group",
    "type": "Report",
    "url": ""
   },
@@ -201,7 +201,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Commission by Plan",
-   "link_to": "Commission by Plan",
+   "link_to": "Commission By Plan",
    "type": "Report",
    "url": ""
   },
@@ -209,7 +209,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Returns & Clawbacks",
-   "link_to": "Returns & Clawbacks",
+   "link_to": "Returns And Clawbacks",
    "type": "Report",
    "url": ""
   },
@@ -257,7 +257,7 @@
    "color": "#8e44ad",
    "doc_view": "",
    "label": "Gross Profit vs Commission",
-   "link_to": "Gross Profit vs Commission",
+   "link_to": "Gross Profit Vs Commission",
    "type": "Report",
    "url": ""
   },
@@ -265,7 +265,7 @@
    "color": "#8e44ad",
    "doc_view": "",
    "label": "Commission ROI by Item Group",
-   "link_to": "Commission ROI by Item Group",
+   "link_to": "Commission Roi By Item Group",
    "type": "Report",
    "url": ""
   },
@@ -299,7 +299,7 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Plans & Rules",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -359,7 +359,7 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Ledger",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -383,7 +383,7 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Settlements",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -419,7 +419,7 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Periods & Targets",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -455,7 +455,7 @@
    "indent": 0,
    "keep_closed": 0,
    "label": "Settings",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
