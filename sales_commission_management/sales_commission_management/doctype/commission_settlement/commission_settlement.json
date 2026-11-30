@@ -321,7 +321,7 @@
       "options": "Not Paid\nPayroll Accrued\nDisbursement Recorded\nPartially Paid\nPaid\nRecovery Due\nRecovered\nCancelled",
       "default": "Not Paid",
       "read_only": 1,
-      "in_list_view": 1,
+      "in_list_view": 0,
       "in_standard_filter": 1
     },
     {

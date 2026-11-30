@@ -1,26 +1,41 @@
 frappe.listview_settings["Commission Entry"] = {
     onload: function (listview) {
-        if (listview.view === "List") {
-            listview.columns = listview.columns.map((col) => {
-                if (!col.df) return col;
-                const renames = {
-                    status: __("Commission Payment Status"),
-                    collection_status: __("Customer Collection"),
-                    outstanding_amount: __("Remaining Commission"),
-                    earned_commission: __("Total Commission"),
-                    paid_amount: __("Paid"),
-                    sales_invoice: __("Sales Invoice"),
-                    sales_person: __("Sales Person"),
-                    item_name: __("Item"),
-                    posting_date: __("Posting Date"),
+        if (listview.view !== "List") return;
+
+        const renames = {
+            collection_status: __("Customer Collection"),
+            outstanding_amount: __("Remaining Commission"),
+            earned_commission: __("Total Commission"),
+            paid_amount: __("Paid"),
+            sales_invoice: __("Sales Invoice"),
+            sales_person: __("Sales Person"),
+            item_name: __("Item"),
+            posting_date: __("Posting Date"),
+        };
+
+        listview.columns = listview.columns.map((col) => {
+            // Special Frappe status indicator column
+            if (col.type === "Status") {
+                return {
+                    ...col,
+                    df: {
+                        ...(col.df || {}),
+                        fieldname: "status",
+                        label: __("Commission Payment Status"),
+                    },
                 };
-                if (col.df.fieldname in renames) {
-                    return { ...col, df: { ...col.df, label: renames[col.df.fieldname] } };
-                }
-                return col;
-            });
-            listview.render_header(true);
-        }
+            }
+
+            if (!col.df) return col;
+
+            const label = renames[col.df.fieldname];
+
+            return label
+                ? { ...col, df: { ...col.df, label } }
+                : col;
+        });
+
+        listview.render_header(true);
     },
 
     add_fields: [
@@ -37,11 +52,13 @@ frappe.listview_settings["Commission Entry"] = {
     ],
 
     get_indicator: function (doc) {
-        if (doc.docstatus === 0) {
+        const docstatus = Number(doc.docstatus || 0);
+
+        if (docstatus === 0) {
             return [__("Draft"), "gray", "docstatus,=,0"];
         }
 
-        if (doc.docstatus === 2) {
+        if (docstatus === 2) {
             return [__("Cancelled"), "gray", "docstatus,=,2"];
         }
 
@@ -56,9 +73,14 @@ frappe.listview_settings["Commission Entry"] = {
             "Adjusted": ["Adjusted", "gray"],
         };
 
-        const [label, color] = states[doc.status] || ["Unknown", "gray"];
+        const [label, color] =
+            states[doc.status] || ["Unknown", "gray"];
 
-        return [__(label), color, "status,=," + doc.status];
+        return [
+            __(label),
+            color,
+            "status,=," + doc.status,
+        ];
     },
 
     formatters: {
@@ -69,9 +91,13 @@ frappe.listview_settings["Commission Entry"] = {
                 "Eligible": ["Fully Collected", "green"],
             };
 
-            const [label, color] = states[value] || [value || __("Unknown"), "gray"];
+            const [label, theme] =
+                states[value] || [value || __("Unknown"), "gray"];
 
-            return '<span class="indicator-pill ' + color + '">' + __(label) + "</span>";
+            return frappe.ui.badge.html({
+                label: __(label),
+                theme: theme,
+            });
         },
     },
 };
