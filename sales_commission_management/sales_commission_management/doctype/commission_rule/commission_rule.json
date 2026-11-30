@@ -114,6 +114,8 @@
       "label": "Calculation Basis",
       "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nFixed",
       "default": "Net Sales",
+      "read_only": 1,
+      "description": "Legacy selector; synchronised from basis. Do not edit directly.",
       "in_list_view": 1
     },
     {

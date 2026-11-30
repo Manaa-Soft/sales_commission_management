@@ -420,8 +420,127 @@ def _match_rule(plan, item_code, item_group):
     return None
 
 
-def _calculate_basis(item, rule, doc):
-    """Return (basis_name, basis_company, basis_txn, source_qty, source_uom)."""
+def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
+    """Return the factor to convert a quantity from ``from_uom`` to ``to_uom``.
+
+    Prefers the item's own UOM Conversion Detail rows (ERPNext item-specific
+    factors) and falls back to the global UOM Conversion Factor table. Returns
+    1.0 when no conversion can be resolved (best-effort, never throws).
+    """
+    from_uom = (from_uom or "").strip() if isinstance(from_uom, str) else from_uom
+    to_uom = (to_uom or "").strip() if isinstance(to_uom, str) else to_uom
+    if not from_uom or not to_uom or from_uom == to_uom:
+        return 1.0
+    # Item-specific conversion (from_uom -> stock_uom and to_uom -> stock_uom).
+    try:
+        from erpnext.stock.get_item_details import get_conversion_factor
+
+        f_from = flt(
+            (get_conversion_factor(item_code, from_uom) or {}).get("conversion_factor")
+            or 0
+        )
+        f_to = flt(
+            (get_conversion_factor(item_code, to_uom) or {}).get("conversion_factor")
+            or 0
+        )
+        if not f_from:
+            f_from = 1.0
+        if not f_to:
+            f_to = 1.0
+        if f_from and f_to:
+            return flt(f_from / f_to, 6) or 1.0
+    except Exception:
+        pass
+    # Global UOM conversion factor table.
+    try:
+        from erpnext.stock.doctype.item.item import get_uom_conv_factor
+
+        val = get_uom_conv_factor(from_uom, to_uom)
+        if val:
+            return flt(val, 6) or 1.0
+    except Exception:
+        pass
+    return 1.0
+
+
+def _plan_quantity_target_uom(plan):
+    """Return the single target UOM used by a Quantity plan.
+
+    Returns None for non-Quantity plans. Enforces that all Quantity targets
+    in the plan share one target UOM (plan-wide policy). Raises when mixed.
+    """
+    if not plan or getattr(plan, "target_metric", None) != "Quantity":
+        return None
+    uoms = set()
+    for t in getattr(plan, "targets", None) or []:
+        u = getattr(t, "target_uom", None)
+        if u:
+            uoms.add(u)
+    if len(uoms) > 1:
+        frappe.throw(
+            _(
+                "Commission Plan {0} has Quantity targets with mixed target UOMs "
+                "({1}). A plan must use a single target UOM."
+            ).format(getattr(plan, "name", None), ", ".join(sorted(uoms)))
+        )
+    if len(uoms) == 1:
+        return next(iter(uoms))
+    return None
+
+
+def _validate_plan_target_consistency(plan):
+    """Enforce a single plan-wide target configuration.
+
+    All targets must share the same target metric, period type, and (for
+    Quantity) target UOM. Raises on inconsistency.
+    """
+    if not plan:
+        return
+    targets = getattr(plan, "targets", None) or []
+    if not targets:
+        return
+    metrics = {getattr(t, "target_metric", None) for t in targets}
+    metrics.discard(None)
+    if len(metrics) > 1:
+        frappe.throw(
+            _(
+                "Commission Plan {0} has targets with mixed target metrics "
+                "({1})."
+            ).format(getattr(plan, "name", None), ", ".join(sorted(metrics)))
+        )
+    # Targets must agree with the plan-level target metric when both are set.
+    plan_metric = getattr(plan, "target_metric", None)
+    if plan_metric and metrics and plan_metric not in metrics:
+        frappe.throw(
+            _(
+                "Commission Plan {0} target metric '{1}' does not match its "
+                "target rows ({2})."
+            ).format(
+                getattr(plan, "name", None),
+                plan_metric,
+                ", ".join(sorted(metrics)),
+            )
+        )
+    periods = {getattr(t, "period_type", None) for t in targets}
+    periods.discard(None)
+    if len(periods) > 1:
+        frappe.throw(
+            _(
+                "Commission Plan {0} has targets with mixed period types "
+                "({1})."
+            ).format(getattr(plan, "name", None), ", ".join(sorted(periods)))
+        )
+    if (metrics == {"Quantity"} or plan_metric == "Quantity"):
+        _plan_quantity_target_uom(plan)
+
+
+def _calculate_basis(item, rule, doc, target_uom=None):
+    """Return (basis_name, basis_company, basis_txn, source_qty, source_uom).
+
+    When ``target_uom`` is given, ``source_qty``/``source_uom`` are normalised
+    into that UOM so quantity attainment is consistent across items whose
+    native UOM differs from the target UOM.
+    """
     company = doc.company
     company_currency = _company_currency(company)
     net_company = flt(getattr(item, "base_net_amount", None))
@@ -469,17 +588,26 @@ def _calculate_basis(item, rule, doc):
         basis_txn = net_txn
         basis_name = "Net Total"
 
+    # Normalise the quantity snapshot into the target UOM when requested.
+    _src_qty = flt(item.qty)
+    _src_uom = getattr(item, "uom", None)
+    if target_uom and _src_uom and _src_uom != target_uom:
+        _src_qty = flt(_src_qty * _conversion_factor_item_to_uom(
+            getattr(item, "item_code", None), _src_uom, target_uom
+        ), 6)
+        _src_uom = target_uom
+
     if basis_company < 0 and not getattr(rule, "allow_negative_basis", 0):
-        return basis_name, 0.0, 0.0, flt(item.qty), getattr(item, "uom", None)
+        return basis_name, 0.0, 0.0, _src_qty, _src_uom
     if basis_company == 0:
-        return basis_name, 0.0, 0.0, flt(item.qty), getattr(item, "uom", None)
+        return basis_name, 0.0, 0.0, _src_qty, _src_uom
 
     return (
         basis_name,
         flt(basis_company, 6),
         flt(basis_txn, 6),
-        flt(item.qty),
-        getattr(item, "uom", None),
+        _src_qty,
+        _src_uom,
     )
 
 
@@ -1529,6 +1657,10 @@ def generate_commission_entries(doc, method=None, force=False):
     slabs = plan.get("slabs") or []
     slab_method = getattr(plan, "slab_calculation_method", None) or "Progressive"
 
+    # Quantity target UOM (plan-wide). Enforce consistency at generation time.
+    _validate_plan_target_consistency(plan)
+    _quantity_target_uom = _plan_quantity_target_uom(plan)
+
     fixed_invoice_rules_applied = set()
 
     # Plan-level target value and cumulative target metric for the period.
@@ -1577,7 +1709,7 @@ def generate_commission_entries(doc, method=None, force=False):
                 continue
 
         basis_name, basis_company, basis_txn, source_qty, source_uom = _calculate_basis(
-            item, rule, doc
+            item, rule, doc, target_uom=_quantity_target_uom
         )
         if basis_company <= 0:
             continue
@@ -1658,10 +1790,19 @@ def generate_commission_entries(doc, method=None, force=False):
             if flt(getattr(rule, "fixed_amount", 0)):
                 item_commission += flt(getattr(rule, "fixed_amount", 0)) * flt(item.qty)
 
+        _is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
+        # Preserve eligible quantity progress even when the commission earned on
+        # this item is zero (e.g. a slab whose first payable threshold has not
+        # yet been reached). Accumulate in-memory and persist a zero-value
+        # progress entry below so subsequent invoices see the advancement.
         if item_commission <= 0 and not getattr(rule, "allow_negative_basis", 0):
-            continue
+            if not _is_quantity_target:
+                continue
+            # progress-only: do not skip; persist a zero-commission entry.
 
-        item_commission = _apply_floor_cap(item_commission, rule)
+        # Do not apply floor/cap to progress-only (zero-commission) items.
+        if not (item_commission <= 0 and _is_quantity_target):
+            item_commission = _apply_floor_cap(item_commission, rule)
 
         # Convert from company currency to the selected commission currency.
         if commission_to_company_rate and commission_to_company_rate != 1.0:
@@ -1702,7 +1843,11 @@ def generate_commission_entries(doc, method=None, force=False):
                 if commission_to_company_rate and commission_to_company_rate != 1.0:
                     rep_commission = flt(rep_commission) / commission_to_company_rate
                 rep_commission = _apply_floor_cap(rep_commission, rule)
-                if rep_commission <= 0 and not flt(getattr(rule, "fixed_amount", 0)):
+                if (
+                    rep_commission <= 0
+                    and not flt(getattr(rule, "fixed_amount", 0))
+                    and not _is_quantity_target
+                ):
                     continue
                 _insert_entry(
                     doc,
@@ -1740,7 +1885,7 @@ def generate_commission_entries(doc, method=None, force=False):
             # substitute the native Sales Person master rate.
             rep_commission = item_commission * split_share
 
-            if rep_commission <= 0:
+            if rep_commission <= 0 and not _is_quantity_target:
                 continue
 
             beneficiary = rep.get("sales_person")
@@ -1792,7 +1937,7 @@ def generate_commission_entries(doc, method=None, force=False):
                 # Respect the matched rule's calculation basis (Gross Profit /
                 # Net Total / etc.) instead of always using Net Total.
                 basis_name, basis_company, basis_txn, source_qty, source_uom = _calculate_basis(
-                    item, _partner_rule, doc
+                    item, _partner_rule, doc, target_uom=_quantity_target_uom
                 )
                 if basis_company <= 0:
                     continue
@@ -4193,7 +4338,11 @@ _METRIC_TO_BASIS = {
 
 
 def _plan_target_value(plan):
-    """Sum target values from plan's targets child table."""
+    """Sum target values from plan's targets child table.
+
+    Plan-wide policy: targets are assumed to share one metric, period, and
+    (for Quantity) UOM. Consistency is enforced at plan save time.
+    """
     total = 0.0
     for t in plan.get("targets") or []:
         total += flt(getattr(t, "target_value", 0))

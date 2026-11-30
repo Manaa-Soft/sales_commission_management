@@ -6,6 +6,9 @@ from frappe.model.document import Document
 from sales_commission_management.sales_commission_management.doctype.commission_rule.commission_rule import (
     synchronise_plan_rule_basis_fields,
 )
+from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+    _validate_plan_target_consistency,
+)
 
 
 class CommissionPlan(Document):
@@ -15,6 +18,8 @@ class CommissionPlan(Document):
         # save lifecycle. Synchronise the Commission Rule basis fields here so
         # `basis` (authoritative) and `calculation_basis` can never disagree.
         synchronise_plan_rule_basis_fields(self)
+        # Enforce a single plan-wide target configuration (metric, period, UOM).
+        _validate_plan_target_consistency(self)
 
 
 @frappe.whitelist()

@@ -6,6 +6,11 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 from sales_commission_management.sales_commission_management.doctype.commission_rule.commission_rule import (
     synchronise_plan_rule_basis_fields,
 )
+from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+    _plan_quantity_target_uom,
+    _validate_plan_target_consistency,
+    _conversion_factor_item_to_uom,
+)
 
 
 class TestCommissionPlan(IntegrationTestCase):
@@ -52,3 +57,52 @@ class TestCommissionPlan(IntegrationTestCase):
         plan.rules = None
         # Must not raise.
         synchronise_plan_rule_basis_fields(plan)
+
+    def test_quantity_target_uom_single(self):
+        plan = type("Plan", (), {})()
+        plan.target_metric = "Quantity"
+        t1 = type("T", (), {})()
+        t1.target_uom = "Box"
+        plan.targets = [t1]
+        self.assertEqual(_plan_quantity_target_uom(plan), "Box")
+
+    def test_quantity_target_uom_mixed_raises(self):
+        plan = type("Plan", (), {})()
+        plan.target_metric = "Quantity"
+        t1 = type("T", (), {})()
+        t1.target_uom = "Box"
+        t2 = type("T", (), {})()
+        t2.target_uom = "Nos"
+        plan.targets = [t1, t2]
+        with self.assertRaises(Exception):
+            _plan_quantity_target_uom(plan)
+
+    def test_validate_target_consistency_ok(self):
+        plan = type("Plan", (), {})()
+        plan.name = "P"
+        plan.target_metric = "Quantity"
+        t1 = type("T", (), {})()
+        t1.target_metric = "Quantity"
+        t1.target_uom = "Nos"
+        t1.period_type = "Monthly"
+        plan.targets = [t1]
+        # Must not raise.
+        _validate_plan_target_consistency(plan)
+
+    def test_validate_target_consistency_mixed_metric_raises(self):
+        plan = type("Plan", (), {})()
+        plan.name = "P"
+        plan.target_metric = "Quantity"
+        t1 = type("T", (), {})()
+        t1.target_metric = "Net Sales"
+        t1.target_uom = None
+        t1.period_type = "Monthly"
+        plan.targets = [t1]
+        with self.assertRaises(Exception):
+            _validate_plan_target_consistency(plan)
+
+    def test_conversion_factor_same_uom(self):
+        self.assertEqual(_conversion_factor_item_to_uom("ITEM", "Nos", "Nos"), 1.0)
+
+    def test_conversion_factor_empty(self):
+        self.assertEqual(_conversion_factor_item_to_uom(None, None, None), 1.0)
