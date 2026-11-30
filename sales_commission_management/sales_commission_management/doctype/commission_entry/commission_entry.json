@@ -129,13 +129,16 @@
       "label": "Company",
       "options": "Company",
       "read_only": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "posting_date",
       "fieldtype": "Date",
       "label": "Posting Date",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "commission_period",
@@ -236,14 +239,17 @@
       "fieldtype": "Select",
       "label": "Beneficiary Type",
       "options": "Sales Person\nSales Partner",
-      "read_only": 1
+      "read_only": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "sales_person",
       "fieldtype": "Link",
       "label": "Sales Person",
       "options": "Sales Person",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "sales_partner",
@@ -287,7 +293,8 @@
       "fieldname": "item_name",
       "fieldtype": "Data",
       "label": "Item Name",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "item_group",
@@ -493,7 +500,8 @@
       "fieldtype": "Link",
       "label": "Sales Invoice",
       "options": "Sales Invoice",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "commission_basis",
@@ -525,7 +533,8 @@
       "fieldtype": "Currency",
       "label": "Earned Commission",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "payable_amount",
@@ -551,7 +560,8 @@
       "fieldtype": "Currency",
       "label": "Paid Amount",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "settled_amount",
@@ -565,7 +575,8 @@
       "fieldtype": "Currency",
       "label": "Outstanding Amount",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "section_status",
@@ -577,7 +588,9 @@
       "fieldtype": "Select",
       "label": "Status",
       "options": "Earned\nAccrued\nPayable\nPartially Paid\nPaid\nReserved\nReversed\nAdjusted",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "accrual_status",
@@ -585,7 +598,8 @@
       "label": "Accrual Status",
       "options": "Not Accrued\nPartially Accrued\nAccrued\nReversed",
       "default": "Not Accrued",
-      "read_only": 1
+      "read_only": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "collection_status",
@@ -593,7 +607,9 @@
       "label": "Collection Status",
       "options": "Not Eligible\nPartially Eligible\nEligible",
       "default": "Not Eligible",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "settlement_status",
@@ -601,7 +617,8 @@
       "label": "Settlement Status",
       "options": "Not Reserved\nPartially Reserved\nReserved\nPartially Paid\nPaid",
       "default": "Not Reserved",
-      "read_only": 1
+      "read_only": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "column_break_9",

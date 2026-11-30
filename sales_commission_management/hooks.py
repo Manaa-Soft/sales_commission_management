@@ -65,6 +65,11 @@ scheduler_events = {
     ]
 }
 
+doctype_list_js = {
+    "Commission Entry": "public/js/commission_entry_list.js",
+    "Commission Settlement": "public/js/commission_settlement_list.js",
+}
+
 after_migrate = [
     "sales_commission_management.patches.migrate_commission_settings_legacy_data.ensure",
     "sales_commission_management.patches.ensure_commission_settlement_link_fields.execute",

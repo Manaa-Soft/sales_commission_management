@@ -75,7 +75,8 @@
       "fieldtype": "Link",
       "label": "Company",
       "options": "Company",
-      "reqd": 1
+      "reqd": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "column_break_1",
@@ -87,13 +88,16 @@
       "fieldtype": "Select",
       "label": "Beneficiary Type",
       "options": "Sales Person\nSales Partner",
-      "reqd": 1
+      "reqd": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "beneficiary",
       "fieldtype": "Data",
       "label": "Beneficiary",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "section_beneficiary",
@@ -223,7 +227,9 @@
       "fieldname": "settlement_method",
       "fieldtype": "Select",
       "label": "Settlement Method",
-      "options": "Additional Salary\nSupplier Purchase Invoice\nManual Approved Route"
+      "options": "Additional Salary\nSupplier Purchase Invoice\nManual Approved Route",
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "column_break_5",
@@ -242,7 +248,8 @@
       "fieldtype": "Currency",
       "label": "Total Payable",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "total_reserved",
@@ -275,14 +282,16 @@
       "fieldtype": "Currency",
       "label": "Actual Paid Amount",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "outstanding_payout_amount",
       "fieldtype": "Currency",
       "label": "Outstanding Payout Amount",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "recoverable_amount",
@@ -302,7 +311,8 @@
       "label": "Status",
       "options": "Draft\nSubmitted\nApproved\nPartly Settled\nSettled\nCancelled",
       "default": "Draft",
-      "read_only": 1
+      "read_only": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "payout_status",
@@ -310,7 +320,9 @@
       "label": "Payout Status",
       "options": "Not Paid\nPayroll Accrued\nDisbursement Recorded\nPartially Paid\nPaid\nRecovery Due\nRecovered\nCancelled",
       "default": "Not Paid",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "section_document",
@@ -368,7 +380,9 @@
       "fieldname": "approval_date",
       "fieldtype": "Datetime",
       "label": "Approval Date",
-      "read_only": 1
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "column_break_8",
