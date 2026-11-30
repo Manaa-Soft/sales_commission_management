@@ -790,7 +790,6 @@ class CommissionSettlement(Document):
                 included = flt(raw)
             total_payable += included
             total_reserved += flt(row.reserved_amount)
-            total_paid += flt(row.already_settled_amount)
         self.total_earned = flt(total_earned, 2)
         self.total_payable = flt(total_payable, 2)
         self.total_reserved = flt(total_reserved, 2)
@@ -821,9 +820,14 @@ class CommissionSettlement(Document):
         self.outstanding_payout_amount = flt(outstanding_payout, precision)
         self.recoverable_amount = flt(recoverable, precision)
         self.payout_status = payout_status
-        if getattr(self, "name", None) and actual_paid > 0:
-            self.total_paid = flt(actual_paid, precision)
-        self.outstanding = self.outstanding_payout_amount
+        # Settlement-level paid balance is derived from the CPE ledger only.
+        # Historical already_settled_amount on entries is NOT a payment against
+        # this settlement; it is informational. Always assign (never conditional
+        # on actual_paid > 0) so a fresh settlement reports zero paid.
+        self.total_paid = flt(actual_paid, precision)
+        self.outstanding = flt(
+            max(0, total_payable - actual_paid), precision
+        )
 
     def record_manual_payout(self, *args, **kwargs):
         kwargs.setdefault("settlement", self.name)

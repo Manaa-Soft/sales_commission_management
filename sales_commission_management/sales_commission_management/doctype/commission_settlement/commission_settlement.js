@@ -243,13 +243,16 @@ function _recompute_settlement_totals(frm) {
             total_payable += flt(raw);
         }
         total_reserved += flt(row.reserved_amount);
-        total_paid += flt(row.already_settled_amount);
     });
+    // Settlement-level paid balance is derived from the payout-event ledger
+    // (actual_paid_amount), never from the historical already_settled_amount
+    // shown on the entry rows.
+    total_paid = flt(frm.doc.actual_paid_amount || 0);
     frm.set_value("total_earned", flt(total_earned, 2));
     frm.set_value("total_payable", flt(total_payable, 2));
     frm.set_value("total_reserved", flt(total_reserved, 2));
-    frm.set_value("total_paid", flt(total_paid, 2));
-    frm.set_value("outstanding", flt(total_payable - total_paid, 2));
+    frm.set_value("total_paid", total_paid);
+    frm.set_value("outstanding", flt(Math.max(0, total_payable - total_paid), 2));
 }
 
 function make_commission_payment_entry(frm) {
