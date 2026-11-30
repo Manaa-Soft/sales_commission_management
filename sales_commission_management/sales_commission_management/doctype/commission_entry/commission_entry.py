@@ -436,7 +436,7 @@ def _calculate_basis(item, rule, doc):
         or getattr(rule, "calculation_basis", None)
         or "Net Total"
     )
-    if basis == "Gross Profit":
+    if basis == "Gross Profit" or basis == "Net Profit":
         # Attempt to use actual posted cost from Stock Ledger Entry when available.
         # Fall back to valuation_rate only as a documented best-effort; flag if
         # no cost source can be traced so finance can review.
@@ -454,7 +454,12 @@ def _calculate_basis(item, rule, doc):
         cogs_txn = cogs_company / exchange_rate if exchange_rate else cogs_company
         basis_company = net_company - cogs_company
         basis_txn = net_txn - cogs_txn
-        basis_name = "Gross Profit"
+        # Commissionable Net Profit = Adjusted Net Sales - COGS - allocated
+        # direct expenses - allocated overhead. Direct expenses and overhead
+        # allocation are not yet implemented; the value here is the
+        # best-effort (Net Sales - COGS) baseline. Future expense allocations
+        # must be subtracted here before applying beneficiary splits.
+        basis_name = "Net Profit" if basis == "Net Profit" else "Gross Profit"
     elif basis in ("Fixed Amount", "Fixed"):
         basis_company = flt(item.qty) * flt(getattr(rule, "fixed_amount", 0))
         basis_txn = flt(item.qty) * flt(getattr(rule, "fixed_amount", 0))
@@ -1618,7 +1623,7 @@ def generate_commission_entries(doc, method=None, force=False):
         else:
             rate = flt(getattr(rule, "rate_percentage", 0))
             if rate == 0 and not flt(getattr(rule, "fixed_amount", 0)):
-                if getattr(rule, "basis", None) in ("Net Total", "Gross Profit"):
+                if getattr(rule, "basis", None) in ("Net Total", "Gross Profit", "Net Profit"):
                     continue
             item_commission = basis_company * (rate / 100.0)
             if flt(getattr(rule, "fixed_amount", 0)):
@@ -2560,14 +2565,14 @@ def _validate_existing_cancellation_reversal(
 def _calculate_return_basis_company(orig, original_item, allocation, snapshot, original_qty):
     """Calculate returned basis in company currency after contributor split.
 
-    Handles Net Total, Gross Profit, and Fixed Amount basis types.
+    Handles Net Total, Gross Profit, Net Profit, and Fixed Amount basis types.
     Applies the original contributor split to the returned basis.
     """
     split_share = _get_original_split_share(orig, snapshot)
     basis_type = orig.commission_basis
     if basis_type == "Net Total":
         full_returned_basis = flt(allocation["net_company"])
-    elif basis_type == "Gross Profit":
+    elif basis_type in ("Gross Profit", "Net Profit"):
         original_net = abs(flt(original_item.base_net_amount))
         original_profit = abs(flt(orig.company_basis_amount))
         original_cost = original_net - original_profit
@@ -4149,6 +4154,7 @@ def _period_range(posting_date, period_type):
 _METRIC_TO_BASIS = {
     "Net Sales": "Net Total",
     "Gross Profit": "Gross Profit",
+    "Net Profit": "Net Profit",
     "Collected Net Sales": "Net Total",
 }
 

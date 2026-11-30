@@ -190,7 +190,7 @@
       "fieldname": "target_metric",
       "fieldtype": "Select",
       "label": "Target Metric",
-      "options": "Net Sales\nGross Profit\nQuantity\nCollected Net Sales"
+      "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales"
     },
     {
       "fieldname": "stacking_policy",

@@ -26,7 +26,7 @@ class CommissionTarget(Document):
 
     def _validate_metric_unit(self):
         metric = self.target_metric
-        if metric in ("Net Sales", "Gross Profit", "Collected Net Sales"):
+        if metric in ("Net Sales", "Gross Profit", "Net Profit", "Collected Net Sales"):
             if not self.target_currency:
                 frappe.throw(_("Target currency is required for monetary targets."))
         elif metric == "Quantity" and not self.target_uom:

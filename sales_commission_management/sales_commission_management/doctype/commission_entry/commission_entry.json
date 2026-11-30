@@ -507,7 +507,7 @@
       "fieldname": "commission_basis",
       "fieldtype": "Select",
       "label": "Commission Basis",
-      "options": "Net Total\nGross Profit\nFixed Amount",
+      "options": "Net Total\nGross Profit\nNet Profit\nFixed Amount",
       "read_only": 1
     },
     {

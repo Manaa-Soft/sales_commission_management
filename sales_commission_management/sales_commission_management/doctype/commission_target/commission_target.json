@@ -79,7 +79,7 @@
       "fieldname": "target_metric",
       "fieldtype": "Select",
       "label": "Target Metric",
-      "options": "Net Sales\nGross Profit\nQuantity\nCollected Net Sales",
+      "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
       "reqd": 1,
       "in_list_view": 1
     },
@@ -100,7 +100,7 @@
       "fieldtype": "Link",
       "label": "Target Currency",
       "options": "Currency",
-      "depends_on": "eval:doc.target_metric=='Net Sales' || doc.target_metric=='Gross Profit' || doc.target_metric=='Collected Net Sales'",
+      "depends_on": "eval:doc.target_metric=='Net Sales' || doc.target_metric=='Gross Profit' || doc.target_metric=='Net Profit' || doc.target_metric=='Collected Net Sales'",
       "in_list_view": 1
     },
     {
