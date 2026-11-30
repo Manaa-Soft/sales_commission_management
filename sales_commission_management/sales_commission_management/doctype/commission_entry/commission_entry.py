@@ -3352,6 +3352,7 @@ def reverse_commission_entries(doc, method=None):
                         "voucher_type": "Journal Entry",
                         "company": original.company,
                         "posting_date": frappe.utils.nowdate(),
+                        "party_not_required": 1,
                         "accounts": je_accounts,
                         "user_remark": "Reverse accrued commission for cancelled invoice {0}".format(
                             doc.name

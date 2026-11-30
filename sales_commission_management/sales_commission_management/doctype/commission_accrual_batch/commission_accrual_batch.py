@@ -642,6 +642,7 @@ class CommissionAccrualBatch(Document):
                 "voucher_type": "Journal Entry",
                 "company": self.company,
                 "posting_date": self.accrual_date or nowdate(),
+                "party_not_required": 1,
                 "accounts": accounts,
                 "user_remark": f"Commission accrual batch {self.name}",
             }

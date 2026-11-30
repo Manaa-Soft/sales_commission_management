@@ -413,6 +413,7 @@ class CommissionSettlement(Document):
                     "company": self.company,
                     "posting_date": frappe.utils.nowdate(),
                     "commission_settlement": self.name,
+                    "party_not_required": 1,
                     "accounts": [
                         {
                             "account": expense_account,
@@ -592,6 +593,7 @@ class CommissionSettlement(Document):
                 "company": self.company,
                 "posting_date": frappe.utils.nowdate(),
                 "commission_settlement": self.name,
+                "party_not_required": 1,
                 "accounts": accounts_lines,
                 "user_remark": f"Clear accrued commission liability for settlement {self.name}",
             }

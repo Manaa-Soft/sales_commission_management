@@ -1082,6 +1082,7 @@ def create_recovery_receivable_gl_entry(
             "voucher_type": "Journal Entry",
             "company": company,
             "posting_date": posting_date,
+            "party_not_required": 1,
             "accounts": [
                 {
                     "account": receivable_account,
@@ -1349,6 +1350,7 @@ def create_recovery_collection_gl_entry(
             "voucher_type": "Journal Entry",
             "company": company,
             "posting_date": posting_date,
+            "party_not_required": 1,
             "accounts": [
                 {
                     "account": bank_account,
