@@ -397,6 +397,15 @@ class CommissionSettlement(Document):
                         "settlement."
                     )
                 )
+            # Resolve the accounting beneficiary so the payable row carries
+            # proper party tracking instead of bypassing ERPNext validation.
+            from sales_commission_management.sales_commission_management.payout.manual_payment import (
+                resolve_commission_accounting_beneficiary,
+            )
+
+            resolved = resolve_commission_accounting_beneficiary(self)
+            party_type = resolved["party_type"]
+            party = resolved["party"]
             total_company_amount = 0.0
             for row in (self.entries or []):
                 total_company_amount += flt(getattr(row, "base_currency_amount", 0) or 0)
@@ -413,7 +422,6 @@ class CommissionSettlement(Document):
                     "company": self.company,
                     "posting_date": frappe.utils.nowdate(),
                     "commission_settlement": self.name,
-                    "party_not_required": 1,
                     "accounts": [
                         {
                             "account": expense_account,
@@ -422,6 +430,8 @@ class CommissionSettlement(Document):
                         {
                             "account": payable_account,
                             "credit_in_account_currency": flt(total_company_amount, precision),
+                            "party_type": party_type,
+                            "party": party,
                         },
                     ],
                     "user_remark": f"Recognise commission expense for settlement {self.name}",
@@ -570,6 +580,15 @@ class CommissionSettlement(Document):
                 )
 
         precision = _cp(_company_currency(self.company) or frappe.db.get_value("Company", self.company, "default_currency"))
+        # Resolve the settlement beneficiary so the party-specific payable row
+        # carries proper party tracking instead of bypassing ERPNext validation.
+        from sales_commission_management.sales_commission_management.payout.manual_payment import (
+            resolve_commission_accounting_beneficiary,
+        )
+
+        resolved_beneficiary = resolve_commission_accounting_beneficiary(self)
+        payable_party_type = resolved_beneficiary["party_type"]
+        payable_party = resolved_beneficiary["party"]
         accounts_lines = []
         for acct, amt in accrued_accounts_to_debit.items():
             if flt(amt) <= 0.005:
@@ -584,6 +603,8 @@ class CommissionSettlement(Document):
             {
                 "account": payable_account,
                 "credit_in_account_currency": flt(reclassify_total, precision),
+                "party_type": payable_party_type,
+                "party": payable_party,
             }
         )
         je = frappe.get_doc(
@@ -593,7 +614,6 @@ class CommissionSettlement(Document):
                 "company": self.company,
                 "posting_date": frappe.utils.nowdate(),
                 "commission_settlement": self.name,
-                "party_not_required": 1,
                 "accounts": accounts_lines,
                 "user_remark": f"Clear accrued commission liability for settlement {self.name}",
             }

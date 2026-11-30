@@ -991,7 +991,7 @@ def create_recovery_receivable_gl_entry(
     # Validate accounts belong to company, are enabled, non-group, correct type.
     for acct, expected_root in ((receivable_account, "Asset"), (expense_account, "Expense")):
         acct_info = frappe.db.get_value(
-            "Account", acct, ["company", "is_group", "disabled", "root_type", "account_currency"], as_dict=True
+            "Account", acct, ["company", "is_group", "disabled", "root_type", "account_currency", "account_type"], as_dict=True
         )
         if not acct_info:
             frappe.throw(_("Account {0} not found.").format(acct))
@@ -1006,6 +1006,14 @@ def create_recovery_receivable_gl_entry(
         if acct_info.root_type != expected_root:
             frappe.throw(
                 _("Account {0} must be an {1} account.").format(acct, expected_root)
+            )
+        if acct == receivable_account and acct_info.account_type in ("Receivable", "Payable"):
+            frappe.throw(
+                _(
+                    "Commission Recovery Receivable Account {0} is a {1} control "
+                    "account. Use a general Asset account (not Receivable/Payable) "
+                    "for the recovery subledger."
+                ).format(acct, acct_info.account_type)
             )
         if acct_info.account_currency != currency:
             frappe.throw(
@@ -1082,7 +1090,6 @@ def create_recovery_receivable_gl_entry(
             "voucher_type": "Journal Entry",
             "company": company,
             "posting_date": posting_date,
-            "party_not_required": 1,
             "accounts": [
                 {
                     "account": receivable_account,
@@ -1264,7 +1271,7 @@ def create_recovery_collection_gl_entry(
 
     # Validate receivable account.
     rec_info = frappe.db.get_value(
-        "Account", receivable_account, ["company", "is_group", "disabled", "root_type", "account_currency"], as_dict=True
+        "Account", receivable_account, ["company", "is_group", "disabled", "root_type", "account_currency", "account_type"], as_dict=True
     )
     if not rec_info:
         frappe.throw(_("Receivable account {0} not found.").format(receivable_account))
@@ -1280,6 +1287,14 @@ def create_recovery_collection_gl_entry(
         frappe.throw(_("Receivable account {0} is disabled.").format(receivable_account))
     if rec_info.root_type != "Asset":
         frappe.throw(_("Receivable account {0} must be an Asset account.").format(receivable_account))
+    if getattr(rec_info, "account_type", None) in ("Receivable", "Payable"):
+        frappe.throw(
+            _(
+                "Commission Recovery Receivable Account {0} is a {1} control account. "
+                "Use a general Asset account (not Receivable/Payable) for the "
+                "recovery subledger."
+            ).format(receivable_account, rec_info.account_type)
+        )
     if rec_info.account_currency != currency:
         frappe.throw(
             _("Receivable account {0} currency ({1}) does not match posting currency ({2}).").format(
@@ -1350,7 +1365,6 @@ def create_recovery_collection_gl_entry(
             "voucher_type": "Journal Entry",
             "company": company,
             "posting_date": posting_date,
-            "party_not_required": 1,
             "accounts": [
                 {
                     "account": bank_account,

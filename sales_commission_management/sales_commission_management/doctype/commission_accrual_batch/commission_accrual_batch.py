@@ -591,6 +591,22 @@ class CommissionAccrualBatch(Document):
                 frappe.throw(
                     _("Commission expense and accrued liability accounts must be configured.")
                 )
+            # Aggregated accrual batches post to a consolidated liability account.
+            # A Party-control (Payable/Receivable) account cannot carry a single
+            # beneficiary for the whole batch, so require a general liability
+            # account and let ERPNext enforce party tracking otherwise.
+            try:
+                _liab_type = frappe.get_cached_value("Account", liability_account, "account_type")
+            except Exception:
+                _liab_type = None
+            if _liab_type in ("Payable", "Receivable"):
+                frappe.throw(
+                    _(
+                        "Accrued commission liability account {0} is a {1} control "
+                        "account. Use a general liability account (not Payable/"
+                        "Receivable) for aggregated accrual batches."
+                    ).format(liability_account, _liab_type)
+                )
             cc = getattr(row, "cost_center", None) or self.cost_center
             proj = getattr(row, "project", None)
             # debit expense, credit liability for positive; reverse for negative
@@ -642,7 +658,6 @@ class CommissionAccrualBatch(Document):
                 "voucher_type": "Journal Entry",
                 "company": self.company,
                 "posting_date": self.accrual_date or nowdate(),
-                "party_not_required": 1,
                 "accounts": accounts,
                 "user_remark": f"Commission accrual batch {self.name}",
             }
