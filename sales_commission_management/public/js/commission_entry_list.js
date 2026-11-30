@@ -1,4 +1,13 @@
 frappe.listview_settings["Commission Entry"] = {
+    disable_count: 0,
+    disable_auto_refresh: 0,
+    disable_sidebar_stats: 0,
+    disable_automatic_recency_filters: 0,
+    show_tags: 0,
+    disable_comment_count: 0,
+    disable_scrolling: 0,
+    allow_edit: 0,
+
     onload: function (listview) {
         if (listview.view !== "List") return;
 
@@ -12,6 +21,21 @@ frappe.listview_settings["Commission Entry"] = {
             item_name: __("Item"),
             posting_date: __("Posting Date"),
         };
+
+        // Ensure the commission payment status field is visible in the view list
+        if (
+            !listview.columns.some(
+                (col) => col.type === "Field" && col.df && col.df.fieldname === "status"
+            )
+        ) {
+            const status_df = frappe.meta.get_docfield
+                ? frappe.meta.get_docfield("Commission Entry", "status")
+                : null;
+            listview.columns.push({
+                type: "Field",
+                df: status_df || { fieldname: "status", label: __("Status") },
+            });
+        }
 
         listview.columns = listview.columns.map((col) => {
             // Special Frappe status indicator column
@@ -72,7 +96,6 @@ frappe.listview_settings["Commission Entry"] = {
             "Reversed": ["Reversed", "gray"],
             "Adjusted": ["Adjusted", "gray"],
         };
-
         const [label, color] =
             states[doc.status] || ["Unknown", "gray"];
 
