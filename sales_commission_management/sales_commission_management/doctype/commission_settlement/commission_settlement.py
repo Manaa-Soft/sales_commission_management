@@ -133,6 +133,22 @@ def _resolve_settlement_accounts(company):
                     acct, expected, root_type
                 )
             )
+    # Validate the clearing account's account_type. The reclassification
+    # Journal Entry credits the clearing account WITHOUT a party, so it must
+    # not be a Receivable/Payable control account (ERPNext requires party_type
+    # and party for those). Only a blank account type or 'Current Liability'
+    # is permitted.
+    if clearing:
+        clearing_acct_type = frappe.get_cached_value("Account", clearing, "account_type")
+        if clearing_acct_type not in ("", None, "Current Liability"):
+            frappe.throw(
+                _(
+                    "Clearing account {0} has account type {1!r}, which is not "
+                    "permitted. Use a general Liability account with a blank "
+                    "account type or 'Current Liability' (not "
+                    "Receivable/Payable/Bank/Cash/Stock/Fixed Asset)."
+                ).format(clearing, clearing_acct_type)
+            )
     return accrued, payable, clearing, expense, cost_center, payroll_expense
 
 
@@ -600,15 +616,10 @@ class CommissionSettlement(Document):
                 )
 
         precision = _cp(_company_currency(self.company) or frappe.db.get_value("Company", self.company, "default_currency"))
-        # Resolve the settlement beneficiary so the party-specific payable row
-        # carries proper party tracking instead of bypassing ERPNext validation.
-        from sales_commission_management.sales_commission_management.payout.manual_payment import (
-            resolve_commission_accounting_beneficiary,
-        )
-
-        resolved_beneficiary = resolve_commission_accounting_beneficiary(self)
-        payable_party_type = resolved_beneficiary["party_type"]
-        payable_party = resolved_beneficiary["party"]
+        # The reclassification Journal Entry credits the general Commission
+        # Settlement Clearing account (no party attribution), so beneficiary
+        # resolution is NOT needed here. Keep it only in the Manual Approved
+        # Route branch, where the party-specific Payable account is used.
         accounts_lines = []
         for acct, amt in accrued_accounts_to_debit.items():
             if flt(amt) <= 0.005:
