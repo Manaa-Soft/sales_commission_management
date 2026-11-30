@@ -690,29 +690,48 @@ class CommissionSettlement(Document):
         from sales_commission_management.sales_commission_management.payout.status import (
             _fetch_events,
         )
+        from sales_commission_management.sales_commission_management.utils import (
+            currency_precision as _cp,
+        )
 
-        try:
-            events = _fetch_events(self.name)
-        except Exception:
-            events = []
+        # Fail closed: database/ledger errors must propagate. Do not convert an
+        # unreadable payout ledger into an empty event list (which would
+        # authorize cancellation).
+        events = _fetch_events(self.name)
+
+        currency = self.commission_currency or _company_currency(self.company)
+        precision = _cp(currency)
+
         payout_total = 0.0
         reversal_total = 0.0
         for e in events or []:
             et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
             amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
-            amt = flt(amt or 0)
+            amt = flt(amt or 0, precision)
             if et == "Payout":
                 payout_total += amt
             elif et == "Payout Reversal":
                 reversal_total += amt
-        net_paid = payout_total - reversal_total
-        tol = 0.005
+        payout_total = flt(payout_total, precision)
+        reversal_total = flt(reversal_total, precision)
+        net_paid = flt(payout_total - reversal_total, precision)
+        tol = 1.0 / (10 ** precision) if precision else 0.005
         if net_paid > tol:
             frappe.throw(
                 _(
                     "Cannot cancel settlement {0}: submitted payout events still "
                     "record a net paid amount of {1}. Reverse the payout Payment "
                     "Entries first."
+                ).format(self.name, net_paid)
+            )
+        if net_paid < -tol:
+            # An impossible negative net payout indicates an accounting
+            # integrity error; do not silently permit cancellation.
+            frappe.throw(
+                _(
+                    "Cannot cancel settlement {0}: payout ledger reports an "
+                    "impossible negative net paid amount of {1}. Investigate the "
+                    "payout events before proceeding."
                 ).format(self.name, net_paid)
             )
 
