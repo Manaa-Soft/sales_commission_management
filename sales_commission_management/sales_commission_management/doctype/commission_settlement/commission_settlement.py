@@ -1745,6 +1745,25 @@ def make_commission_payment_entry(source_name=None, *args, **kwargs):
         )
     pe.commission_settlement = sett_name
 
+    # Pre-link the Payment Entry to the settlement's recognition Journal Entry
+    # so ERPNext records it as allocated (unallocated amount = 0.00) instead
+    # of a standalone, unallocated payment. Only added when a recognition
+    # Journal Entry exists and an amount is known.
+    try:
+        _je_name = getattr(sett, "settlement_journal_entry", None)
+        if _je_name and frappe.db.exists("Journal Entry", _je_name):
+            _alloc = flt(getattr(pe, "received_amount", 0) or 0)
+            if _alloc <= 0:
+                _alloc = flt(outstanding)
+            if _alloc > 0:
+                pe.append("references", {
+                    "reference_doctype": "Journal Entry",
+                    "reference_name": _je_name,
+                    "allocated_amount": _alloc,
+                })
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "make_commission_payment_entry: link settlement journal entry")
+
     # Resolve a default payout Cash/Bank account so the draft is usable:
     # prefer Commission Settings.default_payout_account, else the first
     # Cash/Bank account in the settlement company (prefer company currency).
