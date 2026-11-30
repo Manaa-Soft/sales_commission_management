@@ -7,6 +7,8 @@ from sales_commission_management.sales_commission_management.doctype.commission_
     _freeze_invoice_attribution,
     reconcile_return_cancellation,
     _compute_refresh_target_eligible,
+    _METRIC_TO_BASIS,
+    _calculate_basis,
 )
 
 
@@ -79,3 +81,17 @@ class TestCommissionEngine(IntegrationTestCase):
     def test_refresh_target_eligible_return_not_over_negative(self):
         # Accrued more negative than earned is capped at earned.
         self.assertEqual(_compute_refresh_target_eligible(-40, -100, True), -40)
+
+    def test_metric_to_basis_mapping(self):
+        self.assertEqual(_METRIC_TO_BASIS["Net Sales"], "Net Total")
+        self.assertEqual(_METRIC_TO_BASIS["Gross Profit"], "Gross Profit")
+        self.assertEqual(_METRIC_TO_BASIS["Net Profit"], "Net Profit")
+        self.assertEqual(_METRIC_TO_BASIS["Collected Net Sales"], "Net Total")
+
+    def test_metric_to_basis_no_collapse(self):
+        # Net Profit and Gross Profit must remain distinct so historical
+        # aggregation cannot silently mix them.
+        self.assertNotEqual(
+            _METRIC_TO_BASIS["Net Profit"], _METRIC_TO_BASIS["Gross Profit"]
+        )
+

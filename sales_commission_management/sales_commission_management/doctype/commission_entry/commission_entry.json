@@ -508,7 +508,8 @@
       "fieldtype": "Select",
       "label": "Commission Basis",
       "options": "Net Total\nGross Profit\nNet Profit\nFixed Amount",
-      "read_only": 1
+      "read_only": 1,
+      "description": "Net Profit basis is currently a COGS baseline (Net Sales - COGS); expense allocation pending Phase B."
     },
     {
       "fieldname": "commission_basis_amount",

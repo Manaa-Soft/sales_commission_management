@@ -190,7 +190,8 @@
       "fieldname": "target_metric",
       "fieldtype": "Select",
       "label": "Target Metric",
-      "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales"
+      "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
+      "description": "Net Profit target aggregates the Net Profit commission basis (currently COGS baseline; expense allocation pending Phase B)."
     },
     {
       "fieldname": "stacking_policy",

@@ -1595,6 +1595,28 @@ def generate_commission_entries(doc, method=None, force=False):
                 item_commission = flt(getattr(rule, "fixed_amount", 0))
                 fixed_invoice_rules_applied.add(getattr(rule, "name", None))
         elif getattr(rule, "use_slabs", 0) and slabs:
+            # Slab attainment must use the same monetary basis as the plan's
+            # target_metric to avoid mixing historical/current bases (Phase A.1).
+            _target_basis = _METRIC_TO_BASIS.get(getattr(plan, "target_metric", None))
+            _rule_basis = (
+                getattr(rule, "basis", None)
+                or getattr(rule, "calculation_basis", None)
+                or "Net Total"
+            )
+            if _target_basis and _rule_basis != _target_basis:
+                frappe.throw(
+                    _(
+                        "Commission Rule {0} uses basis '{1}' but Commission Plan "
+                        "target metric '{2}' maps to basis '{3}'. Slab attainment "
+                        "requires a consistent monetary basis."
+                    ).format(
+                        getattr(rule, "name", None)
+                        or getattr(rule, "rule_code", None),
+                        _rule_basis,
+                        getattr(plan, "target_metric", None),
+                        _target_basis,
+                    )
+                )
             if _target_value and _target_value > 0:
                 _prev_att = (
                     (_db_cumulative_metric + _running_current_metric[0])

@@ -92,7 +92,8 @@
       "label": "Basis",
       "options": "Net Total\nGross Profit\nNet Profit\nFixed Amount",
       "reqd": 1,
-      "in_list_view": 1
+      "in_list_view": 1,
+      "description": "Net Profit is currently a COGS baseline (Net Sales - COGS). Expense allocation (freight, fees, overhead) is not yet implemented (Phase B); do not use for live financial operations until complete."
     },
     {
       "fieldname": "column_break_2",

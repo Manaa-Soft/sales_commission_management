@@ -57,6 +57,22 @@ When `block_native_hrms_overlap` is enabled, native ERPNext commission fields on
 
 Commission is always stored in company currency (`commission_basis_amount`, `earned_commission`). Transaction currency, company currency and exchange rate are persisted for audit. Plan `commission_currency_policy` (Company / Transaction / Fixed) selects the entry's `commission_currency`.
 
-## Immutability
+## Net Profit commission basis (Phase A / A.1 status)
+
+The `Net Profit` basis option currently computes **Net Sales - COGS** (a Gross Profit
+baseline). Full Commissionable Net Profit requires subtracting allocated direct
+expenses and overhead, which is **not yet implemented** (Phase B). Until Phase B:
+
+- Do not enable `Net Profit` commissions in live financial operations.
+- The `Net Profit` option is presented with a field description warning that it is
+  a COGS baseline.
+- `basis` and `calculation_basis` on `Commission Rule` are synchronised in
+  `validate()` so they cannot disagree; `basis` is authoritative.
+- Slab-based rules must use the same monetary basis as the plan's `target_metric`;
+  mixing (e.g. historical Net Profit with current Gross Profit) is rejected.
+- Return handling groups `Net Profit` with `Gross Profit` and is correct only while
+  Net Profit equals Net Sales - COGS. Phase B must introduce component-level
+  return allocation (original net sales, COGS, direct expense allocation, overhead
+  allocation, returned quantity/expense) instead of treating overhead as COGS.
 
 Submitted `Commission Entry` records are immutable except for payment-tracking fields (`paid_amount`, `outstanding_amount`, `status`, `payable_amount`, `paid_delta`), which are written via `frappe.db.set_value`.
