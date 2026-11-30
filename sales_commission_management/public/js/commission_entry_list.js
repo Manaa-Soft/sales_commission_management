@@ -23,6 +23,8 @@ frappe.listview_settings["Commission Entry"] = {
             sales_person: __("Beneficiary"),
             item_name: __("Item"),
             posting_date: __("Posting Date"),
+            accrual_status: __("Accrual Status"),
+            status: __("Status"),
         };
 
         // Ensure the commission payment status field is visible in the view list
@@ -44,12 +46,14 @@ frappe.listview_settings["Commission Entry"] = {
         const required_fields = [
             "sales_invoice",
             "sales_person",
+            "accrual_status",
             "earned_commission",
             "payable_amount",
             "collection_eligible_amount",
             "paid_amount",
             "settled_amount",
             "outstanding_amount",
+            "status",
         ];
         required_fields.forEach((fieldname) => {
             if (
@@ -95,36 +99,43 @@ frappe.listview_settings["Commission Entry"] = {
                 : col;
         });
 
-        // Reorder columns: ID, Sales Invoice, Beneficiary, then final amounts
+        // Reorder columns: ID, Beneficiary, Commission Payment Status (indicator),
+        // Accrual Status, Status, Sales Invoice, then amounts
         const priority = [
-            "name",
-            "sales_invoice",
-            "sales_person",
-            "earned_commission",
-            "payable_amount",
-            "collection_eligible_amount",
-            "paid_amount",
-            "settled_amount",
-            "outstanding_amount",
+            "name", // ID (Subject)
+            "sales_person", // Beneficiary
+            "__indicator__", // Commission Payment Status (Status-type column)
+            "accrual_status", // Accrual Status
+            "status", // Status
+            "sales_invoice", // Sales Invoice
+            "earned_commission", // Earned Commission
+            "payable_amount", // Payable Amount
+            "collection_eligible_amount", // Collection Eligible Amount
+            "paid_amount", // Paid Amount
+            "settled_amount", // Settled Amount (Actual Payout)
+            "outstanding_amount", // Outstanding Amount
         ];
         const ordered = [];
         const remaining = [...listview.columns];
-        priority.forEach((fieldname) => {
+        priority.forEach((key) => {
             const idx = remaining.findIndex((col) => {
-                if (fieldname === "name") {
+                if (key === "name") {
                     return col.type === "Subject";
+                }
+                if (key === "__indicator__") {
+                    return col.type === "Status";
                 }
                 return (
                     col.type === "Field" &&
                     col.df &&
-                    col.df.fieldname === fieldname
+                    col.df.fieldname === key
                 );
             });
             if (idx !== -1) {
                 ordered.push(remaining.splice(idx, 1)[0]);
             }
         });
-        listview.columns = ordered.concat(remaining);
+        listview.columns = ordered;
 
         listview.render_header(true);
     },
@@ -133,6 +144,7 @@ frappe.listview_settings["Commission Entry"] = {
         "docstatus",
         "status",
         "collection_status",
+        "accrual_status",
         "earned_commission",
         "payable_amount",
         "collection_eligible_amount",
