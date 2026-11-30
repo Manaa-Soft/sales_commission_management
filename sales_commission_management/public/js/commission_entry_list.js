@@ -13,11 +13,14 @@ frappe.listview_settings["Commission Entry"] = {
 
         const renames = {
             collection_status: __("Customer Collection"),
-            outstanding_amount: __("Remaining Commission"),
-            earned_commission: __("Total Commission"),
-            paid_amount: __("Paid"),
+            outstanding_amount: __("Outstanding Amount"),
+            earned_commission: __("Earned Commission"),
+            paid_amount: __("Paid Amount"),
+            payable_amount: __("Payable Amount"),
+            collection_eligible_amount: __("Collection Eligible Amount"),
+            settled_amount: __("Settled Amount (Actual Payout)"),
             sales_invoice: __("Sales Invoice"),
-            sales_person: __("Sales Person"),
+            sales_person: __("Beneficiary"),
             item_name: __("Item"),
             posting_date: __("Posting Date"),
         };
@@ -36,6 +39,39 @@ frappe.listview_settings["Commission Entry"] = {
                 df: status_df || { fieldname: "status", label: __("Status") },
             });
         }
+
+        // Ensure the requested columns exist in the view list
+        const required_fields = [
+            "sales_invoice",
+            "sales_person",
+            "earned_commission",
+            "payable_amount",
+            "collection_eligible_amount",
+            "paid_amount",
+            "settled_amount",
+            "outstanding_amount",
+        ];
+        required_fields.forEach((fieldname) => {
+            if (
+                !listview.columns.some(
+                    (col) =>
+                        col.type === "Field" &&
+                        col.df &&
+                        col.df.fieldname === fieldname
+                )
+            ) {
+                const df = frappe.meta.get_docfield
+                    ? frappe.meta.get_docfield("Commission Entry", fieldname)
+                    : null;
+                listview.columns.push({
+                    type: "Field",
+                    df: df || {
+                        fieldname: fieldname,
+                        label: renames[fieldname] || fieldname,
+                    },
+                });
+            }
+        });
 
         listview.columns = listview.columns.map((col) => {
             // Special Frappe status indicator column
@@ -59,6 +95,37 @@ frappe.listview_settings["Commission Entry"] = {
                 : col;
         });
 
+        // Reorder columns: ID, Sales Invoice, Beneficiary, then final amounts
+        const priority = [
+            "name",
+            "sales_invoice",
+            "sales_person",
+            "earned_commission",
+            "payable_amount",
+            "collection_eligible_amount",
+            "paid_amount",
+            "settled_amount",
+            "outstanding_amount",
+        ];
+        const ordered = [];
+        const remaining = [...listview.columns];
+        priority.forEach((fieldname) => {
+            const idx = remaining.findIndex((col) => {
+                if (fieldname === "name") {
+                    return col.type === "Subject";
+                }
+                return (
+                    col.type === "Field" &&
+                    col.df &&
+                    col.df.fieldname === fieldname
+                );
+            });
+            if (idx !== -1) {
+                ordered.push(remaining.splice(idx, 1)[0]);
+            }
+        });
+        listview.columns = ordered.concat(remaining);
+
         listview.render_header(true);
     },
 
@@ -67,10 +134,14 @@ frappe.listview_settings["Commission Entry"] = {
         "status",
         "collection_status",
         "earned_commission",
+        "payable_amount",
+        "collection_eligible_amount",
         "paid_amount",
+        "settled_amount",
         "outstanding_amount",
         "sales_invoice",
         "sales_person",
+        "sales_partner",
         "item_name",
         "posting_date",
     ],
@@ -107,6 +178,10 @@ frappe.listview_settings["Commission Entry"] = {
     },
 
     formatters: {
+        sales_person: function (value, df, doc) {
+            const beneficiary = (doc && (doc.sales_person || doc.sales_partner)) || value;
+            return frappe.utils.escape_html(beneficiary || "");
+        },
         collection_status: function (value) {
             const states = {
                 "Not Eligible": ["Not Collected", "gray"],
