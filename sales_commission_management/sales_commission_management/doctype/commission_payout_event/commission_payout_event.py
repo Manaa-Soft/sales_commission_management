@@ -440,8 +440,44 @@ class CommissionPayoutEvent(Document):
                         frappe.throw(_("Payment Entry company must match settlement company."))
                     if pe.party != sett.supplier:
                         frappe.throw(_("Payment Entry supplier must match settlement supplier."))
-                    sett_doc = sett.settlement_document
-                    sett_doc_type = sett.settlement_document_type
+                    # Resolve the authoritative Purchase Invoice for this settlement,
+                    # checking both the settlement_document link and the PI's own
+                    # commission_settlement link. Multiple linked PIs are an error.
+                    sett_doc_candidates = []
+                    sd = sett.settlement_document
+                    sdt = sett.settlement_document_type
+                    if sdt == "Purchase Invoice" and sd:
+                        sett_doc_candidates.append(sd)
+                    try:
+                        linked_all = frappe.get_all(
+                            "Purchase Invoice",
+                            filters={"commission_settlement": sett.name},
+                            pluck="name",
+                        )
+                    except Exception:
+                        linked_all = None
+                    if not linked_all:
+                        try:
+                            one = frappe.db.get_value(
+                                "Purchase Invoice",
+                                {"commission_settlement": sett.name},
+                                "name",
+                            )
+                            linked_all = [one] if one else []
+                        except Exception:
+                            linked_all = []
+                    for n in (linked_all or []):
+                        if n and n not in sett_doc_candidates:
+                            sett_doc_candidates.append(n)
+                    # dedupe
+                    uniq = []
+                    for n in sett_doc_candidates:
+                        if n not in uniq:
+                            uniq.append(n)
+                    if len(uniq) > 1:
+                        frappe.throw(_("Multiple Purchase Invoices are linked to the settlement."))
+                    sett_doc = uniq[0] if uniq else None
+                    sett_doc_type = "Purchase Invoice" if sett_doc else sett.settlement_document_type
                     if not sett_doc:
                         frappe.throw(_("Settlement must have a submitted Purchase Invoice."))
                     if sett_doc_type != "Purchase Invoice":
@@ -453,6 +489,10 @@ class CommissionPayoutEvent(Document):
                         frappe.throw(_("Purchase Invoice supplier must match settlement supplier."))
                     if pi.company != sett.company:
                         frappe.throw(_("Purchase Invoice company must match settlement company."))
+                    # PI must belong to this settlement via its own link (when present).
+                    pi_cs = getattr(pi, "commission_settlement", None)
+                    if pi_cs is not None and pi_cs != sett.name:
+                        frappe.throw(_("Purchase Invoice is linked to a different Commission Settlement."))
                 # Validate source_row belongs to the source Payment Entry.
                 parent = frappe.db.get_value("Payment Entry Reference", self.source_row, "parent")
                 if parent != self.source_name:
@@ -462,9 +502,17 @@ class CommissionPayoutEvent(Document):
                 if ref_doctype != "Purchase Invoice":
                     frappe.throw(_("Source row must reference a Purchase Invoice."))
                 if self.settlement:
-                    sett_doc = frappe.db.get_value("Commission Settlement", self.settlement, "settlement_document")
+                    # Authoritative PI must match the payment reference exactly.
                     if sett_doc and ref_name != sett_doc:
                         frappe.throw(_("Source row must reference the settlement's Purchase Invoice."))
+                    # Also reject if PI belongs to same supplier but different settlement.
+                    ref_pi_cs = None
+                    try:
+                        ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
+                    except Exception:
+                        ref_pi_cs = None
+                    if ref_pi_cs is not None and ref_pi_cs != self.settlement:
+                        frappe.throw(_("Payment reference points to a Purchase Invoice of another settlement."))
                 allocated_amount = frappe.db.get_value(
                     "Payment Entry Reference", self.source_row, "allocated_amount"
                 )

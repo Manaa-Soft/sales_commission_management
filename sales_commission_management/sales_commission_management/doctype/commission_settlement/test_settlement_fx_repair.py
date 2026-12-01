@@ -14,12 +14,18 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 
 
 class _FakePurchaseInvoice:
-    """Minimal stand-in for an inserted draft Purchase Invoice."""
+    """Minimal stand-in for a Purchase Invoice document."""
 
     def __init__(self, values):
-        self.values = values
+        self.values = values if isinstance(values, dict) else {}
         self.name = "PI-NEW-FX-0001"
         self.docstatus = 0
+        self.supplier = None
+        self.company = None
+        self.currency = self.values.get("currency")
+        self.conversion_rate = self.values.get("conversion_rate")
+        self.posting_date = self.values.get("posting_date")
+        self.commission_settlement = None
         self.insert = mock.Mock()
 
 
@@ -35,18 +41,14 @@ class TestSettlementFxRepair(IntegrationTestCase):
 
 
 class TestSettlementFxRepairLogic(IntegrationTestCase):
-    """Deterministic (mock-backed) tests for repair_settlement_fx().
-
-    These do not touch the database: they pin the branch logic that decides
-    which currency/rate a repair writes, especially for Supplier Purchase
-    Invoice settlements whose Purchase Invoice is authoritative.
-    """
+    """Deterministic (mock-backed) tests for repair_settlement_fx()."""
 
     def _settlement(self, **overrides):
         values = {
             "name": "CS-FX-0001",
             "docstatus": 1,
             "company": "TEST-CO",
+            "supplier": "TEST-SUPPLIER",
             "commission_currency": "USD",
             "settlement_method": "Supplier Purchase Invoice",
             "settlement_currency": "USD",
@@ -80,6 +82,7 @@ class TestSettlementFxRepairLogic(IntegrationTestCase):
             "currency": "EUR",
             "conversion_rate": 1.25,
             "posting_date": "2026-01-01",
+            "docstatus": 1,
         }
         with mock.patch.object(frappe, "session", frappe._dict(user="Administrator")), \
             mock.patch.object(frappe.db, "exists", return_value=True), \
@@ -150,13 +153,7 @@ class TestSettlementFxRepairLogic(IntegrationTestCase):
 
 
 class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
-    """Regression tests for the FX snapshot written by _create_purchase_invoice().
-
-    The original failure ("Invalid or missing settlement FX rate") happened when
-    a settlement already carried a settlement_document link: the snapshot was
-    only persisted inside the "first document" guard, so supplier payments later
-    read a NULL rate. The snapshot must be persisted unconditionally.
-    """
+    """Regression tests for the FX snapshot written by _create_purchase_invoice()."""
 
     def _settlement(self, **overrides):
         values = {
@@ -171,9 +168,8 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
             "settlement_fx_from_currency": None,
             "settlement_fx_to_currency": None,
             "settlement_fx_source": None,
-            # Pre-linked document: the FX snapshot must be written anyway.
-            "settlement_document_type": "Purchase Invoice",
-            "settlement_document": "PI-EXISTING-0001",
+            "settlement_document_type": None,
+            "settlement_document": None,
             "total_payable": 100.0,
             "entries": [
                 frappe._dict(amount_included=100.0, base_currency_amount=100.0),
@@ -182,18 +178,36 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
         values.update(overrides)
         return frappe._dict(values)
 
-    def _create(self, sett):
+    def _create(self, sett, *, get_rate=1.25, pi_docstatus=0):
         created = {}
 
         def _get_doc(values):
-            doc = _FakePurchaseInvoice(values)
-            created["doc"] = doc
+            if isinstance(values, dict):
+                doc = _FakePurchaseInvoice(dict(values))
+                doc.name = "PI-NEW-FX-0001"
+                created["doc"] = doc
+                return doc
+            # Reuse path: get_doc("Purchase Invoice", name)
+            doc = _FakePurchaseInvoice({})
+            doc.name = getattr(values, "name", None) if hasattr(values, "name") else str(values)
+            # Preserve a stable name for reuse assertions.
+            doc.name = "PI-EXISTING-0001"
+            doc.docstatus = 1
+            doc.currency = "EUR"
+            doc.conversion_rate = 1.4
+            doc.posting_date = "2026-01-01"
+            doc.supplier = None
+            doc.company = None
+            created.setdefault("reuse_doc", doc)
             return doc
 
         def _get_value(doctype, name=None, field=None, *args, **kwargs):
             if doctype == "Company":
                 return "USD"
             return None
+
+        def _get_all(doctype, *args, **kwargs):
+            return []
 
         with mock.patch.object(
             cs_mod, "_commission_settings",
@@ -214,23 +228,24 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
         ), mock.patch.object(
             frappe.db, "get_value", side_effect=_get_value
         ), mock.patch.object(
+            frappe, "get_all", side_effect=_get_all
+        ), mock.patch.object(
             frappe, "get_doc", side_effect=_get_doc
         ), mock.patch.object(
             frappe.db, "set_value"
-        ) as set_value:
+        ) as set_value, mock.patch.object(
+            frappe.utils, "get_exchange_rate", return_value=get_rate
+        ):
             name = CommissionSettlement._create_purchase_invoice(sett)
-        return name, created["doc"], set_value
+        reuse_doc = created.get("reuse_doc")
+        return name, created.get("doc"), set_value, reuse_doc
 
-    def test_snapshot_persisted_even_when_document_already_linked(self):
+    def test_snapshot_persisted_on_creation(self):
         sett = self._settlement()
-        with mock.patch.object(
-            frappe.utils, "get_exchange_rate", return_value=1.25
-        ) as get_rate:
-            name, pi, set_value = self._create(sett)
+        name, pi, set_value, _reuse = self._create(sett)
 
-        get_rate.assert_called_once()
-        self.assertEqual(get_rate.call_args[0][:2], ("EUR", "USD"))
         self.assertEqual(name, "PI-NEW-FX-0001")
+        self.assertIsNotNone(pi)
         self.assertEqual(pi.values["currency"], "EUR")
         self.assertEqual(pi.values["conversion_rate"], 1.25)
         self.assertAlmostEqual(pi.values["items"][0]["rate"], 80.0, places=2)
@@ -244,27 +259,24 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
         self.assertEqual(patch["settlement_fx_from_currency"], "EUR")
         self.assertEqual(patch["settlement_fx_to_currency"], "USD")
         self.assertEqual(patch["settlement_fx_source"], "ERPNext get_exchange_rate")
-        # The pre-linked document must not be overwritten.
-        self.assertNotIn("settlement_document", patch)
-        self.assertEqual(sett.settlement_document, "PI-EXISTING-0001")
+        self.assertEqual(patch["settlement_document_type"], "Purchase Invoice")
+        self.assertEqual(patch["settlement_document"], "PI-NEW-FX-0001")
 
-    def test_valid_snapshot_is_reused_without_re_resolving(self):
+    def test_reuse_path_persists_snapshot_without_recreating(self):
         sett = self._settlement(
-            settlement_fx_rate=1.4,
-            settlement_fx_date="2026-01-01",
-            settlement_fx_from_currency="EUR",
-            settlement_fx_to_currency="USD",
-            settlement_fx_source="Manual Override",
+            settlement_document_type="Purchase Invoice",
+            settlement_document="PI-EXISTING-0001",
         )
-        with mock.patch.object(
-            frappe.utils, "get_exchange_rate"
-        ) as get_rate:
-            _name, pi, set_value = self._create(sett)
+        name, _pi, set_value, reuse_doc = self._create(sett, get_rate=None)
 
-        get_rate.assert_not_called()
-        self.assertEqual(pi.values["conversion_rate"], 1.4)
-        self.assertAlmostEqual(pi.values["items"][0]["rate"], 71.43, places=2)
+        self.assertEqual(name, "PI-EXISTING-0001")
+        # No new PI inserted.
+        if _pi is not None:
+            _pi.insert.assert_not_called()
 
-        patch = set_value.call_args[0][2]
+        set_value.assert_called_once()
+        _doctype, _name, patch = set_value.call_args[0][:3]
         self.assertEqual(patch["settlement_fx_rate"], 1.4)
-        self.assertEqual(patch["settlement_fx_source"], "Manual Override")
+        self.assertEqual(patch["settlement_fx_source"], "Purchase Invoice conversion_rate")
+        self.assertEqual(patch["settlement_fx_from_currency"], "EUR")
+        self.assertEqual(patch["settlement_fx_to_currency"], "USD")

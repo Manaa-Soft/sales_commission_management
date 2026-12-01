@@ -1026,6 +1026,12 @@ class CommissionSettlement(Document):
         if not self.company:
             frappe.throw(_("Company is required for settlement."))
 
+        # Idempotency: reuse an already linked Purchase Invoice instead of
+        # creating a duplicate.
+        existing_pi_name = _get_existing_settlement_purchase_invoice(self)
+        if existing_pi_name:
+            return _reuse_settlement_purchase_invoice(self, existing_pi_name)
+
         _settings = _commission_settings()
         item_code = getattr(_settings, "default_commission_item", None) if _settings else None
         if not item_code:
@@ -2163,23 +2169,61 @@ def repair_settlement_fx(
     # For Supplier Purchase Invoice settlements, the linked Purchase Invoice
     # is authoritative for the settlement currency and rate.
     linked_pi = None
+    linked_pi_names = []
     if method == "Supplier Purchase Invoice":
-        pi_name = None
         if getattr(sett, "settlement_document_type", None) == "Purchase Invoice":
-            pi_name = getattr(sett, "settlement_document", None)
-        if not pi_name:
-            pi_name = frappe.db.get_value(
+            sd = getattr(sett, "settlement_document", None)
+            if sd:
+                linked_pi_names.append(sd)
+        # Via commission_settlement link.
+        try:
+            linked_all = frappe.get_all(
                 "Purchase Invoice",
-                {"commission_settlement": settlement_name},
-                "name",
+                filters={"commission_settlement": settlement_name},
+                pluck="name",
             )
+        except Exception:
+            linked_all = None
+        if not linked_all:
+            try:
+                one = frappe.db.get_value(
+                    "Purchase Invoice",
+                    {"commission_settlement": settlement_name},
+                    "name",
+                )
+                linked_all = [one] if one else []
+            except Exception:
+                linked_all = []
+        for n in (linked_all or []):
+            if n and n not in linked_pi_names:
+                linked_pi_names.append(n)
+        if len(linked_pi_names) > 1:
+            frappe.throw(
+                _("Multiple Purchase Invoices are linked to Commission Settlement {0}.").format(
+                    settlement_name
+                )
+            )
+        pi_name = linked_pi_names[0] if linked_pi_names else None
         if pi_name:
             linked_pi = frappe.db.get_value(
                 "Purchase Invoice",
                 pi_name,
-                ["name", "currency", "conversion_rate", "posting_date"],
+                ["name", "currency", "conversion_rate", "posting_date", "docstatus",
+                 "supplier", "company"],
                 as_dict=True,
             )
+            # Require submitted PI for Supplier Purchase Invoice repair.
+            if linked_pi is None or getattr(linked_pi, "docstatus", None) != 1:
+                frappe.throw(
+                    _("Linked Purchase Invoice {0} must be submitted for FX repair.").format(
+                        pi_name
+                    )
+                )
+            # Validate supplier/company.
+            if getattr(linked_pi, "supplier", None) is not None and getattr(linked_pi, "supplier", None) != sett.supplier:
+                frappe.throw(_("Purchase Invoice supplier does not match settlement."))
+            if getattr(linked_pi, "company", None) is not None and getattr(linked_pi, "company", None) != sett.company:
+                frappe.throw(_("Purchase Invoice company does not match settlement."))
 
     # Reject if submitted payout events already exist.
     existing_events = frappe.get_all(
@@ -2270,6 +2314,16 @@ def repair_settlement_fx(
                 _("Manual FX override rate must be 1 when source and target "
                   "currencies are identical.")
             )
+        # For Supplier Purchase Invoice settlements, a manual override that
+        # conflicts with the linked Purchase Invoice's conversion rate is
+        # rejected: the PI has already fixed the accounting conversion.
+        if method == "Supplier Purchase Invoice" and linked_pi is not None:
+            pi_rate = getattr(linked_pi, "conversion_rate", None)
+            if _is_finite_positive(pi_rate) and r != float(pi_rate):
+                frappe.throw(
+                    _("Manual FX override conflicts with the linked Purchase "
+                      "Invoice conversion rate {0}.").format(pi_rate)
+                )
         # Explanation is recorded for audit; fall back to fx_source/text if a
         # dedicated reason is not supplied, but never trust it as the source label.
         explanation = reason or fx_source or "Manual override"
@@ -2287,6 +2341,10 @@ def repair_settlement_fx(
         # repair snapshot matches the accounting document instead of drifting
         # with the current Currency Exchange table.
         pi_rate = linked_pi.get("conversion_rate") if linked_pi else None
+        if linked_pi is not None and not _is_finite_positive(pi_rate):
+            frappe.throw(
+                _("Linked Purchase Invoice conversion rate is required for FX repair.")
+            )
         if _is_finite_positive(pi_rate):
             resolved_rate = float(pi_rate)
             resolved_source = "Purchase Invoice conversion_rate"
@@ -2420,3 +2478,181 @@ def repair_fx(*args, **kwargs):
 repair_commission_settlement_fx = repair_commission_settlement_fx
 repair_settlement_fx_snapshot = repair_settlement_fx_snapshot
 repair_fx = repair_fx
+def _get_existing_settlement_purchase_invoice(settlement):
+    """Return the name of an already linked Purchase Invoice for a settlement,
+    or None when none exists. Raise a data-integrity error when more than one
+    Purchase Invoice is linked.
+    """
+    names = []
+    sd = getattr(settlement, "settlement_document", None)
+    if getattr(settlement, "settlement_document_type", None) == "Purchase Invoice" and sd:
+        names.append(sd)
+    # Via commission_settlement link on Purchase Invoice.
+    linked = None
+    try:
+        linked = frappe.get_all(
+            "Purchase Invoice",
+            filters={"commission_settlement": getattr(settlement, "name", None)},
+            pluck="name",
+        )
+    except Exception:
+        linked = None
+    if not linked:
+        try:
+            one = frappe.db.get_value(
+                "Purchase Invoice",
+                {"commission_settlement": getattr(settlement, "name", None)},
+                "name",
+            )
+            linked = [one] if one else []
+        except Exception:
+            linked = []
+    for n in (linked or []):
+        if n and n not in names:
+            names.append(n)
+    # Dedupe preserving order.
+    uniq = []
+    for n in names:
+        if n not in uniq:
+            uniq.append(n)
+    if len(uniq) > 1:
+        frappe.throw(
+            _("Multiple Purchase Invoices are linked to Commission Settlement {0}.").format(
+                getattr(settlement, "name", None)
+            )
+        )
+    return uniq[0] if uniq else None
+
+
+def _build_settlement_fx_snapshot_from_purchase_invoice(settlement, purchase_invoice):
+    """Resolve an authoritative FX snapshot dict directly from a Purchase Invoice."""
+    if isinstance(purchase_invoice, str):
+        pi = frappe.get_doc("Purchase Invoice", purchase_invoice)
+    else:
+        pi = purchase_invoice
+    company = getattr(settlement, "company", None)
+    company_currency = None
+    try:
+        company_currency = frappe.db.get_value("Company", company, "default_currency")
+    except Exception:
+        company_currency = None
+    if not company_currency:
+        company_currency = getattr(settlement, "company_currency", None)
+    pi_currency = getattr(pi, "currency", None)
+    if not pi_currency:
+        try:
+            pi_currency = frappe.db.get_value("Purchase Invoice", getattr(pi, "name", None), "currency")
+        except Exception:
+            pi_currency = None
+    pi_rate = getattr(pi, "conversion_rate", None)
+    if pi_rate is None:
+        try:
+            pi_rate = frappe.db.get_value("Purchase Invoice", getattr(pi, "name", None), "conversion_rate")
+        except Exception:
+            pi_rate = None
+    pi_date = getattr(pi, "posting_date", None)
+    if not pi_date:
+        try:
+            pi_date = frappe.db.get_value("Purchase Invoice", getattr(pi, "name", None), "posting_date")
+        except Exception:
+            pi_date = None
+    if not pi_currency:
+        frappe.throw(_("Missing settlement (invoice) currency."))
+    import math
+    try:
+        r = float(pi_rate)
+    except (TypeError, ValueError):
+        r = None
+    if r is None or not math.isfinite(r) or r <= 0:
+        frappe.throw(_("Invalid Purchase Invoice conversion rate."))
+    # Validate supplier/company.
+    pi_supplier = getattr(pi, "supplier", None)
+    if pi_supplier is None:
+        try:
+            pi_supplier = frappe.db.get_value("Purchase Invoice", getattr(pi, "name", None), "supplier")
+        except Exception:
+            pi_supplier = None
+    if pi_supplier is not None and getattr(settlement, "supplier", None) is not None and pi_supplier != getattr(settlement, "supplier", None):
+        frappe.throw(_("Purchase Invoice supplier does not match settlement."))
+    pi_company = getattr(pi, "company", None)
+    if pi_company is None:
+        try:
+            pi_company = frappe.db.get_value("Purchase Invoice", getattr(pi, "name", None), "company")
+        except Exception:
+            pi_company = None
+    if pi_company is not None and company is not None and pi_company != company:
+        frappe.throw(_("Purchase Invoice company does not match settlement."))
+    # commission_settlement link compatibility
+    pi_cs = getattr(pi, "commission_settlement", None)
+    if pi_cs is not None and pi_cs != getattr(settlement, "name", None):
+        frappe.throw(_("Purchase Invoice is linked to a different Commission Settlement."))
+    return {
+        "settlement_currency": pi_currency,
+        "settlement_fx_rate": r,
+        "settlement_fx_date": pi_date,
+        "settlement_fx_from_currency": pi_currency,
+        "settlement_fx_to_currency": company_currency,
+        "settlement_fx_source": "Purchase Invoice conversion_rate",
+    }
+
+
+def _reuse_settlement_purchase_invoice(settlement, pi_name):
+    pi = None
+    try:
+        pi = frappe.get_doc("Purchase Invoice", pi_name)
+    except Exception:
+        pi = None
+    # Validate status.
+    docstatus = None
+    if pi is not None:
+        docstatus = getattr(pi, "docstatus", None)
+    if docstatus is None:
+        try:
+            docstatus = frappe.db.get_value("Purchase Invoice", pi_name, "docstatus")
+        except Exception:
+            docstatus = None
+    if docstatus == 2:
+        frappe.throw(_("Purchase Invoice {0} is cancelled.").format(pi_name))
+    snapshot = _build_settlement_fx_snapshot_from_purchase_invoice(settlement, pi if pi is not None else pi_name)
+    # Sync settlement fields in memory.
+    for k, v in snapshot.items():
+        try:
+            setattr(settlement, k, v)
+        except Exception:
+            pass
+    # Persist snapshot.
+    patch = dict(snapshot)
+    # Link document if missing.
+    if not getattr(settlement, "settlement_document", None):
+        patch["settlement_document_type"] = "Purchase Invoice"
+        patch["settlement_document"] = pi_name
+        try:
+            settlement.settlement_document_type = "Purchase Invoice"
+            settlement.settlement_document = pi_name
+        except Exception:
+            pass
+    if getattr(settlement, "settlement_document_type", None) != "Purchase Invoice":
+        patch["settlement_document_type"] = "Purchase Invoice"
+    if getattr(settlement, "settlement_document", None) != pi_name:
+        patch["settlement_document"] = pi_name
+    try:
+        frappe.db.set_value("Commission Settlement", getattr(settlement, "name", None), patch, update_modified=False)
+    except Exception as exc:
+        frappe.log_error(frappe.get_traceback(), "Commission Settlement: could not persist reused PI FX snapshot")
+        frappe.throw(
+            _("Could not persist reused Purchase Invoice FX snapshot: {0}").format(exc)
+        )
+    # Persist commission_settlement link on PI if missing.
+    try:
+        pi_cs = None
+        if pi is not None:
+            pi_cs = getattr(pi, "commission_settlement", None)
+        if pi_cs is None:
+            pi_cs = frappe.db.get_value("Purchase Invoice", pi_name, "commission_settlement")
+        if not pi_cs:
+            frappe.db.set_value("Purchase Invoice", pi_name, "commission_settlement", getattr(settlement, "name", None), update_modified=False)
+    except Exception:
+        pass
+    return pi_name
+
+CommissionSettlement._get_existing_settlement_purchase_invoice = lambda self: _get_existing_settlement_purchase_invoice(self)

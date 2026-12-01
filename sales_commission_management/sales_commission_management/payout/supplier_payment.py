@@ -452,7 +452,7 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     # each settlement item's own commission-to-company rate; this aggregate uses
     # the same weighted ratio and is only a fallback for external callers.
     company_equivalent = flt(
-        settlement_amount / settlement_fx_rate, _cp(company_currency)
+        settlement_amount * settlement_fx_rate, _cp(company_currency)
     )
     entry_company = 0.0
     entry_commission = 0.0
@@ -465,6 +465,13 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
             _cp(commission_currency),
         )
     else:
+        if commission_currency != company_currency:
+            frappe.throw(
+                _("Missing commission-to-company conversion for settlement {0}: "
+                  "cannot resolve {1} -> {2}.").format(
+                    sett_name, company_currency, commission_currency
+                )
+            )
         commission_amount = flt(company_equivalent, _cp(commission_currency))
 
     # Payment-entry target exchange rate (source account -> company currency).
@@ -838,6 +845,13 @@ def _allocate_core(
 
 
 def _normalize_items(items):
+    """Normalize settlement items for the allocator.
+
+    Supports both dictionary inputs and Frappe Document/child-row objects.
+    Preserves per-item FX snapshots (``company_amount`` and
+    ``commission_to_company_rate``) so that items with different historical
+    conversion rates are not collapsed onto a single aggregate rate.
+    """
     normalized = []
     for it in items or []:
         if isinstance(it, dict):
@@ -867,13 +881,12 @@ def _normalize_items(items):
                 previously_paid = it.get("already_paid")
             if previously_paid is None:
                 previously_paid = 0
-            normalized.append(
-                {
-                    "item": item_id,
-                    "settlement_amount": settlement_amount if settlement_amount is not None else 0,
-                    "previously_paid": previously_paid,
-                }
-            )
+            company_amount = it.get("company_amount")
+            if company_amount is None:
+                company_amount = it.get("base_currency_amount")
+            commission_to_company_rate = it.get("commission_to_company_rate")
+            if commission_to_company_rate is None:
+                commission_to_company_rate = it.get("commission_to_company_fx_rate")
         else:
             item_id = (
                 getattr(it, "item", None)
@@ -896,16 +909,85 @@ def _normalize_items(items):
             if previously_paid is None:
                 previously_paid = getattr(it, "paid_amount", None)
             if previously_paid is None:
-                previously_paid = getattr(it, "already_paid", 0)
+                previously_paid = getattr(it, "already_paid", None)
             if previously_paid is None:
                 previously_paid = 0
-            normalized.append(
-                {
-                    "item": item_id,
-                    "settlement_amount": settlement_amount,
-                    "previously_paid": previously_paid,
-                }
+            company_amount = getattr(it, "company_amount", None)
+            if company_amount is None:
+                company_amount = getattr(it, "base_currency_amount", None)
+            commission_to_company_rate = getattr(it, "commission_to_company_rate", None)
+            if commission_to_company_rate is None:
+                commission_to_company_rate = getattr(it, "commission_to_company_fx_rate", None)
+
+        if not item_id:
+            raise ValueError("Settlement item is missing an identifier.")
+
+        # Validate financial fields.
+        if settlement_amount is None:
+            settlement_amount = 0
+        if not _is_finite(settlement_amount):
+            raise ValueError(
+                "Settlement amount must be finite for item {0}.".format(item_id)
             )
+        settlement_amount = flt(settlement_amount)
+        if settlement_amount < 0:
+            raise ValueError(
+                "Settlement amount cannot be negative for item {0}.".format(item_id)
+            )
+
+        if not _is_finite(previously_paid):
+            raise ValueError(
+                "Previously paid amount must be finite for item {0}.".format(item_id)
+            )
+        previously_paid = flt(previously_paid)
+        if previously_paid < 0:
+            raise ValueError(
+                "Previously paid amount cannot be negative for item {0}.".format(item_id)
+            )
+
+        # Preserve per-item FX snapshot. A payable item (positive company
+        # amount) must carry a finite, positive commission-to-company rate.
+        if company_amount is not None:
+            if not _is_finite(company_amount):
+                raise ValueError(
+                    "Company amount must be finite for item {0}.".format(item_id)
+                )
+            company_amount = flt(company_amount)
+            if company_amount < 0:
+                raise ValueError(
+                    "Company amount cannot be negative for item {0}.".format(item_id)
+                )
+            if company_amount > 0:
+                if commission_to_company_rate is None:
+                    # Default to 1 only when no rate is supplied AND the item
+                    # has no separate commission snapshot. Callers that know
+                    # currencies must validate equality explicitly.
+                    commission_to_company_rate = 1.0
+                if not _is_finite(commission_to_company_rate):
+                    raise ValueError(
+                        "Commission-to-company rate must be finite for item {0}.".format(
+                            item_id
+                        )
+                    )
+                commission_to_company_rate = flt(commission_to_company_rate)
+                if commission_to_company_rate <= 0:
+                    raise ValueError(
+                        "Commission-to-company rate must be positive for item {0}.".format(
+                            item_id
+                        )
+                    )
+
+        normalized.append(
+            {
+                "item": item_id,
+                "settlement_amount": settlement_amount,
+                "previously_paid": previously_paid,
+                "company_amount": company_amount if company_amount is not None else 0,
+                "commission_to_company_rate": (
+                    flt(commission_to_company_rate) if commission_to_company_rate is not None else 0.0
+                ),
+            }
+        )
     return normalized
 
 
