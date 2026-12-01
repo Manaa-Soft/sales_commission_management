@@ -204,7 +204,8 @@ class CommissionPayoutEvent(Document):
             # Concurrency-safe: use locking read for existing reversals.
             existing_reversals = frappe.db.sql(
                 """
-                SELECT commission_amount, settlement_amount, company_amount
+                SELECT commission_amount, settlement_amount, company_amount,
+                       excess_source_amount, excess_settlement_amount, excess_company_amount
                 FROM `tabCommission Payout Event`
                 WHERE reversal_of = %s
                   AND docstatus = 1
@@ -216,12 +217,28 @@ class CommissionPayoutEvent(Document):
             total_reversed_comm = sum(flt(r.commission_amount, prec_comm) for r in (existing_reversals or []))
             total_reversed_sett = sum(flt(r.settlement_amount, prec_sett) for r in (existing_reversals or []))
             total_reversed_comp = sum(flt(r.company_amount, prec_comp) for r in (existing_reversals or []))
+            prec_source = _currency_precision(self.source_currency or "USD")
+            total_reversed_excess_source = sum(
+                flt(r.excess_source_amount, prec_source) for r in (existing_reversals or [])
+            )
+            total_reversed_excess_settlement = sum(
+                flt(r.excess_settlement_amount, prec_sett) for r in (existing_reversals or [])
+            )
+            total_reversed_excess_company = sum(
+                flt(r.excess_company_amount, prec_comp) for r in (existing_reversals or [])
+            )
             if total_reversed_comm + flt(self.commission_amount, prec_comm) > flt(orig.commission_amount, prec_comm):
                 frappe.throw(_("Cumulative reversal exceeds original event amount."))
             if total_reversed_sett + flt(self.settlement_amount, prec_sett) > flt(orig.settlement_amount, prec_sett):
                 frappe.throw(_("Cumulative reversal exceeds original settlement amount."))
             if total_reversed_comp + flt(self.company_amount, prec_comp) > flt(orig.company_amount, prec_comp):
                 frappe.throw(_("Cumulative reversal exceeds original company amount."))
+            if total_reversed_excess_source + flt(self.excess_source_amount or 0, prec_source) > flt(orig.excess_source_amount or 0, prec_source):
+                frappe.throw(_("Cumulative reversal exceeds original excess source amount."))
+            if total_reversed_excess_settlement + flt(self.excess_settlement_amount or 0, prec_sett) > flt(orig.excess_settlement_amount or 0, prec_sett):
+                frappe.throw(_("Cumulative reversal exceeds original excess settlement amount."))
+            if total_reversed_excess_company + flt(self.excess_company_amount or 0, prec_comp) > flt(orig.excess_company_amount or 0, prec_comp):
+                frappe.throw(_("Cumulative reversal exceeds original excess company amount."))
         else:
             if self.reversal_of:
                 frappe.throw(_("Only reversal events may reference an original event."))
@@ -238,6 +255,22 @@ class CommissionPayoutEvent(Document):
             frappe.throw(_("Commission currency is required when commission amount is set."))
         if self.company_amount and not self.company_currency:
             frappe.throw(_("Company currency is required when company amount is set."))
+
+        # Non-commission excess is an auditable residual of a Payment Entry
+        # allocation. It must never be negative or folded into commission.
+        excess_fields = (
+            ("excess_source_amount", "source_currency"),
+            ("excess_settlement_amount", "settlement_currency"),
+            ("excess_company_amount", "company_currency"),
+        )
+        for amount_field, currency_field in excess_fields:
+            amount = flt(getattr(self, amount_field, 0) or 0)
+            if not math.isfinite(amount) or amount < 0:
+                frappe.throw(_("{0} must be a finite non-negative amount.").format(amount_field))
+            if amount > 0 and not getattr(self, currency_field, None):
+                frappe.throw(_("{0} is required when {1} is set.").format(currency_field, amount_field))
+            if amount > 0 and self.event_type not in ("Payout", "Payout Reversal"):
+                frappe.throw(_("Non-commission excess is only valid on Payout and Payout Reversal events."))
 
         # Positive amount validation for Payout and Recovery events.
         if self.event_type in ("Payout", "Recovery"):
@@ -534,10 +567,15 @@ class CommissionPayoutEvent(Document):
                     frappe.throw(
                         _("Source amount must be positive.")
                     )
-                if flt(self.source_amount, precision) > flt(allocated_amount, precision):
+                source_amount_with_excess = flt(
+                    flt(self.source_amount, precision)
+                    + flt(self.excess_source_amount or 0, precision),
+                    precision,
+                )
+                if source_amount_with_excess > flt(allocated_amount, precision):
                     frappe.throw(
-                        _("Source amount ({0}) exceeds the Payment Entry Reference allocated amount ({1}).").format(
-                            self.source_amount, allocated_amount
+                        _("Payout source amount plus non-commission excess ({0}) exceeds the Payment Entry Reference allocated amount ({1}).").format(
+                            source_amount_with_excess, allocated_amount
                         )
                     )
         # Source document validation for Journal Entry evidence.
@@ -728,6 +766,8 @@ class CommissionPayoutEvent(Document):
                 "settlement_currency", "settlement_amount",
                 "commission_currency", "commission_amount",
                 "company_currency", "company_amount",
+                "excess_source_amount", "excess_settlement_amount",
+                "excess_company_amount", "excess_reason",
                 "fx_from_currency", "fx_to_currency", "fx_rate",
                 "fx_date", "fx_source", "remarks", "evidence_attachment",
                 "naming_series",

@@ -390,6 +390,38 @@
       "read_only": 1
     },
     {
+      "fieldname": "section_excess",
+      "fieldtype": "Section Break",
+      "label": "Non-commission Excess"
+    },
+    {
+      "fieldname": "excess_source_amount",
+      "fieldtype": "Currency",
+      "label": "Excess Source Amount",
+      "options": "source_currency",
+      "read_only": 1
+    },
+    {
+      "fieldname": "excess_settlement_amount",
+      "fieldtype": "Currency",
+      "label": "Excess Settlement Amount",
+      "options": "settlement_currency",
+      "read_only": 1
+    },
+    {
+      "fieldname": "excess_company_amount",
+      "fieldtype": "Currency",
+      "label": "Excess Company Amount",
+      "options": "company_currency",
+      "read_only": 1
+    },
+    {
+      "fieldname": "excess_reason",
+      "fieldtype": "Data",
+      "label": "Excess Reason",
+      "read_only": 1
+    },
+    {
       "fieldname": "section_audit",
       "fieldtype": "Section Break",
       "label": "Audit"

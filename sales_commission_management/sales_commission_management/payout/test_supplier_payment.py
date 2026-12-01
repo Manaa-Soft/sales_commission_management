@@ -32,19 +32,23 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
         total = sum(r["allocation"] for r in res)
         self.assertAlmostEqual(total, 90, places=2)
 
-    def test_reject_over_allocation(self):
+    def test_over_allocation_is_retained_as_non_commission_excess(self):
         items = [{"item": "A", "settlement_amount": 50, "previously_paid": 0}]
-        try:
-            allocate_supplier_payment_across_items(
-                payment_allocation=60,
-                source_allocation=60,
-                target_exchange_rate=1,
-                settlement_fx_rate=1,
-                items=items,
-            )
-            self.fail("Expected ValueError")
-        except ValueError:
-            pass
+        result = allocate_supplier_payment_across_items(
+            payment_allocation=60,
+            source_allocation=60,
+            target_exchange_rate=1,
+            settlement_fx_rate=1,
+            items=items,
+        )
+        self.assertEqual(len(result), 1)
+        self.assertAlmostEqual(result[0]["settlement_amount"], 50, places=2)
+        self.assertAlmostEqual(result[0]["commission_amount"], 50, places=2)
+        self.assertAlmostEqual(result[0]["source_amount"], 50, places=2)
+        self.assertAlmostEqual(result[0]["company_amount"], 50, places=2)
+        self.assertAlmostEqual(result[0]["excess_settlement_amount"], 10, places=2)
+        self.assertAlmostEqual(result[0]["excess_source_amount"], 10, places=2)
+        self.assertAlmostEqual(result[0]["excess_company_amount"], 10, places=2)
 
     def test_deterministic_rounding(self):
         items = [
@@ -116,9 +120,11 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
         self.assertAlmostEqual(res[0]["settlement_amount"], 0.01, places=2)
         self.assertAlmostEqual(res[0]["source_amount"], 0.02, places=2)
         total_sett = sum(r["settlement_amount"] for r in res)
-        total_src = sum(r["source_amount"] for r in res)
+        total_src = sum(r["source_amount"] + r["excess_source_amount"] for r in res)
         self.assertAlmostEqual(total_sett, 0.01, places=2)
         self.assertAlmostEqual(total_src, 0.02, places=2)
+        self.assertAlmostEqual(res[0]["source_amount"], 0.01, places=2)
+        self.assertAlmostEqual(res[0]["excess_source_amount"], 0.01, places=2)
 
     def test_zero_share_settlement_no_lost_allocations(self):
         items = [
@@ -132,11 +138,16 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
             settlement_fx_rate=1,
             items=items,
         )
-        # Item B receives no settlement allocation and is excluded, but the
-        # source total is still fully allocated to eligible items.
+        # Item B receives no commission allocation. Only the source amount
+        # attributable to item A is a payout; the source residual is tracked
+        # separately as non-commission excess.
         self.assertEqual(len(res), 1)
-        total_src = sum(r["source_amount"] for r in res)
+        total_src = sum(
+            r["source_amount"] + r["excess_source_amount"] for r in res
+        )
         self.assertAlmostEqual(total_src, 0.02, places=2)
+        self.assertAlmostEqual(res[0]["source_amount"], 0.01, places=2)
+        self.assertAlmostEqual(res[0]["excess_source_amount"], 0.01, places=2)
 
     def test_three_equal_items_minor_distribution(self):
         items = [
@@ -1018,22 +1029,15 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
 
             frappe.local.db = primary
 
-            # Exactly one worker must succeed; the other must fail.
+            # Both Payment Entries can complete. The settlement lock allows
+            # only one to consume commission; the other may pay the remaining
+            # Purchase Invoice balance without creating another payout event.
             successes = [r for r in results if r]
             failures = [e for e in errors if e is not None]
-            self.assertEqual(len(successes), 1, "Expected exactly one successful payout.")
-            self.assertEqual(len(failures), 1, "Expected exactly one concurrency failure.")
-
-            # The failure must be the expected financial validation error, not
-            # an unrelated/connection failure.
-            failure = failures[0]
-            failure_msg = str(failure)
-            self.assertTrue(
-                ("No remaining item balances" in failure_msg)
-                or ("overpaid" in failure_msg.lower())
-                or ("does not fully reconcile" in failure_msg),
-                "Unexpected failure type: {0}".format(failure_msg),
-            )
+            self.assertEqual(len(successes), 1, "Only one worker may create commission payout events.")
+            self.assertEqual(len(failures), 0, "Both valid Payment Entries should complete.")
+            completed = [r for r in results if r is not None]
+            self.assertEqual(len(completed), 2, "Both Payment Entry handlers must complete.")
 
             # Query the submitted payout ledger: net total must not exceed the
             # settlement balance.
@@ -1073,6 +1077,69 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     frappe.db.rollback()
                 except Exception as _ce:
                     print("CLEANUP ERROR:", _ce)
+
+
+
+class TestSupplierPaymentRoundingAndOverpayment(IntegrationTestCase):
+    """A rounded/overpaid PI must not increase commission attribution."""
+
+    def _item(self):
+        return {
+            "item": "CS-ITEM-ROUNDING",
+            "settlement_amount": 19985.13,
+            "company_amount": 19985.13,
+            "commission_to_company_rate": 1.0,
+            "previously_paid": 0,
+        }
+
+    def test_erpnext_purchase_invoice_whole_unit_rounding(self):
+        result = allocate_supplier_payment_across_items(
+            payment_allocation=143.00,
+            source_allocation=20048.60,
+            target_exchange_rate=1.0,
+            settlement_fx_rate=140.20,
+            items=[self._item()],
+        )
+        self.assertEqual(len(result), 1)
+        payout = result[0]
+        self.assertAlmostEqual(payout["settlement_amount"], 142.55, places=2)
+        self.assertAlmostEqual(payout["commission_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["company_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["source_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["excess_settlement_amount"], 0.45, places=2)
+        self.assertAlmostEqual(payout["excess_company_amount"], 63.47, places=2)
+        self.assertAlmostEqual(payout["excess_source_amount"], 63.47, places=2)
+        self.assertIn("rounding", payout["excess_reason"])
+
+    def test_genuine_supplier_overpayment_is_not_commission(self):
+        result = allocate_supplier_payment_across_items(
+            payment_allocation=150.00,
+            source_allocation=21030.00,
+            target_exchange_rate=1.0,
+            settlement_fx_rate=140.20,
+            items=[self._item()],
+        )
+        payout = result[0]
+        self.assertAlmostEqual(payout["settlement_amount"], 142.55, places=2)
+        self.assertAlmostEqual(payout["commission_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["company_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["excess_settlement_amount"], 7.45, places=2)
+        self.assertAlmostEqual(payout["excess_company_amount"], 1044.87, places=2)
+        self.assertAlmostEqual(payout["excess_source_amount"], 1044.87, places=2)
+
+    def test_exact_commission_payment_has_no_excess(self):
+        result = allocate_supplier_payment_across_items(
+            payment_allocation=142.55,
+            source_allocation=19985.13,
+            target_exchange_rate=1.0,
+            settlement_fx_rate=140.20,
+            items=[self._item()],
+        )
+        payout = result[0]
+        self.assertAlmostEqual(payout["commission_amount"], 19985.13, places=2)
+        self.assertEqual(payout["excess_source_amount"], 0)
+        self.assertEqual(payout["excess_settlement_amount"], 0)
+        self.assertEqual(payout["excess_company_amount"], 0)
 
 class TestThreeCurrencyAllocation(IntegrationTestCase):
     """Regression: three distinct currencies (settlement != commission != company)

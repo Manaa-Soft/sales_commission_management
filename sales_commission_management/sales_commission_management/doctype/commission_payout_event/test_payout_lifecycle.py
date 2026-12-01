@@ -328,6 +328,52 @@ class TestPayoutLifecycle(IntegrationTestCase):
         data.update(overrides)
         return data
 
+    def test_payout_reversal_preserves_non_commission_excess(self):
+        from sales_commission_management.sales_commission_management.payout.lifecycle import (
+            create_and_submit_payout_event,
+            submit_payout_event,
+        )
+        from sales_commission_management.sales_commission_management.payout.event_factory import (
+            get_or_create_payout_event,
+        )
+
+        original_data = self._event_data(
+            f"lc-excess-payout-{self.uid}",
+            source_amount=900,
+            settlement_amount=900,
+            commission_amount=900,
+            company_amount=900,
+            excess_source_amount=100,
+            excess_settlement_amount=100,
+            excess_company_amount=100,
+            excess_reason="Test rounding excess",
+        )
+        original_name = create_and_submit_payout_event(original_data)
+
+        reversal_data = self._event_data(
+            f"lc-excess-reversal-{self.uid}",
+            source_amount=900,
+            settlement_amount=900,
+            commission_amount=900,
+            company_amount=900,
+            excess_source_amount=100,
+            excess_settlement_amount=100,
+            excess_company_amount=100,
+            excess_reason="Test rounding excess",
+        )
+        reversal_data.update({
+            "event_type": "Payout Reversal",
+            "reversal_of": original_name,
+        })
+        reversal_name = get_or_create_payout_event(reversal_data)
+        submit_payout_event(reversal_name)
+
+        reversal = frappe.get_doc("Commission Payout Event", reversal_name)
+        self.assertEqual(reversal.excess_source_amount, 100)
+        self.assertEqual(reversal.excess_settlement_amount, 100)
+        self.assertEqual(reversal.excess_company_amount, 100)
+        self.assertEqual(reversal.reversal_of, original_name)
+
     def _make_draft_event(self, event_key, **overrides):
         from sales_commission_management.sales_commission_management.payout.event_factory import get_or_create_payout_event
 
