@@ -304,10 +304,8 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
         frappe.throw(_("Allocated amount must be positive."))
 
     # Settlement currency from the linked Purchase Invoice.
-    try:
-        pi_currency = frappe.db.get_value("Purchase Invoice", pi_name, "currency")
-    except Exception:
-        pi_currency = None
+    # Propagate DB/permission errors instead of masking them as "missing".
+    pi_currency = frappe.db.get_value("Purchase Invoice", pi_name, "currency")
     if not pi_currency:
         frappe.throw(_("Missing settlement (invoice) currency."))
     settlement_currency = pi_currency
@@ -350,10 +348,8 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     # commission: those are different pairs whenever commission != company.
     sett_name = _get_attr(settlement, "name", None)
 
-    try:
-        pi_posting_date = frappe.db.get_value("Purchase Invoice", pi_name, "posting_date")
-    except Exception:
-        pi_posting_date = None
+    # Propagate DB/permission errors instead of masking them as "missing".
+    pi_posting_date = frappe.db.get_value("Purchase Invoice", pi_name, "posting_date")
     fx_date = (
         pi_posting_date
         or _get_attr(payment_entry, "posting_date", None)
@@ -375,56 +371,55 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
         and snapshot_currency_ok
     )
 
+    # Resolve the linked Purchase Invoice's saved conversion_rate first: it is
+    # the authoritative rate for that document and must never be silently
+    # replaced by a fresh lookup or a stale snapshot.
+    pi_conversion_rate = frappe.db.get_value("Purchase Invoice", pi_name, "conversion_rate")
+
     fx_source_label = None
-    if snapshot_usable:
-        settlement_fx_rate = flt(settlement_fx_rate)
-    else:
-        settlement_fx_rate = None
-        # 1. Same currency needs no conversion.
-        if settlement_currency == company_currency:
-            settlement_fx_rate = 1.0
-            fx_source_label = "Same-currency settlement"
-        # 2. The linked Purchase Invoice's conversion_rate is company units per
-        #    invoice currency, i.e. exactly company per settlement unit.
-        if settlement_fx_rate is None:
-            try:
-                pi_conversion_rate = frappe.db.get_value(
-                    "Purchase Invoice", pi_name, "conversion_rate"
-                )
-            except Exception:
-                pi_conversion_rate = None
-            if _is_finite_positive(pi_conversion_rate):
-                settlement_fx_rate = flt(pi_conversion_rate)
-                fx_source_label = "Purchase Invoice conversion_rate"
-        # 3. ERPNext Currency Exchange (to-units per from-unit).
-        if settlement_fx_rate is None:
-            try:
-                from erpnext.setup.utils import get_exchange_rate
+    settlement_fx_rate = None
 
-                rate = get_exchange_rate(settlement_currency, company_currency, fx_date)
-            except Exception:
-                rate = None
-            if _is_finite_positive(rate):
-                settlement_fx_rate = flt(rate)
-                fx_source_label = "ERPNext get_exchange_rate"
-        # Fail closed: never guess or silently reuse a rate for another pair.
-        if settlement_fx_rate is None:
-            frappe.throw(
-                _("Invalid or missing settlement FX rate for settlement {0}: "
-                  "cannot resolve {1} -> {2} (company currency). Payment entry "
-                  "{3} (paid from {4}, paid to {5}).").format(
-                    sett_name,
-                    settlement_currency,
-                    company_currency,
-                    _get_attr(payment_entry, "name", None),
-                    _get_attr(payment_entry, "paid_from_account_currency", None),
-                    _get_attr(payment_entry, "paid_to_account_currency", None),
-                )
+    # 1. Authoritative: the linked Purchase Invoice's saved conversion_rate.
+    if _is_finite_positive(pi_conversion_rate):
+        settlement_fx_rate = flt(pi_conversion_rate)
+        fx_source_label = "Purchase Invoice conversion_rate"
+    # 2. Same currency needs no conversion.
+    elif settlement_currency == company_currency:
+        settlement_fx_rate = 1.0
+        fx_source_label = "Same-currency settlement"
+    # 3. Reuse a pre-existing, valid snapshot (no PI rate available).
+    elif snapshot_usable:
+        settlement_fx_rate = flt(_get_attr(settlement, "settlement_fx_rate", None))
+        # fx_source_label stays None -> pre-existing snapshot is not rewritten.
+    # 4. ERPNext Currency Exchange (to-units per from-unit).
+    if settlement_fx_rate is None:
+        try:
+            from erpnext.setup.utils import get_exchange_rate
+
+            rate = get_exchange_rate(settlement_currency, company_currency, fx_date)
+        except Exception:
+            rate = None
+        if _is_finite_positive(rate):
+            settlement_fx_rate = flt(rate)
+            fx_source_label = "ERPNext get_exchange_rate"
+    # Fail closed: never guess or silently reuse a rate for another pair.
+    if settlement_fx_rate is None:
+        frappe.throw(
+            _("Invalid or missing settlement FX rate for settlement {0}: "
+              "cannot resolve {1} -> {2} (company currency). Payment entry "
+              "{3} (paid from {4}, paid to {5}).").format(
+                sett_name,
+                settlement_currency,
+                company_currency,
+                _get_attr(payment_entry, "name", None),
+                _get_attr(payment_entry, "paid_from_account_currency", None),
+                _get_attr(payment_entry, "paid_to_account_currency", None),
             )
+        )
 
-    # Persist a resolved fallback rate so later payouts use the snapshot. The
-    # rate itself is already valid at this point, so a persistence failure is
-    # logged rather than aborting the payment.
+    # Persist a resolved rate so later payouts use the snapshot. A persistence
+    # failure here must abort the payment: otherwise a later payout reads a NULL
+    # rate and fails with "Invalid or missing settlement FX rate".
     if fx_source_label:
         try:
             frappe.db.set_value(
@@ -441,10 +436,13 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
                 update_modified=False,
             )
             frappe.clear_cache(doctype="Commission Settlement")
-        except Exception:
+        except Exception as exc:
             frappe.log_error(
                 frappe.get_traceback(),
                 "Commission Settlement: could not persist supplier FX snapshot",
+            )
+            frappe.throw(
+                _("Could not persist resolved settlement FX snapshot: {0}").format(exc)
             )
 
     # Advisory commission amount (company pivot). The authoritative commission
@@ -959,10 +957,11 @@ def _normalize_items(items):
                 )
             if company_amount > 0:
                 if commission_to_company_rate is None:
-                    # Default to 1 only when no rate is supplied AND the item
-                    # has no separate commission snapshot. Callers that know
-                    # currencies must validate equality explicitly.
-                    commission_to_company_rate = 1.0
+                    # No silent default: a missing rate is only valid when the
+                    # commission and company currencies are identical, and that
+                    # decision belongs to the caller (which knows the currencies).
+                    # Here we require an explicit finite positive rate.
+                    commission_to_company_rate = 0.0
                 if not _is_finite(commission_to_company_rate):
                     raise ValueError(
                         "Commission-to-company rate must be finite for item {0}.".format(
@@ -1353,6 +1352,8 @@ def process_supplier_payment_entry(payment_entry):
             comm_balance = flt(_get_attr(si, "amount_included", 0))
             company_balance = flt(_get_attr(si, "base_currency_amount", 0))
             c2c_rate = flt(_get_attr(si, "commission_to_company_rate", 0))
+            if c2c_rate <= 0 and resolved.get("commission_currency") == resolved.get("company_currency"):
+                c2c_rate = 1.0
             prev_paid = _previously_paid_for_item(
                 si_name,
                 exclude_source_doctype="Payment Entry",

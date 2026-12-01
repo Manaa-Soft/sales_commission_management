@@ -1073,3 +1073,63 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     frappe.db.rollback()
                 except Exception as _ce:
                     print("CLEANUP ERROR:", _ce)
+
+class TestThreeCurrencyAllocation(IntegrationTestCase):
+    """Regression: three distinct currencies (settlement != commission != company)
+    must reconcile in all four currencies, pivoting per item through the
+    commission-to-company rate.
+    """
+
+    def test_three_currency_allocation_reconciles(self):
+        items = [
+            {
+                "item": "A",
+                "settlement_amount": 100,
+                "previously_paid": 0,
+                "company_amount": 100,
+                "commission_to_company_rate": 0.80,
+            },
+            {
+                "item": "B",
+                "settlement_amount": 200,
+                "previously_paid": 0,
+                "company_amount": 200,
+                "commission_to_company_rate": 0.75,
+            },
+        ]
+        payment_allocation = 240
+        source_allocation = 204
+        target_exchange_rate = 1.0
+        settlement_fx_rate = 0.85
+
+        res = allocate_supplier_payment_across_items(
+            payment_allocation=payment_allocation,
+            source_allocation=source_allocation,
+            target_exchange_rate=target_exchange_rate,
+            settlement_fx_rate=settlement_fx_rate,
+            items=items,
+        )
+
+        self.assertEqual(len(res), 2)
+
+        total_sett = sum(r["settlement_amount"] for r in res)
+        total_src = sum(r["source_amount"] for r in res)
+        total_comm = sum(r["commission_amount"] for r in res)
+        total_comp = sum(r["company_amount"] for r in res)
+
+        self.assertAlmostEqual(total_sett, payment_allocation, places=2)
+        self.assertAlmostEqual(total_src, source_allocation, places=2)
+        self.assertAlmostEqual(total_comp, source_allocation * target_exchange_rate, places=2)
+
+        item_company = [100.0, 200.0]
+        item_c2c = [0.80, 0.75]
+        comm_balances = [c / r for c, r in zip(item_company, item_c2c)]
+        sett_balances = [c / settlement_fx_rate for c in item_company]
+        total_comm_rem = sum(comm_balances)
+        total_sett_rem = sum(sett_balances)
+        expected_comm_total = payment_allocation * (total_comm_rem / total_sett_rem)
+        self.assertAlmostEqual(total_comm, expected_comm_total, places=2)
+
+        for r in res:
+            self.assertGreater(r["commission_amount"], 0)
+            self.assertGreater(r["company_amount"], 0)

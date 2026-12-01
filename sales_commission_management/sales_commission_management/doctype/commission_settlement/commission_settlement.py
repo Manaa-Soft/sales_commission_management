@@ -2101,7 +2101,6 @@ def create_purchase_invoice(settlement_name=None, *args, **kwargs):
 
     # Call _create_purchase_invoice on the doc (inserts draft).
     pi_name = sett._create_purchase_invoice()
-    frappe.db.commit()
     return pi_name
 
 
@@ -2197,6 +2196,11 @@ def repair_settlement_fx(
         for n in (linked_all or []):
             if n and n not in linked_pi_names:
                 linked_pi_names.append(n)
+        if method == "Supplier Purchase Invoice" and not linked_pi_names:
+            frappe.throw(
+                _("Supplier Purchase Invoice settlement {0} requires a linked, "
+                  "submitted Purchase Invoice.").format(settlement_name)
+            )
         if len(linked_pi_names) > 1:
             frappe.throw(
                 _("Multiple Purchase Invoices are linked to Commission Settlement {0}.").format(
@@ -2212,8 +2216,12 @@ def repair_settlement_fx(
                  "supplier", "company"],
                 as_dict=True,
             )
+            if linked_pi is None:
+                frappe.throw(
+                    _("Linked Purchase Invoice {0} could not be loaded.").format(pi_name)
+                )
             # Require submitted PI for Supplier Purchase Invoice repair.
-            if linked_pi is None or getattr(linked_pi, "docstatus", None) != 1:
+            if getattr(linked_pi, "docstatus", None) != 1:
                 frappe.throw(
                     _("Linked Purchase Invoice {0} must be submitted for FX repair.").format(
                         pi_name

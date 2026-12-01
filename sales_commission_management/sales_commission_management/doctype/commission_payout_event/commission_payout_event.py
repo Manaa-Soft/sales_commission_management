@@ -448,24 +448,18 @@ class CommissionPayoutEvent(Document):
                     sdt = sett.settlement_document_type
                     if sdt == "Purchase Invoice" and sd:
                         sett_doc_candidates.append(sd)
-                    try:
-                        linked_all = frappe.get_all(
-                            "Purchase Invoice",
-                            filters={"commission_settlement": sett.name},
-                            pluck="name",
-                        )
-                    except Exception:
-                        linked_all = None
+                    linked_all = frappe.get_all(
+                        "Purchase Invoice",
+                        filters={"commission_settlement": sett.name},
+                        pluck="name",
+                    )
                     if not linked_all:
-                        try:
-                            one = frappe.db.get_value(
-                                "Purchase Invoice",
-                                {"commission_settlement": sett.name},
-                                "name",
-                            )
-                            linked_all = [one] if one else []
-                        except Exception:
-                            linked_all = []
+                        one = frappe.db.get_value(
+                            "Purchase Invoice",
+                            {"commission_settlement": sett.name},
+                            "name",
+                        )
+                        linked_all = [one] if one else []
                     for n in (linked_all or []):
                         if n and n not in sett_doc_candidates:
                             sett_doc_candidates.append(n)
@@ -506,11 +500,7 @@ class CommissionPayoutEvent(Document):
                     if sett_doc and ref_name != sett_doc:
                         frappe.throw(_("Source row must reference the settlement's Purchase Invoice."))
                     # Also reject if PI belongs to same supplier but different settlement.
-                    ref_pi_cs = None
-                    try:
-                        ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
-                    except Exception:
-                        ref_pi_cs = None
+                    ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
                     if ref_pi_cs is not None and ref_pi_cs != self.settlement:
                         frappe.throw(_("Payment reference points to a Purchase Invoice of another settlement."))
                 allocated_amount = frappe.db.get_value(
