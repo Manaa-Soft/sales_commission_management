@@ -1332,12 +1332,12 @@ def record_manual_payout_for_settlement(*a, **k):
 
 
 def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
-    """Before-cancel handler for Payment Entries linked to a Commission
-    Settlement. Creates immutable Payout Reversal events for every Payout
-    event originating from this Payment Entry. Runs in the same transaction
-    as the cancellation; failure aborts cancellation.
+    """Before-cancel handler for Payment Entries with Commission Payout Events.
+
+    Supports both Manual Approved Route and Supplier Purchase Invoice payouts.
+    Reverses commission-attributable amounts and their separately recorded
+    non-commission excess in the same transaction as the Payment Entry cancel.
     """
-    # Normalize payment_entry to a doc.
     if payment_entry is None:
         payment_entry = kwargs.get("payment_entry") or kwargs.get("doc")
     if isinstance(payment_entry, str):
@@ -1357,21 +1357,12 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
             return
 
     source_doctype = getattr(pe, "doctype", None) or "Payment Entry"
-    settlement_name = getattr(pe, "commission_settlement", None)
-    if not settlement_name:
-        return
     pe_name = getattr(pe, "name", None)
     if not pe_name:
         return
 
-    # Acquire the settlement lock before reading payout events / creating
-    # reversals, so concurrent cancellations cannot race.
-    frappe.db.sql(
-        "SELECT name FROM `tabCommission Settlement` WHERE name = %s FOR UPDATE",
-        (settlement_name,),
-    )
-
-    # Find Payout events originating from this Payment Entry.
+    # Supplier PI Payment Entries do not carry the optional
+    # commission_settlement link, so event linkage is authoritative.
     events = frappe.get_all(
         "Commission Payout Event",
         filters={
@@ -1380,10 +1371,32 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
             "event_type": "Payout",
             "docstatus": 1,
         },
-        fields=["name"],
+        fields=["name", "settlement"],
     )
     if not events:
         return
+
+    settlement_names = {
+        row.get("settlement") if isinstance(row, dict) else row[1]
+        for row in events
+        if (row.get("settlement") if isinstance(row, dict) else len(row) > 1)
+    }
+    linked_settlement = getattr(pe, "commission_settlement", None)
+    if linked_settlement:
+        settlement_names.add(linked_settlement)
+
+    # Deterministic settlement locking before creating reversal events.
+    for settlement_name in sorted(n for n in settlement_names if n):
+        locked = frappe.db.sql(
+            "SELECT name FROM `tabCommission Settlement` WHERE name = %s FOR UPDATE",
+            (settlement_name,),
+        )
+        if not locked:
+            frappe.throw(
+                _("Commission Settlement {0} linked to a payout event was not found.").format(
+                    settlement_name
+                )
+            )
 
     from sales_commission_management.sales_commission_management.payout.event_factory import (
         generate_event_key,
@@ -1397,8 +1410,8 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
     frappe.flags.ignore_permissions = True
     try:
         for ev_row in events:
-            orig = frappe.get_doc("Commission Payout Event", ev_row["name"])
-            # Build reversal payload by negating amounts.
+            event_name = ev_row.get("name") if isinstance(ev_row, dict) else ev_row[0]
+            orig = frappe.get_doc("Commission Payout Event", event_name)
             reversal_key = generate_event_key(
                 "Payment Entry",
                 pe_name,
@@ -1409,7 +1422,6 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
                 "Payout Reversal",
                 reversal_of=orig.name,
             )
-            # Check if reversal already exists (idempotency).
             existing = frappe.db.get_value(
                 "Commission Payout Event", {"event_key": reversal_key}, "name"
             )
@@ -1438,27 +1450,27 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
                 "commission_amount": flt(getattr(orig, "commission_amount", 0)),
                 "company_currency": getattr(orig, "company_currency", None),
                 "company_amount": flt(getattr(orig, "company_amount", 0)),
+                "excess_source_amount": flt(getattr(orig, "excess_source_amount", 0)),
+                "excess_settlement_amount": flt(getattr(orig, "excess_settlement_amount", 0)),
+                "excess_company_amount": flt(getattr(orig, "excess_company_amount", 0)),
+                "excess_reason": getattr(orig, "excess_reason", None),
                 "reversal_of": orig.name,
             }
-            # Reversal events carry the same (positive) amounts as the original
-            # payout; the status calculator subtracts them. Keep amounts positive.
-
+            # Reversal amounts remain positive; ledger projections subtract them.
             get_or_create_payout_event(payload)
-            # Submit the reversal.
-            rev_name = frappe.db.get_value("Commission Payout Event", {"event_key": reversal_key}, "name")
+            rev_name = frappe.db.get_value(
+                "Commission Payout Event", {"event_key": reversal_key}, "name"
+            )
             if rev_name:
                 submit_payout_event(rev_name)
-
     finally:
         frappe.flags.ignore_permissions = _prev_ignore
 
-    # Refresh settlement payout status after reversals. Failures propagate so
-    # cancellation aborts instead of leaving stale status.
     from sales_commission_management.sales_commission_management.payout.status import (
         refresh_settlement_payout_status,
     )
-    refresh_settlement_payout_status(settlement_name)
-
+    for settlement_name in sorted(n for n in settlement_names if n):
+        refresh_settlement_payout_status(settlement_name)
 
 def process_payment_entry_for_commission(payment_entry=None, *args, **kwargs):
     """Hook handler: when a Payment Entry with a commission_settlement link is

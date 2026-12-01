@@ -37,6 +37,11 @@ except Exception:  # pragma: no cover
     create_and_submit_payout_event = None
 
 
+class NoRemainingItemBalancesError(ValueError):
+    """Payment reference has no commission-attributable balance remaining."""
+
+
+
 def _company_currency(company):
     if not company:
         return None
@@ -648,196 +653,232 @@ def _allocate_core(
                 "Previously paid amount cannot be negative for item {0}.".format(item_id)
             )
 
-        # Item balance: prefer the per-item company-currency snapshot when
-        # available, converting to settlement currency via the company->
-        # settlement rate (fx).  Fall back to the legacy single-rate conversion
-        # only when company_amount is not supplied.
+        # Preserve the three historical currency balances separately.
         item_company_amount = it.get("company_amount") if isinstance(it, dict) else getattr(it, "company_amount", None)
         if item_company_amount is None:
             item_company_amount = it.get("base_currency_amount") if isinstance(it, dict) else getattr(it, "base_currency_amount", None)
         c2c_rate = it.get("commission_to_company_rate") if isinstance(it, dict) else getattr(it, "commission_to_company_rate", None)
         c2c_rate = flt(c2c_rate) if c2c_rate is not None else 0.0
+
         if item_company_amount is not None and flt(item_company_amount) > 0:
-            company_amount = flt(item_company_amount)
-            settlement_balance = flt(company_amount / fx, prec)
-            if c2c_rate and c2c_rate > 0:
-                commission_balance = flt(company_amount / c2c_rate, prec)
+            company_balance = flt(item_company_amount, prec)
+            settlement_balance = flt(company_balance / fx, prec)
+            if c2c_rate > 0:
+                commission_balance = flt(company_balance / c2c_rate, prec)
             else:
                 commission_balance = flt(settlement_amount, prec)
         else:
-            # Legacy item: the single supplied amount is the commission-currency
-            # balance. Pivot it through the company currency (which is exact
-            # when commission currency == company currency).
+            # Legacy rows without a company-currency snapshot keep the
+            # historical single-rate interpretation.
             commission_balance = flt(settlement_amount, prec)
             settlement_balance = flt(flt(settlement_amount) / fx, prec)
+            company_balance = flt(settlement_balance * fx, prec)
+
         remaining = flt(settlement_balance - previously_paid, prec)
         if remaining < 0:
             raise ValueError(
                 "Item {0} is overpaid (remaining {1}).".format(item_id, remaining)
             )
+        remaining_ratio = (
+            min(1.0, max(0.0, remaining / settlement_balance))
+            if settlement_balance > 0
+            else 0.0
+        )
+        remaining_company = flt(company_balance * remaining_ratio, prec)
+        remaining_commission = flt(commission_balance * remaining_ratio, prec)
 
         prepared.append(
             {
                 "item": item_id,
                 "commission_balance": commission_balance,
                 "settlement_balance": settlement_balance,
-                "company_balance": flt(item_company_amount or 0, prec),
+                "company_balance": company_balance,
+                "commission_to_company_rate": c2c_rate,
                 "previously_paid": previously_paid,
                 "remaining": remaining,
+                "remaining_company": remaining_company,
+                "remaining_commission": remaining_commission,
             }
         )
 
     allocatable = [p for p in prepared if p["remaining"] > 0]
     if not allocatable:
-        raise ValueError("No remaining item balances to allocate against.")
+        raise NoRemainingItemBalancesError("No remaining item balances to allocate against.")
 
     total_remaining = flt(sum(p["remaining"] for p in allocatable), prec)
     if total_remaining <= 0:
         raise ValueError("Total remaining item balance must be positive.")
 
-    # Over-allocation check at accounting precision (no extra unit allowance).
-    if flt(payment_allocation, prec) > flt(total_remaining, prec):
-        raise ValueError(
-            "Payment allocation {0} exceeds total remaining {1}.".format(
-                payment_allocation, total_remaining
-            )
-        )
-
-    unit = _minor_unit(prec)
-    payment_minor = _to_minor(payment_allocation, prec)
+    # Match ERPNext: accept the full PI allocation, including currency rounding
+    # or overpayment, but attribute only the commission-entitled portion to the
+    # payout ledger. Keep the residual in explicit non-commission fields.
+    settlement_to_allocate = min(payment_allocation, total_remaining)
+    payment_minor = _to_minor(settlement_to_allocate, prec)
     if payment_minor <= 0:
         raise ValueError("Payment allocation is too small to allocate.")
 
-    # Source / commission / company aggregate totals in their own minor units.
-    source_minor_total = _to_minor(source_allocation, prec)
-    # Commission total derived from per-item commission balances, scaled by
-    # the payment ratio (not a single aggregate FX rate).
-    total_settlement_remaining = flt(sum(p["remaining"] for p in allocatable), prec)
-    total_commission_remaining = flt(sum(p.get("commission_balance", 0) for p in allocatable), prec)
-    if total_settlement_remaining > 0 and total_commission_remaining > 0:
-        commission_total = flt(
-            payment_allocation * (total_commission_remaining / total_settlement_remaining), prec
-        )
-    else:
-        commission_total = flt(payment_allocation, prec)
-    commission_minor_total = _to_minor(commission_total, prec)
-    company_total = flt(source_allocation * tr, prec)
-    company_minor_total = _to_minor(company_total, prec)
-
-    weights = [p["remaining"] for p in allocatable]
-    sett_dist = _largest_remainder_distribution(payment_minor, weights, prec)
-
-    # Only items that receive a positive settlement allocation are eligible
-    # for the other currency distributions. Distributing independently across
-    # all items would let zero-settlement items silently drop their share of
-    # the other currencies.
-    eligible_indices = [i for i, v in enumerate(sett_dist) if v > 0]
+    sett_dist = _largest_remainder_distribution(
+        payment_minor, [p["remaining"] for p in allocatable], prec
+    )
+    eligible_indices = [i for i, amount in enumerate(sett_dist) if amount > 0]
     if not eligible_indices:
         raise ValueError("No positive settlement allocations produced.")
 
-    eligible_weights = [allocatable[i]["remaining"] for i in eligible_indices]
-    commission_eligible_weights = [allocatable[i].get("commission_balance", 0) or allocatable[i]["remaining"] for i in eligible_indices]
-    source_dist = _largest_remainder_distribution(
-        source_minor_total, eligible_weights, prec
+    candidates = []
+    for i in eligible_indices:
+        p = allocatable[i]
+        candidate_settlement = _from_minor(sett_dist[i], prec)
+        ratio = candidate_settlement / p["remaining"] if p["remaining"] > 0 else 0.0
+        candidate_commission = flt(p["remaining_commission"] * ratio, prec)
+        c2c_rate = flt(p.get("commission_to_company_rate", 0) or 0)
+        required_company = (
+            flt(candidate_commission * c2c_rate, prec)
+            if c2c_rate > 0
+            else flt(p["remaining_company"] * ratio, prec)
+        )
+        candidates.append(
+            {
+                "index": i,
+                "settlement": candidate_settlement,
+                "commission": candidate_commission,
+                "required_company": required_company,
+            }
+        )
+
+    required_company_total = flt(sum(c["required_company"] for c in candidates), prec)
+    payment_company_total = flt(source_allocation * tr, prec)
+    company_to_attribute = flt(
+        min(payment_company_total, required_company_total), prec
     )
-    commission_dist = _largest_remainder_distribution(
-        commission_minor_total, commission_eligible_weights, prec
-    )
+    if company_to_attribute <= 0:
+        raise ValueError("Payment has no company-currency value to allocate.")
+
+    company_weights = [c["required_company"] for c in candidates]
+    if sum(company_weights) <= 0:
+        raise ValueError("Company-currency allocation weights must be positive.")
     company_dist = _largest_remainder_distribution(
-        company_minor_total, eligible_weights, prec
+        _to_minor(company_to_attribute, prec), company_weights, prec
     )
 
     result = []
-    for k, i in enumerate(eligible_indices):
-        p = allocatable[i]
-        sett_alloc_minor = sett_dist[i]
-        src_alloc_minor = source_dist[k]
-        comm_alloc_minor = commission_dist[k]
-        comp_alloc_minor = company_dist[k]
+    for k, candidate in enumerate(candidates):
+        p = allocatable[candidate["index"]]
+        company_available = _from_minor(company_dist[k], prec)
+        c2c_rate = flt(p.get("commission_to_company_rate", 0) or 0)
+        candidate_commission = candidate["commission"]
 
-        sett_alloc = _from_minor(sett_alloc_minor, prec)
-        src_alloc = _from_minor(src_alloc_minor, prec)
-        comm_alloc = _from_minor(comm_alloc_minor, prec)
-        comp_alloc = _from_minor(comp_alloc_minor, prec)
-
-        if sett_alloc <= 0:
-            continue
-        # Reject allocations that cannot be represented at the configured
-        # commission precision: a positive settlement allocation must not
-        # produce a zero commission allocation (P3.2.2 zero-commission guard).
-        if sett_alloc_minor > 0 and comm_alloc_minor <= 0:
+        if candidate_commission <= 0 or candidate["settlement"] <= 0:
             raise ValueError(
                 "Commission allocation for item {0} cannot be represented "
-                "at the configured precision (zero commission amount).".format(
-                    p["item"]
-                )
+                "at the configured precision.".format(p["item"])
             )
-        if comm_alloc <= 0 and sett_alloc > 0:
-            raise ValueError(
-                "Commission allocation for item {0} must be positive.".format(
-                    p["item"]
-                )
+
+        if c2c_rate > 0:
+            commission_amount = min(
+                candidate_commission,
+                flt(company_available / c2c_rate, prec),
+                p["remaining_commission"],
             )
-        if sett_alloc > p["remaining"]:
+            company_amount = min(
+                company_available,
+                flt(commission_amount * c2c_rate, prec),
+                p["remaining_company"],
+            )
+        else:
+            ratio = (
+                min(1.0, max(0.0, company_available / candidate["required_company"]))
+                if candidate["required_company"] > 0
+                else 0.0
+            )
+            commission_amount = flt(candidate_commission * ratio, prec)
+            company_amount = min(company_available, p["remaining_company"])
+
+        if commission_amount <= 0 or company_amount <= 0:
             raise ValueError(
-                "Allocation {0} exceeds remaining {1} for item {2}.".format(
-                    sett_alloc, p["remaining"], p["item"]
-                )
+                "Commission allocation for item {0} must be positive.".format(p["item"])
+            )
+
+        applied_ratio = min(1.0, max(0.0, commission_amount / candidate_commission))
+        settlement_amount = flt(candidate["settlement"] * applied_ratio, prec)
+        source_amount = flt(company_amount / tr, prec)
+        if settlement_amount <= 0 or source_amount <= 0:
+            raise ValueError(
+                "Payout allocation for item {0} is below currency precision.".format(p["item"])
             )
 
         result.append(
             {
                 "item": p["item"],
                 "remaining": p["remaining"],
-                "allocation": sett_alloc,
-                "settlement_amount": sett_alloc,
-                "source_amount": src_alloc,
-                "commission_amount": comm_alloc,
-                "company_amount": comp_alloc,
-                # Backwards/alias names.
-                "settlement_allocation": sett_alloc,
-                "source_allocation": src_alloc,
-                "commission_allocation": comm_alloc,
-                "company_allocation": comp_alloc,
-                "allocated_amount": sett_alloc,
-                "allocated_source_amount": src_alloc,
-                "allocated_commission_amount": comm_alloc,
-                "allocated_company_amount": comp_alloc,
+                "allocation": settlement_amount,
+                "settlement_amount": settlement_amount,
+                "source_amount": source_amount,
+                "commission_amount": commission_amount,
+                "company_amount": company_amount,
+                "settlement_allocation": settlement_amount,
+                "source_allocation": source_amount,
+                "commission_allocation": commission_amount,
+                "company_allocation": company_amount,
+                "allocated_amount": settlement_amount,
+                "allocated_source_amount": source_amount,
+                "allocated_commission_amount": commission_amount,
+                "allocated_company_amount": company_amount,
+                "excess_source_amount": 0.0,
+                "excess_settlement_amount": 0.0,
+                "excess_company_amount": 0.0,
+                "excess_reason": "",
             }
         )
 
     if not result:
         raise ValueError("No positive allocations produced.")
 
-    # Reconciliation checks for all currencies.
-    total_sett = flt(sum(r["allocation"] for r in result), prec)
+    total_sett = flt(sum(r["settlement_amount"] for r in result), prec)
     total_src = flt(sum(r["source_amount"] for r in result), prec)
     total_comm = flt(sum(r["commission_amount"] for r in result), prec)
     total_comp = flt(sum(r["company_amount"] for r in result), prec)
+    excess_settlement = flt(payment_allocation - total_sett, prec)
+    excess_source = flt(source_allocation - total_src, prec)
+    excess_company = flt(payment_company_total - total_comp, prec)
 
-    if total_sett != flt(payment_allocation, prec):
-        raise ValueError(
-            "Allocations do not reconcile to payment allocation "
-            "({0} vs {1}).".format(total_sett, payment_allocation)
-        )
-    if total_src != flt(source_allocation, prec):
-        raise ValueError(
-            "Source allocations do not reconcile ({0} vs {1}).".format(
-                total_src, source_allocation
+    unit = _minor_unit(prec)
+    for label, value in (
+        ("source", excess_source),
+        ("settlement", excess_settlement),
+        ("company", excess_company),
+    ):
+        if value < -unit:
+            raise ValueError(
+                "Commission allocation exceeds the Payment Entry {0} amount.".format(label)
             )
+
+    # Put the residual on one event only, so the complete PE reference
+    # reconciles once without treating the residual as commission.
+    result[0]["excess_source_amount"] = max(0.0, excess_source)
+    result[0]["excess_settlement_amount"] = max(0.0, excess_settlement)
+    result[0]["excess_company_amount"] = max(0.0, excess_company)
+    if any(
+        result[0][field] > 0
+        for field in (
+            "excess_source_amount",
+            "excess_settlement_amount",
+            "excess_company_amount",
         )
-    if total_comm != flt(commission_total, prec):
-        raise ValueError(
-            "Commission allocations do not reconcile ({0} vs {1}).".format(
-                total_comm, commission_total
-            )
+    ):
+        result[0]["excess_reason"] = (
+            "Non-commission difference between the ERPNext Payment Entry allocation "
+            "and eligible commission entitlement (rounding, FX difference, or overpayment)."
         )
-    if total_comp != flt(company_total, prec):
-        raise ValueError(
-            "Company allocations do not reconcile ({0} vs {1}).".format(
-                total_comp, company_total
-            )
-        )
+
+    # Full PE reconciliation includes residuals; earned commission never does.
+    if flt(total_sett + result[0]["excess_settlement_amount"], prec) != flt(payment_allocation, prec):
+        raise ValueError("Settlement payout plus excess does not reconcile to the Payment Entry.")
+    if flt(total_src + result[0]["excess_source_amount"], prec) != flt(source_allocation, prec):
+        raise ValueError("Source payout plus excess does not reconcile to the Payment Entry.")
+    if flt(total_comp + result[0]["excess_company_amount"], prec) != flt(payment_company_total, prec):
+        raise ValueError("Company payout plus excess does not reconcile to the Payment Entry.")
+    if total_comm <= 0:
+        raise ValueError("Commission allocation must be positive.")
 
     return result
 
@@ -1377,13 +1418,19 @@ def process_supplier_payment_entry(payment_entry):
                 )
             )
 
-        allocations = allocate_supplier_payment_across_items(
-            payment_allocation=resolved["settlement_amount"],
-            source_allocation=resolved["source_amount"],
-            target_exchange_rate=resolved["target_exchange_rate"],
-            settlement_fx_rate=resolved["settlement_fx_rate"],
-            items=items,
-        )
+        try:
+            allocations = allocate_supplier_payment_across_items(
+                payment_allocation=resolved["settlement_amount"],
+                source_allocation=resolved["source_amount"],
+                target_exchange_rate=resolved["target_exchange_rate"],
+                settlement_fx_rate=resolved["settlement_fx_rate"],
+                items=items,
+            )
+        except NoRemainingItemBalancesError:
+            # A valid ERPNext payment may settle only a PI residual after the
+            # commission entitlement is already consumed. No payout event is
+            # appropriate when there is no commission left to pay.
+            continue
 
         from sales_commission_management.sales_commission_management.utils import (
             currency_precision as _cp_id,
@@ -1395,16 +1442,28 @@ def process_supplier_payment_entry(payment_entry):
         pcomp = _cp_id(resolved["company_currency"])
 
         expected_src = flt(
-            sum(flt(a.get("source_amount", 0)) for a in allocations), psrc
+            sum(
+                flt(a.get("source_amount", 0)) + flt(a.get("excess_source_amount", 0))
+                for a in allocations
+            ),
+            psrc,
         )
         expected_sett = flt(
-            sum(flt(a.get("settlement_amount", 0)) for a in allocations), psett
+            sum(
+                flt(a.get("settlement_amount", 0)) + flt(a.get("excess_settlement_amount", 0))
+                for a in allocations
+            ),
+            psett,
         )
         expected_comm = flt(
             sum(flt(a.get("commission_amount", 0)) for a in allocations), pcomm
         )
         expected_comp = flt(
-            sum(flt(a.get("company_amount", 0)) for a in allocations), pcomp
+            sum(
+                flt(a.get("company_amount", 0)) + flt(a.get("excess_company_amount", 0))
+                for a in allocations
+            ),
+            pcomp,
         )
 
         # --- Idempotency: validate existing events before skipping. ---
@@ -1412,7 +1471,8 @@ def process_supplier_payment_entry(payment_entry):
         try:
             _raw_existing = frappe.db.sql(
                 "SELECT event_type, source_amount, settlement_amount, "
-                "commission_amount, company_amount "
+                "commission_amount, company_amount, excess_source_amount, "
+                "excess_settlement_amount, excess_company_amount "
                 "FROM `tabCommission Payout Event` "
                 "WHERE source_doctype = %s "
                 "  AND source_name = %s "
@@ -1440,6 +1500,9 @@ def process_supplier_payment_entry(payment_entry):
                             "settlement_amount": _r[2] if len(_r) > 2 else 0,
                             "commission_amount": _r[3] if len(_r) > 3 else 0,
                             "company_amount": _r[4] if len(_r) > 4 else 0,
+                            "excess_source_amount": _r[5] if len(_r) > 5 else 0,
+                            "excess_settlement_amount": _r[6] if len(_r) > 6 else 0,
+                            "excess_company_amount": _r[7] if len(_r) > 7 else 0,
                         }
                     )
         except Exception as exc:
@@ -1455,10 +1518,10 @@ def process_supplier_payment_entry(payment_entry):
         for r in existing_rows or []:
             et = _get_attr(r, "event_type", None)
             sign = 1.0 if et == "Payout" else (-1.0 if et == "Payout Reversal" else 0.0)
-            net_src += sign * flt(_get_attr(r, "source_amount", 0))
-            net_sett += sign * flt(_get_attr(r, "settlement_amount", 0))
+            net_src += sign * (flt(_get_attr(r, "source_amount", 0)) + flt(_get_attr(r, "excess_source_amount", 0)))
+            net_sett += sign * (flt(_get_attr(r, "settlement_amount", 0)) + flt(_get_attr(r, "excess_settlement_amount", 0)))
             net_comm += sign * flt(_get_attr(r, "commission_amount", 0))
-            net_comp += sign * flt(_get_attr(r, "company_amount", 0))
+            net_comp += sign * (flt(_get_attr(r, "company_amount", 0)) + flt(_get_attr(r, "excess_company_amount", 0)))
 
         if has_existing:
             fully_reconciles = (
@@ -1515,6 +1578,10 @@ def process_supplier_payment_entry(payment_entry):
                 "commission_amount": alloc["commission_amount"],
                 "company_currency": resolved["company_currency"],
                 "company_amount": alloc["company_amount"],
+                "excess_source_amount": alloc.get("excess_source_amount", 0),
+                "excess_settlement_amount": alloc.get("excess_settlement_amount", 0),
+                "excess_company_amount": alloc.get("excess_company_amount", 0),
+                "excess_reason": alloc.get("excess_reason", ""),
                 "fx_from_currency": resolved["commission_currency"],
                 "fx_to_currency": resolved["settlement_currency"],
                 "fx_rate": (
@@ -1543,7 +1610,8 @@ def process_supplier_payment_entry(payment_entry):
         try:
             _raw_ev = frappe.db.sql(
                 "SELECT source_amount, settlement_amount, commission_amount, "
-                "company_amount "
+                "company_amount, excess_source_amount, excess_settlement_amount, "
+                "excess_company_amount "
                 "FROM `tabCommission Payout Event` "
                 "WHERE source_doctype = %s "
                 "  AND source_name = %s "
@@ -1571,14 +1639,17 @@ def process_supplier_payment_entry(payment_entry):
                             "settlement_amount": _r[1] if len(_r) > 1 else 0,
                             "commission_amount": _r[2] if len(_r) > 2 else 0,
                             "company_amount": _r[3] if len(_r) > 3 else 0,
+                            "excess_source_amount": _r[4] if len(_r) > 4 else 0,
+                            "excess_settlement_amount": _r[5] if len(_r) > 5 else 0,
+                            "excess_company_amount": _r[6] if len(_r) > 6 else 0,
                         }
                     )
             total_src = flt(
-                sum(flt(_get_attr(r, "source_amount", 0)) for r in (ev_rows or [])),
+                sum(flt(_get_attr(r, "source_amount", 0)) + flt(_get_attr(r, "excess_source_amount", 0)) for r in (ev_rows or [])),
                 psrc,
             )
             total_sett = flt(
-                sum(flt(_get_attr(r, "settlement_amount", 0)) for r in (ev_rows or [])),
+                sum(flt(_get_attr(r, "settlement_amount", 0)) + flt(_get_attr(r, "excess_settlement_amount", 0)) for r in (ev_rows or [])),
                 psett,
             )
             total_comm = flt(
@@ -1586,7 +1657,7 @@ def process_supplier_payment_entry(payment_entry):
                 pcomm,
             )
             total_comp = flt(
-                sum(flt(_get_attr(r, "company_amount", 0)) for r in (ev_rows or [])),
+                sum(flt(_get_attr(r, "company_amount", 0)) + flt(_get_attr(r, "excess_company_amount", 0)) for r in (ev_rows or [])),
                 pcomp,
             )
             # The submitted events must reproduce the allocation totals exactly:
