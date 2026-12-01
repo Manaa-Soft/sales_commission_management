@@ -1170,6 +1170,13 @@ class CommissionSettlement(Document):
                 # settlement_fx_rate exactly.
                 "conversion_rate": pi_fx_rate,
                 "posting_date": pi_date,
+                # Commission payable must never be increased through whole-unit
+                # cash rounding (ERPNext's round_based_on_smallest_currency_fraction).
+                # ERPNext uses rounded_total || grand_total for the invoice
+                # outstanding amount; disabling rounding keeps the outstanding
+                # equal to the commission entitlement so supplier payments do
+                # not over-allocate against the commission ledger.
+                "disable_rounded_total": 1,
                 "items": [item_row],
                 "remarks": f"Commission settlement {self.name}",
                 "commission_settlement": self.name,
