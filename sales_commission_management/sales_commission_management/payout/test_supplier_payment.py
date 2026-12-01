@@ -1200,3 +1200,35 @@ class TestThreeCurrencyAllocation(IntegrationTestCase):
         for r in res:
             self.assertGreater(r["commission_amount"], 0)
             self.assertGreater(r["company_amount"], 0)
+
+class TestERPNextRoundingExcess(IntegrationTestCase):
+    """Regression: with disable_rounded_total=1 the PI amount stays unrounded.
+    The conversion-precision difference (e.g. 0.38 YER) must be tracked as
+    non-commission excess, never as commission."""
+
+    def test_disable_rounded_total_pi_conversion_difference(self):
+        result = allocate_supplier_payment_across_items(
+            payment_allocation=142.55,
+            source_allocation=19985.51,
+            target_exchange_rate=1.0,
+            settlement_fx_rate=140.20,
+            items=[{
+                "item": "CS-ITEM-FXDIFF",
+                "settlement_amount": 19985.13,
+                "company_amount": 19985.13,
+                "commission_to_company_rate": 1.0,
+                "previously_paid": 0,
+            }],
+        )
+        self.assertEqual(len(result), 1)
+        payout = result[0]
+        self.assertAlmostEqual(payout["commission_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["company_amount"], 19985.13, places=2)
+        self.assertAlmostEqual(payout["settlement_amount"], 142.5473, places=2)
+        self.assertAlmostEqual(payout["excess_company_amount"], 0.38, places=2)
+        self.assertAlmostEqual(payout["excess_source_amount"], 0.38, places=2)
+        self.assertIn("rounding", payout["excess_reason"])
+        self.assertAlmostEqual(
+            payout["settlement_amount"] + payout["excess_settlement_amount"],
+            142.55, places=2,
+        )
