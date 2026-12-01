@@ -169,7 +169,7 @@ def resolve_employee_payroll_currencies(settlement, additional_salary):
             # Weighted commission -> company rate implied by the ledger.
             commission_to_company_rate = flt(entry_company / entry_commission, 9)
         else:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
 
             commission_to_company_rate = get_exchange_rate(
                 commission_currency, company_currency, payroll_date
@@ -189,7 +189,7 @@ def resolve_employee_payroll_currencies(settlement, additional_salary):
     salary_to_commission_rate = 1.0
     salary_to_commission_date = payroll_date
     if salary_currency != commission_currency:
-        from frappe.utils import get_exchange_rate
+        from erpnext.setup.utils import get_exchange_rate
 
         rate = get_exchange_rate(salary_currency, commission_currency, payroll_date)
         if not _is_finite_positive(rate):

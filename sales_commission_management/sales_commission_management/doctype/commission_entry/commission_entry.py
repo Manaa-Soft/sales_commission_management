@@ -107,7 +107,7 @@ def _resolve_commission_currency(plan, doc, company_currency, txn_currency, exch
     else:
         # Fixed (third) currency: resolve actual exchange rate.
         try:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
             r = get_exchange_rate(
                 commission_currency, company_currency, getattr(doc, "posting_date", None)
             )
@@ -713,7 +713,7 @@ def _insert_entry(
             commission_to_company_rate = exchange_rate
         else:
             try:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
                 rate = get_exchange_rate(
                     commission_currency, company_currency, getattr(doc, "posting_date", None)
                 )
@@ -747,7 +747,7 @@ def _insert_entry(
     else:
         # Fixed (third) currency: resolve actual exchange rate.
         try:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
             rate = get_exchange_rate(
                 commission_currency, company_currency, getattr(doc, "posting_date", None)
             )

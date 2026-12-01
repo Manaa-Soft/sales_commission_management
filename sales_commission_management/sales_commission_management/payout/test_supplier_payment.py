@@ -444,7 +444,7 @@ class TestSupplierPaymentCurrencyResolution(IntegrationTestCase):
         ), mock.patch.object(
             frappe.db, "get_value", side_effect=self._pi_lookup(conversion_rate=0)
         ), mock.patch(
-            "frappe.utils.get_exchange_rate", return_value=None
+            "erpnext.setup.utils.get_exchange_rate", return_value=None
         ), mock.patch(
             "frappe.db.set_value"
         ), mock.patch(

@@ -873,7 +873,7 @@ class CommissionSettlement(Document):
             if settlement_currency == company_currency:
                 fx_rate = 1.0
             else:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
                 import math
                 rate = get_exchange_rate(settlement_currency, company_currency, fx_date)
                 if rate and (not math.isfinite(rate) or rate <= 0):
@@ -951,7 +951,7 @@ class CommissionSettlement(Document):
         company_currency = _company_currency(self.company)
         commission_to_salary_rate = 1.0
         if salary_currency and self.commission_currency and salary_currency != self.commission_currency:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
             rate = get_exchange_rate(self.commission_currency, salary_currency, fx_date)
             import math
             if rate and (not math.isfinite(rate) or rate <= 0):
@@ -974,7 +974,7 @@ class CommissionSettlement(Document):
         if settlement_currency == company_currency:
             settlement_fx_rate = 1.0
         else:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
             settlement_fx_rate = get_exchange_rate(
                 settlement_currency, company_currency, fx_date
             )
@@ -1120,7 +1120,7 @@ class CommissionSettlement(Document):
             fx_source = "Same-currency settlement"
             fx_date = pi_date
         else:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
             import math
 
             rate = get_exchange_rate(settlement_currency, company_currency, pi_date)
@@ -2007,7 +2007,7 @@ def make_commission_payment_entry(source_name=None, *args, **kwargs):
         target_rate = 1.0
     else:
         try:
-            from frappe.utils import get_exchange_rate
+            from erpnext.setup.utils import get_exchange_rate
             r = get_exchange_rate(commission_currency, company_currency, pe.posting_date)
             import math
             if r and math.isfinite(r) and float(r) > 0:
@@ -2023,7 +2023,7 @@ def make_commission_payment_entry(source_name=None, *args, **kwargs):
             source_rate = 1.0
         else:
             try:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
                 r = get_exchange_rate(paid_from_currency, company_currency, pe.posting_date)
                 import math
                 if r and math.isfinite(r) and float(r) > 0:
@@ -2333,7 +2333,7 @@ def repair_settlement_fx(
         resolved_rate = 1.0
         resolved_source = "ERPNext Currency Exchange"
     else:
-        from frappe.utils import get_exchange_rate
+        from erpnext.setup.utils import get_exchange_rate
 
         eff_date = fx_date or frappe.utils.nowdate()
         # For Supplier Purchase Invoice settlements the linked invoice already

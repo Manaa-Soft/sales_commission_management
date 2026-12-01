@@ -399,7 +399,7 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
         # 3. ERPNext Currency Exchange (to-units per from-unit).
         if settlement_fx_rate is None:
             try:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
 
                 rate = get_exchange_rate(settlement_currency, company_currency, fx_date)
             except Exception:

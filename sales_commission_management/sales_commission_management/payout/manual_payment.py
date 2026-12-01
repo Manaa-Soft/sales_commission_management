@@ -318,7 +318,7 @@ def _validate_journal_entry_evidence(ev, sett, amount, commission_currency, comp
         else:
             rate = None
             try:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
                 ev_date = getattr(ev, "posting_date", None) or frappe.utils.nowdate()
                 r = get_exchange_rate(commission_currency, company_currency, ev_date)
                 if r and _is_finite(r) and float(r) > 0:
@@ -660,7 +660,7 @@ def record_manual_payout(settlement=None, **kwargs):
     #      rates when their account currencies match the required settlement
     #      conversion (source_exchange_rate for paid_from, target for paid_to).
     #   3. If settlement currency == company currency -> 1.
-    #   4. Fall back to ERPNext Currency Exchange (get_exchange_rate).
+    #   4. Fall back to ERPNext Currency Exchange (erpnext.setup.utils.get_exchange_rate).
     # There is deliberately no auto-correction of the settlement currency: a
     # currency/rate mismatch must fail closed rather than silently re-denominate
     # a submitted settlement.
@@ -704,7 +704,7 @@ def record_manual_payout(settlement=None, **kwargs):
         # ERPNext Currency Exchange fallback.
         if not settlement_fx_rate and settlement_currency != company_currency:
             try:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
                 r = get_exchange_rate(settlement_currency, company_currency, payment_date)
                 if r and _is_finite(r) and float(r) > 0:
                     settlement_fx_rate = r
@@ -759,7 +759,7 @@ def record_manual_payout(settlement=None, **kwargs):
             if not pe_rate or not _is_finite(pe_rate) or float(pe_rate) <= 0:
                 # Fallback to ERPNext Currency Exchange.
                 try:
-                    from frappe.utils import get_exchange_rate
+                    from erpnext.setup.utils import get_exchange_rate
                     r = get_exchange_rate(commission_currency, company_currency, payment_date)
                     if r and _is_finite(r) and float(r) > 0:
                         pe_rate = r
@@ -792,7 +792,7 @@ def record_manual_payout(settlement=None, **kwargs):
         else:
             target_exchange_rate = None
             try:
-                from frappe.utils import get_exchange_rate
+                from erpnext.setup.utils import get_exchange_rate
                 r = get_exchange_rate(commission_currency, company_currency, payment_date)
                 if r and _is_finite(r) and float(r) > 0:
                     target_exchange_rate = r
@@ -1159,7 +1159,7 @@ def record_manual_payout(settlement=None, **kwargs):
             if not bank_fx_rate or not _is_finite(bank_fx_rate) or float(bank_fx_rate) <= 0:
                 # Fallback to ERPNext Currency Exchange for the bank currency.
                 try:
-                    from frappe.utils import get_exchange_rate
+                    from erpnext.setup.utils import get_exchange_rate
                     r = get_exchange_rate(bank_fx_from, company_currency, payment_date)
                     if r and _is_finite(r) and float(r) > 0:
                         bank_fx_rate = r

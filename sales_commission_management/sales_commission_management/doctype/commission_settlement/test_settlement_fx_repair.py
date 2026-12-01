@@ -233,8 +233,8 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
             frappe, "get_doc", side_effect=_get_doc
         ), mock.patch.object(
             frappe.db, "set_value"
-        ) as set_value, mock.patch.object(
-            frappe.utils, "get_exchange_rate", return_value=get_rate
+        ) as set_value, mock.patch(
+            "erpnext.setup.utils.get_exchange_rate", return_value=get_rate
         ):
             name = CommissionSettlement._create_purchase_invoice(sett)
         reuse_doc = created.get("reuse_doc")
