@@ -866,8 +866,7 @@ def _allocate_core(
         )
     ):
         result[0]["excess_reason"] = (
-            "Non-commission difference between the ERPNext Payment Entry allocation "
-            "and eligible commission entitlement (rounding, FX difference, or overpayment)."
+            "Non-commission difference: rounding, FX variance, or overpayment."
         )
 
     # Full PE reconciliation includes residuals; earned commission never does.

@@ -1109,7 +1109,8 @@ class TestSupplierPaymentRoundingAndOverpayment(IntegrationTestCase):
         self.assertAlmostEqual(payout["excess_settlement_amount"], 0.45, places=2)
         self.assertAlmostEqual(payout["excess_company_amount"], 63.47, places=2)
         self.assertAlmostEqual(payout["excess_source_amount"], 63.47, places=2)
-        self.assertIn("rounding", payout["excess_reason"])
+        self.assertLessEqual(len(payout["excess_reason"]), 140)
+        self.assertIn("rounding", payout["excess_reason"].lower())
 
     def test_genuine_supplier_overpayment_is_not_commission(self):
         result = allocate_supplier_payment_across_items(
@@ -1227,7 +1228,8 @@ class TestERPNextRoundingExcess(IntegrationTestCase):
         self.assertAlmostEqual(payout["settlement_amount"], 142.5473, places=2)
         self.assertAlmostEqual(payout["excess_company_amount"], 0.38, places=2)
         self.assertAlmostEqual(payout["excess_source_amount"], 0.38, places=2)
-        self.assertIn("rounding", payout["excess_reason"])
+        self.assertLessEqual(len(payout["excess_reason"]), 140)
+        self.assertIn("rounding", payout["excess_reason"].lower())
         self.assertAlmostEqual(
             payout["settlement_amount"] + payout["excess_settlement_amount"],
             142.55, places=2,
