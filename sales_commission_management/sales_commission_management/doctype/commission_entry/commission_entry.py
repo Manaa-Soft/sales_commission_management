@@ -4142,12 +4142,14 @@ def update_commission_payment_status(payment_entry, method=None, extra_invoices=
                 ])
 
                 # Idempotency: skip if event already exists.
-                existing = frappe.db.get_value(
-                    "Commission Collection Event",
-                    {"event_key": event_key, "parent": e.name},
-                    "name",
+                # Locking read to serialize concurrent inserts (event_key is unique).
+                locked = frappe.db.sql(
+                    "SELECT name FROM `tabCommission Collection Event` "
+                    "WHERE event_key = %s AND parent = %s FOR UPDATE",
+                    (event_key, e.name),
+                    as_dict=True,
                 )
-                if existing:
+                if locked:
                     continue
 
                 source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))

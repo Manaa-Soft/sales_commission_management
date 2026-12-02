@@ -155,12 +155,14 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     remaining_delta = flt(remaining_delta - row_delta, 6)
 
                 event_key = "|".join([ce_name or "", pe.name or "", srow_name or "", "Reversal"])
-                existing = frappe.db.get_value(
-                    "Commission Collection Event",
-                    {"event_key": event_key, "parent": ce_name},
-                    "name",
+                # Locking read to serialize concurrent inserts (event_key is unique).
+                locked_ce = frappe.db.sql(
+                    "SELECT name FROM `tabCommission Collection Event` "
+                    "WHERE event_key = %s AND parent = %s FOR UPDATE",
+                    (event_key, ce_name),
+                    as_dict=True,
                 )
-                if existing:
+                if locked_ce:
                     continue
 
                 party_currency = _get_attr(pe, "party_account_currency", None)
