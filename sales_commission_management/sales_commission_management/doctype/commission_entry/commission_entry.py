@@ -1723,18 +1723,19 @@ def generate_commission_entries(doc, method=None, force=False):
                 or "Net Total"
             )
             if _target_basis and _rule_basis != _target_basis:
-                frappe.throw(
-                    _(
-                        "Commission Rule {0} uses basis '{1}' but Commission Plan "
-                        "target metric '{2}' maps to basis '{3}'. Slab attainment "
-                        "requires a consistent monetary basis."
-                    ).format(
+                # Phase 2: target and commission basis are independent. Do not
+                # block generation; log for review instead.
+                frappe.log_error(
+                    "Commission Rule {0} uses basis '{1}' but Commission Plan "
+                    "target metric '{2}' maps to basis '{3}'. Slab attainment "
+                    "uses the target metric independently.".format(
                         getattr(rule, "name", None)
                         or getattr(rule, "rule_code", None),
                         _rule_basis,
                         getattr(plan, "target_metric", None),
                         _target_basis,
-                    )
+                    ),
+                    "Commission Slab Basis Mismatch",
                 )
             if _target_value and _target_value > 0:
                 # Quantity targets are tracked in quantity units, not money.
@@ -4359,11 +4360,17 @@ _METRIC_TO_BASIS = {
 def _plan_target_value(plan):
     """Sum target values from plan's targets child table.
 
-    Plan-wide policy: targets are assumed to share one metric, period, and
-    (for Quantity) UOM. Consistency is enforced at plan save time.
+    Only targets whose metric matches the plan's slab attainment metric
+    (``plan.target_metric``) are aggregated, so mixed-metric plans do not
+    combine incompatible units. When no plan-level metric is set, all targets
+    are summed (legacy behaviour).
     """
+    plan_metric = getattr(plan, "target_metric", None)
     total = 0.0
     for t in plan.get("targets") or []:
+        tm = getattr(t, "target_metric", None)
+        if plan_metric and tm and tm != plan_metric:
+            continue
         total += flt(getattr(t, "target_value", 0))
     return flt(total)
 
@@ -4458,13 +4465,19 @@ def _recompute_one_period(period):
             "sales_partner",
             "commission_basis",
             "company_basis_amount",
+            "commission_basis_amount",
             "source_name",
             "source_row",
             "sales_invoice",
             "company",
+            "company_currency",
             "plan",
+            "item_code",
+            "item_group",
             "commission_qty",
+            "commission_uom",
             "source_qty",
+            "source_uom",
         ],
     )
 
@@ -4516,6 +4529,11 @@ def _recompute_one_period(period):
                 "sales_partner",
                 "target_value",
                 "target_metric",
+                "target_credit_method",
+                "target_currency",
+                "target_uom",
+                "item_group",
+                "item_code",
                 "parent",
             ],
         )
@@ -4563,6 +4581,11 @@ def _recompute_one_period(period):
         target_value = flt(t.get("target_value"))
         if target_value <= 0:
             continue
+        credit_method = getattr(t, "target_credit_method", None) or "Full Value"
+        target_currency = getattr(t, "target_currency", None)
+        target_uom = getattr(t, "target_uom", None)
+        target_item_code = getattr(t, "item_code", None)
+        target_item_group = getattr(t, "item_group", None)
         # Determine the set of beneficiaries to aggregate.
         if bt == "Sales Person":
             members = _descendants(ben)
@@ -4579,25 +4602,71 @@ def _recompute_one_period(period):
             )
             if ebt != bt or eben not in members:
                 continue
-            if target_basis and e.get("commission_basis") != target_basis:
-                continue
             # Scope by parent plan so a target is only credited entries
             # generated under its own Commission Plan.
             if t.get("parent") and e.get("plan") and e.get("plan") != t.get("parent"):
                 continue
+            # Item scope: exact item or item group.
+            e_item_code = e.get("item_code")
+            e_item_group = e.get("item_group")
+            if target_item_code and e_item_code != target_item_code:
+                continue
+            if (not target_item_code) and target_item_group:
+                if target_item_group not in _item_group_path(e_item_group):
+                    continue
+            # Monetary targets: credit only entries whose basis matches the
+            # target metric (so a Gross Profit target is not fed Net Total).
+            # Quantity targets aggregate quantity regardless of basis.
+            if target_metric != "Quantity":
+                if target_basis and e.get("commission_basis") != target_basis:
+                    continue
             src_key = (
                 e.get("sales_invoice") or e.get("source_name"),
                 e.get("source_row"),
             )
-            if src_key in seen2:
-                continue
-            seen2.add(src_key)
-            if target_metric == "Quantity":
-                total_metric += flt(e.get("commission_qty") or e.get("source_qty") or 0)
+            # For allocated-share policy, credit per-beneficiary (no source
+            # dedup across beneficiaries); still dedup within the same beneficiary
+            # to avoid double counting the same source row.
+            if credit_method == "Allocated Share":
+                dedup_key = (eben, src_key)
             else:
-                total_metric += flt(e.get("company_basis_amount"))
+                dedup_key = src_key
+            if dedup_key in seen2:
+                continue
+            seen2.add(dedup_key)
 
-        pct = (total_metric / target_value) * 100.0
+            if target_metric == "Quantity":
+                qty = flt(e.get("commission_qty") or e.get("source_qty") or 0)
+                from_uom = e.get("commission_uom") or e.get("source_uom")
+                if target_uom and from_uom and from_uom != target_uom:
+                    qty = flt(
+                        qty
+                        * _conversion_factor_item_to_uom(
+                            e_item_code, from_uom, target_uom
+                        ),
+                        6,
+                    )
+                total_metric += qty
+            else:
+                amount = flt(e.get("company_basis_amount"))
+                if credit_method == "Allocated Share":
+                    amount = flt(e.get("commission_basis_amount"))
+                # Currency conversion to target currency.
+                company_currency = e.get("company_currency") or _company_currency(e.get("company"))
+                if target_currency and company_currency and target_currency != company_currency:
+                    try:
+                        from erpnext.setup.utils import get_exchange_rate
+
+                        rate = get_exchange_rate(
+                            company_currency, target_currency, None
+                        )
+                        if rate and flt(rate) > 0:
+                            amount = amount / flt(rate)
+                    except Exception:
+                        pass
+                total_metric += amount
+
+        pct = (total_metric / target_value) * 100.0 if target_value else 0.0
         try:
             frappe.db.set_value(
                 "Commission Target",
