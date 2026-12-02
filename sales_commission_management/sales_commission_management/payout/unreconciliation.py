@@ -47,24 +47,18 @@ def snapshot_unreconcile_allocations(doc, method=None):
         rname = _get_attr(alloc, "reference_name", None)
         if not rdt or not rname:
             continue
-        try:
-            rows = frappe.get_all(
-                "Payment Entry Reference",
-                filters={"parent": pe_name, "reference_doctype": rdt, "reference_name": rname},
-                fields=["name", "allocated_amount"],
-                order_by="name asc",
-            )
-        except Exception:
-            rows = []
+        rows = frappe.get_all(
+            "Payment Entry Reference",
+            filters={"parent": pe_name, "reference_doctype": rdt, "reference_name": rname},
+            fields=["name", "allocated_amount"],
+            order_by="name asc",
+        )
         snapshot[(rdt, rname)] = [
             {"name": (r.get("name") if isinstance(r, dict) else getattr(r, "name", None)),
              "allocated_amount": flt(r.get("allocated_amount") if isinstance(r, dict) else getattr(r, "allocated_amount", 0))}
             for r in (rows or [])
         ]
-    try:
-        doc.flags.unreconcile_reference_snapshot = snapshot
-    except Exception:
-        pass
+    doc.flags.unreconcile_reference_snapshot = snapshot
 
 
 def _customer_removed_invoices(unrecon_doc):
@@ -220,19 +214,16 @@ def _handle_supplier_unreconciliation(pe, unrecon_doc):
         return
 
     # Gather submitted payout events for this Payment Entry.
-    try:
-        events = frappe.get_all(
-            "Commission Payout Event",
-            filters={
-                "source_doctype": "Payment Entry",
-                "source_name": pe.name,
-                "event_type": "Payout",
-                "docstatus": 1,
-            },
-            fields=["name", "source_row", "settlement", "settlement_item", "commission_entry"],
-        )
-    except Exception:
-        events = []
+    events = frappe.get_all(
+        "Commission Payout Event",
+        filters={
+            "source_doctype": "Payment Entry",
+            "source_name": pe.name,
+            "event_type": "Payout",
+            "docstatus": 1,
+        },
+        fields=["name", "source_row", "settlement", "settlement_item", "commission_entry"],
+    )
 
     matched = []  # list of (event_row, settlement_name, settlement_doc)
     for ev in events or []:
@@ -241,10 +232,7 @@ def _handle_supplier_unreconciliation(pe, unrecon_doc):
         sett_name = ev.get("settlement") if isinstance(ev, dict) else getattr(ev, "settlement", None)
         sett_doc = None
         if sett_name and frappe.db.exists("Commission Settlement", sett_name):
-            try:
-                sett_doc = frappe.get_doc("Commission Settlement", sett_name)
-            except Exception:
-                sett_doc = None
+            sett_doc = frappe.get_doc("Commission Settlement", sett_name)
         sett_invoice = _get_attr(sett_doc, "settlement_document", None)
 
         is_match = False
@@ -285,10 +273,7 @@ def _handle_supplier_unreconciliation(pe, unrecon_doc):
             ev_name = ev.get("name") if isinstance(ev, dict) else getattr(ev, "name", None)
             if not ev_name:
                 continue
-            try:
-                orig = frappe.get_doc("Commission Payout Event", ev_name)
-            except Exception:
-                continue
+            orig = frappe.get_doc("Commission Payout Event", ev_name)
 
             existing_reversals = frappe.get_all(
                 "Commission Payout Event",
@@ -369,14 +354,11 @@ def _handle_supplier_unreconciliation(pe, unrecon_doc):
 
 
 def _live_pe_ref_rows(pe_name, ref_doctype, ref_name):
-    try:
-        rows = frappe.get_all(
-            "Payment Entry Reference",
-            filters={"parent": pe_name, "reference_doctype": ref_doctype, "reference_name": ref_name},
-            fields=["name"],
-        )
-    except Exception:
-        rows = []
+    rows = frappe.get_all(
+        "Payment Entry Reference",
+        filters={"parent": pe_name, "reference_doctype": ref_doctype, "reference_name": ref_name},
+        fields=["name"],
+    )
     return { (r.get("name") if isinstance(r, dict) else getattr(r, "name", None)) for r in (rows or []) }
 
 
@@ -563,30 +545,23 @@ def handle_payment_entry_update_after_submit(doc, method=None):
                         affected.append(rname)
 
                 for rname in affected:
-                    try:
-                        ref_row = frappe.db.get_value(
-                            "Payment Entry Reference",
-                            {"parent": pe_name, "reference_doctype": "Purchase Invoice", "reference_name": rname},
-                            "name",
-                        )
-                        if not ref_row:
-                            continue
-                        pr_doc = frappe.get_doc("Payment Entry Reference", ref_row)
-                        sett = None
-                        try:
-                            from sales_commission_management.sales_commission_management.payout.supplier_payment import (
-                                get_supplier_settlement_for_reference,
-                            )
-
-                            sett = get_supplier_settlement_for_reference(pe, pr_doc)
-                        except Exception:
-                            sett = None
-                        if sett is not None:
-                            _status_mod.refresh_settlement_payout_status(
-                                _get_attr(sett, "name", None)
-                            )
-                    except Exception:
+                    ref_row = frappe.db.get_value(
+                        "Payment Entry Reference",
+                        {"parent": pe_name, "reference_doctype": "Purchase Invoice", "reference_name": rname},
+                        "name",
+                    )
+                    if not ref_row:
                         continue
+                    pr_doc = frappe.get_doc("Payment Entry Reference", ref_row)
+                    from sales_commission_management.sales_commission_management.payout.supplier_payment import (
+                        get_supplier_settlement_for_reference,
+                    )
+
+                    sett = get_supplier_settlement_for_reference(pe, pr_doc)
+                    if sett is not None:
+                        _status_mod.refresh_settlement_payout_status(
+                            _get_attr(sett, "name", None)
+                        )
             except Exception:
                 frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_update_after_submit")
                 raise

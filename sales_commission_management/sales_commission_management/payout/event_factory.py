@@ -48,8 +48,9 @@ def generate_event_key(source_doctype, source_name, source_row, settlement, sett
         "commission_entry": commission_entry or "",
         "event_type": event_type or "",
         "reversal_of": reversal_of or "",
-        "revision": revision or "",
     }
+    if revision is not None:
+        identity["revision"] = revision
     # Only include recovery_of for Recovery events to preserve backward
     # compatibility of event keys for other event types.
     if event_type == "Recovery" and recovery_of:

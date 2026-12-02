@@ -1690,8 +1690,12 @@ def process_supplier_payment_entry(payment_entry):
         # --- Aggregate reconciliation for this reference. ---
         # Verify submitted event totals match the resolved reference values.
         try:
+            # Reconciliation must be reversal-aware: include both Payout and
+            # Payout Reversal events and compute signed net amounts, otherwise
+            # a decrease (original payout + reversal + new incremental payout)
+            # is double-counted and the aggregate check throws.
             _raw_ev = frappe.db.sql(
-                "SELECT source_amount, settlement_amount, commission_amount, "
+                "SELECT event_type, source_amount, settlement_amount, commission_amount, "
                 "company_amount, excess_source_amount, excess_settlement_amount, "
                 "excess_company_amount "
                 "FROM `tabCommission Payout Event` "
@@ -1699,14 +1703,13 @@ def process_supplier_payment_entry(payment_entry):
                 "  AND source_name = %s "
                 "  AND source_row = %s "
                 "  AND docstatus = %s "
-                "  AND event_type = %s "
+                "  AND event_type IN ('Payout', 'Payout Reversal') "
                 "FOR UPDATE",
                 (
                     "Payment Entry",
                     _get_attr(pe, "name", None),
                     ref_name,
                     1,
-                    "Payout",
                 ),
                 as_dict=True,
             )
@@ -1717,31 +1720,32 @@ def process_supplier_payment_entry(payment_entry):
                 else:
                     ev_rows.append(
                         {
-                            "source_amount": _r[0] if len(_r) > 0 else 0,
-                            "settlement_amount": _r[1] if len(_r) > 1 else 0,
-                            "commission_amount": _r[2] if len(_r) > 2 else 0,
-                            "company_amount": _r[3] if len(_r) > 3 else 0,
-                            "excess_source_amount": _r[4] if len(_r) > 4 else 0,
-                            "excess_settlement_amount": _r[5] if len(_r) > 5 else 0,
-                            "excess_company_amount": _r[6] if len(_r) > 6 else 0,
+                            "event_type": _r[0] if len(_r) > 0 else None,
+                            "source_amount": _r[1] if len(_r) > 1 else 0,
+                            "settlement_amount": _r[2] if len(_r) > 2 else 0,
+                            "commission_amount": _r[3] if len(_r) > 3 else 0,
+                            "company_amount": _r[4] if len(_r) > 4 else 0,
+                            "excess_source_amount": _r[5] if len(_r) > 5 else 0,
+                            "excess_settlement_amount": _r[6] if len(_r) > 6 else 0,
+                            "excess_company_amount": _r[7] if len(_r) > 7 else 0,
                         }
                     )
-            total_src = flt(
-                sum(flt(_get_attr(r, "source_amount", 0)) + flt(_get_attr(r, "excess_source_amount", 0)) for r in (ev_rows or [])),
-                psrc,
-            )
-            total_sett = flt(
-                sum(flt(_get_attr(r, "settlement_amount", 0)) + flt(_get_attr(r, "excess_settlement_amount", 0)) for r in (ev_rows or [])),
-                psett,
-            )
-            total_comm = flt(
-                sum(flt(_get_attr(r, "commission_amount", 0)) for r in (ev_rows or [])),
-                pcomm,
-            )
-            total_comp = flt(
-                sum(flt(_get_attr(r, "company_amount", 0)) + flt(_get_attr(r, "excess_company_amount", 0)) for r in (ev_rows or [])),
-                pcomp,
-            )
+            # Signed net totals across Payout (+) and Payout Reversal (-).
+            total_src = 0.0
+            total_sett = 0.0
+            total_comm = 0.0
+            total_comp = 0.0
+            for r in (ev_rows or []):
+                et = _get_attr(r, "event_type", None)
+                sign = 1.0 if et == "Payout" else (-1.0 if et == "Payout Reversal" else 0.0)
+                total_src += sign * (flt(_get_attr(r, "source_amount", 0)) + flt(_get_attr(r, "excess_source_amount", 0)))
+                total_sett += sign * (flt(_get_attr(r, "settlement_amount", 0)) + flt(_get_attr(r, "excess_settlement_amount", 0)))
+                total_comm += sign * flt(_get_attr(r, "commission_amount", 0))
+                total_comp += sign * (flt(_get_attr(r, "company_amount", 0)) + flt(_get_attr(r, "excess_company_amount", 0)))
+            total_src = flt(total_src, psrc)
+            total_sett = flt(total_sett, psett)
+            total_comm = flt(total_comm, pcomm)
+            total_comp = flt(total_comp, pcomp)
             # The submitted events must reproduce the allocation totals exactly:
             # the commission total is a weighted ratio of the per-item balances,
             # so it is compared against the allocation sum, not a single
