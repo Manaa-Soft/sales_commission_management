@@ -14,6 +14,9 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
+from sales_commission_management.sales_commission_management.payout.event_factory import (
+    FX_SNAPSHOT_FIELDS,
+)
 from sales_commission_management.sales_commission_management.utils import (
     currency_precision as _cp,
 )
@@ -1456,6 +1459,11 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
                 "excess_reason": getattr(orig, "excess_reason", None),
                 "reversal_of": orig.name,
             }
+            # Preserve the original event's FX snapshot on the reversal so the
+            # cancellation keeps its historical conversion evidence instead of
+            # losing it (or recalculating it with a later exchange rate).
+            for field in FX_SNAPSHOT_FIELDS:
+                payload[field] = getattr(orig, field, None)
             # Reversal amounts remain positive; ledger projections subtract them.
             get_or_create_payout_event(payload)
             rev_name = frappe.db.get_value(

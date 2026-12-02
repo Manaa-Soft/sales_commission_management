@@ -2,11 +2,13 @@ import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
 
+# FX snapshot fields are defined in event_factory and imported below.
 from sales_commission_management.sales_commission_management.payout import status as _status
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     update_commission_payment_status,
 )
 from sales_commission_management.sales_commission_management.payout.event_factory import (
+    FX_SNAPSHOT_FIELDS,
     generate_event_key,
     get_or_create_payout_event,
 )
@@ -317,6 +319,11 @@ def _handle_supplier_unreconciliation(pe, unrecon_doc):
                 "excess_reason": _get_attr(orig, "excess_reason", None),
                 "reversal_of": orig.name,
             }
+            # Preserve the original event's FX snapshot on the reversal so the
+            # cancellation keeps its historical conversion evidence instead of
+            # losing it (or recalculating it with a later exchange rate).
+            for field in FX_SNAPSHOT_FIELDS:
+                payload[field] = _get_attr(orig, field, None)
             get_or_create_payout_event(payload)
             rev_name = frappe.db.get_value("Commission Payout Event", {"event_key": event_key}, "name")
             if rev_name:

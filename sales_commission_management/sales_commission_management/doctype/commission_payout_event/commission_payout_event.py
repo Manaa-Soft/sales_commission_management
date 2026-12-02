@@ -780,6 +780,13 @@ class CommissionPayoutEvent(Document):
                 if not math.isfinite(self.commission_to_company_rate) or self.commission_to_company_rate <= 0:
                     frappe.throw(_("Commission to company rate must be a finite positive number."))
 
+        # Compatibility rule (historical records): when commission and company
+        # currencies are identical and the commission FX snapshot is unset
+        # (None/0), consuming code treats it as identity (1.0). Historical
+        # payout events created before FX snapshot capture may therefore carry
+        # None/0 for these fields; they are preserved as-is as historical
+        # evidence and are NOT auto-repaired. Do not modify submitted payout
+        # records to backfill them; address via a reviewed migration only.
     def _verify_no_field_changes(self):
         """Verify that no fields changed during submission."""
         db_values = frappe.db.get_value(

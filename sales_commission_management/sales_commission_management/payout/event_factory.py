@@ -31,6 +31,28 @@ REQUIRED_RECOVERY_REVERSAL_FIELDS = REQUIRED_BASE_FIELDS | {"reversal_of", "sour
 # Manual Adjustment events: source document optional (no source_row required).
 REQUIRED_MANUAL_ADJUSTMENT_FIELDS = REQUIRED_BASE_FIELDS - {"source_doctype", "source_name", "source_row"}
 
+# FX snapshot fields copied verbatim from the original payout event when
+# constructing a reversal, so the cancellation preserves the original
+# event's historical conversion evidence. These are never recalculated.
+FX_SNAPSHOT_FIELDS = (
+    "fx_from_currency",
+    "fx_to_currency",
+    "fx_rate",
+    "fx_date",
+    "fx_source",
+    "payment_fx_from_currency",
+    "payment_fx_to_currency",
+    "payment_fx_rate",
+    "payment_fx_date",
+    "payment_fx_source",
+    "commission_to_company_rate",
+    "commission_fx_from_currency",
+    "commission_fx_to_currency",
+    "commission_fx_rate",
+    "commission_fx_date",
+    "commission_fx_source",
+)
+
 
 def generate_event_key(source_doctype, source_name, source_row, settlement, settlement_item, commission_entry, event_type, reversal_of=None, recovery_of=None, revision=None):
     """Generate a deterministic, fixed-length event key for a payout event.
