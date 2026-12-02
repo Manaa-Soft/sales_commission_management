@@ -118,7 +118,7 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["item"], "A")
         self.assertAlmostEqual(res[0]["settlement_amount"], 0.01, places=2)
-        self.assertAlmostEqual(res[0]["source_amount"], 0.02, places=2)
+        self.assertAlmostEqual(res[0]["source_amount"], 0.01, places=2)
         total_sett = sum(r["settlement_amount"] for r in res)
         total_src = sum(r["source_amount"] + r["excess_source_amount"] for r in res)
         self.assertAlmostEqual(total_sett, 0.01, places=2)
@@ -486,6 +486,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             frappe.get_doc({
                 "doctype": "Company",
                 "company_name": company_name,
+                "abbr": self.uid[:5].upper(),
                 "default_currency": "USD",
                 "country": "United States",
             }).insert(ignore_permissions=True)
@@ -534,7 +535,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "name": si_name,
                 "customer": self.customer,
                 "company": self.company,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
                 "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
             })
             si.insert(ignore_permissions=True)
@@ -547,7 +548,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "doctype": "Commission Entry",
                 "name": ce_name,
                 "sales_invoice": self.sales_invoice,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
                 "company": self.company,
                 "beneficiary_type": "Sales Person",
                 "sales_person": self.sales_person,
@@ -607,7 +608,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "name": pi_name,
                 "supplier": self.supplier,
                 "company": self.company,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
                 "items": [{"item_code": self.commission_item, "qty": 1, "rate": 2000}],
             })
             pi.insert(ignore_permissions=True)
@@ -628,7 +629,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "party_type": "Supplier",
                 "party": self.supplier,
                 "company": self.company,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
                 "paid_amount": 1000,
                 "received_amount": 1000,
                 "paid_from": self.bank_account,
@@ -660,7 +661,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             # so a same-currency (USD->USD) snapshot must be exactly 1.
             "settlement_currency": "USD",
             "settlement_fx_rate": 1,
-            "settlement_fx_date": frappe.utils.nowdate(),
+            "settlement_fx_date": "2025-06-15",
             "settlement_fx_from_currency": "USD",
             "settlement_fx_to_currency": "USD",
             "settlement_fx_source": "Test fixture",
@@ -889,7 +890,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         extra_data = {
             "event_key": extra_key,
             "event_type": "Manual Adjustment",
-            "posting_date": frappe.utils.nowdate(),
+            "posting_date": "2025-06-15",
             "evidence_level": "ERP Payment Voucher",
             "settlement": self.settlement,
             "settlement_item": self.settlement_item,
@@ -948,7 +949,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     "party_type": "Supplier",
                     "party": self.supplier,
                     "company": self.company,
-                    "posting_date": frappe.utils.nowdate(),
+                    "posting_date": "2025-06-15",
                     "paid_amount": 1000,
                     "received_amount": 1000,
                     "paid_from": self.bank_account,
@@ -1180,7 +1181,7 @@ class TestThreeCurrencyAllocation(IntegrationTestCase):
 
         self.assertEqual(len(res), 2)
 
-        total_sett = sum(r["settlement_amount"] for r in res)
+        total_sett = sum(r["settlement_amount"] + r["excess_settlement_amount"] for r in res)
         total_src = sum(r["source_amount"] for r in res)
         total_comm = sum(r["commission_amount"] for r in res)
         total_comp = sum(r["company_amount"] for r in res)

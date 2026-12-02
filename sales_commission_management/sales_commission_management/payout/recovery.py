@@ -217,6 +217,7 @@ def get_commission_recovery_position(commission_entry, for_update=True):
         fields=[
             "name",
             "reversal_of",
+            "commission_amount",
             "company_amount",
             "company_currency",
         ],
@@ -254,7 +255,7 @@ def get_commission_recovery_position(commission_entry, for_update=True):
             "event_type": "Recovery",
             "docstatus": 1,
         },
-        fields=["name", "company_amount", "company_currency", "recovery_of"],
+        fields=["name", "commission_amount", "company_amount", "company_currency", "recovery_of"],
     )
 
     recovery_reversals = frappe.get_all(
@@ -264,7 +265,7 @@ def get_commission_recovery_position(commission_entry, for_update=True):
             "event_type": "Recovery Reversal",
             "docstatus": 1,
         },
-        fields=["name", "reversal_of", "company_amount", "company_currency"],
+        fields=["name", "reversal_of", "commission_amount", "company_amount", "company_currency"],
     )
 
     # Map recovery event name -> original payout event (recovery_of).

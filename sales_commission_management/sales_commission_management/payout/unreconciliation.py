@@ -349,30 +349,23 @@ def _handle_supplier_unreconciliation(pe, unrecon_doc):
     finally:
         frappe.flags.ignore_permissions = _prev_ignore
 
-    # Refresh settlements + commission entries.
+    # Refresh settlements + commission entries. Fail closed: a stale status
+    # after a committed reversal is a financial correctness defect, so any
+    # refresh failure must propagate and roll back the transaction.
     for settlement_name in sorted(n for n in settlement_names if n):
-        try:
-            _status.refresh_settlement_payout_status(settlement_name)
-        except Exception:
-            frappe.log_error(frappe.get_traceback(), "refresh_settlement_payout_status")
+        _status.refresh_settlement_payout_status(settlement_name)
 
     ce_names = set()
     for ev, _, _ in matched:
         ev_name = ev.get("name") if isinstance(ev, dict) else getattr(ev, "name", None)
         if not ev_name:
             continue
-        try:
-            orig = frappe.get_doc("Commission Payout Event", ev_name)
-            ce = _get_attr(orig, "commission_entry", None)
-            if ce:
-                ce_names.add(ce)
-        except Exception:
-            pass
+        orig = frappe.get_doc("Commission Payout Event", ev_name)
+        ce = _get_attr(orig, "commission_entry", None)
+        if ce:
+            ce_names.add(ce)
     for ce_name in ce_names:
-        try:
-            _status.refresh_commission_entry_payout_projection(ce_name, for_update=True)
-        except Exception:
-            frappe.log_error(frappe.get_traceback(), "refresh_commission_entry_payout_projection")
+        _status.refresh_commission_entry_payout_projection(ce_name, for_update=True)
 
 
 def _live_pe_ref_rows(pe_name, ref_doctype, ref_name):

@@ -395,15 +395,18 @@ class TestRecoveryPosition(IntegrationTestCase):
                 if et == "Payout":
                     return [
                         {"name": "PE-1", "posting_date": "2026-01-01",
+                         "commission_amount": 80.0, "commission_currency": "USD",
                          "company_amount": 80.0, "company_currency": "USD"},
                         {"name": "PE-2", "posting_date": "2026-01-02",
+                         "commission_amount": 20.0, "commission_currency": "USD",
                          "company_amount": 20.0, "company_currency": "USD"},
                     ]
                 if et == "Payout Reversal":
                     return []
                 if et == "Recovery":
                     return [
-                        {"name": "REC-1", "company_amount": 10.0,
+                        {"name": "REC-1", "commission_amount": 10.0,
+                         "commission_currency": "USD", "company_amount": 10.0,
                          "company_currency": "USD", "recovery_of": "PE-1"},
                     ]
                 if et == "Recovery Reversal":
