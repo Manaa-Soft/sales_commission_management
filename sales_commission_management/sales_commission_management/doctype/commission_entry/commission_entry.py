@@ -3821,7 +3821,7 @@ def lock_referenced_invoices(payment_entry, method=None):
         )
 
 
-def update_commission_payment_status(payment_entry, method=None):
+def update_commission_payment_status(payment_entry, method=None, extra_invoices=None):
     """On Payment Entry submit/cancel, recompute collection eligibility.
 
     Customer Payment Entry allocations unlock collection_eligible_amount
@@ -3832,22 +3832,47 @@ def update_commission_payment_status(payment_entry, method=None):
     Eligibility is recalculated from ALL submitted Payment Entries for the
     invoice, so multiple payments, partial payments, and cancellations are
     handled correctly and idempotently.
+
+    ``extra_invoices`` lets a caller force recalculation of invoices that are
+    no longer present on ``payment_entry.references`` (for example an
+    unreconciled allocation, where ERPNext has already removed the reference
+    row). Those invoices are recalculated only; collection events are emitted
+    exclusively for invoices that still have live reference rows. The caller
+    that removed the allocation owns reversal-event creation.
+
+    Returns per-invoice diagnostics so callers can build reversal events
+    without duplicating the eligibility math:
+        {(reference_doctype, reference_name): {
+            "cumulative_ratio": float,
+            "entries": {commission_entry: {"old": f, "new": f, "delta": f}},
+        }}
     """
     if getattr(payment_entry, "payment_type", None) != "Receive":
-        return
+        return {}
     if getattr(payment_entry, "party_type", None) != "Customer":
-        return
+        return {}
     if frappe.db.exists("DocType", "Commission Settings"):
         settings = frappe.get_single("Commission Settings")
         if not cint(getattr(settings, "enabled", 1)):
-            return
+            return {}
         if not cint(getattr(settings, "enable_payment_entry", 1)):
-            return
+            return {}
     references = payment_entry.get("references") or []
     invoices = set()
     for ref in references:
         if ref.reference_doctype in ("Sales Invoice", "POS Invoice") and ref.reference_name:
             invoices.add((ref.reference_doctype, ref.reference_name))
+    for extra in extra_invoices or []:
+        if not extra:
+            continue
+        try:
+            _extra_rdt, _extra_name = extra
+        except (TypeError, ValueError):
+            continue
+        if _extra_rdt in ("Sales Invoice", "POS Invoice") and _extra_name:
+            invoices.add((_extra_rdt, _extra_name))
+
+    diagnostics = {}
 
     for rdt, invoice in sorted(invoices):
         # Read invoice total via locking read after acquiring the invoice lock.
@@ -3942,6 +3967,7 @@ def update_commission_payment_status(payment_entry, method=None):
             cumulative_allocated += abs(allocated)
 
         cumulative_ratio = min(max(cumulative_allocated / invoice_total, 0.0), 1.0)
+        diagnostics[(rdt, invoice)] = {"cumulative_ratio": cumulative_ratio, "entries": {}}
 
         if rdt == "Sales Invoice":
             _entry_filters = {"docstatus": 1}
@@ -4067,10 +4093,22 @@ def update_commission_payment_status(payment_entry, method=None):
             # The eligibility delta for THIS payment event.
             total_add_eligible = target_eligible - flt(e.collection_eligible_amount)
 
+            diagnostics[(rdt, invoice)]["entries"][e.name] = {
+                "old": flt(e.collection_eligible_amount, 6),
+                "new": flt(target_eligible, 6),
+                "delta": flt(total_add_eligible, 6),
+            }
+
+            # An invoice that is no longer referenced by this Payment Entry (for
+            # example after an unreconcile) is recalculated only. The caller
+            # that removed the allocation records the reversal events.
+            if not matching_refs:
+                continue
+
             # Distribute the eligibility delta proportionally across reference rows.
             total_raw = sum(
                 flt(getattr(r, "allocated_amount", 0)) if r else 0.0
-                for r in (matching_refs or [])
+                for r in matching_refs
             )
             if not total_raw:
                 total_raw = 1.0
@@ -4078,8 +4116,8 @@ def update_commission_payment_status(payment_entry, method=None):
             remaining_delta = flt(total_add_eligible, 6)
 
             # Record one immutable collection event per reference row.
-            for idx, matching_ref in enumerate(matching_refs or [None]):
-                ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0)) if matching_ref else 0.0
+            for idx, matching_ref in enumerate(matching_refs):
+                ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0))
                 # Fail closed: do not fall back to raw amount on conversion failure.
                 ref_allocated = payment_entry.get_allocated_amount_in_transaction_currency(
                     ref_allocated_raw, rdt, invoice
@@ -4090,7 +4128,7 @@ def update_commission_payment_status(payment_entry, method=None):
                     share = ref_allocated_raw / total_raw
                 else:
                     share = 1.0
-                if idx == len(matching_refs or [None]) - 1:
+                if idx == len(matching_refs) - 1:
                     ref_delta = flt(remaining_delta, 6)
                 else:
                     ref_delta = flt(total_add_eligible * share, 6)
@@ -4136,6 +4174,9 @@ def update_commission_payment_status(payment_entry, method=None):
                     "eligibility_delta": flt(ref_delta, 6),
                     "is_reversal": 1 if is_cancel else 0,
                 }).insert(ignore_permissions=True)
+
+    return diagnostics
+
 
 def _compute_refresh_target_eligible(earned, accrued, is_return_adjustment=False):
     """Pure helper: compute target collection/payable eligibility for refresh.

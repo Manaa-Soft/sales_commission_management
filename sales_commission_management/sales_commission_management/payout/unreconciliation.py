@@ -1,0 +1,520 @@
+import frappe
+from frappe import _
+from frappe.utils import flt, nowdate
+
+from sales_commission_management.sales_commission_management.payout import status as _status
+from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+    update_commission_payment_status,
+)
+from sales_commission_management.sales_commission_management.payout.event_factory import (
+    generate_event_key,
+    get_or_create_payout_event,
+)
+from sales_commission_management.sales_commission_management.payout.lifecycle import (
+    submit_payout_event,
+)
+
+
+def _get_attr(obj, name, default=None):
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    try:
+        return getattr(obj, name, default)
+    except Exception:
+        return default
+
+
+def snapshot_unreconcile_allocations(doc, method=None):
+    """before_submit handler for Unreconcile Payment.
+
+    Capture the still-live Payment Entry Reference rows for each affected
+    invoice, because ERPNext zeroes/removes them during on_submit. The
+    snapshot is stashed on doc.flags and consumed by handle_unreconcile_payment.
+    """
+    if doc is None:
+        return
+    if _get_attr(doc, "voucher_type", None) != "Payment Entry":
+        return
+    pe_name = _get_attr(doc, "voucher_no", None)
+    if not pe_name:
+        return
+
+    snapshot = {}
+    for alloc in (_get_attr(doc, "allocations", None) or []):
+        rdt = _get_attr(alloc, "reference_doctype", None)
+        rname = _get_attr(alloc, "reference_name", None)
+        if not rdt or not rname:
+            continue
+        try:
+            rows = frappe.get_all(
+                "Payment Entry Reference",
+                filters={"parent": pe_name, "reference_doctype": rdt, "reference_name": rname},
+                fields=["name", "allocated_amount"],
+                order_by="name asc",
+            )
+        except Exception:
+            rows = []
+        snapshot[(rdt, rname)] = [
+            {"name": (r.get("name") if isinstance(r, dict) else getattr(r, "name", None)),
+             "allocated_amount": flt(r.get("allocated_amount") if isinstance(r, dict) else getattr(r, "allocated_amount", 0))}
+            for r in (rows or [])
+        ]
+    try:
+        doc.flags.unreconcile_reference_snapshot = snapshot
+    except Exception:
+        pass
+
+
+def _customer_removed_invoices(unrecon_doc):
+    removed = []
+    seen = set()
+    for alloc in (_get_attr(unrecon_doc, "allocations", None) or []):
+        rdt = _get_attr(alloc, "reference_doctype", None)
+        rname = _get_attr(alloc, "reference_name", None)
+        if rdt not in ("Sales Invoice", "POS Invoice") or not rname:
+            continue
+        key = (rdt, rname)
+        if key in seen:
+            continue
+        seen.add(key)
+        removed.append(key)
+    return removed
+
+
+def _raw_removed_for(unrecon_doc, rdt, rname):
+    total = 0.0
+    for alloc in (_get_attr(unrecon_doc, "allocations", None) or []):
+        if _get_attr(alloc, "reference_doctype", None) == rdt and _get_attr(alloc, "reference_name", None) == rname:
+            total += flt(_get_attr(alloc, "allocated_amount", 0))
+    return total
+
+
+def _handle_customer_unreconciliation(pe, unrecon_doc):
+    removed = _customer_removed_invoices(unrecon_doc)
+    if not removed:
+        return
+
+    snapshot = getattr(unrecon_doc, "flags", None)
+    snapshot = getattr(snapshot, "unreconcile_reference_snapshot", None) if snapshot is not None else None
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+
+    try:
+        diagnostics = update_commission_payment_status(pe, extra_invoices=removed)
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "handle_customer_payment_unreconciliation")
+        raise
+
+    if not isinstance(diagnostics, dict):
+        diagnostics = {}
+
+    unrecon_name = _get_attr(unrecon_doc, "name", None)
+    source_rate = None
+
+    for (rdt, rname) in removed:
+        diag = diagnostics.get((rdt, rname)) or diagnostics.get((rdt, rname)) or {}
+        # diagnostics keys may be tuples; ensure lookup
+        if not diag:
+            for k, v in diagnostics.items():
+                if isinstance(k, tuple) and k == (rdt, rname):
+                    diag = v
+                    break
+        cumulative_ratio = flt((diag or {}).get("cumulative_ratio", 0))
+        entries = (diag or {}).get("entries") or {}
+
+        snap_rows = snapshot.get((rdt, rname)) if isinstance(snapshot, dict) else None
+        if not snap_rows:
+            snap_rows = []
+
+        removed_raw_total = _raw_removed_for(unrecon_doc, rdt, rname)
+
+        for ce_name, info in (entries or {}).items():
+            delta = flt((info or {}).get("delta", 0))
+            if abs(delta) <= 0.000001:
+                continue
+            if not snap_rows:
+                # No ref rows to key against; recalculation only.
+                continue
+
+            if source_rate is None:
+                source_rate = flt(_get_attr(pe, "source_exchange_rate", 0))
+                if source_rate <= 0:
+                    frappe.throw(
+                        _("Invalid source exchange rate for Payment Entry {0}.").format(pe.name)
+                    )
+
+            total_raw = sum(flt(r.get("allocated_amount", 0)) for r in snap_rows) or 0.0
+            if total_raw <= 0:
+                total_raw = 1.0
+
+            remaining_delta = flt(delta, 6)
+            for idx, srow in enumerate(snap_rows):
+                srow_name = srow.get("name")
+                srow_amt = flt(srow.get("allocated_amount", 0))
+                share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
+                if idx == len(snap_rows) - 1:
+                    row_delta = flt(remaining_delta, 6)
+                else:
+                    row_delta = flt(delta * share, 6)
+                    remaining_delta = flt(remaining_delta - row_delta, 6)
+
+                event_key = "|".join([ce_name or "", pe.name or "", srow_name or "", "Reversal"])
+                existing = frappe.db.get_value(
+                    "Commission Collection Event",
+                    {"event_key": event_key, "parent": ce_name},
+                    "name",
+                )
+                if existing:
+                    continue
+
+                party_currency = _get_attr(pe, "party_account_currency", None)
+                invoice_currency = frappe.get_value(rdt, rname, "currency")
+                commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
+                company_currency = frappe.db.get_value("Commission Entry", ce_name, "company_currency")
+
+                frappe.get_doc(
+                    {
+                        "doctype": "Commission Collection Event",
+                        "event_key": event_key,
+                        "parent": ce_name,
+                        "parentfield": "collection_events",
+                        "parenttype": "Commission Entry",
+                        "payment_entry": pe.name,
+                        "payment_reference": srow_name,
+                        "posting_date": _get_attr(pe, "posting_date", None) or nowdate(),
+                        "party_account_currency": party_currency,
+                        "invoice_currency": invoice_currency,
+                        "commission_currency": commission_currency,
+                        "company_currency": company_currency,
+                        "allocated_amount": flt(srow_amt, 6),
+                        "invoice_currency_allocated": flt(srow_amt, 6),
+                        "company_currency_allocated": flt(srow_amt * source_rate, 6),
+                        "collection_ratio": flt(cumulative_ratio * 100.0, 6),
+                        "eligibility_delta": flt(row_delta, 6),
+                        "is_reversal": 1,
+                    }
+                ).insert(ignore_permissions=True)
+
+
+def _handle_supplier_unreconciliation(pe, unrecon_doc):
+    # Collect affected invoices + snapshot rows.
+    affected_invoices = set()
+    affected_source_rows = set()
+    snapshot = getattr(getattr(unrecon_doc, "flags", None), "unreconcile_reference_snapshot", None)
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+
+    for alloc in (_get_attr(unrecon_doc, "allocations", None) or []):
+        rdt = _get_attr(alloc, "reference_doctype", None)
+        rname = _get_attr(alloc, "reference_name", None)
+        if rdt != "Purchase Invoice" or not rname:
+            continue
+        affected_invoices.add(rname)
+        for s in (snapshot.get((rdt, rname)) or []):
+            if s.get("name"):
+                affected_source_rows.add(s.get("name"))
+
+    if not affected_invoices:
+        return
+
+    # Gather submitted payout events for this Payment Entry.
+    try:
+        events = frappe.get_all(
+            "Commission Payout Event",
+            filters={
+                "source_doctype": "Payment Entry",
+                "source_name": pe.name,
+                "event_type": "Payout",
+                "docstatus": 1,
+            },
+            fields=["name", "source_row", "settlement", "settlement_item", "commission_entry"],
+        )
+    except Exception:
+        events = []
+
+    matched = []  # list of (event_row, settlement_name, settlement_doc)
+    for ev in events or []:
+        ev_name = ev.get("name") if isinstance(ev, dict) else getattr(ev, "name", None)
+        sr = ev.get("source_row") if isinstance(ev, dict) else getattr(ev, "source_row", None)
+        sett_name = ev.get("settlement") if isinstance(ev, dict) else getattr(ev, "settlement", None)
+        sett_doc = None
+        if sett_name and frappe.db.exists("Commission Settlement", sett_name):
+            try:
+                sett_doc = frappe.get_doc("Commission Settlement", sett_name)
+            except Exception:
+                sett_doc = None
+        sett_invoice = _get_attr(sett_doc, "settlement_document", None)
+
+        is_match = False
+        if affected_source_rows and sr in affected_source_rows:
+            is_match = True
+        elif not affected_source_rows and sett_invoice in affected_invoices:
+            is_match = True
+        elif sett_invoice in affected_invoices and (not affected_source_rows or sr not in _live_pe_ref_rows(pe.name, "Purchase Invoice", sett_invoice)):
+            # fallback: source_row not a live PE reference row anymore
+            is_match = True
+
+        if is_match:
+            matched.append((ev, sett_name, sett_doc))
+
+    if not matched:
+        return
+
+    settlement_names = {sn for (_, sn, _) in matched if sn}
+    linked_settlement = _get_attr(pe, "commission_settlement", None)
+    if linked_settlement:
+        settlement_names.add(linked_settlement)
+
+    # Lock settlements sorted (canonical protocol).
+    for settlement_name in sorted(n for n in settlement_names if n):
+        locked = frappe.db.sql(
+            "SELECT name FROM `tabCommission Settlement` WHERE name = %s FOR UPDATE",
+            (settlement_name,),
+        )
+        if not locked:
+            frappe.throw(
+                _("Commission Settlement {0} linked to a payout event was not found.").format(settlement_name)
+            )
+
+    _prev_ignore = getattr(frappe.flags, "ignore_permissions", False)
+    frappe.flags.ignore_permissions = True
+    try:
+        for ev, sett_name, sett_doc in matched:
+            ev_name = ev.get("name") if isinstance(ev, dict) else getattr(ev, "name", None)
+            if not ev_name:
+                continue
+            try:
+                orig = frappe.get_doc("Commission Payout Event", ev_name)
+            except Exception:
+                continue
+
+            existing_reversals = frappe.get_all(
+                "Commission Payout Event",
+                filters={"reversal_of": ev_name, "docstatus": 1},
+                fields=["name"],
+                limit=1,
+            )
+            if existing_reversals:
+                continue
+
+            source_row = _get_attr(orig, "source_row", None)
+            event_key = generate_event_key(
+                "Payment Entry",
+                pe.name,
+                source_row,
+                _get_attr(orig, "settlement", None),
+                _get_attr(orig, "settlement_item", None),
+                _get_attr(orig, "commission_entry", None),
+                "Payout Reversal",
+                reversal_of=orig.name,
+            )
+            existing = frappe.db.get_value("Commission Payout Event", {"event_key": event_key}, "name")
+            if existing:
+                continue
+
+            payload = {
+                "event_key": event_key,
+                "event_type": "Payout Reversal",
+                "posting_date": frappe.utils.nowdate(),
+                "evidence_level": _get_attr(orig, "evidence_level", None) or "ERP Payment Voucher",
+                "settlement": _get_attr(orig, "settlement", None),
+                "settlement_item": _get_attr(orig, "settlement_item", None),
+                "commission_entry": _get_attr(orig, "commission_entry", None),
+                "company": _get_attr(orig, "company", None),
+                "beneficiary_type": _get_attr(orig, "beneficiary_type", None),
+                "beneficiary": _get_attr(orig, "beneficiary", None),
+                "source_doctype": "Payment Entry",
+                "source_name": pe.name,
+                "source_row": source_row,
+                "source_currency": _get_attr(orig, "source_currency", None),
+                "source_amount": flt(_get_attr(orig, "source_amount", 0)),
+                "settlement_currency": _get_attr(orig, "settlement_currency", None),
+                "settlement_amount": flt(_get_attr(orig, "settlement_amount", 0)),
+                "commission_currency": _get_attr(orig, "commission_currency", None),
+                "commission_amount": flt(_get_attr(orig, "commission_amount", 0)),
+                "company_currency": _get_attr(orig, "company_currency", None),
+                "company_amount": flt(_get_attr(orig, "company_amount", 0)),
+                "excess_source_amount": flt(_get_attr(orig, "excess_source_amount", 0)),
+                "excess_settlement_amount": flt(_get_attr(orig, "excess_settlement_amount", 0)),
+                "excess_company_amount": flt(_get_attr(orig, "excess_company_amount", 0)),
+                "excess_reason": _get_attr(orig, "excess_reason", None),
+                "reversal_of": orig.name,
+            }
+            get_or_create_payout_event(payload)
+            rev_name = frappe.db.get_value("Commission Payout Event", {"event_key": event_key}, "name")
+            if rev_name:
+                submit_payout_event(rev_name)
+    finally:
+        frappe.flags.ignore_permissions = _prev_ignore
+
+    # Refresh settlements + commission entries.
+    for settlement_name in sorted(n for n in settlement_names if n):
+        try:
+            _status.refresh_settlement_payout_status(settlement_name)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "refresh_settlement_payout_status")
+
+    ce_names = set()
+    for ev, _, _ in matched:
+        ev_name = ev.get("name") if isinstance(ev, dict) else getattr(ev, "name", None)
+        if not ev_name:
+            continue
+        try:
+            orig = frappe.get_doc("Commission Payout Event", ev_name)
+            ce = _get_attr(orig, "commission_entry", None)
+            if ce:
+                ce_names.add(ce)
+        except Exception:
+            pass
+    for ce_name in ce_names:
+        try:
+            _status.refresh_commission_entry_payout_projection(ce_name, for_update=True)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "refresh_commission_entry_payout_projection")
+
+
+def _live_pe_ref_rows(pe_name, ref_doctype, ref_name):
+    try:
+        rows = frappe.get_all(
+            "Payment Entry Reference",
+            filters={"parent": pe_name, "reference_doctype": ref_doctype, "reference_name": ref_name},
+            fields=["name"],
+        )
+    except Exception:
+        rows = []
+    return { (r.get("name") if isinstance(r, dict) else getattr(r, "name", None)) for r in (rows or []) }
+
+
+def handle_unreconcile_payment(doc, method=None):
+    """Entry point registered in hooks.py for Unreconcile Payment.on_submit."""
+    if doc is None:
+        return
+    if _get_attr(doc, "docstatus", 0) != 1:
+        return
+    if _get_attr(doc, "voucher_type", None) != "Payment Entry":
+        return
+
+    pe_name = _get_attr(doc, "voucher_no", None)
+    if not pe_name or not frappe.db.exists("Payment Entry", pe_name):
+        return
+
+    pe = frappe.get_doc("Payment Entry", pe_name)
+
+    try:
+        if pe.payment_type == "Receive" and pe.party_type == "Customer":
+            _handle_customer_unreconciliation(pe, doc)
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "handle_customer_payment_unreconciliation")
+        raise
+
+    try:
+        if pe.payment_type == "Pay" and pe.party_type == "Supplier":
+            _handle_supplier_unreconciliation(pe, doc)
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_unreconciliation")
+        raise
+
+
+def _build_ref_map(d):
+    m = {}
+    for r in (_get_attr(d, "references", None) or []):
+        key = (_get_attr(r, "reference_doctype", None), _get_attr(r, "reference_name", None))
+        if not key[0] or not key[1]:
+            continue
+        m[key] = m.get(key, 0.0) + flt(_get_attr(r, "allocated_amount", 0))
+    return m
+
+
+def _before_rows_for(d, rdt, rname):
+    out = []
+    for r in (_get_attr(d, "references", None) or []):
+        if _get_attr(r, "reference_doctype", None) == rdt and _get_attr(r, "reference_name", None) == rname:
+            out.append({"name": _get_attr(r, "name", None), "allocated_amount": flt(_get_attr(r, "allocated_amount", 0))})
+    return out
+
+
+def handle_payment_entry_update_after_submit(doc, method=None):
+    """Handle allocation changes made via Payment Reconciliation (in-place PE save)."""
+    if doc is None:
+        return
+    if _get_attr(doc, "doctype", None) != "Payment Entry":
+        return
+
+    try:
+        before = doc.get_doc_before_save()
+    except Exception:
+        before = None
+    if not before:
+        return
+
+    before_map = _build_ref_map(before)
+    after_map = _build_ref_map(doc)
+
+    removed_customer = []
+    removed_supplier = []  # invoice names
+    before_rows_by_invoice = {}
+    for key, before_amt in before_map.items():
+        after_amt = after_map.get(key, 0.0)
+        if after_amt < before_amt - 0.000001:
+            rdt, rname = key
+            if rdt in ("Sales Invoice", "POS Invoice"):
+                if (rdt, rname) not in removed_customer:
+                    removed_customer.append((rdt, rname))
+            elif rdt == "Purchase Invoice":
+                if rname not in removed_supplier:
+                    removed_supplier.append(rname)
+                before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
+
+    if not removed_customer and not removed_supplier:
+        return
+
+    pe = doc
+    pe_name = _get_attr(pe, "name", None)
+
+    # Customer side: recalc + reversal events (reuse handler with a pseudo-doc).
+    if removed_customer and _get_attr(pe, "payment_type", None) == "Receive" and _get_attr(pe, "party_type", None) == "Customer":
+        # Build pseudo unreconcile doc.
+        class _Pseudo:
+            pass
+        pseudo = _Pseudo()
+        pseudo.voucher_no = pe_name
+        pseudo.allocations = []
+        for (rdt, rname) in removed_customer:
+            delta_amt = before_map.get((rdt, rname), 0.0) - after_map.get((rdt, rname), 0.0)
+            pseudo.allocations.append(type("A", (), {"reference_doctype": rdt, "reference_name": rname, "allocated_amount": delta_amt})())
+        pseudo.flags = type("F", (), {})()
+        pseudo.flags.unreconcile_reference_snapshot = {}
+        for (rdt, rname) in removed_customer:
+            pseudo.flags.unreconcile_reference_snapshot[(rdt, rname)] = before_rows_by_invoice.get(rname) or _before_rows_for(before, rdt, rname)
+        pseudo.name = "PE-UPDATE-{}".format(pe_name)
+        try:
+            _handle_customer_unreconciliation(pe, pseudo)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "handle_customer_payment_update_after_submit")
+            raise
+
+    # Supplier side.
+    if removed_supplier and _get_attr(pe, "payment_type", None) == "Pay" and _get_attr(pe, "party_type", None) == "Supplier":
+        class _Pseudo:
+            pass
+        pseudo = _Pseudo()
+        pseudo.voucher_no = pe_name
+        pseudo.allocations = []
+        for rname in removed_supplier:
+            delta_amt = 0.0
+            for (rdt, rn), before_amt in before_map.items():
+                if rdt == "Purchase Invoice" and rn == rname:
+                    delta_amt += before_amt - after_map.get((rdt, rn), 0.0)
+            pseudo.allocations.append(type("A", (), {"reference_doctype": "Purchase Invoice", "reference_name": rname, "allocated_amount": delta_amt})())
+        pseudo.flags = type("F", (), {})()
+        pseudo.flags.unreconcile_reference_snapshot = {}
+        for rname in removed_supplier:
+            pseudo.flags.unreconcile_reference_snapshot[("Purchase Invoice", rname)] = before_rows_by_invoice.get(rname, [])
+        pseudo.name = "PE-UPDATE-{}".format(pe_name)
+        try:
+            _handle_supplier_unreconciliation(pe, pseudo)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_update_after_submit")
+            raise

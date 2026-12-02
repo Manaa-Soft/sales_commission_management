@@ -46,6 +46,11 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.lock_referenced_invoices",
             "sales_commission_management.sales_commission_management.payout.manual_payment.reverse_payment_entry_payouts",
         ],
+        "on_update_after_submit": "sales_commission_management.sales_commission_management.payout.unreconciliation.handle_payment_entry_update_after_submit",
+    },
+    "Unreconcile Payment": {
+        "before_submit": "sales_commission_management.sales_commission_management.payout.unreconciliation.snapshot_unreconcile_allocations",
+        "on_submit": "sales_commission_management.sales_commission_management.payout.unreconciliation.handle_unreconcile_payment",
     },
     "Journal Entry": {
         "before_cancel": [
