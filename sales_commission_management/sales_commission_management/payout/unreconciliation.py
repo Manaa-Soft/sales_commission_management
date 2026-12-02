@@ -446,8 +446,29 @@ def handle_payment_entry_update_after_submit(doc, method=None):
     after_map = _build_ref_map(doc)
 
     removed_customer = []
-    removed_supplier = []  # invoice names
+    removed_supplier = []  # invoice names (decreased allocations)
+    increased_supplier = []  # invoice names (new or increased allocations)
     before_rows_by_invoice = {}
+    # All supplier Purchase Invoice keys present before or after.
+    supplier_keys = set()
+    for key in list(before_map.keys()) + list(after_map.keys()):
+        if isinstance(key, tuple) and len(key) == 2 and key[0] == "Purchase Invoice":
+            supplier_keys.add(key)
+    for key in supplier_keys:
+        before_amt = before_map.get(key, 0.0)
+        after_amt = after_map.get(key, 0.0)
+        rdt, rname = key
+        if after_amt < before_amt - 0.000001:
+            if rname not in removed_supplier:
+                removed_supplier.append(rname)
+            before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
+        elif after_amt > before_amt + 0.000001:
+            if rname not in increased_supplier:
+                increased_supplier.append(rname)
+                if rname not in before_rows_by_invoice:
+                    before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
+
+    # Customer-side decreases (existing behaviour).
     for key, before_amt in before_map.items():
         after_amt = after_map.get(key, 0.0)
         if after_amt < before_amt - 0.000001:
@@ -455,12 +476,8 @@ def handle_payment_entry_update_after_submit(doc, method=None):
             if rdt in ("Sales Invoice", "POS Invoice"):
                 if (rdt, rname) not in removed_customer:
                     removed_customer.append((rdt, rname))
-            elif rdt == "Purchase Invoice":
-                if rname not in removed_supplier:
-                    removed_supplier.append(rname)
-                before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
 
-    if not removed_customer and not removed_supplier:
+    if not removed_customer and not removed_supplier and not increased_supplier:
         return
 
     pe = doc
@@ -489,25 +506,87 @@ def handle_payment_entry_update_after_submit(doc, method=None):
             raise
 
     # Supplier side.
-    if removed_supplier and _get_attr(pe, "payment_type", None) == "Pay" and _get_attr(pe, "party_type", None) == "Supplier":
-        class _Pseudo:
-            pass
-        pseudo = _Pseudo()
-        pseudo.voucher_no = pe_name
-        pseudo.allocations = []
-        for rname in removed_supplier:
-            delta_amt = 0.0
-            for (rdt, rn), before_amt in before_map.items():
-                if rdt == "Purchase Invoice" and rn == rname:
-                    delta_amt += before_amt - after_map.get((rdt, rn), 0.0)
-            pseudo.allocations.append(type("A", (), {"reference_doctype": "Purchase Invoice", "reference_name": rname, "allocated_amount": delta_amt})())
-        pseudo.flags = type("F", (), {})()
-        pseudo.flags.unreconcile_reference_snapshot = {}
-        for rname in removed_supplier:
-            pseudo.flags.unreconcile_reference_snapshot[("Purchase Invoice", rname)] = before_rows_by_invoice.get(rname, [])
-        pseudo.name = "PE-UPDATE-{}".format(pe_name)
-        try:
-            _handle_supplier_unreconciliation(pe, pseudo)
-        except Exception:
-            frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_update_after_submit")
-            raise
+    if (removed_supplier or increased_supplier) and _get_attr(pe, "payment_type", None) == "Pay" and _get_attr(pe, "party_type", None) == "Supplier":
+        # Reverse fully-unallocated/reduced references (existing behaviour).
+        if removed_supplier:
+            class _Pseudo:
+                pass
+            pseudo = _Pseudo()
+            pseudo.voucher_no = pe_name
+            pseudo.allocations = []
+            for rname in removed_supplier:
+                before_amt = flt(before_map.get(("Purchase Invoice", rname), 0.0))
+                pseudo.allocations.append(type("A", (), {"reference_doctype": "Purchase Invoice", "reference_name": rname, "allocated_amount": before_amt})())
+            pseudo.flags = type("F", (), {})()
+            pseudo.flags.unreconcile_reference_snapshot = {}
+            for rname in removed_supplier:
+                pseudo.flags.unreconcile_reference_snapshot[("Purchase Invoice", rname)] = before_rows_by_invoice.get(rname, [])
+            pseudo.name = "PE-UPDATE-{}".format(pe_name)
+            try:
+                _handle_supplier_unreconciliation(pe, pseudo)
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_update_after_submit")
+                raise
+
+        # Process current positive allocations (new or increased). Idempotency
+        # and partial/delta handling live inside process_supplier_payment_entry.
+        has_positive = any(
+            flt(after_map.get(("Purchase Invoice", rname), 0.0)) > 0.000001
+            for rname in (removed_supplier + increased_supplier)
+        ) or any(
+            flt(amt) > 0.000001
+            for (rdt, _), amt in after_map.items()
+            if rdt == "Purchase Invoice"
+        )
+        if has_positive:
+            try:
+                from sales_commission_management.sales_commission_management.payout.supplier_payment import (
+                    process_supplier_payment_entry,
+                )
+
+                process_supplier_payment_entry(pe)
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_update_after_submit")
+                raise
+
+            # Refresh affected settlement payout statuses (fail closed).
+            try:
+                from sales_commission_management.sales_commission_management.payout import status as _status_mod
+
+                affected = []
+                for rname in (removed_supplier + increased_supplier):
+                    if rname not in affected:
+                        affected.append(rname)
+                # Include all current positive PI references.
+                for (rdt, rname), amt in after_map.items():
+                    if rdt == "Purchase Invoice" and flt(amt) > 0.000001 and rname not in affected:
+                        affected.append(rname)
+
+                for rname in affected:
+                    try:
+                        ref_row = frappe.db.get_value(
+                            "Payment Entry Reference",
+                            {"parent": pe_name, "reference_doctype": "Purchase Invoice", "reference_name": rname},
+                            "name",
+                        )
+                        if not ref_row:
+                            continue
+                        pr_doc = frappe.get_doc("Payment Entry Reference", ref_row)
+                        sett = None
+                        try:
+                            from sales_commission_management.sales_commission_management.payout.supplier_payment import (
+                                get_supplier_settlement_for_reference,
+                            )
+
+                            sett = get_supplier_settlement_for_reference(pe, pr_doc)
+                        except Exception:
+                            sett = None
+                        if sett is not None:
+                            _status_mod.refresh_settlement_payout_status(
+                                _get_attr(sett, "name", None)
+                            )
+                    except Exception:
+                        continue
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "handle_supplier_payment_update_after_submit")
+                raise

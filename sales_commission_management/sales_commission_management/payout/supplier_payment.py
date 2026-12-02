@@ -1532,10 +1532,92 @@ def process_supplier_payment_entry(payment_entry):
             if fully_reconciles:
                 # Idempotent: already fully processed.
                 continue
-            # Partial or inconsistent existing events: fail closed.
-            frappe.throw(
-                _("Existing payout events for reference {0} do not fully reconcile; "
-                  "refusing to process partially.").format(ref_name)
+            # Over-allocated (existing net exceeds the current reference): fail
+            # closed. Decreases are handled by the unreconciliation flow.
+            if (
+                flt(net_src, psrc) > expected_src + 0.000001
+                or flt(net_sett, psett) > expected_sett + 0.000001
+                or flt(net_comm, pcomm) > expected_comm + 0.000001
+                or flt(net_comp, pcomp) > expected_comp + 0.000001
+            ):
+                frappe.throw(
+                    _("Existing payout events for reference {0} do not fully reconcile; "
+                      "refusing to process partially.").format(ref_name)
+                )
+            # Partial (existing net < expected): incremental delta processing.
+            delta_mode = True
+        else:
+            delta_mode = False
+
+        # Preserve full (current) expected totals for the aggregate check.
+        full_expected_src = expected_src
+        full_expected_sett = expected_sett
+        full_expected_comm = expected_comm
+        full_expected_comp = expected_comp
+
+        # Revision counter for unique event keys on incremental deltas.
+        revision = 0
+        if delta_mode:
+            revision = sum(1 for r in (existing_rows or []) if _get_attr(r, "event_type", None) == "Payout")
+            # Rebuild items with previously_paid INCLUDING current source prior
+            # net, so the delta allocates against truly remaining balances.
+            items = []
+            item_to_entry = {k: v for k, v in item_to_entry.items()}
+            # Rebuild item_to_entry cleanly.
+            item_to_entry = {}
+            for si in sett_items:
+                si_name = _get_attr(si, "name", None)
+                ce_name = _get_attr(si, "commission_ledger_entry", None)
+                if not si_name or not ce_name:
+                    continue
+                comm_balance = flt(_get_attr(si, "amount_included", 0))
+                company_balance = flt(_get_attr(si, "base_currency_amount", 0))
+                c2c_rate = flt(_get_attr(si, "commission_to_company_rate", 0))
+                if c2c_rate <= 0 and resolved.get("commission_currency") == resolved.get("company_currency"):
+                    c2c_rate = 1.0
+                prev_paid = _previously_paid_for_item(si_name)
+                items.append(
+                    {
+                        "item": si_name,
+                        "settlement_amount": comm_balance,
+                        "company_amount": company_balance,
+                        "commission_to_company_rate": c2c_rate,
+                        "previously_paid": prev_paid,
+                    }
+                )
+                item_to_entry[si_name] = ce_name
+
+            delta_src = flt(full_expected_src - net_src, psrc)
+            delta_sett = flt(full_expected_sett - net_sett, psett)
+            if delta_sett <= 0.000001 or delta_src <= 0.000001:
+                continue
+
+            try:
+                allocations = allocate_supplier_payment_across_items(
+                    payment_allocation=delta_sett,
+                    source_allocation=delta_src,
+                    target_exchange_rate=resolved["target_exchange_rate"],
+                    settlement_fx_rate=resolved["settlement_fx_rate"],
+                    items=items,
+                )
+            except NoRemainingItemBalancesError:
+                continue
+
+            # Recompute expected (delta) totals for the new events.
+            expected_src = flt(
+                sum(flt(a.get("source_amount", 0)) + flt(a.get("excess_source_amount", 0)) for a in allocations),
+                psrc,
+            )
+            expected_sett = flt(
+                sum(flt(a.get("settlement_amount", 0)) + flt(a.get("excess_settlement_amount", 0)) for a in allocations),
+                psett,
+            )
+            expected_comm = flt(
+                sum(flt(a.get("commission_amount", 0)) for a in allocations), pcomm
+            )
+            expected_comp = flt(
+                sum(flt(a.get("company_amount", 0)) + flt(a.get("excess_company_amount", 0)) for a in allocations),
+                pcomp,
             )
 
         # Create + submit one event per allocation.
@@ -1553,6 +1635,7 @@ def process_supplier_payment_entry(payment_entry):
                 item_name,
                 ce_name,
                 "Payout",
+                revision=revision if revision else None,
             )
             sett_doc = _get_attr(settlement, "settlement_document", None)
             payload = {
@@ -1663,28 +1746,28 @@ def process_supplier_payment_entry(payment_entry):
             # the commission total is a weighted ratio of the per-item balances,
             # so it is compared against the allocation sum, not a single
             # independently derived aggregate rate.
-            if total_src != expected_src:
+            if total_src != full_expected_src:
                 frappe.throw(
                     _("Aggregate source total {0} does not match allocations {1}.").format(
-                        total_src, expected_src
+                        total_src, full_expected_src
                     )
                 )
-            if total_sett != expected_sett:
+            if total_sett != full_expected_sett:
                 frappe.throw(
                     _("Aggregate settlement total {0} does not match allocations {1}.").format(
-                        total_sett, expected_sett
+                        total_sett, full_expected_sett
                     )
                 )
-            if total_comm != expected_comm:
+            if total_comm != full_expected_comm:
                 frappe.throw(
                     _("Aggregate commission total {0} does not match allocations {1}.").format(
-                        total_comm, expected_comm
+                        total_comm, full_expected_comm
                     )
                 )
-            if total_comp != expected_comp:
+            if total_comp != full_expected_comp:
                 frappe.throw(
                     _("Aggregate company total {0} does not match allocations {1}.").format(
-                        total_comp, expected_comp
+                        total_comp, full_expected_comp
                     )
                 )
         except frappe.ValidationError:

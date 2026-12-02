@@ -32,7 +32,7 @@ REQUIRED_RECOVERY_REVERSAL_FIELDS = REQUIRED_BASE_FIELDS | {"reversal_of", "sour
 REQUIRED_MANUAL_ADJUSTMENT_FIELDS = REQUIRED_BASE_FIELDS - {"source_doctype", "source_name", "source_row"}
 
 
-def generate_event_key(source_doctype, source_name, source_row, settlement, settlement_item, commission_entry, event_type, reversal_of=None, recovery_of=None):
+def generate_event_key(source_doctype, source_name, source_row, settlement, settlement_item, commission_entry, event_type, reversal_of=None, recovery_of=None, revision=None):
     """Generate a deterministic, fixed-length event key for a payout event.
 
     Uses SHA-256 over a canonical JSON serialization of identity fields.
@@ -48,6 +48,7 @@ def generate_event_key(source_doctype, source_name, source_row, settlement, sett
         "commission_entry": commission_entry or "",
         "event_type": event_type or "",
         "reversal_of": reversal_of or "",
+        "revision": revision or "",
     }
     # Only include recovery_of for Recovery events to preserve backward
     # compatibility of event keys for other event types.
