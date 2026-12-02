@@ -536,6 +536,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "customer": self.customer,
                 "company": self.company,
                 "posting_date": "2025-06-15",
+                "set_posting_time": 1,
                 "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
             })
             si.insert(ignore_permissions=True)
@@ -609,6 +610,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "supplier": self.supplier,
                 "company": self.company,
                 "posting_date": "2025-06-15",
+                "set_posting_time": 1,
                 "items": [{"item_code": self.commission_item, "qty": 1, "rate": 2000}],
             })
             pi.insert(ignore_permissions=True)

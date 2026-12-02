@@ -77,7 +77,8 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 "name": si_name,
                 "customer": self.customer,
                 "company": self.company,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
+                "set_posting_time": 1,
                 "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
             })
             si.insert(ignore_permissions=True)
@@ -91,7 +92,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 "doctype": "Commission Entry",
                 "name": ce_name,
                 "sales_invoice": self.sales_invoice,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
                 "company": self.company,
                 "beneficiary_type": "Sales Person",
                 "sales_person": self.sales_person,
@@ -157,7 +158,8 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 "name": pi_name,
                 "supplier": self.supplier,
                 "company": self.company,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
+                "set_posting_time": 1,
                 "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
             })
             pi.insert(ignore_permissions=True)
@@ -187,7 +189,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 "party_type": "Supplier",
                 "party": self.supplier,
                 "company": self.company,
-                "posting_date": frappe.utils.nowdate(),
+                "posting_date": "2025-06-15",
                 "paid_amount": 1000,
                 "received_amount": 1000,
                 "paid_from": self.bank_account,
@@ -307,7 +309,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
         data = {
             "event_key": event_key,
             "event_type": "Payout",
-            "posting_date": frappe.utils.nowdate(),
+            "posting_date": "2025-06-15",
             "evidence_level": "ERP Payment Voucher",
             "settlement": self.settlement,
             "settlement_item": self.settlement_item,
@@ -964,7 +966,8 @@ class TestPayoutLifecycle(IntegrationTestCase):
             "name": other_pi_name,
             "supplier": self.supplier,
             "company": self.company,
-            "posting_date": frappe.utils.nowdate(),
+            "posting_date": "2025-06-15",
+            "set_posting_time": 1,
             "items": [{
                 "item_code": self.commission_item,
                 "qty": 1,
@@ -983,7 +986,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
             "party_type": "Supplier",
             "party": self.supplier,
             "company": self.company,
-            "posting_date": frappe.utils.nowdate(),
+            "posting_date": "2025-06-15",
             "paid_amount": 1000,
             "received_amount": 1000,
             "paid_from": self.bank_account,
