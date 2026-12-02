@@ -12,11 +12,13 @@
     "sales_partner",
     "section_target",
     "item_group",
+    "item_code",
     "target_metric",
     "column_break_2",
     "target_value",
     "target_currency",
     "target_uom",
+    "target_credit_method",
     "section_period",
     "period_type",
     "monthly_distribution",
@@ -76,6 +78,14 @@
       "in_list_view": 1
     },
     {
+      "fieldname": "item_code",
+      "fieldtype": "Link",
+      "label": "Item Code",
+      "options": "Item",
+      "in_list_view": 1,
+      "description": "Optional exact item scope. When set, only this item contributes to the target."
+    },
+    {
       "fieldname": "target_metric",
       "fieldtype": "Select",
       "label": "Target Metric",
@@ -110,6 +120,14 @@
       "options": "UOM",
       "depends_on": "eval:doc.target_metric=='Quantity'",
       "in_list_view": 1
+    },
+    {
+      "fieldname": "target_credit_method",
+      "fieldtype": "Select",
+      "label": "Target Credit Method",
+      "options": "Full Value\\nAllocated Share",
+      "default": "Full Value",
+      "description": "Whether target attainment credits the full transaction value/quantity or only the beneficiary's allocated share."
     },
     {
       "fieldname": "section_period",

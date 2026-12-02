@@ -89,17 +89,23 @@ class TestCommissionPlan(IntegrationTestCase):
         # Must not raise.
         _validate_plan_target_consistency(plan)
 
-    def test_validate_target_consistency_mixed_metric_raises(self):
+    def test_validate_target_consistency_independent_metrics_allowed(self):
+        # Targets may use a metric different from the plan-level target metric,
+        # and a plan may contain targets with different metrics.
         plan = type("Plan", (), {})()
         plan.name = "P"
-        plan.target_metric = "Quantity"
+        plan.target_metric = "Gross Profit"
         t1 = type("T", (), {})()
-        t1.target_metric = "Net Sales"
-        t1.target_uom = None
+        t1.target_metric = "Quantity"
+        t1.target_uom = "Nos"
         t1.period_type = "Monthly"
-        plan.targets = [t1]
-        with self.assertRaises(Exception):
-            _validate_plan_target_consistency(plan)
+        t2 = type("T", (), {})()
+        t2.target_metric = "Net Sales"
+        t2.target_uom = None
+        t2.period_type = "Monthly"
+        plan.targets = [t1, t2]
+        # Must not raise.
+        _validate_plan_target_consistency(plan)
 
     def test_conversion_factor_same_uom(self):
         self.assertEqual(_conversion_factor_item_to_uom("ITEM", "Nos", "Nos"), 1.0)

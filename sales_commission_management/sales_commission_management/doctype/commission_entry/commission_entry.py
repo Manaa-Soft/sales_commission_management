@@ -489,38 +489,20 @@ def _plan_quantity_target_uom(plan):
 
 
 def _validate_plan_target_consistency(plan):
-    """Enforce a single plan-wide target configuration.
+    """Validate Commission Plan target rows.
 
-    All targets must share the same target metric, period type, and (for
-    Quantity) target UOM. Raises on inconsistency.
+    Targets are independent performance objectives: they do NOT have to share
+    a single target metric, and a target row's metric does NOT have to match
+    the plan-level ``target_metric`` (which drives slab attainment, if used).
+    Only plan-wide policies that the current engine still aggregates on a
+    single dimension are enforced here (period type, and a single target UOM
+    for Quantity targets). See the commission target redesign notes.
     """
     if not plan:
         return
     targets = getattr(plan, "targets", None) or []
     if not targets:
         return
-    metrics = {getattr(t, "target_metric", None) for t in targets}
-    metrics.discard(None)
-    if len(metrics) > 1:
-        frappe.throw(
-            _(
-                "Commission Plan {0} has targets with mixed target metrics "
-                "({1})."
-            ).format(getattr(plan, "name", None), ", ".join(sorted(metrics)))
-        )
-    # Targets must agree with the plan-level target metric when both are set.
-    plan_metric = getattr(plan, "target_metric", None)
-    if plan_metric and metrics and plan_metric not in metrics:
-        frappe.throw(
-            _(
-                "Commission Plan {0} target metric '{1}' does not match its "
-                "target rows ({2})."
-            ).format(
-                getattr(plan, "name", None),
-                plan_metric,
-                ", ".join(sorted(metrics)),
-            )
-        )
     periods = {getattr(t, "period_type", None) for t in targets}
     periods.discard(None)
     if len(periods) > 1:
@@ -530,7 +512,12 @@ def _validate_plan_target_consistency(plan):
                 "({1})."
             ).format(getattr(plan, "name", None), ", ".join(sorted(periods)))
         )
-    if (metrics == {"Quantity"} or plan_metric == "Quantity"):
+    metrics = {getattr(t, "target_metric", None) for t in targets}
+    metrics.discard(None)
+    # Quantity targets sharing a plan must still agree on a target UOM so the
+    # (legacy) plan-wide quantity aggregation remains well-defined. Per-target
+    # UOM conversion is tracked as a follow-up.
+    if metrics == {"Quantity"}:
         _plan_quantity_target_uom(plan)
 
 
