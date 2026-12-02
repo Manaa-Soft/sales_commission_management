@@ -1189,7 +1189,6 @@ class CommissionSettlement(Document):
         # elsewhere, otherwise later supplier payments read a NULL rate and
         # fail with "Invalid or missing settlement FX rate".
         patch = {
-            "disable_rounded_total": 1,
             "settlement_currency": settlement_currency,
             "settlement_fx_rate": pi_fx_rate,
             "settlement_fx_date": fx_date,
