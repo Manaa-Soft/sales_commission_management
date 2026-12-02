@@ -246,6 +246,16 @@ class CommissionPayoutEvent(Document):
     def _validate_financials(self):
         """Validate financial fields and FX snapshot consistency."""
         import math
+
+        # ERPNext's Unreconcile Payment deletes the Payment Entry Reference
+        # rows before the on_submit hooks run. A Payout Reversal created by
+        # that flow must therefore validate against the original Payout event,
+        # which is an immutable snapshot of the source row. _validate_relationships
+        # already enforces identical source identity and caps cumulative
+        # reversals at the original amounts.
+        is_payout_reversal = (
+            self.event_type == "Payout Reversal" and bool(self.reversal_of)
+        )
         # Each amount must have its currency.
         if self.source_amount and not self.source_currency:
             frappe.throw(_("Source currency is required when source amount is set."))
@@ -520,29 +530,35 @@ class CommissionPayoutEvent(Document):
                     pi_cs = getattr(pi, "commission_settlement", None)
                     if pi_cs is not None and pi_cs != sett.name:
                         frappe.throw(_("Purchase Invoice is linked to a different Commission Settlement."))
-                # Validate source_row belongs to the source Payment Entry.
-                parent = frappe.db.get_value("Payment Entry Reference", self.source_row, "parent")
-                if parent != self.source_name:
-                    frappe.throw(_("Source row does not belong to the referenced Payment Entry."))
-                ref_doctype = frappe.db.get_value("Payment Entry Reference", self.source_row, "reference_doctype")
-                ref_name = frappe.db.get_value("Payment Entry Reference", self.source_row, "reference_name")
-                if ref_doctype != "Purchase Invoice":
-                    frappe.throw(_("Source row must reference a Purchase Invoice."))
-                if self.settlement:
-                    # Authoritative PI must match the payment reference exactly.
-                    if sett_doc and ref_name != sett_doc:
-                        frappe.throw(_("Source row must reference the settlement's Purchase Invoice."))
-                    # Also reject if PI belongs to same supplier but different settlement.
-                    ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
-                    if ref_pi_cs is not None and ref_pi_cs != self.settlement:
-                        frappe.throw(_("Payment reference points to a Purchase Invoice of another settlement."))
-                allocated_amount = frappe.db.get_value(
-                    "Payment Entry Reference", self.source_row, "allocated_amount"
-                )
-                if allocated_amount is None:
-                    frappe.throw(
-                        _("Source row has no allocated amount.")
+                # Validate source_row against the live Payment Entry Reference
+                # row. ERPNext's Unreconcile Payment deletes that row before
+                # this hook runs, so a Payout Reversal validates source
+                # identity against the immutable original event instead:
+                # _validate_relationships enforces identical source_doctype,
+                # source_name and source_row, plus cumulative reversal caps.
+                if not is_payout_reversal:
+                    parent = frappe.db.get_value("Payment Entry Reference", self.source_row, "parent")
+                    if parent != self.source_name:
+                        frappe.throw(_("Source row does not belong to the referenced Payment Entry."))
+                    ref_doctype = frappe.db.get_value("Payment Entry Reference", self.source_row, "reference_doctype")
+                    ref_name = frappe.db.get_value("Payment Entry Reference", self.source_row, "reference_name")
+                    if ref_doctype != "Purchase Invoice":
+                        frappe.throw(_("Source row must reference a Purchase Invoice."))
+                    if self.settlement:
+                        # Authoritative PI must match the payment reference exactly.
+                        if sett_doc and ref_name != sett_doc:
+                            frappe.throw(_("Source row must reference the settlement's Purchase Invoice."))
+                        # Also reject if PI belongs to same supplier but different settlement.
+                        ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
+                        if ref_pi_cs is not None and ref_pi_cs != self.settlement:
+                            frappe.throw(_("Payment reference points to a Purchase Invoice of another settlement."))
+                    allocated_amount = frappe.db.get_value(
+                        "Payment Entry Reference", self.source_row, "allocated_amount"
                     )
+                    if allocated_amount is None:
+                        frappe.throw(
+                            _("Source row has no allocated amount.")
+                        )
                 pe = frappe.get_doc("Payment Entry", self.source_name)
                 if pe.payment_type == "Receive":
                     alloc_currency = getattr(pe, "paid_from_account_currency", None)
@@ -567,17 +583,22 @@ class CommissionPayoutEvent(Document):
                     frappe.throw(
                         _("Source amount must be positive.")
                     )
-                source_amount_with_excess = flt(
-                    flt(self.source_amount, precision)
-                    + flt(self.excess_source_amount or 0, precision),
-                    precision,
-                )
-                if source_amount_with_excess > flt(allocated_amount, precision):
-                    frappe.throw(
-                        _("Payout source amount plus non-commission excess ({0}) exceeds the Payment Entry Reference allocated amount ({1}).").format(
-                            source_amount_with_excess, allocated_amount
-                        )
+                # The deleted reference row also held the allocated ceiling.
+                # For a reversal, the original event is the immutable source
+                # of truth and _validate_relationships already caps the
+                # cumulative reversal at the original amounts.
+                if not is_payout_reversal:
+                    source_amount_with_excess = flt(
+                        flt(self.source_amount, precision)
+                        + flt(self.excess_source_amount or 0, precision),
+                        precision,
                     )
+                    if source_amount_with_excess > flt(allocated_amount, precision):
+                        frappe.throw(
+                            _("Payout source amount plus non-commission excess ({0}) exceeds the Payment Entry Reference allocated amount ({1}).").format(
+                                source_amount_with_excess, allocated_amount
+                            )
+                        )
         # Source document validation for Journal Entry evidence.
         if self.source_doctype == "Journal Entry":
             if not self.source_name:
