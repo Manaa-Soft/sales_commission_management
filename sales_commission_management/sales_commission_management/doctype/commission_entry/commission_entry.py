@@ -4142,22 +4142,11 @@ def update_commission_payment_status(payment_entry, method=None, extra_invoices=
                 ])
 
                 # Idempotency: skip if event already exists.
-                # Locking read to serialize concurrent inserts (event_key is unique).
-                locked = frappe.db.sql(
-                    "SELECT name FROM `tabCommission Collection Event` "
-                    "WHERE event_key = %s AND parent = %s FOR UPDATE",
-                    (event_key, e.name),
-                    as_dict=True,
-                )
-                if locked:
-                    continue
-
                 source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
                 if source_rate <= 0:
                     frappe.throw("Invalid source exchange rate for Payment Entry {0}".format(payment_entry.name))
 
-                frappe.get_doc({
-                    "doctype": "Commission Collection Event",
+                get_or_create_collection_event({
                     "event_key": event_key,
                     "parent": e.name,
                     "parentfield": "collection_events",
@@ -4175,7 +4164,7 @@ def update_commission_payment_status(payment_entry, method=None, extra_invoices=
                     "collection_ratio": flt(cumulative_ratio * 100.0, 6),
                     "eligibility_delta": flt(ref_delta, 6),
                     "is_reversal": 1 if is_cancel else 0,
-                }).insert(ignore_permissions=True)
+                })
 
     return diagnostics
 
@@ -4631,3 +4620,78 @@ def _recompute_one_period(period):
             )
         except Exception:
             pass
+
+def get_or_create_collection_event(event_data):
+    """Retrieve an existing Commission Collection Event or create a new one.
+
+    Idempotent and concurrency-safe: uses a locking read plus a retry loop
+    mirroring ``get_or_create_payout_event`` so concurrent first-time inserts
+    are recognized instead of failing the whole Payment Entry submit.
+    """
+    import time
+
+    if not event_data or not isinstance(event_data, dict):
+        frappe.throw(_("Event data must be a non-empty dict."))
+    event_key = event_data.get("event_key")
+    parent = event_data.get("parent")
+    if not event_key:
+        frappe.throw(_("Event Key is required."))
+    if not parent:
+        frappe.throw(_("Parent is required."))
+
+    canonical = {k: v for k, v in event_data.items() if k not in ("doctype", "event_key")}
+    doc_data = dict(canonical)
+    doc_data["doctype"] = "Commission Collection Event"
+    doc_data["event_key"] = event_key
+
+    for attempt in range(3):
+        try:
+            locked = frappe.db.sql(
+                "SELECT name FROM `tabCommission Collection Event` "
+                "WHERE event_key = %s AND parent = %s FOR UPDATE",
+                (event_key, parent),
+                as_dict=True,
+            )
+            if locked:
+                return locked[0].name
+
+            doc = frappe.get_doc(doc_data)
+            doc.insert(ignore_permissions=True)
+            return doc.name
+        except Exception as e:
+            is_dup = isinstance(e, frappe.DuplicateEntryError)
+            is_contention = False
+            pending = [e]
+            seen = set()
+            while pending:
+                current = pending.pop()
+                if not isinstance(current, BaseException) or id(current) in seen:
+                    continue
+                seen.add(id(current))
+                args = getattr(current, "args", ()) or ()
+                if args and args[0] in (1205, 1213, "1205", "1213"):
+                    is_contention = True
+                    break
+                if args and isinstance(args[0], BaseException):
+                    pending.append(args[0])
+                for attr in ("orig", "__cause__", "__context__"):
+                    nested = getattr(current, attr, None)
+                    if isinstance(nested, BaseException):
+                        pending.append(nested)
+
+            if is_dup or is_contention:
+                locked = frappe.db.sql(
+                    "SELECT name FROM `tabCommission Collection Event` "
+                    "WHERE event_key = %s AND parent = %s FOR UPDATE",
+                    (event_key, parent),
+                    as_dict=True,
+                )
+                if locked:
+                    return locked[0].name
+                if attempt < 2:
+                    time.sleep(0.1)
+                    continue
+                frappe.throw(_("Could not retrieve existing collection event for key {0}.").format(event_key))
+            else:
+                raise
+

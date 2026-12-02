@@ -155,43 +155,31 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     remaining_delta = flt(remaining_delta - row_delta, 6)
 
                 event_key = "|".join([ce_name or "", pe.name or "", srow_name or "", "Reversal"])
-                # Locking read to serialize concurrent inserts (event_key is unique).
-                locked_ce = frappe.db.sql(
-                    "SELECT name FROM `tabCommission Collection Event` "
-                    "WHERE event_key = %s AND parent = %s FOR UPDATE",
-                    (event_key, ce_name),
-                    as_dict=True,
-                )
-                if locked_ce:
-                    continue
-
                 party_currency = _get_attr(pe, "party_account_currency", None)
                 invoice_currency = frappe.get_value(rdt, rname, "currency")
                 commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
                 company_currency = frappe.db.get_value("Commission Entry", ce_name, "company_currency")
 
-                frappe.get_doc(
-                    {
-                        "doctype": "Commission Collection Event",
-                        "event_key": event_key,
-                        "parent": ce_name,
-                        "parentfield": "collection_events",
-                        "parenttype": "Commission Entry",
-                        "payment_entry": pe.name,
-                        "payment_reference": srow_name,
-                        "posting_date": _get_attr(pe, "posting_date", None) or nowdate(),
-                        "party_account_currency": party_currency,
-                        "invoice_currency": invoice_currency,
-                        "commission_currency": commission_currency,
-                        "company_currency": company_currency,
-                        "allocated_amount": flt(srow_amt, 6),
-                        "invoice_currency_allocated": flt(srow_amt, 6),
-                        "company_currency_allocated": flt(srow_amt * source_rate, 6),
-                        "collection_ratio": flt(cumulative_ratio * 100.0, 6),
-                        "eligibility_delta": flt(row_delta, 6),
-                        "is_reversal": 1,
-                    }
-                ).insert(ignore_permissions=True)
+                from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import get_or_create_collection_event
+                get_or_create_collection_event({
+                    "event_key": event_key,
+                    "parent": ce_name,
+                    "parentfield": "collection_events",
+                    "parenttype": "Commission Entry",
+                    "payment_entry": pe.name,
+                    "payment_reference": srow_name,
+                    "posting_date": _get_attr(pe, "posting_date", None) or nowdate(),
+                    "party_account_currency": party_currency,
+                    "invoice_currency": invoice_currency,
+                    "commission_currency": commission_currency,
+                    "company_currency": company_currency,
+                    "allocated_amount": flt(srow_amt, 6),
+                    "invoice_currency_allocated": flt(srow_amt, 6),
+                    "company_currency_allocated": flt(srow_amt * source_rate, 6),
+                    "collection_ratio": flt(cumulative_ratio * 100.0, 6),
+                    "eligibility_delta": flt(row_delta, 6),
+                    "is_reversal": 1,
+                })
 
 
 def _handle_supplier_unreconciliation(pe, unrecon_doc):
