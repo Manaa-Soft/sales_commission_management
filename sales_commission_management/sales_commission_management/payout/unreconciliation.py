@@ -420,8 +420,13 @@ def handle_payment_entry_update_after_submit(doc, method=None):
     try:
         before = doc.get_doc_before_save()
     except Exception:
-        before = None
-    if not before:
+        frappe.log_error(frappe.get_traceback(), "handle_payment_entry_update_after_submit")
+        raise
+    # A missing previous version is a distinct case from "no allocation change":
+    # it means this Payment Entry has never been persisted before, so there is
+    # no prior allocation state to reconcile against. Handle it explicitly
+    # instead of silently treating it as an unchanged allocation.
+    if before is None:
         return
 
     before_map = _build_ref_map(before)
