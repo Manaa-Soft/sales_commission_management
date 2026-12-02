@@ -253,8 +253,15 @@ class CommissionPayoutEvent(Document):
         # which is an immutable snapshot of the source row. _validate_relationships
         # already enforces identical source identity and caps cumulative
         # reversals at the original amounts.
+        # Also treat a missing source row (deleted by unreconcile) as a reversal
+        # context so validation does not depend on the live PE reference row.
+        _source_row_exists = bool(
+            self.source_row
+            and frappe.db.exists("Payment Entry Reference", self.source_row)
+        )
         is_payout_reversal = (
-            self.event_type == "Payout Reversal" and bool(self.reversal_of)
+            (self.event_type == "Payout Reversal" and bool(self.reversal_of))
+            or (self.event_type == "Payout Reversal" and not _source_row_exists)
         )
         # Each amount must have its currency.
         if self.source_amount and not self.source_currency:
@@ -536,7 +543,7 @@ class CommissionPayoutEvent(Document):
                 # identity against the immutable original event instead:
                 # _validate_relationships enforces identical source_doctype,
                 # source_name and source_row, plus cumulative reversal caps.
-                if not is_payout_reversal:
+                if not is_payout_reversal and _source_row_exists:
                     parent = frappe.db.get_value("Payment Entry Reference", self.source_row, "parent")
                     if parent != self.source_name:
                         frappe.throw(_("Source row does not belong to the referenced Payment Entry."))
@@ -552,10 +559,13 @@ class CommissionPayoutEvent(Document):
                         ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
                         if ref_pi_cs is not None and ref_pi_cs != self.settlement:
                             frappe.throw(_("Payment reference points to a Purchase Invoice of another settlement."))
-                    allocated_amount = frappe.db.get_value(
-                        "Payment Entry Reference", self.source_row, "allocated_amount"
-                    )
-                    if allocated_amount is None:
+                    if _source_row_exists:
+                        allocated_amount = frappe.db.get_value(
+                            "Payment Entry Reference", self.source_row, "allocated_amount"
+                        )
+                    else:
+                        allocated_amount = None
+                    if allocated_amount is None and _source_row_exists:
                         frappe.throw(
                             _("Source row has no allocated amount.")
                         )
@@ -587,7 +597,7 @@ class CommissionPayoutEvent(Document):
                 # For a reversal, the original event is the immutable source
                 # of truth and _validate_relationships already caps the
                 # cumulative reversal at the original amounts.
-                if not is_payout_reversal:
+                if not is_payout_reversal and _source_row_exists:
                     source_amount_with_excess = flt(
                         flt(self.source_amount, precision)
                         + flt(self.excess_source_amount or 0, precision),
