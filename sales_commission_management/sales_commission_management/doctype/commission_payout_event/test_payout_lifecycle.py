@@ -234,7 +234,9 @@ class TestPayoutLifecycle(IntegrationTestCase):
 
         # 2. Delete linked fixtures in dependency order.
         for doctype, attr in [
+            ("Payment Entry", "other_payment_entry"),
             ("Payment Entry", "payment_entry"),
+            ("Purchase Invoice", "other_purchase_invoice"),
             ("Purchase Invoice", "purchase_invoice"),
             ("Commission Settlement", "settlement"),
             ("Commission Entry", "commission_entry"),
@@ -949,6 +951,82 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 submit_payout_event(name)
         finally:
             pass
+
+    def test_normal_payout_rejects_reference_owned_by_another_payment_entry(self):
+        from sales_commission_management.sales_commission_management.payout.event_factory import (
+            get_or_create_payout_event,
+        )
+
+        # Create a second Purchase Invoice for the same supplier and company.
+        other_pi_name = f"PI-OTHER-{self.uid}"
+        other_pi = frappe.get_doc({
+            "doctype": "Purchase Invoice",
+            "name": other_pi_name,
+            "supplier": self.supplier,
+            "company": self.company,
+            "posting_date": frappe.utils.nowdate(),
+            "items": [{
+                "item_code": self.commission_item,
+                "qty": 1,
+                "rate": 1000,
+            }],
+        })
+        other_pi.insert(ignore_permissions=True)
+        other_pi.submit()
+        self.other_purchase_invoice = other_pi.name
+
+        # Create a second submitted Payment Entry for the same supplier.
+        other_pe = frappe.get_doc({
+            "doctype": "Payment Entry",
+            "name": f"PE-OTHER-{self.uid}",
+            "payment_type": "Pay",
+            "party_type": "Supplier",
+            "party": self.supplier,
+            "company": self.company,
+            "posting_date": frappe.utils.nowdate(),
+            "paid_amount": 1000,
+            "received_amount": 1000,
+            "paid_from": self.bank_account,
+            "paid_to": self.payable_account,
+            "references": [{
+                "reference_doctype": "Purchase Invoice",
+                "reference_name": other_pi.name,
+                "allocated_amount": 1000,
+            }],
+        })
+        other_pe.insert(ignore_permissions=True)
+        other_pe.submit()
+        self.other_payment_entry = other_pe.name
+
+        # Obtain the reference row belonging to the SECOND Payment Entry.
+        other_source_row = frappe.db.get_value(
+            "Payment Entry Reference",
+            {
+                "parent": self.other_payment_entry,
+                "reference_name": self.other_purchase_invoice,
+            },
+            "name",
+        )
+        self.assertTrue(other_source_row)
+
+        # Confirm the fixture really belongs to the other Payment Entry.
+        self.assertEqual(
+            frappe.db.get_value("Payment Entry Reference", other_source_row, "parent"),
+            self.other_payment_entry,
+        )
+
+        # A normal payout that keeps source_name=self.payment_entry but swaps in
+        # the other Payment Entry's reference row must be rejected during
+        # draft insertion (fail-closed validation).
+        data = self._event_data(f"lc-wrong-pe-owner-{self.uid}")
+        data["source_row"] = other_source_row
+
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            get_or_create_payout_event(data)
+        self.assertIn(
+            "Source row does not belong to the referenced Payment Entry.",
+            str(ctx.exception),
+        )
 
     def test_reversal_allows_deleted_reference_with_valid_original(self):
         from sales_commission_management.sales_commission_management.payout.lifecycle import (
