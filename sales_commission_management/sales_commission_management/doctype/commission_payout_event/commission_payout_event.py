@@ -259,9 +259,11 @@ class CommissionPayoutEvent(Document):
             self.source_row
             and frappe.db.exists("Payment Entry Reference", self.source_row)
         )
+        # _validate_relationships() runs first and validates that reversal_of
+        # identifies a submitted original Payout with matching source identity.
         is_payout_reversal = (
-            (self.event_type == "Payout Reversal" and bool(self.reversal_of))
-            or (self.event_type == "Payout Reversal" and not _source_row_exists)
+            self.event_type == "Payout Reversal"
+            and bool(self.reversal_of)
         )
         # Each amount must have its currency.
         if self.source_amount and not self.source_currency:
@@ -537,13 +539,13 @@ class CommissionPayoutEvent(Document):
                     pi_cs = getattr(pi, "commission_settlement", None)
                     if pi_cs is not None and pi_cs != sett.name:
                         frappe.throw(_("Purchase Invoice is linked to a different Commission Settlement."))
-                # Validate source_row against the live Payment Entry Reference
-                # row. ERPNext's Unreconcile Payment deletes that row before
-                # this hook runs, so a Payout Reversal validates source
-                # identity against the immutable original event instead:
-                # _validate_relationships enforces identical source_doctype,
-                # source_name and source_row, plus cumulative reversal caps.
-                if not is_payout_reversal and _source_row_exists:
+                # A normal payout must prove its source against a live PE reference.
+                # A legitimate reversal may rely on the immutable original Payout Event.
+                if not is_payout_reversal:
+                    if not _source_row_exists:
+                        frappe.throw(
+                            _("Payment Entry Reference row does not exist.")
+                        )
                     parent = frappe.db.get_value("Payment Entry Reference", self.source_row, "parent")
                     if parent != self.source_name:
                         frappe.throw(_("Source row does not belong to the referenced Payment Entry."))
@@ -552,20 +554,15 @@ class CommissionPayoutEvent(Document):
                     if ref_doctype != "Purchase Invoice":
                         frappe.throw(_("Source row must reference a Purchase Invoice."))
                     if self.settlement:
-                        # Authoritative PI must match the payment reference exactly.
                         if sett_doc and ref_name != sett_doc:
                             frappe.throw(_("Source row must reference the settlement's Purchase Invoice."))
-                        # Also reject if PI belongs to same supplier but different settlement.
                         ref_pi_cs = frappe.db.get_value("Purchase Invoice", ref_name, "commission_settlement")
                         if ref_pi_cs is not None and ref_pi_cs != self.settlement:
                             frappe.throw(_("Payment reference points to a Purchase Invoice of another settlement."))
-                    if _source_row_exists:
-                        allocated_amount = frappe.db.get_value(
-                            "Payment Entry Reference", self.source_row, "allocated_amount"
-                        )
-                    else:
-                        allocated_amount = None
-                    if allocated_amount is None and _source_row_exists:
+                    allocated_amount = frappe.db.get_value(
+                        "Payment Entry Reference", self.source_row, "allocated_amount"
+                    )
+                    if allocated_amount is None:
                         frappe.throw(
                             _("Source row has no allocated amount.")
                         )
@@ -597,7 +594,7 @@ class CommissionPayoutEvent(Document):
                 # For a reversal, the original event is the immutable source
                 # of truth and _validate_relationships already caps the
                 # cumulative reversal at the original amounts.
-                if not is_payout_reversal and _source_row_exists:
+                if not is_payout_reversal:
                     source_amount_with_excess = flt(
                         flt(self.source_amount, precision)
                         + flt(self.excess_source_amount or 0, precision),

@@ -932,3 +932,48 @@ class TestPayoutLifecycle(IntegrationTestCase):
         data['settlement_amount'] = -1
         data['company_amount'] = -1
         self.assertRaises(frappe.ValidationError, get_or_create_payout_event, data)
+
+
+    def test_normal_payout_rejects_deleted_reference_row(self):
+        from sales_commission_management.sales_commission_management.payout.lifecycle import (
+            submit_payout_event,
+        )
+
+        name = self._make_draft_event(f"lc-missing-reference-{self.uid}")
+        frappe.db.delete(
+            "Payment Entry Reference",
+            {"name": self.source_row},
+        )
+        try:
+            with self.assertRaises(frappe.ValidationError):
+                submit_payout_event(name)
+        finally:
+            pass
+
+    def test_reversal_allows_deleted_reference_with_valid_original(self):
+        from sales_commission_management.sales_commission_management.payout.lifecycle import (
+            create_and_submit_payout_event,
+            submit_payout_event,
+        )
+        from sales_commission_management.sales_commission_management.payout.event_factory import (
+            get_or_create_payout_event,
+        )
+
+        original_name = create_and_submit_payout_event(self._event_data(f"lc-original-{self.uid}"))
+        original = frappe.get_doc("Commission Payout Event", original_name)
+        # Delete the live reference row to simulate unreconcile
+        frappe.db.delete(
+            "Payment Entry Reference",
+            {"name": original.source_row},
+        )
+        reversal_data = self._event_data(
+            f"lc-reversal-{self.uid}",
+            event_type="Payout Reversal",
+            reversal_of=original_name,
+            source_row=original.source_row,
+        )
+        reversal_name = get_or_create_payout_event(reversal_data)
+        submit_payout_event(reversal_name)
+        reversal = frappe.get_doc("Commission Payout Event", reversal_name)
+        self.assertEqual(reversal.docstatus, 1)
+        self.assertEqual(reversal.reversal_of, original_name)
