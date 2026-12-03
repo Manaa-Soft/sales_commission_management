@@ -98,7 +98,9 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
         snapshot = {}
 
     try:
-        diagnostics = update_commission_payment_status(pe, extra_invoices=removed)
+        diagnostics = update_commission_payment_status(
+            pe, extra_invoices=removed, emit_collection_events=False
+        )
     except Exception:
         frappe.log_error(frappe.get_traceback(), "handle_customer_payment_unreconciliation")
         raise
@@ -146,17 +148,22 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                 total_raw = 1.0
 
             remaining_delta = flt(delta, 6)
+            remaining_removed = flt(removed_raw_total, 6)
             for idx, srow in enumerate(snap_rows):
                 srow_name = srow.get("name")
                 srow_amt = flt(srow.get("allocated_amount", 0))
                 share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
                 if idx == len(snap_rows) - 1:
                     row_delta = flt(remaining_delta, 6)
+                    removed_share = flt(remaining_removed, 6)
                 else:
                     row_delta = flt(delta * share, 6)
+                    removed_share = flt(removed_raw_total * share, 6)
                     remaining_delta = flt(remaining_delta - row_delta, 6)
+                    remaining_removed = flt(remaining_removed - removed_share, 6)
 
-                event_key = "|".join([ce_name or "", pe.name or "", srow_name or "", "Reversal"])
+                removed_share = min(max(flt(removed_share, 6), 0.0), flt(srow_amt, 6))
+
                 collection_source_key = "|".join([
                     pe.name or "",
                     srow_name or "",
@@ -169,9 +176,40 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                 commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
                 company_currency = frappe.db.get_value("Commission Entry", ce_name, "company_currency")
 
-                from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import get_or_create_collection_event
+                from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+                    build_allocation_operation_id,
+                    build_collection_event_key,
+                    get_or_create_collection_event,
+                )
+
+                previous_allocated = flt(srow_amt, 6)
+                new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
+                allocation_delta = flt(new_allocated - previous_allocated, 6)
+                company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
+                operation_token = (
+                    _get_attr(unrecon_doc, "operation_token", None)
+                    or unrecon_name
+                    or "PE-UPDATE-{}".format(pe.name)
+                )
+                allocation_operation_id = build_allocation_operation_id(
+                    pe.name,
+                    srow_name,
+                    previous_allocated,
+                    new_allocated,
+                    "Decrease",
+                    operation_token,
+                )
+                legacy_event_key = "|".join([ce_name or "", pe.name or "", srow_name or "", "Reversal"])
+                event_key = build_collection_event_key(
+                    ce_name,
+                    allocation_operation_id,
+                    "Reversal",
+                    legacy_event_key=legacy_event_key,
+                )
                 get_or_create_collection_event({
                     "event_key": event_key,
+                    "legacy_event_key": legacy_event_key,
+                    "allocation_operation_id": allocation_operation_id,
                     "collection_source_key": collection_source_key,
                     "parent": ce_name,
                     "parentfield": "collection_events",
@@ -183,9 +221,14 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     "invoice_currency": invoice_currency,
                     "commission_currency": commission_currency,
                     "company_currency": company_currency,
-                    "allocated_amount": flt(srow_amt, 6),
-                    "invoice_currency_allocated": flt(srow_amt, 6),
-                    "company_currency_allocated": flt(srow_amt * source_rate, 6),
+                    "allocated_amount": flt(new_allocated, 6),
+                    "invoice_currency_allocated": flt(new_allocated, 6),
+                    "company_currency_allocated": flt(new_allocated * source_rate, 6),
+                    "previous_allocated_amount": previous_allocated,
+                    "new_allocated_amount": new_allocated,
+                    "allocation_delta": allocation_delta,
+                    "company_currency_allocation_delta": company_currency_allocation_delta,
+                    "source_exchange_rate": source_rate,
                     "collection_ratio": flt(cumulative_ratio * 100.0, 6),
                     "eligibility_delta": flt(row_delta, 6),
                     "is_reversal": 1,
@@ -415,6 +458,141 @@ def _before_rows_for(d, rdt, rname):
     return out
 
 
+def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, before_map, after_map):
+    """Create immutable allocation-delta collection events for customer increases.
+
+    Eligibility is recalculated from all submitted PEs; events record the
+    signed allocation delta for this operation only.
+    """
+    from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+        build_allocation_operation_id,
+        build_collection_event_key,
+        get_or_create_collection_event,
+        update_commission_payment_status,
+    )
+
+    # Refresh eligibility without emitting default submit events.
+    diagnostics = update_commission_payment_status(
+        pe, extra_invoices=increased_invoices, emit_collection_events=False
+    )
+    if not isinstance(diagnostics, dict):
+        diagnostics = {}
+
+    pe_name = _get_attr(pe, "name", None)
+    source_rate = flt(_get_attr(pe, "source_exchange_rate", 0))
+    if source_rate <= 0:
+        frappe.throw(_("Invalid source exchange rate for Payment Entry {0}.").format(pe_name))
+
+    operation_token = (
+        _get_attr(pe, "modified", None)
+        or _get_attr(pe, "posting_date", None)
+        or pe_name
+    )
+
+    for (rdt, rname) in increased_invoices:
+        before_amt = flt(before_map.get((rdt, rname), 0.0))
+        after_amt = flt(after_map.get((rdt, rname), 0.0))
+        if after_amt <= before_amt + 0.000001:
+            continue
+
+        diag = diagnostics.get((rdt, rname)) or {}
+        if not diag:
+            for k, v in diagnostics.items():
+                if isinstance(k, tuple) and k == (rdt, rname):
+                    diag = v
+                    break
+        cumulative_ratio = flt((diag or {}).get("cumulative_ratio", 0))
+        entries = (diag or {}).get("entries") or {}
+        if not entries:
+            continue
+
+        # Build per-ref before/after maps.
+        before_refs = {
+            _get_attr(r, "name", None): flt(_get_attr(r, "allocated_amount", 0))
+            for r in (_get_attr(before_doc, "references", None) or [])
+            if _get_attr(r, "reference_doctype", None) == rdt
+            and _get_attr(r, "reference_name", None) == rname
+            and _get_attr(r, "name", None)
+        }
+        after_refs = [
+            r
+            for r in (_get_attr(pe, "references", None) or [])
+            if _get_attr(r, "reference_doctype", None) == rdt
+            and _get_attr(r, "reference_name", None) == rname
+        ]
+        if not after_refs:
+            continue
+
+        # Distribute eligibility delta across refs by current allocation share.
+        total_after_raw = sum(flt(_get_attr(r, "allocated_amount", 0)) for r in after_refs) or 1.0
+
+        for ce_name, info in (entries or {}).items():
+            total_eligibility_delta = flt((info or {}).get("delta", 0))
+            remaining_eligibility_delta = flt(total_eligibility_delta, 6)
+            for idx, ref in enumerate(after_refs):
+                ref_name = _get_attr(ref, "name", None)
+                if not ref_name:
+                    continue
+                new_allocated = flt(_get_attr(ref, "allocated_amount", 0), 6)
+                previous_allocated = flt(before_refs.get(ref_name, 0.0), 6)
+                allocation_delta = flt(new_allocated - previous_allocated, 6)
+                if abs(allocation_delta) <= 0.000001:
+                    continue
+
+                share = (new_allocated / total_after_raw) if total_after_raw else (1.0 / len(after_refs))
+                if idx == len(after_refs) - 1:
+                    ref_eligibility_delta = flt(remaining_eligibility_delta, 6)
+                else:
+                    ref_eligibility_delta = flt(total_eligibility_delta * share, 6)
+                    remaining_eligibility_delta = flt(remaining_eligibility_delta - ref_eligibility_delta, 6)
+
+                company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
+                allocation_operation_id = build_allocation_operation_id(
+                    pe_name,
+                    ref_name,
+                    previous_allocated,
+                    new_allocated,
+                    "Increase",
+                    operation_token,
+                )
+                event_key = build_collection_event_key(ce_name, allocation_operation_id, "Collection")
+                collection_source_key = "|".join([pe_name or "", ref_name or "", rdt or "", rname or "", "Collection"])
+
+                invoice_currency = frappe.get_value(rdt, rname, "currency")
+                commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
+                company_currency = frappe.db.get_value("Commission Entry", ce_name, "company_currency")
+                ref_allocated_tx = pe.get_allocated_amount_in_transaction_currency(
+                    flt(_get_attr(ref, "allocated_amount", 0)), rdt, rname
+                )
+
+                get_or_create_collection_event({
+                    "event_key": event_key,
+                    "allocation_operation_id": allocation_operation_id,
+                    "collection_source_key": collection_source_key,
+                    "parent": ce_name,
+                    "parentfield": "collection_events",
+                    "parenttype": "Commission Entry",
+                    "payment_entry": pe_name,
+                    "payment_reference": ref_name,
+                    "posting_date": _get_attr(pe, "posting_date", None) or nowdate(),
+                    "party_account_currency": _get_attr(pe, "party_account_currency", None),
+                    "invoice_currency": invoice_currency,
+                    "commission_currency": commission_currency,
+                    "company_currency": company_currency,
+                    "allocated_amount": flt(new_allocated, 6),
+                    "invoice_currency_allocated": flt(ref_allocated_tx, 6),
+                    "company_currency_allocated": flt(new_allocated * source_rate, 6),
+                    "previous_allocated_amount": previous_allocated,
+                    "new_allocated_amount": new_allocated,
+                    "allocation_delta": allocation_delta,
+                    "company_currency_allocation_delta": company_currency_allocation_delta,
+                    "source_exchange_rate": source_rate,
+                    "collection_ratio": flt(cumulative_ratio * 100.0, 6),
+                    "eligibility_delta": flt(ref_eligibility_delta, 6),
+                    "is_reversal": 0,
+                })
+
+
 def handle_payment_entry_update_after_submit(doc, method=None):
     """Handle allocation changes made via Payment Reconciliation (in-place PE save)."""
     if doc is None:
@@ -461,15 +639,28 @@ def handle_payment_entry_update_after_submit(doc, method=None):
                     before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
 
     # Customer-side decreases (existing behaviour).
+    increased_customer = []  # (rdt, rname)
     for key, before_amt in before_map.items():
         after_amt = after_map.get(key, 0.0)
+        rdt, rname = key
+        if rdt not in ("Sales Invoice", "POS Invoice"):
+            continue
         if after_amt < before_amt - 0.000001:
-            rdt, rname = key
-            if rdt in ("Sales Invoice", "POS Invoice"):
-                if (rdt, rname) not in removed_customer:
-                    removed_customer.append((rdt, rname))
+            if (rdt, rname) not in removed_customer:
+                removed_customer.append((rdt, rname))
+        elif after_amt > before_amt + 0.000001:
+            if (rdt, rname) not in increased_customer:
+                increased_customer.append((rdt, rname))
+    # New references (not present before) are also increases.
+    for key, after_amt in after_map.items():
+        rdt, rname = key
+        if rdt not in ("Sales Invoice", "POS Invoice"):
+            continue
+        before_amt = before_map.get(key, 0.0)
+        if after_amt > before_amt + 0.000001 and (rdt, rname) not in increased_customer:
+            increased_customer.append((rdt, rname))
 
-    if not removed_customer and not removed_supplier and not increased_supplier:
+    if not removed_customer and not increased_customer and not removed_supplier and not increased_supplier:
         return
 
     pe = doc
@@ -491,8 +682,17 @@ def handle_payment_entry_update_after_submit(doc, method=None):
         for (rdt, rname) in removed_customer:
             pseudo.flags.unreconcile_reference_snapshot[(rdt, rname)] = before_rows_by_invoice.get(rname) or _before_rows_for(before, rdt, rname)
         pseudo.name = "PE-UPDATE-{}".format(pe_name)
+        pseudo.operation_token = _get_attr(pe, "modified", None) or pe_name
         try:
             _handle_customer_unreconciliation(pe, pseudo)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "handle_customer_payment_update_after_submit")
+            raise
+
+    # Customer side: allocation increases.
+    if increased_customer and _get_attr(pe, "payment_type", None) == "Receive" and _get_attr(pe, "party_type", None) == "Customer":
+        try:
+            _handle_customer_allocation_increases(pe, before, increased_customer, before_map, after_map)
         except Exception:
             frappe.log_error(frappe.get_traceback(), "handle_customer_payment_update_after_submit")
             raise

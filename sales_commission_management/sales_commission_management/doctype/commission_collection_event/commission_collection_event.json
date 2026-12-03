@@ -6,11 +6,19 @@
   "engine": "InnoDB",
   "field_order": [
     "event_key",
+    "allocation_operation_id",
     "collection_source_key",
     "payment_entry",
     "column_break_1",
     "payment_reference",
     "posting_date",
+    "section_allocation_delta",
+    "previous_allocated_amount",
+    "new_allocated_amount",
+    "column_break_alloc_delta",
+    "allocation_delta",
+    "company_currency_allocation_delta",
+    "source_exchange_rate",
     "section_currencies",
     "party_account_currency",
     "invoice_currency",
@@ -37,12 +45,20 @@
       "in_list_view": 1
     },
     {
+      "fieldname": "allocation_operation_id",
+      "fieldtype": "Data",
+      "label": "Allocation Operation ID",
+      "read_only": 1,
+      "in_list_view": 1,
+      "description": "Immutable identity of this allocation change operation/revision. Retries of the same operation reuse it; different revisions get different IDs."
+    },
+    {
       "fieldname": "collection_source_key",
       "fieldtype": "Data",
       "label": "Collection Source Key",
       "read_only": 1,
       "in_list_view": 1,
-      "description": "Payment-reference-level collection identity used for deduplication/allocation."
+      "description": "Stable payment-reference grouping identity. Not the unique identity of every allocation revision."
     },
     {
       "fieldname": "payment_entry",
@@ -70,6 +86,53 @@
       "label": "Posting Date",
       "read_only": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "section_allocation_delta",
+      "fieldtype": "Section Break",
+      "label": "Allocation Delta"
+    },
+    {
+      "fieldname": "previous_allocated_amount",
+      "fieldtype": "Currency",
+      "label": "Previous Allocated Amount",
+      "read_only": 1,
+      "options": "party_account_currency"
+    },
+    {
+      "fieldname": "new_allocated_amount",
+      "fieldtype": "Currency",
+      "label": "New Allocated Amount",
+      "read_only": 1,
+      "options": "party_account_currency"
+    },
+    {
+      "fieldname": "column_break_alloc_delta",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "allocation_delta",
+      "fieldtype": "Currency",
+      "label": "Allocation Delta (Party Currency)",
+      "read_only": 1,
+      "options": "party_account_currency",
+      "description": "Signed incremental customer cash allocation change for this operation."
+    },
+    {
+      "fieldname": "company_currency_allocation_delta",
+      "fieldtype": "Currency",
+      "label": "Allocation Delta (Company Currency)",
+      "read_only": 1,
+      "options": "company_currency"
+    },
+    {
+      "fieldname": "source_exchange_rate",
+      "fieldtype": "Float",
+      "label": "Source Exchange Rate",
+      "read_only": 1,
+      "precision": "9",
+      "description": "Historical party-to-company FX snapshot used for this allocation delta."
     },
     {
       "fieldname": "section_currencies",

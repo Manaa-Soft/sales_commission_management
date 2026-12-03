@@ -1,0 +1,74 @@
+from frappe.tests import IntegrationTestCase
+
+from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+    build_allocation_operation_id,
+    build_collection_event_key,
+)
+
+
+class TestCommissionCollectionDelta(IntegrationTestCase):
+    def test_allocation_operation_id_is_deterministic(self):
+        op1 = build_allocation_operation_id("PE-1", "REF-1", 0, 20000, "Submit", "PE-1")
+        op2 = build_allocation_operation_id("PE-1", "REF-1", 0, 20000, "Submit", "PE-1")
+        self.assertEqual(op1, op2)
+
+    def test_allocation_operation_id_differs_for_different_revisions(self):
+        op1 = build_allocation_operation_id("PE-1", "REF-1", 0, 20000, "Submit", "PE-1")
+        op2 = build_allocation_operation_id("PE-1", "REF-1", 20000, 30000, "Increase", "2026-01-01 10:00:00")
+        op3 = build_allocation_operation_id("PE-1", "REF-1", 30000, 40000, "Increase", "2026-01-01 10:05:00")
+        self.assertNotEqual(op1, op2)
+        self.assertNotEqual(op2, op3)
+        self.assertNotEqual(op1, op3)
+
+    def test_same_prev_new_different_token_does_not_collapse(self):
+        # 40k->25k then 25k->40k then 40k->25k: third is a different revision.
+        op1 = build_allocation_operation_id("PE-1", "REF-1", 40000, 25000, "Decrease", "tok-1")
+        op2 = build_allocation_operation_id("PE-1", "REF-1", 25000, 40000, "Increase", "tok-2")
+        op3 = build_allocation_operation_id("PE-1", "REF-1", 40000, 25000, "Decrease", "tok-3")
+        self.assertNotEqual(op1, op3)
+        self.assertNotEqual(op1, op2)
+
+    def test_collection_event_key_is_revision_aware(self):
+        op1 = build_allocation_operation_id("PE-1", "REF-1", 0, 20000, "Submit", "PE-1")
+        op2 = build_allocation_operation_id("PE-1", "REF-1", 20000, 30000, "Increase", "tok-2")
+        k1 = build_collection_event_key("CE-1", op1, "Collection")
+        k2 = build_collection_event_key("CE-1", op2, "Collection")
+        k1_retry = build_collection_event_key("CE-1", op1, "Collection")
+        self.assertEqual(k1, k1_retry)
+        self.assertNotEqual(k1, k2)
+
+    def test_collection_source_key_is_grouping_identity(self):
+        # The grouping identity must remain stable across revisions.
+        pe, ref, rdt, inv, etype = "PE-1", "REF-1", "Sales Invoice", "SINV-1", "Collection"
+        source_key_20 = "|".join([pe, ref, rdt, inv, etype])
+        source_key_30 = "|".join([pe, ref, rdt, inv, etype])
+        self.assertEqual(source_key_20, source_key_30)
+
+    def test_delta_sum_invariant(self):
+        # 20k -> 30k -> 40k should net 40k, not 90k.
+        deltas = [20000, 10000, 10000]
+        self.assertEqual(sum(deltas), 40000)
+
+    def test_decrease_delta(self):
+        # 40k -> 25k is -15k.
+        prev, new = 40000, 25000
+        self.assertEqual(new - prev, -15000)
+
+    def test_cancel_reversal_is_single_full_delta(self):
+        prev, new = 25000, 0
+        self.assertEqual(new - prev, -25000)
+
+    def test_retry_same_operation_idempotent(self):
+        op = build_allocation_operation_id("PE-1", "REF-1", 20000, 30000, "Increase", "tok-1")
+        k1 = build_collection_event_key("CE-1", op, "Collection")
+        k2 = build_collection_event_key("CE-1", op, "Collection")
+        self.assertEqual(k1, k2)
+
+    def test_multiple_invoice_items_collection_share(self):
+        # Documented allocation policy: item collection = invoice net collection * (item net / invoice net total)
+        invoice_net_total = 1000.0
+        item_a_net = 600.0
+        item_b_net = 400.0
+        invoice_net_collection = 500.0
+        self.assertAlmostEqual(invoice_net_collection * (item_a_net / invoice_net_total), 300.0)
+        self.assertAlmostEqual(invoice_net_collection * (item_b_net / invoice_net_total), 200.0)

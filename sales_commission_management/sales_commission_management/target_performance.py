@@ -443,12 +443,17 @@ def _collection_events_for_entry(entry_name):
         fields=[
             "name",
             "event_key",
+            "allocation_operation_id",
             "collection_source_key",
             "payment_entry",
             "payment_reference",
             "posting_date",
             "company_currency_allocated",
+            "company_currency_allocation_delta",
             "allocated_amount",
+            "allocation_delta",
+            "previous_allocated_amount",
+            "new_allocated_amount",
             "collection_ratio",
             "is_reversal",
         ],
@@ -726,6 +731,7 @@ def compute_rows(filters=None):
                             continue
                         if ev_date < bfrom or ev_date > bto:
                             continue
+                        operation_identity = ev.get("allocation_operation_id") or ev.get("event_key") or ev.get("name")
                         source_identity = ev.get("collection_source_key")
                         if not source_identity:
                             # Legacy fallback: derive a payment-reference identity so
@@ -739,37 +745,36 @@ def compute_rows(filters=None):
                                 source_identity = "|".join([pe, pref, rdt, invoice_name, etype])
                             else:
                                 source_identity = ev.get("event_key") or ev.get("name")
-                        if not source_identity:
-                            source_identity = (
-                                e.get("name"),
-                                ev.get("payment_entry"),
-                                ev.get("payment_reference"),
-                                ev.get("is_reversal"),
-                            )
-                        # Dedup by payment source identity AND source row because
-                        # collection is allocated per invoice item row. This prevents
-                        # double-counting the same payment for the same item while
-                        # allowing different item rows of the same invoice payment
-                        # to contribute their own allocated shares.
+                        # Dedup by allocation operation/revision identity AND source row.
+                        # collection_source_key is a stable grouping identity only.
                         item_identity = row_name or e.get("item_code") or e.get("name")
+                        dedup_identity = operation_identity or source_identity
                         dedup_key = (
-                            (eben, source_identity, item_identity)
+                            (eben, dedup_identity, item_identity)
                             if credit_method == "Allocated Share"
-                            else (source_identity, item_identity)
+                            else (dedup_identity, item_identity)
                         )
                         if dedup_key in seen:
                             continue
                         seen.add(dedup_key)
 
-                        collected_company = flt(ev.get("company_currency_allocated"))
-                        if not collected_company:
-                            # fallback: derive from allocated_amount as company-currency is expected;
-                            # if missing, mark incomplete rather than guessing.
-                            incomplete = True
-                            continue
-                        collected_net = collected_company * net_factor * item_share
-                        if cint(ev.get("is_reversal")):
-                            collected_net = -abs(collected_net)
+                        delta_company = ev.get("company_currency_allocation_delta")
+                        if delta_company is None or delta_company == "":
+                            # Legacy fallback: company_currency_allocated is a positive amount;
+                            # reversals are negated.
+                            collected_company = flt(ev.get("company_currency_allocated"))
+                            if not collected_company:
+                                incomplete = True
+                                continue
+                            collected_net = collected_company * net_factor * item_share
+                            if cint(ev.get("is_reversal")):
+                                collected_net = -abs(collected_net)
+                        else:
+                            collected_company = flt(delta_company)
+                            if not collected_company:
+                                # Zero-delta event; ignore.
+                                continue
+                            collected_net = collected_company * net_factor * item_share
                         amount = collected_net
                         if credit_method == "Allocated Share":
                             cb = flt(e.get("company_basis_amount"))

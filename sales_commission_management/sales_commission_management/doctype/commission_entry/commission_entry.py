@@ -3830,7 +3830,9 @@ def lock_referenced_invoices(payment_entry, method=None):
         )
 
 
-def update_commission_payment_status(payment_entry, method=None, extra_invoices=None):
+def update_commission_payment_status(
+    payment_entry, method=None, extra_invoices=None, emit_collection_events=True
+):
     """On Payment Entry submit/cancel, recompute collection eligibility.
 
     Customer Payment Entry allocations unlock collection_eligible_amount
@@ -4125,71 +4127,99 @@ def update_commission_payment_status(payment_entry, method=None, extra_invoices=
             remaining_delta = flt(total_add_eligible, 6)
 
             # Record one immutable collection event per reference row.
-            for idx, matching_ref in enumerate(matching_refs):
-                ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0))
-                # Fail closed: do not fall back to raw amount on conversion failure.
-                ref_allocated = payment_entry.get_allocated_amount_in_transaction_currency(
-                    ref_allocated_raw, rdt, invoice
-                )
-
-                # Proportional share of the eligibility delta.
-                if total_raw:
-                    share = ref_allocated_raw / total_raw
-                else:
-                    share = 1.0
-                if idx == len(matching_refs) - 1:
-                    ref_delta = flt(remaining_delta, 6)
-                else:
-                    ref_delta = flt(total_add_eligible * share, 6)
-                    remaining_delta = flt(remaining_delta - ref_delta, 6)
-
-                event_type_name = "Reversal" if is_cancel else "Collection"
-                payment_ref_name = getattr(matching_ref, "name", None) or ""
-                # Payment-reference-level identity: used for dedup/allocation across
-                # Commission Entries. Event key remains per-entry for idempotent inserts.
-                collection_source_key = "|".join([
-                    payment_entry.name or "",
-                    payment_ref_name,
-                    rdt or "",
-                    invoice or "",
-                    event_type_name,
-                ])
-                event_key = "|".join([
-                    e.name or "",
-                    payment_entry.name or "",
-                    payment_ref_name,
-                    event_type_name,
-                ])
-
-                # Idempotency: skip if event already exists.
-                source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
-                if source_rate <= 0:
-                    frappe.throw(
-                        "Invalid source exchange rate for Payment Entry {0}".format(
-                            payment_entry.name
-                        )
+            if emit_collection_events:
+                for idx, matching_ref in enumerate(matching_refs):
+                    ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0))
+                    # Fail closed: do not fall back to raw amount on conversion failure.
+                    ref_allocated = payment_entry.get_allocated_amount_in_transaction_currency(
+                        ref_allocated_raw, rdt, invoice
                     )
 
-                get_or_create_collection_event({
-                    "event_key": event_key,
-                    "collection_source_key": collection_source_key,
-                    "parent": e.name,
-                    "parentfield": "collection_events",
-                    "parenttype": "Commission Entry",
-                    "payment_entry": payment_entry.name,
-                    "payment_reference": payment_ref_name,
-                    "posting_date": getattr(payment_entry, "posting_date", None),
-                    "party_account_currency": getattr(payment_entry, "party_account_currency", None),
-                    "invoice_currency": frappe.get_value(rdt, invoice, "currency"),
-                    "commission_currency": getattr(e, "commission_currency", None),
-                    "company_currency": getattr(e, "company_currency", None),
-                    "allocated_amount": flt(ref_allocated_raw, 6),
-                    "invoice_currency_allocated": flt(ref_allocated, 6),
-                    "company_currency_allocated": flt(ref_allocated_raw * source_rate, 6),
-                    "collection_ratio": flt(cumulative_ratio * 100.0, 6),
-                    "eligibility_delta": flt(ref_delta, 6),
-                    "is_reversal": 1 if is_cancel else 0,
-                })
+                    # Proportional share of the eligibility delta.
+                    if total_raw:
+                        share = ref_allocated_raw / total_raw
+                    else:
+                        share = 1.0
+                    if idx == len(matching_refs) - 1:
+                        ref_delta = flt(remaining_delta, 6)
+                    else:
+                        ref_delta = flt(total_add_eligible * share, 6)
+                        remaining_delta = flt(remaining_delta - ref_delta, 6)
+
+                    event_type_name = "Reversal" if is_cancel else "Collection"
+                    payment_ref_name = getattr(matching_ref, "name", None) or ""
+                    # Stable grouping identity (not per-revision).
+                    collection_source_key = "|".join([
+                        payment_entry.name or "",
+                        payment_ref_name,
+                        rdt or "",
+                        invoice or "",
+                        event_type_name,
+                    ])
+
+                    source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
+                    if source_rate <= 0:
+                        frappe.throw(
+                            "Invalid source exchange rate for Payment Entry {0}".format(
+                                payment_entry.name
+                            )
+                        )
+
+                    previous_allocated = flt(ref_allocated_raw, 6) if is_cancel else 0.0
+                    new_allocated = 0.0 if is_cancel else flt(ref_allocated_raw, 6)
+                    allocation_delta = flt(new_allocated - previous_allocated, 6)
+                    company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
+                    operation_token = payment_entry.name
+                    operation_type = "Cancel" if is_cancel else "Submit"
+                    allocation_operation_id = build_allocation_operation_id(
+                        payment_entry.name,
+                        payment_ref_name,
+                        previous_allocated,
+                        new_allocated,
+                        operation_type,
+                        operation_token,
+                    )
+                    legacy_event_key = "|".join([
+                        e.name or "",
+                        payment_entry.name or "",
+                        payment_ref_name,
+                        event_type_name,
+                    ])
+                    event_key = build_collection_event_key(
+                        e.name,
+                        allocation_operation_id,
+                        event_type_name,
+                        legacy_event_key=legacy_event_key,
+                    )
+                    new_allocated_tx = 0.0 if is_cancel else flt(ref_allocated, 6)
+
+                    get_or_create_collection_event({
+                        "event_key": event_key,
+                        "legacy_event_key": legacy_event_key,
+                        "allocation_operation_id": allocation_operation_id,
+                        "collection_source_key": collection_source_key,
+                        "parent": e.name,
+                        "parentfield": "collection_events",
+                        "parenttype": "Commission Entry",
+                        "payment_entry": payment_entry.name,
+                        "payment_reference": payment_ref_name,
+                        "posting_date": getattr(payment_entry, "posting_date", None),
+                        "party_account_currency": getattr(payment_entry, "party_account_currency", None),
+                        "invoice_currency": frappe.get_value(rdt, invoice, "currency"),
+                        "commission_currency": getattr(e, "commission_currency", None),
+                        "company_currency": getattr(e, "company_currency", None),
+                        "allocated_amount": flt(new_allocated, 6),
+                        "invoice_currency_allocated": flt(new_allocated_tx, 6),
+                        "company_currency_allocated": flt(new_allocated * source_rate, 6),
+                        "previous_allocated_amount": previous_allocated,
+                        "new_allocated_amount": new_allocated,
+                        "allocation_delta": allocation_delta,
+                        "company_currency_allocation_delta": company_currency_allocation_delta,
+                        "source_exchange_rate": source_rate,
+                        "collection_ratio": flt(cumulative_ratio * 100.0, 6),
+                        "eligibility_delta": flt(ref_delta, 6),
+                        "is_reversal": 1 if is_cancel else 0,
+                    })
 
     return diagnostics
 
@@ -4786,12 +4816,95 @@ def _recompute_one_period(period):
         except Exception:
             pass
 
+def build_allocation_operation_id(
+    pe_name,
+    ref_name,
+    previous_allocated,
+    new_allocated,
+    operation_type,
+    operation_token=None,
+):
+    """Deterministic immutable identity for one allocation change operation.
+
+    Same operation retried => same ID (idempotent).
+    Different revisions (different prev/new/token) => different IDs.
+    """
+    import hashlib
+    import json
+
+    identity = {
+        "pe": pe_name or "",
+        "ref": ref_name or "",
+        "prev": str(flt(previous_allocated, 6)),
+        "new": str(flt(new_allocated, 6)),
+        "op": operation_type or "",
+        "token": str(operation_token or ""),
+    }
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_collection_event_key(commission_entry_name, allocation_operation_id, event_type, legacy_event_key=None):
+    """Build event key for a collection event.
+
+    New events use allocation_operation_id so different revisions do not
+    collapse. legacy_event_key is accepted for explicit compatibility callers.
+    """
+    if allocation_operation_id:
+        import hashlib
+        import json
+
+        identity = {
+            "ce": commission_entry_name or "",
+            "allocation_operation_id": allocation_operation_id or "",
+            "event_type": event_type or "",
+        }
+        canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if legacy_event_key:
+        return legacy_event_key
+    frappe.throw(_("allocation_operation_id or legacy_event_key is required."))
+
+
+def _find_existing_collection_event(
+    event_key, parent, allocation_operation_id=None, legacy_event_key=None
+):
+    """Locking lookup for an existing collection event by operation identity or key."""
+    if allocation_operation_id:
+        locked = frappe.db.sql(
+            "SELECT name FROM `tabCommission Collection Event` "
+            "WHERE parent = %s AND allocation_operation_id = %s FOR UPDATE",
+            (parent, allocation_operation_id),
+            as_dict=True,
+        )
+        if locked:
+            return locked[0].name
+
+    for key in (event_key, legacy_event_key):
+        if not key:
+            continue
+        locked = frappe.db.sql(
+            "SELECT name FROM `tabCommission Collection Event` "
+            "WHERE event_key = %s AND parent = %s FOR UPDATE",
+            (key, parent),
+            as_dict=True,
+        )
+        if locked:
+            return locked[0].name
+    return None
+
+
 def get_or_create_collection_event(event_data):
     """Retrieve an existing Commission Collection Event or create a new one.
 
     Idempotent and concurrency-safe: uses a locking read plus a retry loop
     mirroring ``get_or_create_payout_event`` so concurrent first-time inserts
     are recognized instead of failing the whole Payment Entry submit.
+
+    When allocation_operation_id is provided, idempotency is keyed by that
+    operation identity (same operation retried => same event; different
+    revisions => different events). Legacy rows without allocation_operation_id
+    remain discoverable by event_key.
     """
     import time
 
@@ -4799,26 +4912,32 @@ def get_or_create_collection_event(event_data):
         frappe.throw(_("Event data must be a non-empty dict."))
     event_key = event_data.get("event_key")
     parent = event_data.get("parent")
+    allocation_operation_id = event_data.get("allocation_operation_id")
+    legacy_event_key = event_data.get("legacy_event_key")
     if not event_key:
         frappe.throw(_("Event Key is required."))
     if not parent:
         frappe.throw(_("Parent is required."))
 
-    canonical = {k: v for k, v in event_data.items() if k not in ("doctype", "event_key")}
+    canonical = {
+        k: v
+        for k, v in event_data.items()
+        if k not in ("doctype", "event_key", "legacy_event_key")
+    }
     doc_data = dict(canonical)
     doc_data["doctype"] = "Commission Collection Event"
     doc_data["event_key"] = event_key
 
     for attempt in range(3):
         try:
-            locked = frappe.db.sql(
-                "SELECT name FROM `tabCommission Collection Event` "
-                "WHERE event_key = %s AND parent = %s FOR UPDATE",
-                (event_key, parent),
-                as_dict=True,
+            existing = _find_existing_collection_event(
+                event_key,
+                parent,
+                allocation_operation_id=allocation_operation_id,
+                legacy_event_key=legacy_event_key,
             )
-            if locked:
-                return locked[0].name
+            if existing:
+                return existing
 
             doc = frappe.get_doc(doc_data)
             doc.insert(ignore_permissions=True)
@@ -4845,18 +4964,21 @@ def get_or_create_collection_event(event_data):
                         pending.append(nested)
 
             if is_dup or is_contention:
-                locked = frappe.db.sql(
-                    "SELECT name FROM `tabCommission Collection Event` "
-                    "WHERE event_key = %s AND parent = %s FOR UPDATE",
-                    (event_key, parent),
-                    as_dict=True,
+                existing = _find_existing_collection_event(
+                    event_key,
+                    parent,
+                    allocation_operation_id=allocation_operation_id,
+                    legacy_event_key=legacy_event_key,
                 )
-                if locked:
-                    return locked[0].name
+                if existing:
+                    return existing
                 if attempt < 2:
                     time.sleep(0.1)
                     continue
-                frappe.throw(_("Could not retrieve existing collection event for key {0}.").format(event_key))
+                frappe.throw(
+                    _("Could not retrieve existing collection event for key {0}.").format(event_key)
+                )
             else:
                 raise
+
 
