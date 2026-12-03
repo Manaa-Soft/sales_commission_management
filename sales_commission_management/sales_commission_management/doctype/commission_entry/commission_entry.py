@@ -435,20 +435,20 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
     try:
         from erpnext.stock.get_item_details import get_conversion_factor
 
-        f_from = flt(
-            (get_conversion_factor(item_code, from_uom) or {}).get("conversion_factor")
-            or 0
-        )
-        f_to = flt(
-            (get_conversion_factor(item_code, to_uom) or {}).get("conversion_factor")
-            or 0
-        )
+        _from_raw = (get_conversion_factor(item_code, from_uom) or {}).get("conversion_factor")
+        _to_raw = (get_conversion_factor(item_code, to_uom) or {}).get("conversion_factor")
+        f_from = flt(_from_raw or 0)
+        f_to = flt(_to_raw or 0)
+        # A real conversion requires at least one resolved factor. If both
+        # lookups missed, do not assume a factor of one.
+        if not (f_from or f_to):
+            raise ValueError("no item conversion factor")
         if not f_from:
             f_from = 1.0
         if not f_to:
             f_to = 1.0
         if f_from and f_to:
-            return flt(f_from / f_to, 6) or 1.0
+            return flt(f_from / f_to, 6) or None
     except Exception:
         pass
     # Global UOM conversion factor table.
@@ -457,10 +457,18 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
 
         val = get_uom_conv_factor(from_uom, to_uom)
         if val:
-            return flt(val, 6) or 1.0
+            return flt(val, 6) or None
     except Exception:
         pass
-    return 1.0
+    # Unresolved: return None so callers can fail closed instead of silently
+    # assuming a factor of one.
+    frappe.log_error(
+        "Unresolved UOM conversion {0} -> {1} for item {2}".format(
+            from_uom, to_uom, item_code
+        ),
+        "Commission UOM Conversion",
+    )
+    return None
 
 
 def _plan_quantity_target_uom(plan):
@@ -579,10 +587,19 @@ def _calculate_basis(item, rule, doc, target_uom=None):
     _src_qty = flt(item.qty)
     _src_uom = getattr(item, "uom", None)
     if target_uom and _src_uom and _src_uom != target_uom:
-        _src_qty = flt(_src_qty * _conversion_factor_item_to_uom(
+        _factor = _conversion_factor_item_to_uom(
             getattr(item, "item_code", None), _src_uom, target_uom
-        ), 6)
-        _src_uom = target_uom
+        )
+        if _factor is None:
+            frappe.log_error(
+                "Unresolved UOM conversion {0} -> {1} for item {2}; quantity left unconverted.".format(
+                    _src_uom, target_uom, getattr(item, "item_code", None)
+                ),
+                "Commission UOM Conversion",
+            )
+        else:
+            _src_qty = flt(_src_qty * _factor, 6)
+            _src_uom = target_uom
 
     if basis_company < 0 and not getattr(rule, "allow_negative_basis", 0):
         return basis_name, 0.0, 0.0, _src_qty, _src_uom
@@ -4411,6 +4428,7 @@ def _plan_cumulative_metric(plan, company, posting_date):
                 "company_basis_amount",
                 "source_name",
                 "source_row",
+                "posting_date",
                 "sales_invoice",
                 "commission_qty",
                 "source_qty",
@@ -4614,12 +4632,10 @@ def _recompute_one_period(period):
             if (not target_item_code) and target_item_group:
                 if target_item_group not in _item_group_path(e_item_group):
                     continue
-            # Monetary targets: credit only entries whose basis matches the
-            # target metric (so a Gross Profit target is not fed Net Total).
-            # Quantity targets aggregate quantity regardless of basis.
-            if target_metric != "Quantity":
-                if target_basis and e.get("commission_basis") != target_basis:
-                    continue
+            # Monetary targets are now computed independently of the Commission
+            # Entry's commission basis (see the monetary branch below), so no
+            # basis-coupling filter is applied here. Quantity targets aggregate
+            # quantity regardless of basis.
             src_key = (
                 e.get("sales_invoice") or e.get("source_name"),
                 e.get("source_row"),
@@ -4639,31 +4655,104 @@ def _recompute_one_period(period):
                 qty = flt(e.get("commission_qty") or e.get("source_qty") or 0)
                 from_uom = e.get("commission_uom") or e.get("source_uom")
                 if target_uom and from_uom and from_uom != target_uom:
-                    qty = flt(
-                        qty
-                        * _conversion_factor_item_to_uom(
-                            e_item_code, from_uom, target_uom
-                        ),
-                        6,
+                    _factor = _conversion_factor_item_to_uom(
+                        e_item_code, from_uom, target_uom
                     )
+                    if _factor is None:
+                        frappe.log_error(
+                            "Unresolved UOM conversion {0} -> {1} for item {2}; entry skipped for quantity target.".format(
+                                from_uom, target_uom, e_item_code
+                            ),
+                            "Commission UOM Conversion",
+                        )
+                        continue
+                    qty = flt(qty * _factor, 6)
                 total_metric += qty
             else:
-                amount = flt(e.get("company_basis_amount"))
-                if credit_method == "Allocated Share":
-                    amount = flt(e.get("commission_basis_amount"))
-                # Currency conversion to target currency.
+                # Monetary targets are computed independently of the Commission
+                # Entry's commission basis: derive the metric from the underlying
+                # Sales Invoice Item transaction amounts.
                 company_currency = e.get("company_currency") or _company_currency(e.get("company"))
+                amount = 0.0
+                _invoice_name = e.get("sales_invoice") or e.get("source_name")
+                _row_name = e.get("source_row")
+                _item = None
+                if _row_name:
+                    try:
+                        _item = frappe.db.get_value(
+                            "Sales Invoice Item",
+                            _row_name,
+                            [
+                                "item_code",
+                                "item_group",
+                                "net_amount",
+                                "base_net_amount",
+                                "valuation_rate",
+                                "qty",
+                                "conversion_factor",
+                                "uom",
+                            ],
+                            as_dict=True,
+                        )
+                    except Exception:
+                        _item = None
+                if _item:
+                    net_company = flt(_item.get("base_net_amount"))
+                    if not net_company:
+                        net_company = flt(_item.get("net_amount"))
+                    if target_metric in ("Gross Profit", "Net Profit"):
+                        _item_obj = frappe._dict(_item)
+                        _item_obj._parent = _invoice_name
+                        _item_obj.parent = _invoice_name
+                        _item_obj.item_code = _item.get("item_code")
+                        cogs_company = _resolve_posted_cost(
+                            _item_obj, e.get("company"), company_currency
+                        )
+                        if cogs_company is None:
+                            _conv = flt(_item.get("conversion_factor") or 1) or 1.0
+                            cogs_company = (
+                                flt(_item.get("valuation_rate") or 0)
+                                * flt(_item.get("qty") or 0)
+                                * _conv
+                            )
+                        amount = net_company - flt(cogs_company or 0)
+                    else:
+                        amount = net_company
+                    # Allocated share: apply the beneficiary split ratio.
+                    if credit_method == "Allocated Share":
+                        _cb = flt(e.get("company_basis_amount"))
+                        _cba = flt(e.get("commission_basis_amount"))
+                        if _cb:
+                            amount = amount * (_cba / _cb)
+                else:
+                    # Fallback: use the stored basis only when it matches the
+                    # target metric (legacy behaviour).
+                    if target_basis and e.get("commission_basis") != target_basis:
+                        continue
+                    amount = flt(e.get("company_basis_amount"))
+                    if credit_method == "Allocated Share":
+                        amount = flt(e.get("commission_basis_amount"))
+
+                # Currency conversion to target currency (multiply by rate).
                 if target_currency and company_currency and target_currency != company_currency:
+                    _txn_date = e.get("posting_date") or period_from
                     try:
                         from erpnext.setup.utils import get_exchange_rate
 
                         rate = get_exchange_rate(
-                            company_currency, target_currency, None
+                            company_currency, target_currency, _txn_date
                         )
-                        if rate and flt(rate) > 0:
-                            amount = amount / flt(rate)
+                        if not rate or flt(rate) <= 0:
+                            raise ValueError("no rate")
+                        amount = amount * flt(rate)
                     except Exception:
-                        pass
+                        frappe.log_error(
+                            "Currency conversion failed {0} -> {1} on {2}; entry skipped for monetary target.".format(
+                                company_currency, target_currency, _txn_date
+                            ),
+                            "Commission Target FX",
+                        )
+                        continue
                 total_metric += amount
 
         pct = (total_metric / target_value) * 100.0 if target_value else 0.0
