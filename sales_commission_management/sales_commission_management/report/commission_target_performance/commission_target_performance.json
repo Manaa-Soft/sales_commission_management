@@ -18,7 +18,7 @@
     {"fieldname": "target_metric", "fieldtype": "Select", "label": "Target Metric", "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales", "reqd": 0},
     {"fieldname": "item_group", "fieldtype": "Link", "label": "Item Group", "options": "Item Group", "reqd": 0},
     {"fieldname": "item_code", "fieldtype": "Link", "label": "Item Code", "options": "Item", "reqd": 0},
-    {"fieldname": "achievement_status", "fieldtype": "Select", "label": "Achievement Status", "options": "Achieved\nOn Track\nAt Risk\nNot Started\nIncomplete", "reqd": 0},
+    {"fieldname": "achievement_status", "fieldtype": "Select", "label": "Achievement Status", "options": "Achieved\nOn Pace\nAt Risk\nNot Started\nIncomplete", "reqd": 0},
     {"fieldname": "target_credit_method", "fieldtype": "Select", "label": "Target Credit Method", "options": "Full Value\nAllocated Share", "reqd": 0}
   ],
   "idx": 0,

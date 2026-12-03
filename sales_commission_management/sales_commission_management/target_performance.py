@@ -8,7 +8,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, get_first_day, get_last_day, add_months
+from frappe.utils import cint, flt, getdate, nowdate
 from datetime import date, timedelta
 
 _MONTH_NAMES = [
@@ -16,6 +16,46 @@ _MONTH_NAMES = [
     "July", "August", "September", "October", "November", "December",
 ]
 _MONTH_NUM = {m: i + 1 for i, m in enumerate(_MONTH_NAMES)}
+
+
+def _fiscal_year_bounds(fiscal_year, company=None):
+    """Return (year_start_date, year_end_date) for an ERPNext Fiscal Year.
+
+    Uses the Fiscal Year document's actual dates. Company is accepted for
+    future scoping but the Fiscal Year master already carries the dates.
+    """
+    if not fiscal_year:
+        return None, None
+    try:
+        fy = frappe.db.get_value(
+            "Fiscal Year",
+            fiscal_year,
+            ["year_start_date", "year_end_date"],
+            as_dict=True,
+        )
+    except Exception:
+        fy = None
+    if not fy:
+        return None, None
+    ys = getdate(fy.year_start_date) if fy.get("year_start_date") else None
+    ye = getdate(fy.year_end_date) if fy.get("year_end_date") else None
+    if not ys or not ye:
+        return None, None
+    return ys, ye
+
+
+def _resolve_target_period_window(target, fallback_from, fallback_to):
+    """Resolve the full annual/window period for a target.
+
+    If the target has a fiscal year, use the Fiscal Year's actual dates.
+    Otherwise fall back to the report/request window.
+    """
+    fy = target.get("fiscal_year")
+    plan_company = target.get("_plan_company")
+    ys, ye = _fiscal_year_bounds(fy, plan_company)
+    if ys and ye:
+        return ys, ye
+    return getdate(fallback_from), getdate(fallback_to)
 
 
 def _company_currency(company):
@@ -118,14 +158,37 @@ def get_monthly_distribution_pct(md_name, month_number):
     return 0.0
 
 
-def _distribution_for_period(md_name, from_date, to_date):
-    """Sum monthly distribution percentages covering from_date..to_date."""
+def _distribution_pct_for_period(md_name, from_date, to_date, fiscal_year=None, company=None):
+    """Return the percentage of the annual target that applies to a period.
+
+    The target value is treated as the annual objective. When a Monthly
+    Distribution is provided, its percentages apply. Otherwise the annual
+    target is distributed evenly across 12 months (100/12 per calendar month
+    covered by the period). The selected reporting window must not inflate a
+    sub-period to the full annual target.
+    """
+    from_date = getdate(from_date)
+    to_date = getdate(to_date)
+    if to_date < from_date:
+        return 0.0
+
+    # If fiscal year is provided, clamp period to FY and compute by FY months.
+    fy_start, fy_end = _fiscal_year_bounds(fiscal_year, company)
+    if fy_start and fy_end:
+        from_date = max(from_date, fy_start)
+        to_date = min(to_date, fy_end)
+        if to_date < from_date:
+            return 0.0
+
+    months = _months_in_range(from_date, to_date)
+    if not months:
+        return 0.0
+
     if not md_name:
-        # even distribution across months in range
-        months = _months_in_range(from_date, to_date)
-        return (100.0 / 12.0) * len(months) if months else 0.0
+        return (100.0 / 12.0) * len(months)
+
     total = 0.0
-    for m in _months_in_range(from_date, to_date):
+    for m in months:
         total += get_monthly_distribution_pct(md_name, m)
     return total
 
@@ -197,8 +260,10 @@ def _period_buckets(period_type, from_date, to_date):
     return buckets
 
 
-def _fetch_entries(filters, from_date, to_date):
-    f = {"docstatus": 1, "posting_date": ["between", [from_date, to_date]]}
+def _fetch_entries(filters, from_date=None, to_date=None, ignore_date=False):
+    f = {"docstatus": 1}
+    if not ignore_date and from_date and to_date:
+        f["posting_date"] = ["between", [from_date, to_date]]
     if filters.get("company"):
         f["company"] = filters["company"]
     if filters.get("commission_plan"):
@@ -214,6 +279,7 @@ def _fetch_entries(filters, from_date, to_date):
             "Commission Entry",
             filters=f,
             fields=[
+                "name", "event_type",
                 "beneficiary_type", "sales_person", "sales_partner",
                 "commission_basis", "company_basis_amount", "commission_basis_amount",
                 "source_name", "source_row", "sales_invoice", "company",
@@ -252,11 +318,144 @@ def _match_target(target, entry):
     return True
 
 
+def _expected_progress_pct(from_date, to_date, as_of=None):
+    """Return expected progress percentage for a period as of a date."""
+    as_of = getdate(as_of or nowdate())
+    from_date = getdate(from_date)
+    to_date = getdate(to_date)
+    if as_of <= from_date:
+        return 0.0
+    if as_of >= to_date:
+        return 100.0
+    total_days = (to_date - from_date).days + 1
+    if total_days <= 0:
+        return 100.0
+    elapsed_days = (as_of - from_date).days + 1
+    return max(0.0, min(100.0, (elapsed_days / total_days) * 100.0))
+
+
+def _status_for_progress(actual, target, from_date, to_date, incomplete=False, as_of=None):
+    """Determine achievement status per the review's acceptance criteria."""
+    target = flt(target)
+    actual = flt(actual)
+    if incomplete:
+        return "Incomplete"
+    if target <= 0:
+        return "Not Started"
+    if actual <= 0:
+        return "Not Started"
+    if actual >= target:
+        return "Achieved"
+    expected_pct = _expected_progress_pct(from_date, to_date, as_of=as_of)
+    actual_pct = (actual / target * 100.0) if target else 0.0
+    if actual_pct + 1e-9 >= expected_pct:
+        return "On Pace"
+    return "At Risk"
+
+
+def _invoice_net_grand(company, invoice_name):
+    """Return (base_net_total, base_grand_total) for a Sales/POS Invoice."""
+    if not invoice_name:
+        return None, None
+    for dt in ("Sales Invoice", "POS Invoice"):
+        try:
+            if not frappe.db.exists(dt, invoice_name):
+                continue
+            row = frappe.db.get_value(
+                dt,
+                invoice_name,
+                ["base_net_total", "base_grand_total"],
+                as_dict=True,
+            )
+            if row:
+                return flt(row.get("base_net_total")), flt(row.get("base_grand_total"))
+        except Exception:
+            continue
+    return None, None
+
+
+def _collection_events_for_entry(entry_name):
+    """Fetch collection events for a Commission Entry."""
+    if not entry_name:
+        return []
+    try:
+        return frappe.get_all(
+            "Commission Collection Event",
+            filters={"parent": entry_name, "parenttype": "Commission Entry"},
+            fields=[
+                "name", "event_key", "payment_entry", "payment_reference",
+                "posting_date", "company_currency_allocated", "allocated_amount",
+                "collection_ratio", "is_reversal",
+            ],
+            limit_page_length=0,
+        ) or []
+    except Exception:
+        return []
+
+
+def normalize_achievement_event(
+    *,
+    event_id,
+    event_type,
+    source_doctype,
+    source_name,
+    source_row=None,
+    beneficiary_type,
+    beneficiary,
+    target_name=None,
+    posting_date,
+    company=None,
+    company_currency=None,
+    target_currency=None,
+    target_uom=None,
+    net_sales=0.0,
+    quantity=0.0,
+    collected_net_sales=0.0,
+    gross_profit=0.0,
+    net_profit=None,
+    is_reversal=False,
+):
+    """Normalized signed achievement event.
+
+    This is the Phase 1 event model foundation: every transaction effect should
+    be expressible as an idempotent signed event with source identity,
+    beneficiary, posting date, and metric amounts.
+    """
+    sign = -1 if is_reversal else 1
+    return {
+        "event_id": event_id,
+        "event_type": event_type,
+        "source_doctype": source_doctype,
+        "source_name": source_name,
+        "source_row": source_row,
+        "beneficiary_type": beneficiary_type,
+        "beneficiary": beneficiary,
+        "target_name": target_name,
+        "posting_date": getdate(posting_date) if posting_date else None,
+        "company": company,
+        "company_currency": company_currency,
+        "target_currency": target_currency,
+        "target_uom": target_uom,
+        "net_sales": flt(net_sales) * sign,
+        "quantity": flt(quantity) * sign,
+        "collected_net_sales": flt(collected_net_sales) * sign,
+        "gross_profit": flt(gross_profit) * sign,
+        "net_profit": (flt(net_profit) * sign) if net_profit is not None else None,
+        "is_reversal": 1 if is_reversal else 0,
+    }
+
+
 def compute_rows(filters=None):
     filters = filters or {}
     period_type = filters.get("period") or "Monthly"
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
+    fiscal_year_filter = filters.get("fiscal_year")
+    if fiscal_year_filter and (not from_date or not to_date):
+        fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter)
+        if fy_start and fy_end:
+            from_date = from_date or fy_start
+            to_date = to_date or fy_end
     if not from_date or not to_date:
         today = date.today()
         from_date = from_date or date(today.year, 1, 1)
@@ -282,6 +481,8 @@ def compute_rows(filters=None):
         tf["sales_person"] = filters["sales_person"]
     if filters.get("sales_partner"):
         tf["sales_partner"] = filters["sales_partner"]
+    if filters.get("fiscal_year"):
+        tf["fiscal_year"] = filters["fiscal_year"]
 
     # targets are child table; query via parent plan filter on company
     # Build list of plans first if company filter
@@ -379,16 +580,23 @@ def compute_rows(filters=None):
         incomplete = False
 
         for (label, bfrom, bto) in buckets:
-            # target for this bucket
-            if md_name:
-                pct = _distribution_for_period(md_name, bfrom, bto)
-                bucket_target = target_value * (pct / 100.0)
-            else:
-                # even distribution by bucket count
-                n = len(buckets) if buckets else 1
-                bucket_target = target_value / n
+            # target for this bucket - always a share of the annual target,
+            # never inflated by the selected reporting window.
+            pct = _distribution_pct_for_period(
+                md_name,
+                bfrom,
+                bto,
+                fiscal_year=target.get("fiscal_year"),
+                company=plan_company,
+            )
+            bucket_target = target_value * (pct / 100.0)
             # entries
-            entries = _fetch_entries(filters, bfrom, bto)
+            entries = _fetch_entries(
+                filters,
+                bfrom,
+                bto,
+                ignore_date=(target_metric == "Collected Net Sales"),
+            )
             seen = set()
             total_metric = 0.0
             for e in entries:
@@ -407,16 +615,68 @@ def compute_rows(filters=None):
                 if (not tc) and tg:
                     if tg != eg and tg not in _item_group_ancestors(eg):
                         continue
-                # Collected filter
+                company_currency_e = e.get("company_currency") or _company_currency(e.get("company"))
+                invoice_name = e.get("sales_invoice") or e.get("source_name")
+                row_name = e.get("source_row")
+
                 if target_metric == "Collected Net Sales":
-                    if not e.get("source_payment_entry"):
+                    # Use actual allocated customer collections, excluding taxes.
+                    # Collection events are incremental and may be reversals.
+                    events = _collection_events_for_entry(e.get("name"))
+                    if not events:
+                        # No event trail: cannot prove actual collected allocation.
+                        incomplete = True
                         continue
-                # dedup
-                src_key = (e.get("sales_invoice") or e.get("source_name"), e.get("source_row"))
-                if credit_method == "Allocated Share":
-                    dedup_key = (eben, src_key)
-                else:
-                    dedup_key = src_key
+                    inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
+                    if not inv_grand:
+                        incomplete = True
+                        continue
+                    net_factor = (flt(inv_net) / flt(inv_grand)) if flt(inv_grand) else 0.0
+                    for ev in events:
+                        ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
+                        if ev_date and (ev_date < bfrom or ev_date > bto):
+                            continue
+                        ev_key = ev.get("event_key") or ev.get("name") or (
+                            e.get("name"), ev.get("payment_entry"), ev.get("payment_reference"), ev.get("is_reversal")
+                        )
+                        dedup_key = (eben, ev_key) if credit_method == "Allocated Share" else ev_key
+                        if dedup_key in seen:
+                            continue
+                        seen.add(dedup_key)
+
+                        collected_company = flt(ev.get("company_currency_allocated"))
+                        if not collected_company:
+                            # fallback: derive from allocated_amount as company-currency is expected;
+                            # if missing, mark incomplete rather than guessing.
+                            incomplete = True
+                            continue
+                        collected_net = collected_company * net_factor
+                        if cint(ev.get("is_reversal")):
+                            collected_net = -abs(collected_net)
+                        amount = collected_net
+                        if credit_method == "Allocated Share":
+                            cb = flt(e.get("company_basis_amount"))
+                            cba = flt(e.get("commission_basis_amount"))
+                            if cb:
+                                amount = amount * (cba / cb)
+                        if target_currency and company_currency_e and target_currency != company_currency_e:
+                            txn_date = ev.get("posting_date") or bfrom
+                            try:
+                                from erpnext.setup.utils import get_exchange_rate
+
+                                rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
+                                if not rate or flt(rate) <= 0:
+                                    raise ValueError("no rate")
+                                amount = amount * flt(rate)
+                            except Exception:
+                                incomplete = True
+                                continue
+                        total_metric += amount
+                    continue
+
+                # Non-collected metrics: dedup by source row (or beneficiary+row for allocated share)
+                src_key = (invoice_name, row_name)
+                dedup_key = (eben, src_key) if credit_method == "Allocated Share" else src_key
                 if dedup_key in seen:
                     continue
                 seen.add(dedup_key)
@@ -430,98 +690,105 @@ def compute_rows(filters=None):
                             incomplete = True
                             continue
                         qty = flt(qty * factor, 6)
+                    ev_type = e.get("event_type")
+                    if ev_type in ("Cancellation Reversal", "Return Adjustment") and qty > 0:
+                        qty = -qty
                     total_metric += qty
-                else:
-                    # monetary: derive from source transaction
-                    company_currency_e = e.get("company_currency") or _company_currency(e.get("company"))
-                    amount = 0.0
-                    invoice_name = e.get("sales_invoice") or e.get("source_name")
-                    row_name = e.get("source_row")
-                    item = None
-                    if row_name:
-                        try:
-                            item = frappe.db.get_value(
-                                "Sales Invoice Item",
-                                row_name,
-                                ["item_code", "item_group", "net_amount", "base_net_amount",
-                                 "valuation_rate", "qty", "conversion_factor", "uom"],
-                                as_dict=True,
-                            )
-                        except Exception:
-                            item = None
-                    if item:
-                        net_company = flt(item.get("base_net_amount"))
-                        if not net_company:
-                            net_company = flt(item.get("net_amount"))
-                        if target_metric in ("Gross Profit", "Net Profit"):
-                            cogs_company = _resolve_posted_cost(
-                                frappe._dict(item), e.get("company"), company_currency_e
-                            )
-                            if cogs_company is None:
-                                # fallback to valuation_rate (flag incomplete)
-                                incomplete = True
-                                conv = flt(item.get("conversion_factor") or 1) or 1.0
-                                cogs_company = flt(item.get("valuation_rate") or 0) * flt(item.get("qty") or 0) * conv
-                            amount = net_company - flt(cogs_company or 0)
-                        else:
-                            amount = net_company
-                        if credit_method == "Allocated Share":
-                            cb = flt(e.get("company_basis_amount"))
-                            cba = flt(e.get("commission_basis_amount"))
-                            if cb:
-                                amount = amount * (cba / cb)
-                    else:
-                        # fallback to stored basis if metric matches
-                        basis_name_map = {
-                            "Net Sales": "Net Total",
-                            "Gross Profit": "Gross Profit",
-                            "Net Profit": "Net Profit",
-                            "Collected Net Sales": "Net Total",
-                        }
-                        bn = basis_name_map.get(target_metric)
-                        if bn and e.get("commission_basis") != bn:
-                            continue
-                        amount = flt(e.get("company_basis_amount"))
-                        if credit_method == "Allocated Share":
-                            amount = flt(e.get("commission_basis_amount"))
-                    # FX conversion
-                    if target_currency and company_currency_e and target_currency != company_currency_e:
-                        txn_date = e.get("posting_date") or bfrom
-                        try:
-                            from erpnext.setup.utils import get_exchange_rate
+                    continue
 
-                            rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
-                            if not rate or flt(rate) <= 0:
-                                raise ValueError("no rate")
-                            amount = amount * flt(rate)
-                        except Exception:
+                # monetary: derive from source transaction
+                amount = 0.0
+                item = None
+                if row_name:
+                    try:
+                        item = frappe.db.get_value(
+                            "Sales Invoice Item",
+                            row_name,
+                            ["item_code", "item_group", "net_amount", "base_net_amount",
+                             "valuation_rate", "qty", "conversion_factor", "uom"],
+                            as_dict=True,
+                        )
+                    except Exception:
+                        item = None
+                if item:
+                    net_company = flt(item.get("base_net_amount"))
+                    if not net_company:
+                        net_company = flt(item.get("net_amount"))
+                    if target_metric == "Net Profit":
+                        # Net Profit requires documented expense allocation.
+                        incomplete = True
+                        continue
+                    if target_metric == "Gross Profit":
+                        cogs_company = _resolve_posted_cost(
+                            frappe._dict(item), e.get("company"), company_currency_e
+                        )
+                        if cogs_company is None:
                             incomplete = True
                             continue
-                    total_metric += amount
+                        amount = net_company - flt(cogs_company or 0)
+                    else:
+                        amount = net_company
+                    if credit_method == "Allocated Share":
+                        cb = flt(e.get("company_basis_amount"))
+                        cba = flt(e.get("commission_basis_amount"))
+                        if cb:
+                            amount = amount * (cba / cb)
+                else:
+                    # fallback to stored basis if metric matches
+                    basis_name_map = {
+                        "Net Sales": "Net Total",
+                        "Gross Profit": "Gross Profit",
+                        "Net Profit": "Net Profit",
+                    }
+                    bn = basis_name_map.get(target_metric)
+                    if bn and e.get("commission_basis") != bn:
+                        continue
+                    if target_metric == "Net Profit":
+                        incomplete = True
+                        continue
+                    amount = flt(e.get("company_basis_amount"))
+                    if credit_method == "Allocated Share":
+                        amount = flt(e.get("commission_basis_amount"))
+                # Signed events: returns/cancellations reduce achievement.
+                ev_type = e.get("event_type")
+                if ev_type in ("Cancellation Reversal", "Return Adjustment") and amount > 0:
+                    amount = -amount
+
+                # FX conversion
+                if target_currency and company_currency_e and target_currency != company_currency_e:
+                    txn_date = e.get("posting_date") or bfrom
+                    try:
+                        from erpnext.setup.utils import get_exchange_rate
+
+                        rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
+                        if not rate or flt(rate) <= 0:
+                            raise ValueError("no rate")
+                        amount = amount * flt(rate)
+                    except Exception:
+                        incomplete = True
+                        continue
+                total_metric += amount
 
             target_num = flt(bucket_target, 2)
             actual_num = flt(total_metric, 2)
             variance = flt(actual_num - target_num, 2)
             pct = (actual_num / target_num * 100.0) if target_num else 0.0
             remaining = flt(target_num - actual_num, 2)
-            if target_num <= 0:
-                status = "Not Started"
-            elif actual_num <= 0:
-                status = "Not Started"
-            elif incomplete:
-                status = "Incomplete"
-            elif actual_num >= target_num:
-                status = "Achieved"
-            elif pct >= 80:
-                status = "On Track"
-            else:
-                status = "At Risk"
+            status = _status_for_progress(
+                actual_num, target_num, bfrom, bto, incomplete=incomplete, as_of=filters.get("as_of")
+            )
 
-            if filters.get("achievement_status") and status != filters["achievement_status"]:
-                continue
+            requested_status = filters.get("achievement_status")
+            if requested_status:
+                aliases = {"On Track": "On Pace", "On Pace": "On Pace"}
+                norm_req = aliases.get(requested_status, requested_status)
+                norm_status = aliases.get(status, status)
+                if norm_status != norm_req:
+                    continue
 
             rows.append({
                 "commission_plan": target.get("parent"),
+                "commission_target": target.get("name"),
                 "plan_name": getattr(plan, "plan_name", target.get("parent")),
                 "beneficiary_type": bt,
                 "beneficiary": ben,
@@ -563,3 +830,128 @@ def get_columns():
         {"fieldname": "credit_method", "label": _("Credit Method"), "fieldtype": "Data", "width": 120},
         {"fieldname": "currency_or_uom", "label": _("Currency / UOM"), "fieldtype": "Data", "width": 110},
     ]
+
+
+def _achievement_identity(row):
+    key = "|".join(
+        [
+            row.get("commission_plan") or "",
+            row.get("commission_target") or row.get("target_scope") or "",
+            row.get("beneficiary_type") or "",
+            row.get("beneficiary") or "",
+            row.get("target_metric") or "",
+            str(row.get("period_from") or ""),
+            str(row.get("period_to") or ""),
+            row.get("fiscal_year") or "",
+        ]
+    )
+    return frappe.generate_hash(key, 10)
+
+
+@frappe.whitelist()
+def rebuild_target_achievements(filters=None):
+    """Rebuild Commission Target Achievement records deterministically.
+
+    This is a genuine rebuild: it upserts the computed achievement rows for the
+    selected scope and removes stale achievement records for that same scope.
+    It does not modify historical Commission Entries.
+    """
+    if not (
+        frappe.has_permission("Commission Target Achievement", "write")
+        or "System Manager" in frappe.get_roles(frappe.session.user)
+        or "Commission Manager" in frappe.get_roles(frappe.session.user)
+    ):
+        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+
+    if isinstance(filters, str):
+        try:
+            filters = frappe.parse_json(filters)
+        except Exception:
+            filters = {}
+    filters = filters or {}
+    rows = compute_rows(filters)
+    if not frappe.db.exists("DocType", "Commission Target Achievement"):
+        return {"created_or_updated": 0, "removed": 0}
+
+    existing_filters = {}
+    if filters.get("company"):
+        # scope by plans in company
+        plan_names = frappe.get_all(
+            "Commission Plan",
+            filters={"company": filters["company"], "docstatus": ["!=", 2]},
+            pluck="name",
+        ) or []
+        existing_filters["commission_plan"] = ["in", plan_names] if plan_names else "__none__"
+    if filters.get("commission_plan"):
+        existing_filters["commission_plan"] = filters["commission_plan"]
+    if filters.get("fiscal_year"):
+        existing_filters["fiscal_year"] = filters["fiscal_year"]
+    if filters.get("beneficiary_type"):
+        existing_filters["beneficiary_type"] = filters["beneficiary_type"]
+
+    # Require scope to avoid accidental global deletion.
+    has_scope = bool(existing_filters) and existing_filters.get("commission_plan") != "__none__"
+    existing = []
+    if has_scope:
+        try:
+            existing = frappe.get_all(
+                "Commission Target Achievement",
+                filters=existing_filters,
+                fields=["name", "commission_plan", "commission_target", "beneficiary_type",
+                        "beneficiary", "target_metric", "period_from", "period_to", "fiscal_year"],
+                limit_page_length=0,
+            ) or []
+        except Exception:
+            existing = []
+
+    seen_names = set()
+    upserted = 0
+    for r in rows:
+        identity = _achievement_identity(r)
+        name = "CTA-" + identity
+        payload = {
+            "doctype": "Commission Target Achievement",
+            "name": name,
+            "commission_plan": r.get("commission_plan"),
+            "commission_target": r.get("commission_target"),
+            "beneficiary_type": r.get("beneficiary_type"),
+            "beneficiary": r.get("beneficiary"),
+            "target_metric": r.get("target_metric"),
+            "period": r.get("period"),
+            "period_from": r.get("period_from"),
+            "period_to": r.get("period_to"),
+            "fiscal_year": r.get("fiscal_year"),
+            "target_value": flt(r.get("target")),
+            "target_currency": r.get("target_currency"),
+            "target_uom": r.get("target_uom"),
+            "actual_value": flt(r.get("actual")),
+            "variance": flt(r.get("variance")),
+            "achievement_pct": flt(r.get("achievement_pct")),
+            "remaining": flt(r.get("remaining")),
+            "status": r.get("status"),
+            "credit_method": r.get("credit_method"),
+            "incomplete": cint(r.get("incomplete")),
+            "calculated_on": frappe.utils.now_datetime(),
+        }
+        if frappe.db.exists("Commission Target Achievement", name):
+            doc = frappe.get_doc("Commission Target Achievement", name)
+            doc.update(payload)
+            doc.flags.ignore_permissions = True
+            doc.save()
+        else:
+            doc = frappe.get_doc(payload)
+            doc.flags.ignore_permissions = True
+            doc.insert()
+        seen_names.add(name)
+        upserted += 1
+
+    removed = 0
+    for ex in existing:
+        if ex.name not in seen_names:
+            try:
+                frappe.delete_doc("Commission Target Achievement", ex.name, ignore_permissions=True, force=1)
+                removed += 1
+            except Exception:
+                pass
+
+    return {"created_or_updated": upserted, "removed": removed}
