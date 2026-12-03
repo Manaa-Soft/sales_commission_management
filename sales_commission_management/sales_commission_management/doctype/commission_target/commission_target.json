@@ -20,6 +20,7 @@
     "target_uom",
     "target_credit_method",
     "section_period",
+    "fiscal_year",
     "period_type",
     "monthly_distribution",
     "column_break_3",
@@ -135,13 +136,21 @@
       "label": "Period"
     },
     {
+      "fieldname": "fiscal_year",
+      "fieldtype": "Link",
+      "label": "Fiscal Year",
+      "options": "Fiscal Year",
+      "in_list_view": 1
+    },
+    {
       "fieldname": "period_type",
       "fieldtype": "Select",
-      "label": "Period Type",
+      "label": "Review Frequency",
       "options": "Monthly\nQuarterly\nYearly",
       "default": "Monthly",
       "reqd": 1,
-      "in_list_view": 1
+      "in_list_view": 1,
+      "description": "How target achievement is reviewed/displayed. Target Value is the annual objective; monthly distribution spreads it across months."
     },
     {
       "fieldname": "monthly_distribution",
