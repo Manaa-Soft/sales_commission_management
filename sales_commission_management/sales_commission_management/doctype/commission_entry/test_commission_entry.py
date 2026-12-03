@@ -157,3 +157,39 @@ class TestCommissionEngine(IntegrationTestCase):
         self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Gross Profit"], "Gross Profit")
         self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Fixed Amount"], "Fixed")
 
+    def test_submitted_entry_rejects_target_snapshot_field_changes(self):
+        """Phase 1: all four target snapshot fields must be immutable after submit."""
+        import frappe
+        from frappe.utils import nowdate
+
+        company = frappe.db.get_value("Company", {}, "name")
+        if not company:
+            self.skipTest("No Company available for integration test")
+
+        entry = frappe.get_doc(
+            {
+                "doctype": "Commission Entry",
+                "company": company,
+                "event_type": "Invoice Earned",
+                "posting_date": nowdate(),
+                "target_net_sales_company_amount": 1000,
+                "target_cogs_company_amount": 600,
+                "target_gross_profit_company_amount": 400,
+                "beneficiary_allocation_pct": 100,
+            }
+        )
+        entry.insert(ignore_permissions=True)
+        entry.submit()
+
+        fields = [
+            ("target_net_sales_company_amount", 900),
+            ("target_cogs_company_amount", 500),
+            ("target_gross_profit_company_amount", 300),
+            ("beneficiary_allocation_pct", 70),
+        ]
+        for fieldname, value in fields:
+            submitted = frappe.get_doc("Commission Entry", entry.name)
+            submitted.set(fieldname, value)
+            with self.assertRaises(frappe.ValidationError, msg=fieldname):
+                submitted.validate()
+

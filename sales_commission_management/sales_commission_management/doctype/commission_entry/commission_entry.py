@@ -52,6 +52,10 @@ class CommissionEntry(Document):
                 "source_doctype",
                 "calculation_snapshot",
                 "commission_basis",
+                "target_net_sales_company_amount",
+                "target_cogs_company_amount",
+                "target_gross_profit_company_amount",
+                "beneficiary_allocation_pct",
             }
             for f in immutable_fields:
                 if self.has_value_changed(f):
@@ -787,12 +791,15 @@ def _insert_entry(
     net_sales_company = flt(getattr(item, "base_net_amount", None))
     if not net_sales_company:
         net_sales_company = flt(getattr(item, "net_amount", 0))
-    cogs_company = _resolve_posted_cost(item, doc.company, company_currency)
-    if cogs_company is None:
-        valuation_rate = flt(getattr(item, "valuation_rate", 0))
-        conversion_factor = flt(getattr(item, "conversion_factor", 1) or 1)
-        cogs_company = valuation_rate * flt(getattr(item, "qty", 0)) * conversion_factor
-    gross_profit_company = flt(net_sales_company) - flt(cogs_company or 0)
+    posted_cogs_company = _resolve_posted_cost(item, doc.company, company_currency)
+    target_cogs_company_amount = (
+        flt(posted_cogs_company, 6) if posted_cogs_company is not None else None
+    )
+    target_gross_profit_company_amount = (
+        flt(net_sales_company - posted_cogs_company, 6)
+        if posted_cogs_company is not None
+        else None
+    )
     beneficiary_allocation_pct = flt(split_share) * 100.0
 
     entry = frappe.get_doc(
@@ -840,8 +847,8 @@ def _insert_entry(
             "commission_basis": basis_name,
             "commission_basis_amount": flt(basis_company * split_share, 6),
             "target_net_sales_company_amount": flt(net_sales_company, 6),
-            "target_cogs_company_amount": flt(cogs_company or 0, 6),
-            "target_gross_profit_company_amount": flt(gross_profit_company, 6),
+            "target_cogs_company_amount": target_cogs_company_amount,
+            "target_gross_profit_company_amount": target_gross_profit_company_amount,
             "beneficiary_allocation_pct": flt(beneficiary_allocation_pct, 6),
             "exchange_rate": exchange_rate,
             "earned_commission": flt(item_commission, 2),
@@ -3082,7 +3089,15 @@ def handle_return_invoice(doc, method=None):
                 "commission_basis_amount": flt(clawback_basis, 2),
                 "target_net_sales_company_amount": flt(-abs(flt(orig_net or 0)), 6) if orig_net is not None else None,
                 "target_cogs_company_amount": flt(-abs(flt(orig_cogs or 0)), 6) if orig_cogs is not None else None,
-                "target_gross_profit_company_amount": flt(-abs(flt(orig_gp if orig_gp is not None else (flt(orig_net or 0) - flt(orig_cogs or 0)))), 6) if orig_net is not None else None,
+                "target_gross_profit_company_amount": (
+                    flt(-abs(flt(orig_gp)), 6)
+                    if orig_gp is not None
+                    else (
+                        flt(-abs(flt(orig_net) - flt(orig_cogs)), 6)
+                        if orig_net is not None and orig_cogs is not None
+                        else None
+                    )
+                ),
                 "beneficiary_allocation_pct": alloc_pct,
                 "transaction_currency": orig.transaction_currency,
                 "company_currency": orig.company_currency,

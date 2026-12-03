@@ -1,8 +1,11 @@
+from unittest.mock import MagicMock, patch
+
 from frappe.tests import IntegrationTestCase
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     build_allocation_operation_id,
     build_collection_event_key,
+    get_or_create_collection_event,
 )
 
 
@@ -72,3 +75,56 @@ class TestCommissionCollectionDelta(IntegrationTestCase):
         invoice_net_collection = 500.0
         self.assertAlmostEqual(invoice_net_collection * (item_a_net / invoice_net_total), 300.0)
         self.assertAlmostEqual(invoice_net_collection * (item_b_net / invoice_net_total), 200.0)
+
+    def test_legacy_collection_event_without_operation_id_not_double_counted(self):
+        """Historical events without allocation_operation_id must be found by legacy_event_key."""
+        legacy_event_key = "CE-1|PE-1|REF-1|Collection"
+        allocation_operation_id = build_allocation_operation_id(
+            "PE-1", "REF-1", 0, 20000, "Submit", "PE-1"
+        )
+        event_key = build_collection_event_key(
+            "CE-1", allocation_operation_id, "Collection", legacy_event_key=legacy_event_key
+        )
+
+        # Simulate: no row by allocation_operation_id, but legacy row found by legacy_event_key.
+        def fake_sql(query, params=None, as_dict=False):
+            if "allocation_operation_id = %s" in query:
+                return []
+            if "event_key = %s AND parent = %s" in query and params and params[0] == legacy_event_key:
+                return [{"name": "CCE-LEGACY"}]
+            return []
+
+        with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.sql",
+            side_effect=fake_sql,
+        ) as mock_sql, patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_doc"
+        ) as mock_get_doc:
+            result = get_or_create_collection_event(
+                {
+                    "event_key": event_key,
+                    "legacy_event_key": legacy_event_key,
+                    "allocation_operation_id": allocation_operation_id,
+                    "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
+                    "parent": "CE-1",
+                    "parentfield": "collection_events",
+                    "parenttype": "Commission Entry",
+                    "payment_entry": "PE-1",
+                    "payment_reference": "REF-1",
+                    "posting_date": "2026-01-01",
+                    "allocated_amount": 20000,
+                    "invoice_currency_allocated": 20000,
+                    "company_currency_allocated": 20000,
+                    "previous_allocated_amount": 0,
+                    "new_allocated_amount": 20000,
+                    "allocation_delta": 20000,
+                    "company_currency_allocation_delta": 20000,
+                    "source_exchange_rate": 1,
+                    "collection_ratio": 100,
+                    "eligibility_delta": 100,
+                    "is_reversal": 0,
+                }
+            )
+
+        self.assertEqual(result, "CCE-LEGACY")
+        mock_get_doc.assert_not_called()

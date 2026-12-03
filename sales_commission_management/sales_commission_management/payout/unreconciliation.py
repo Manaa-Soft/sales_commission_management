@@ -556,6 +556,7 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
                     operation_token,
                 )
                 event_key = build_collection_event_key(ce_name, allocation_operation_id, "Collection")
+                legacy_event_key = "|".join([ce_name or "", pe_name or "", ref_name or "", "Collection"])
                 collection_source_key = "|".join([pe_name or "", ref_name or "", rdt or "", rname or "", "Collection"])
 
                 invoice_currency = frappe.get_value(rdt, rname, "currency")
@@ -567,6 +568,7 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
 
                 get_or_create_collection_event({
                     "event_key": event_key,
+                    "legacy_event_key": legacy_event_key,
                     "allocation_operation_id": allocation_operation_id,
                     "collection_source_key": collection_source_key,
                     "parent": ce_name,

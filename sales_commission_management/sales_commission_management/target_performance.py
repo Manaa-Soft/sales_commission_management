@@ -870,10 +870,14 @@ def compute_rows(filters=None):
                         incomplete = True
                         continue
                     if amount is None:
+                        # Gross Profit without a posted-COGS snapshot is incomplete.
+                        # Do not infer GP by subtracting zero or using valuation-based basis.
+                        if target_metric == "Gross Profit":
+                            incomplete = True
+                            continue
                         # Legacy fallback: only safe when target metric matches commission basis.
                         basis_name_map = {
                             "Net Sales": "Net Total",
-                            "Gross Profit": "Gross Profit",
                         }
                         bn = basis_name_map.get(target_metric)
                         if not bn or e.get("commission_basis") != bn:
@@ -947,9 +951,11 @@ def compute_rows(filters=None):
                                     alloc_pct = (cba / cb * 100.0) if cb else 100.0
                                 amount = flt(amount) * (flt(alloc_pct) / 100.0)
                         else:
+                            if target_metric == "Gross Profit":
+                                incomplete = True
+                                continue
                             basis_name_map = {
                                 "Net Sales": "Net Total",
-                                "Gross Profit": "Gross Profit",
                                 "Net Profit": "Net Profit",
                             }
                             bn = basis_name_map.get(target_metric)

@@ -225,3 +225,18 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
         )
         rows = self._run_compute([target], [original, reversal])
         self.assertAlmostEqual(rows[0]["actual"], 0.0, places=2)
+
+    def test_missing_posted_cogs_marks_gp_achievement_incomplete(self):
+        """Missing posted COGS must not infer GP; achievement is incomplete."""
+        target = self._base_target(target_metric="Gross Profit", target_value=1000)
+        entry = self._base_entry(
+            name="CE-1",
+            event_type="Invoice Earned",
+            target_net_sales_company_amount=1000,
+            target_cogs_company_amount=None,
+            target_gross_profit_company_amount=None,
+        )
+        rows = self._run_compute([target], [entry])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "Incomplete")
+        self.assertAlmostEqual(rows[0]["actual"], 0.0, places=2)
