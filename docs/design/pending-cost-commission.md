@@ -1,25 +1,28 @@
-# Pending Cost Commission — Final Technical Review (Option 2)
+# Pending Cost Commission — Finance/Product Sign-Off & Implementation Contract
 
-**Status:** Draft for Finance/Product approval — **documentation only, no implementation**
+**Status:** Draft — Pending Finance/Product approval (documentation only; no implementation authorized)
 **App:** `sales_commission_management`
-**Review scope:** Final technical review of the Pending Cost draft against current source on the inspected checkout.
+**Document type:** Finance/Product sign-off and implementation-contract template
+**Original committed design:** `b943f1f` (`docs: document pending cost commission design`, 2026-05-13)
+**Current revision:** Refined from the committed design into a sign-off/contract template; accounting and operational decisions remain unresolved.
 
-## 1. Verified Checkout
+## 1. Document Control
 
-| Item | Verified value |
+| Item | Value |
 |---|---|
 | Git repository root | `C:/Users/lenovo/Downloads/Sales Commission Management for ERPNext/sales_commission_management` |
 | Current branch | `feature/improvment_commission` |
-| HEAD commit | `c9e32951d01772f13d7fc49e56a5a1a0cabd67b6` |
-| Working tree status | `## feature/improvment_commission...origin/feature/improvment_commission`<br>`?? docs/design/` |
-| Design document | Untracked: `docs/design/pending-cost-commission.md` (this file) |
-| Other existing changes | None observed in `git status --short --branch`; only the untracked `docs/design/` path is present. |
+| HEAD at last verification | `b943f1f` (`docs: document pending cost commission design`) |
+| Design document path | `sales_commission_management/docs/design/pending-cost-commission.md` |
+| Original committed design | Commit `b943f1f` — initial Pending Cost technical review committed to the repository. |
+| This revision | Documentation refinement only. Converts open decisions into a Finance/Product decision register, adds an authorization sign-off area, and establishes implementation-contract rules. |
+| Implementation status | **Not authorized.** No application code, schema, migration, or production behavior change may proceed from this document until required approvals are recorded. |
 
-**Verification note:** Git metadata was verified in the repository above. The parent workspace folder `C:\Users\lenovo\Downloads\Sales Commission Management for ERPNext` is not itself a git repository.
+**Verification note:** Git metadata is repository-local to `sales_commission_management`. The parent workspace folder is not itself a git repository. This revision records the original committed design; it does not claim tests, migrations, scans, or implementation commits were executed.
 
 ## 2. Review Conclusion
 
-The hybrid direction (Commission Entry remains the authoritative ledger; Pending Cost is a pre-eligibility lifecycle/state with evidence) is sensible, but the draft is **not yet an implementation contract**. The main blockers are:
+The hybrid direction (Commission Entry remains the authoritative ledger; Pending Cost is a pre-eligibility lifecycle/state with evidence) is sensible, but the draft is **not yet an implementation contract** until Finance/Product decisions and authorization sign-off are recorded. The main technical blockers identified in the original review remain:
 
 1. **Commission Entry immutability vs lifecycle transitions.** Submitted CEs are immutable for a broad financial field set in `CommissionEntry.validate`, and payment updates bypass normal save via `frappe.db.set_value`. Pending Cost transitions need an explicit controlled write path and field allowlist.
 2. **Creation point is before current GP throw.** `_calculate_basis()` currently throws when GP COGS is missing, before `_insert_entry()` creates a CE. Pending Cost creation cannot be “after normal CE generation”; it must replace that throw path.
@@ -63,7 +66,7 @@ Source: `commission_entry.py` `class CommissionEntry` (L8-L72), `_insert_entry` 
 - `_insert_entry()` builds and submits a CE as `Earned`, `accrual_status=Not Accrued`, `collection_status=Not Eligible`, `settlement_status=Not Reserved`, with financial amounts zeroed for payable/collection/settled/paid/outstanding (L765-L878). It computes `target_net_sales_company_amount`, `target_cogs_company_amount`, `target_gross_profit_company_amount`, and `beneficiary_allocation_pct` (L751-L764, L809-L812).
 - `update_commission_payment_status()` recalculates collection eligibility from submitted Payment Entry references, locks invoice/PE refs/CE rows, and writes `collection_eligible_amount`, `payable_amount`, `payable_eligible_delta`, `outstanding_amount`, `status`, `collection_status` via `db.set_value` (L3926-L4183 observed; additional writes found by grep at L4426+).
 
-**Implication for Q1:** Pending Cost lifecycle cannot be implemented by ordinary `doc.save()` on submitted CEs for immutable fields. It needs a dedicated controlled transition service that uses explicit allowlisted `db.set_value` updates or immutable superseding/adjustment rows. Any field added for Pending Cost must be classified as immutable snapshot, controlled-mutable status, or evidence-only.
+**Implication for DR-01/DR-07:** Pending Cost lifecycle cannot be implemented by ordinary `doc.save()` on submitted CEs for immutable fields. It needs a dedicated controlled transition service that uses explicit allowlisted `db.set_value` updates or immutable superseding/adjustment rows. Any field added for Pending Cost must be classified as immutable snapshot, controlled-mutable status, or evidence-only.
 
 ### 3.3 COGS resolution and GP missing-cost hard failure
 
@@ -76,7 +79,7 @@ Source: `target_performance.py` `_resolve_posted_cost` (L142-L259), `_sum_outgoi
 - `commission_entry._calculate_basis()` for Gross Profit calls `_resolve_posted_cost`; when `cogs_company is None`, it throws "Cannot calculate Gross Profit commission..." and blocks accrual/generation (L523-L535).
 - `generate_commission_entries()` computes rule/basis inside item loop and calls `_calculate_basis()` at L1697-L1701; missing GP COGS therefore fails before `_insert_entry()`.
 
-**Implication for Q2:** Pending Cost cannot be created after normal CE insertion. The GP-missing branch must be intercepted before the throw, create a Pending Cost ledger/evidence record with deterministic identity, and continue processing other eligible items/rules as defined by policy.
+**Implication for DR-02/DR-03:** Pending Cost cannot be created after normal CE insertion. The GP-missing branch must be intercepted before the throw, create a Pending Cost ledger/evidence record with deterministic identity, and continue processing other eligible items/rules as defined by policy.
 
 ### 3.4 Payment Entry / On Payment generation
 
@@ -86,7 +89,7 @@ Source: `commission_entry.py` `generate_commission_on_payment` (L2194-L2277), `g
 - `generate_commission_entries` freezes attribution snapshot for non-forced On Payment invoices and returns for non-POS; POS can be forced because payment settles at submission (L1408-L1416). For forced On Payment, snapshot is mandatory (L1422-L1431).
 - `update_commission_payment_status` recalculates cumulative collection ratio from submitted PEs and updates CE eligibility. It does not create missing commission entries; it only updates existing CEs for the invoice (L3926-L4100+).
 
-**Implication for Q3:** If GP COGS is missing at payment time, forcing generation currently hits the GP throw. Design must define whether payment-triggered On Payment generation creates a Pending Cost CE, defers generation, or records a blocked payment-generation event. Partial payments and multiple PEs require idempotent Pending Cost identity per source row/beneficiary/event, not per PE.
+**Implication for DR-04:** If GP COGS is missing at payment time, forcing generation currently hits the GP throw. Design must define whether payment-triggered On Payment generation creates a Pending Cost CE, defers generation, or records a blocked payment-generation event. Partial payments and multiple PEs require idempotent Pending Cost identity per source row/beneficiary/event, not per PE.
 
 ### 3.5 Accrual, settlement, payout, and guards
 
@@ -98,7 +101,7 @@ Source: `commission_accrual_batch.py` (`_accrued_for_entry` L15-L95, `_validate_
 - Payout status is server-derived from submitted `Commission Payout Event` rows; actual paid amount is net payout minus reversal (L143-L176). Payout lifecycle submits trusted Draft events; Draft events are not counted (L6-L98).
 - `reverse_commission_entries` blocks invoice cancellation when CE has reclassified or paid/recovered amounts (L3327-L3429 observed), using accrual/settlement/payout ledgers.
 
-**Implication for Q1/Q6/Q7:** Pending Cost CEs must never be selectable for accrual, settlement reservation, payout event creation, or payable recognition. Post-accrual/payment COGS change cannot mutate historical ledgers; it requires adjustment/reversal/recovery documents.
+**Implication for DR-01/DR-05/DR-06:** Pending Cost CEs must never be selectable for accrual, settlement reservation, payout event creation, or payable recognition. Post-accrual/payment COGS change cannot mutate historical ledgers; it requires adjustment/reversal/recovery documents.
 
 ### 3.6 Target performance and missing COGS
 
@@ -108,7 +111,7 @@ Source: `target_performance.py` `compute_rows` (grep L648; missing COGS behavior
 - For current events, if target metric is Gross Profit and row item exists, it resolves posted cost via `_resolve_posted_cost`; `cogs_company is None` marks `incomplete=True` and continues (L1064-L1071). If item cannot be loaded and no GP snapshot exists, it also marks incomplete (L1082-L1099).
 - Net Sales can be computed from net amounts/snapshots without GP COGS. This confirms Net Sales progress and GP incompleteness can diverge.
 
-**Implication for Q4:** Pending Cost evidence does not by itself create target progress. The design must define that Net Sales target credit may be recorded only through a valid resolved/non-GP target snapshot path or a separate explicit Pending Cost target-credit rule. For GP targets, missing COGS remains incomplete until resolved.
+**Implication for DR-08:** Pending Cost evidence does not by itself create target progress. The design must define that Net Sales target credit may be recorded only through a valid resolved/non-GP target snapshot path or a separate explicit Pending Cost target-credit rule. For GP targets, missing COGS remains incomplete until resolved.
 
 ### 3.7 Returns and cancellations
 
@@ -118,113 +121,48 @@ Source: `commission_entry.py` `handle_return_invoice` (L2841-L3060+), `reverse_c
 - `reverse_commission_entries` creates Cancellation Reversal CEs for submitted entries on invoice cancel; it blocks when reclassified/paid/recovered, locks CE rows, and negates financial and target snapshot fields (L3327-L3506 observed).
 - `reconcile_return_cancellation` recomputes required cumulative clawback after return cancellation and creates compensating entries for excess (L3647-L3806 observed).
 
-**Implication for Q7:** Pending Cost entries have no payable/accrual/payout amounts and should not generate financial clawback. They do need deterministic close/reversal/cancel status and audit evidence. If a Pending Cost entry later becomes resolved and financially recognized, normal return/cancel paths apply from that point.
+**Implication for DR-05/DR-06:** Pending Cost entries have no payable/accrual/payout amounts and should not generate financial clawback. They do need deterministic close/reversal/cancel status and audit evidence. If a Pending Cost entry later becomes resolved and financially recognized, normal return/cancel paths apply from that point.
 
-## 4. Critical Architectural Questions — Resolutions
+## 4. Critical Architectural Questions — Technical Resolutions (Pending Approval)
+
+The resolutions below are technical design recommendations. They inform the decision register but are **not approved Finance/Product policy**.
 
 ### Q1. Commission Entry immutability
 
-**Question:** How can Pending Cost lifecycle transitions occur without violating existing immutability rules? Which fields may change and which require immutable adjustment events?
-
-**Current behavior (verified):**
-- `CommissionEntry.validate()` blocks changes to immutable financial/identity/snapshot fields on submitted docs (L16-L66).
-- Payment/collection updates are applied through `frappe.db.set_value` in `update_commission_payment_status` (L3926+; grep shows many `db.set_value` writes). This bypasses `validate()`.
-- `status`, `collection_status`, `settlement_status`, accrual/payment amounts are not in the immutable field set, so controlled engine writes are currently possible.
-
-**Design resolution:**
 - **Do not** modify immutable earned/basis/rate/currency/snapshot identity fields on submitted CEs for Pending Cost resolution. Treat these as immutable after submit: `earned_commission`, `commission_basis_amount`, `company_basis_amount`, `transaction_basis_amount`, `commission_rate`, `commission_to_company_rate`, `fixed_amount_snapshot`, `commission_currency`, `transaction_currency`, `company_currency`, `conversion_rate_snapshot`, `exchange_rate`, `earned_delta`, `basis_name`, `item_code`, `item_group`, `source_qty`, source/plan/rule/beneficiary identity, `event_key`, `original_entry`, `return_invoice`, `reverses_entry`, `source_row`, `original_invoice`, `source_name`, `source_doctype`, `calculation_snapshot`, `commission_basis`, target snapshot fields, `beneficiary_allocation_pct`.
 - **Controlled-mutable fields (engine-only, `db.set_value`/dedicated service, audited):** `status`, `accrual_status`, `collection_status`, `settlement_status`, `collection_eligible_amount`, `payable_amount`, `payable_eligible_delta`, `paid_amount`, `settled_amount`, `outstanding_amount`, `remarks` only for non-financial audit note if policy allows; plus new Pending Cost fields below.
-- **New Pending Cost fields (proposed):**
-  - Controlled-mutable: `cost_status` (`Not Applicable|Pending Cost|Resolved|Reopened|Adjustment Required|Cancelled`), `cost_reason_code`, `cost_last_checked_at`, `cost_resolved_at`, `cost_resolution_version`, `cost_evidence_hash`, `is_pending_cost`/blocker flag.
-  - Immutable snapshot: `pending_cost_snapshot_json`, `resolved_cost_snapshot_json`, `cost_source_row_identity_json` (or equivalent normalized fields), original missing-cost evidence captured at detection.
-- **Transitions requiring immutable adjustment events (not in-place mutation):** any change to earned amount, basis, GP/COGS snapshot, target GP snapshot, commission rate, or beneficiary/plan/rule identity after the CE has been submitted as financially resolved; any post-accrual, post-settlement, or post-payout financial correction; any COGS change that alters previously recognized commission.
-
-**Required implementation guard:** add an explicit allowlist service for Pending Cost transitions, similar in discipline to `update_commission_payment_status`, and extend tests to ensure direct writes cannot move a CE from Pending Cost to Payable without passing all eligibility checks.
+- **New Pending Cost fields (proposed):** controlled-mutable `cost_status`, `cost_reason_code`, `cost_last_checked_at`, `cost_resolved_at`, `cost_resolution_version`, `cost_evidence_hash`, blocker flag; immutable snapshot `pending_cost_snapshot_json`, `resolved_cost_snapshot_json`, `cost_source_row_identity_json` (or equivalent normalized fields).
+- **Transitions requiring immutable adjustment events:** any change to earned amount, basis, GP/COGS snapshot, target GP snapshot, commission rate, or beneficiary/plan/rule identity after the CE has been submitted as financially resolved; any post-accrual, post-settlement, or post-payout financial correction; any COGS change that alters previously recognized commission.
 
 ### Q2. Creation before commission calculation
 
-**Question:** How is a Pending Cost record created, linked to source invoice row, and protected against duplicate generation when `_calculate_basis()` currently throws before normal commission amount can be calculated?
-
-**Current behavior (verified):**
-- `generate_commission_entries()` calls `_calculate_basis()` at L1697-L1699. `_calculate_basis()` throws on GP missing COGS at L523-L535. `_insert_entry()` is only reached after basis and commission are computed (L612+).
-
-**Design resolution:**
 - Introduce a pre-insert GP cost-resolution branch in `generate_commission_entries()` (or in a wrapper around `_calculate_basis()` used only by generation) for `basis == "Gross Profit"`.
-- When resolver returns `None`:
-  - Do **not** call `frappe.throw`.
-  - Build a deterministic Pending Cost identity from source row + plan + rule/pool + beneficiary + event type + cost-state version.
-  - Create a Pending Cost CE with `earned_commission=0`, `commission_basis_amount=0` or null/provisional snapshot-only value (Finance/Product decision), zero payable/collection/settled/paid/outstanding, `status` = proposed `Earned`-blocked state or dedicated `Pending Cost` status (**schema decision required**), `accrual_status=Not Accrued`, `collection_status=Not Eligible`, `settlement_status=Not Reserved`.
-  - Store original calculation inputs and missing-cost evidence in immutable snapshot fields / evidence log.
-  - Continue to next item/rule/beneficiary; do not abort invoice submission.
-- **Linkage:** keep existing source identity fields (`company`, `source_doctype`, `source_name`, `source_row`, `item_code`, `item_group`, `plan`, `rule`, `pool_code`, `beneficiary_type`, sales_person/sales_partner, `event_type`) and `event_key`. Add `cost_identity_key` if needed for resolution/reopen operations.
-- **Duplicate protection:** reuse CE uniqueness on `event_key` and insert DuplicateEntryError handling (`_insert_entry` L732-L749, L868-L877). Pending Cost detection must use the same event key namespace as eventual resolved earning entry **or** a clearly separated namespace with a one-active-record invariant. Recommended: one CE per identity with controlled state transitions, not separate duplicate CEs for pending/resolved.
-- **Non-stock/service GP:** resolver currently returns `None` for non-stock items (L153-L158). Before implementation, Finance/Product must decide whether this is Pending Cost, not applicable, or configuration error.
+- When resolver returns `None`: do **not** call `frappe.throw`; build deterministic Pending Cost identity; create a Pending Cost CE with zero financial eligibility; store original calculation inputs and missing-cost evidence; continue to next item/rule/beneficiary; do not abort invoice submission.
+- **Linkage:** keep existing source identity fields and `event_key`. Add `cost_identity_key` if needed for resolution/reopen operations.
+- **Duplicate protection:** reuse CE uniqueness on `event_key` and insert DuplicateEntryError handling. Recommended: one CE per identity with controlled state transitions, not separate duplicate CEs for pending/resolved.
 
 ### Q3. On Payment plans
 
-**Question:** What happens when a Payment Entry triggers commission generation while the invoice row still lacks posted COGS? Cover partial payments and multiple Payment Entries.
-
-**Current behavior (verified):**
-- `generate_commission_on_payment` calls `generate_commission_entries(..., force=True, payment_entry=pe)` for On Payment plans (L2194-L2277).
-- `update_commission_payment_status` recalculates cumulative eligibility for existing invoice CEs; it does not generate missing CEs (L3926+).
-- POS on-submit can force generation because payment settles at submission (L1414-L1416).
-
-**Design resolution:**
 - **Missing COGS at payment-triggered generation:** create/maintain Pending Cost CE for the affected source row/beneficiary identity; do not throw. Record trigger source as `Payment Entry:{name}` in evidence.
-- **No payable/collection eligibility from Pending Cost:** `update_commission_payment_status` must ignore or explicitly zero-block Pending Cost CEs. A PE should not make a Pending Cost GP commission Payable/Partially Paid.
+- **No payable/collection eligibility from Pending Cost:** `update_commission_payment_status` must ignore or explicitly zero-block Pending Cost CEs.
 - **Partial payments:** Pending Cost remains blocked regardless of cumulative collection ratio. Store collection ratio/PE references only as informational evidence if needed; do not convert into `collection_eligible_amount` until resolved.
 - **Multiple Payment Entries:** generation path is idempotent by CE event key; repeated PE submits or additional partial payments must no-op for existing Pending Cost identity. When COGS resolves later, recalculate once per resolved version and then apply cumulative collection ratio as of resolution time through normal eligibility logic.
 - **POS:** if POS submit forces generation before COGS exists, create Pending Cost, allow POS submission, and clearly report blocked commission in UI/logs. Finance/Product must confirm this is acceptable for POS immediate-payment UX.
 
-**Blocking decision:** Finance/Product must decide whether On Payment GP commission is “earned but blocked pending cost” or “not earned until cost resolved.” This affects revenue/accrual timing and reports.
-
 ### Q4. Independent target progress
 
-**Question:** How is a valid Net Sales target credit recorded when the GP-based commission remains Pending Cost?
-
-**Current behavior (verified):**
-- `target_performance.compute_rows()` computes actuals from submitted Commission Entry ledger. GP missing COGS marks incomplete for GP metric (L1064-L1071, L1097-L1099). Reversal events use stored snapshots; missing GP snapshot marks incomplete (L1009-L1013).
-- CE stores target snapshots: `target_net_sales_company_amount`, `target_cogs_company_amount`, `target_gross_profit_company_amount`, `beneficiary_allocation_pct` (`commission_entry.json`, L809-L812 assignment).
-
-**Design resolution:**
-- **Net Sales targets:** may progress independently when Net Sales amount is deterministically known from the invoice row/snapshot, even if GP COGS is missing. This is consistent with current target logic where Net Sales does not require COGS.
+- **Net Sales targets:** may progress independently when Net Sales amount is deterministically known from the invoice row/snapshot, even if GP COGS is missing.
 - **GP/Gross Profit targets:** remain incomplete/pending until row-specific posted COGS is resolved. No valuation-rate fallback.
 - **Mechanism:** Pending Cost CE should still carry correct `target_net_sales_company_amount` and `beneficiary_allocation_pct` if those can be computed without COGS; `target_cogs_company_amount` and `target_gross_profit_company_amount` should be `None`/null until resolved. Target performance should continue to treat missing GP snapshot/cost as incomplete only for GP metric.
-- **Do not rely on evidence log alone.** Target performance reads CE fields/snapshots, not Pending Cost evidence records. Any Pending Cost model must preserve or populate CE target snapshot fields needed by `compute_rows`.
-- **Reporting:** Pending Cost dashboard/report must separately show Net Sales credited vs GP blocked to avoid misleading attainment.
+- **Do not rely on evidence log alone.** Target performance reads CE fields/snapshots, not Pending Cost evidence records.
 
 ### Q5. COGS resolution triggers
 
-**Question:** What is the reliable combination of triggers/rechecks for LCV submission, cancellation, reposting, and SLE changes, without assuming unsupported hooks?
-
-**Current behavior (verified):**
-- No LCV/SLE/repost hooks in `sales_commission_management/hooks.py` (L20-L71). No app code references LCV/repost/SLE hooks by grep.
-- Daily scheduler only runs `recompute_period_slabs` (L67-L71).
-- Cost resolver reads posted SLEs on demand (`target_performance._sum_outgoing_sle_cost`, L119-L139).
-
-**Design resolution:**
 - **Primary detection:** on-demand resolver check during a dedicated Pending Cost recheck job. The resolver is authoritative because it reads posted SLE state.
-- **Reliable trigger set (proposed):**
-  1. **Manual/controlled recheck action:** Commission Manager/Accounts Manager/System Manager button or whitelisted method with audit log; safe immediate workaround regardless of hooks.
-  2. **Scheduled fallback scan:** add a bounded scheduler job (hourly/daily configurable) that scans unresolved Pending Cost CEs/events in batches, ordered by oldest `cost_last_checked_at`, with lock/idempotency. This is required because hook support varies.
-  3. **Optional hook adapters (version-gated, verified at install/runtime):** if site has supported doc events/method hooks for `Landed Cost Voucher` submit/cancel, `Repost Item Valuation` completion/repost, or `Stock Ledger Entry` changes, enqueue recheck by affected voucher/item/warehouse. These must be feature-detected and documented per ERPNext/Frappe version; do not assume availability.
-  4. **Invoice lifecycle rechecks:** on Payment Entry submit/cancel/unreconcile and on relevant commission flows, opportunistically recheck Pending Cost rows for referenced invoices.
-- **LCV/repost/SLE change detection:** do not attempt to infer all affected sales rows from stock transactions inside the hook transaction. Instead enqueue a targeted recheck by source invoice row candidates or by item/warehouse/time window, then confirm by re-running `_resolve_posted_cost` for specific Pending Cost identities.
-- **Idempotency:** recheck jobs must record `cost_last_checked_at`, evidence hash, and no-op when unresolved state unchanged.
-
-**Non-invented rule:** The design must not claim LCV/SLE/repost hooks exist until verified in the target ERPNext/Frappe version. Implementation should ship with manual + scheduled recheck first.
+- **Reliable trigger set (proposed):** manual/controlled recheck action; scheduled fallback scan; optional version-gated hook adapters only when verified; opportunistic invoice-lifecycle rechecks on PE submit/cancel/unreconcile and relevant commission flows.
+- **Non-invented rule:** The design must not claim LCV/SLE/repost hooks exist until verified in the target ERPNext/Frappe version. Implementation should ship with manual + scheduled recheck first.
 
 ### Q6. Valuation drift
-
-**Question:** How to distinguish changes before accrual, after accrual but before payment, and after payment? Specify immutable adjustment/recovery workflow, marking accounting treatment requiring approval.
-
-**Current behavior (verified):**
-- Accrual is posted through `Commission Accrual Batch` with JE; valid posted accrual requires submitted batch and submitted JE (L15-L95, L257-L260+ accrual batch). Batch cancellation/reversal guards exist; accrual ledger is immutable by batch items.
-- Settlement creates reclassification/clearing/settlement effects; `reverse_commission_entries` blocks cancellation when reclassified/paid/recovered (L3394-L3429).
-- Payout status is derived from submitted `Commission Payout Event` ledger (payout/status.py L143-L176+); lifecycle submits Draft->Submitted trusted events (payout/lifecycle.py L6-L98).
-- CE target and earned financial snapshots are immutable by `CommissionEntry.validate` (L16-L59).
-
-**Design resolution:**
 
 | Timing | Detection | Allowed action | Accounting treatment |
 |---|---|---|---|
@@ -237,35 +175,12 @@ Source: `commission_entry.py` `handle_return_invoice` (L2841-L3060+), `reverse_c
 
 ### Q7. Returns and cancellations
 
-**Question:** How are Pending Cost records reversed or closed in `handle_return_invoice`, `reverse_commission_entries`, and settlement reclassification paths?
-
-**Current behavior (verified):**
-- `handle_return_invoice` (L2841+) creates Return Adjustment CEs proportional to returned quantities/amounts; uses original CE snapshots and may resolve posted COGS fallback for target snapshots (L2994-L3029). It assumes original earned entries and creates financial clawback amounts.
-- `reverse_commission_entries` (L3327+) creates full Cancellation Reversal for submitted CEs, negating amounts and target snapshots; blocks when reclassified/paid/recovered (L3394-L3429).
-- `reconcile_return_cancellation` (L3647+) recomputes required cumulative clawback after return cancellation and creates compensating entries.
-- Settlement validation/submit in `commission_settlement.py` locks entries and computes/creates settlement effects (L191+ observed). Payout/accrual guards depend on CE financial state.
-
-**Design resolution:**
-- **Pending Cost, before resolution (no financial recognition):**
-  - On invoice cancel: close Pending Cost CE as `Cancelled/Reversed-Pending` with zero financial deltas; create immutable evidence event. Do not create payable/accrual/payout-impacting clawback.
-  - On return: reduce/cancel Pending Cost proportionally by returned quantity/row allocation. If fully returned, close Pending Cost. No collection/payable/settlement amounts.
-  - On return cancellation: recompute Pending Cost required state from remaining submitted returns; restore/reopen only through controlled idempotent transition.
+- **Pending Cost, before resolution (no financial recognition):** on invoice cancel, close Pending Cost CE as `Cancelled/Reversed-Pending` with zero financial deltas; on return, reduce/cancel Pending Cost proportionally by returned quantity/row allocation; on return cancellation, recompute Pending Cost required state from remaining submitted returns; restore/reopen only through controlled idempotent transition.
 - **Pending Cost after resolution (financially recognized):** treat as normal CE; existing `handle_return_invoice`, `reverse_commission_entries`, `reconcile_return_cancellation`, accrual/settlement/payout guards apply.
 - **Pending Cost resolved but blocked by adjustment:** block settlement/payout until adjustment processed; return/cancel paths must create adjustment-aware reversal entries.
 - **Settlement reclassification:** Pending Cost CEs must be excluded from settlement selection and validation. If somehow included, validation must throw with reason `Pending Cost not eligible`.
-- **Trace requirement before implementation:** inspect `handle_return_invoice` end-to-end (beyond L3060) and settlement submit/reclassification functions to confirm every financial field written for Return Adjustment/Cancellation Reversal has a Pending Cost-safe branch.
 
 ### Q8. Concurrency and idempotency
-
-**Question:** Define deterministic identities and locking for initial Pending Cost creation, cost resolution, repeated valuation changes, and retry after partial failure.
-
-**Current behavior (verified):**
-- CE idempotency key: `_event_key(source_doctype, source_name, source_row, plan, pool_code, beneficiary_type, beneficiary, event_type)` (L198-L219). `_insert_entry` checks existing by `event_key` and handles `DuplicateEntryError` (L732-L749, L868-L877).
-- `update_commission_payment_status` locks invoice, PE reference rows, PE rows as needed, and CE rows `FOR UPDATE` (L3984-L4124).
-- `reverse_commission_entries` locks CE rows in deterministic order and re-reads (L3358-L3390).
-- Settlement/accrual validation lock CE rows with `FOR UPDATE` (accrual L477-L481, settlement L201-L211).
-
-**Design resolution:**
 
 | Operation | Deterministic identity | Locking | Retry behavior |
 |---|---|---|---|
@@ -274,8 +189,6 @@ Source: `commission_entry.py` `handle_return_invoice` (L2841-L3060+), `reverse_c
 | Cost resolution | `PendingCostResolved|event_key|cost_resolution_version+1|resolved_evidence_hash` | Lock CE row and any related target/adjustment rows in deterministic name order; verify current `cost_resolution_version`. | If version changed, re-read and no-op if already resolved with same evidence; otherwise create next adjustment. |
 | Repeated valuation changes / reopen | `PendingCostReopened|event_key|new_evidence_hash|observed_source` and adjustment event key `CostAdjustment|event_key|from_version|to_version` | Same CE row lock; block when settlement/payout/accrual adjustment in progress; serialize by source row lock. | Idempotent by evidence hash/version transition; duplicate trigger => no-op. |
 | Retry after partial failure | Operation log row with status `Started/Completed/Failed`, idempotency key, payload hash | Transaction boundary per operation; never hold external repost transaction open while writing CE adjustments. | Worker retries read operation log; Completed => no-op, Failed/Started stale => re-evaluate from current DB state. |
-
-**Additional rule:** all Pending Cost transitions must be safe under duplicate scheduler runs, duplicate hook delivery, and concurrent PE submit/cancel/unreconcile.
 
 ## 5. Proposed State Machine
 
@@ -322,7 +235,7 @@ Source: `commission_entry.py` `handle_return_invoice` (L2841-L3060+), `reverse_c
 | Hooks | `sales_commission_management/hooks.py` | `doc_events`, `scheduler_events` L20-L71 |
 | CE controller | `doctype/commission_entry/commission_entry.py` | `CommissionEntry.validate` L8-L72; `_resolve_posted_cost` L171-L182; `_event_key` L198-L219; `_calculate_basis` L494-L579; `_insert_entry` L612-L878; `generate_commission_entries` L1352-L1709+; `generate_commission_on_payment` L2194-L2277; `handle_return_invoice` L2841-L3060+; `reverse_commission_entries` L3327-L3506+; `reconcile_return_cancellation` L3647-L3806+; `update_commission_payment_status` L3926-L4145+ |
 | CE schema | `doctype/commission_entry/commission_entry.json` | `event_type` options include Invoice Earned/Collection/Return Adjustment/Cancellation Reversal/Manual Adjustment/Settlement Reservation/Settlement Reversal; `status` Earned/Accrued/Payable/Partially Paid/Paid/Reserved/Reversed/Adjusted; accrual/collection/settlement status fields; read-only financial fields |
-| Collection Event schema | `doctype/commission_collection_event/commission_collection_event.json` | Child table used by CE; event key/operation id fields present in code paths (not fully re-read here) |
+| Collection Event schema | `doctype/commission_collection_event/commission_collection_event.json` | Child table used by CE; event key/operation id fields present in code paths |
 | Target performance | `target_performance.py` | `_sum_outgoing_sle_cost` L119-L139; `_resolve_posted_cost` L142-L259; `compute_rows` L648 (grep), missing COGS incomplete behavior L983-L1013, L1064-L1071, L1097-L1099 |
 | Accrual batch | `doctype/commission_accrual_batch/commission_accrual_batch.py` | `_accrued_for_entry` L15-L95; `_validate_items` L470-L589; `fetch_unaccrued_entries` L680-L751 |
 | Settlement | `doctype/commission_settlement/commission_settlement.py` | `_validate_entries` L191-L260+; account resolution/guards L1-L154 |
@@ -334,60 +247,92 @@ Source: `commission_entry.py` `handle_return_invoice` (L2841-L3060+), `reverse_c
 
 | Topic | Existing behavior (verified) | Proposed behavior | Finance/Product decision |
 |---|---|---|---|
-| GP missing COGS on submit | `_calculate_basis` throws; generation blocks (L523-L535, L1697) | Create Pending Cost CE/evidence, no throw, no financial eligibility | Accept Pending Cost visibility and operational workflow |
-| On Payment + missing COGS | Payment-triggered forced generation would hit GP throw path | Create blocked Pending Cost; do not accrue/pay | Is commission “earned pending cost” or “not earned until resolved”? |
-| Net Sales vs GP target | GP missing COGS marks target incomplete; Net Sales can compute (target_performance L1064-L1071, L1097-L1099) | Keep GP incomplete; allow Net Sales credit only with deterministic snapshot | Confirm target policy and dashboard wording |
-| COGS change after payment | No explicit Pending Cost flow; reversal/adjustment guards exist for cancellation/paid cases | Immutable adjustment + recovery workflow | Recovery mechanism, approvals, GL period treatment |
-| Non-stock GP items | Resolver returns `None` for non-stock (target_performance L153-L158) | Block as Pending Cost or treat as config/policy exception | Define non-stock GP policy |
-| Bundle/packed items | No explicit bundle cost composition in resolver | Deterministic bundle identity; block unresolved bundles | Define bundle costing policy |
+| GP missing COGS on submit | `_calculate_basis` throws; generation blocks (L523-L535, L1697) | Create Pending Cost CE/evidence, no throw, no financial eligibility | DR-01, DR-02, DR-03 |
+| On Payment + missing COGS | Payment-triggered forced generation would hit GP throw path | Create blocked Pending Cost; do not accrue/pay | DR-04 |
+| Net Sales vs GP target | GP missing COGS marks target incomplete; Net Sales can compute (target_performance L1064-L1071, L1097-L1099) | Keep GP incomplete; allow Net Sales credit only with deterministic snapshot | DR-08 |
+| COGS change after payment | No explicit Pending Cost flow; reversal/adjustment guards exist for cancellation/paid cases | Immutable adjustment + recovery workflow | DR-05, DR-06 |
+| Non-stock GP items | Resolver returns `None` for non-stock (target_performance L153-L158) | Block as Pending Cost or treat as config/policy exception | DR-02 |
+| Bundle/packed items | No explicit bundle cost composition in resolver | Deterministic bundle identity; block unresolved bundles | DR-03 |
+| Manual cost override | No manual override path; resolver is SLE-based | Posted SLE evidence only initially; manual override requires separate approved controls | DR-07 |
 
-## 8. Test Matrix (covers the 8 critical questions)
+## 8. Test Matrix (Required for Implementation; Not Executed)
 
-| # | Question | Scenario | Expected result | Evidence/assertions |
+The following matrix covers the eight critical decision areas. It is a **required regression/implementation test plan**, not evidence of executed tests.
+
+| # | Decision area | Scenario | Expected result | Evidence/assertions |
 |---|---|---|---|---|
-| 1 | Immutability | Attempt to resolve Pending Cost by normal `doc.save()` changing earned/basis/snapshot | Blocked by `CommissionEntry.validate` | Validation error for immutable field; only controlled service may transition allowed fields |
-| 1 | Immutability | Controlled Pending Cost transition service updates allowed status fields | Succeeds with audit log/evidence | `db.set_value`/allowlisted fields only; immutable snapshots unchanged |
-| 2 | Creation before calculation | SI submit with GP rule and missing SLE for stock row | Invoice submits; Pending Cost CE created; no throw | CE has deterministic `event_key`, zero financial eligibility, missing-cost evidence |
-| 2 | Creation before calculation | Duplicate submit/retry after partial failure | No duplicate CE | Same `event_key`, DuplicateEntryError/no-op |
-| 3 | On Payment | Payment Entry submit triggers On Payment GP plan, COGS missing | Pending Cost CE created/maintained; no payable amount | `generate_commission_on_payment` path does not throw; CE not Payable |
-| 3 | On Payment | Partial payments before resolution, then another PE | Cumulative ratio recalculated but Pending Cost remains blocked | `collection_eligible_amount`/`payable_amount` stay 0 or blocked until resolved |
-| 3 | On Payment | Multiple PEs after resolution | Eligibility follows cumulative ratio once | `update_commission_payment_status` applies normal rules after resolution |
-| 4 | Target progress | Net Sales target + GP commission Pending Cost same invoice row | Net Sales target credit recorded if snapshot valid; GP target incomplete | `target_net_sales_company_amount` present; GP target incomplete/no GP credit |
-| 4 | Target progress | GP target only, missing COGS | Incomplete/blocked, no actual GP credit | `target_performance` incomplete flag; no payable GP commission |
-| 5 | COGS triggers | Manual recheck after SLE appears | Resolves Pending Cost once | evidence `Resolved`, version increment, idempotent second run |
-| 5 | COGS triggers | Scheduled scan with duplicate triggers/repost storms | One effective resolution/transition | lock + evidence hash/version dedupe |
-| 5 | COGS triggers | LCV submit/cancel/repost changes cost (when adapter enabled) | Affected Pending Cost rows enqueued and rechecked | no assumption of hook availability; fallback scan covers missed events |
-| 6 | Valuation drift | Cost resolved before accrual | Normal resolved CE enters accrual eligibility | no adjustment JE needed |
-| 6 | Valuation drift | COGS changes after accrual, before payment | Adjustment/reversal-reaccrual workflow created; no in-place mutation | accrual batch/JE immutable; CE marked adjustment-required until processed |
-| 6 | Valuation drift | COGS changes after payment | Recovery case created; payout blocked/frozen as policy | no paid ledger rewrite; Finance/Product-approved recovery path required |
-| 7 | Returns/cancellations | SI cancel before Pending Cost resolution | Pending Cost closed/cancelled, zero financial impact | no payable/accrual/payout deltas |
-| 7 | Returns/cancellations | Return before resolution (partial/full) | Pending Cost reduced/closed proportionally | no financial clawback amount created |
-| 7 | Returns/cancellations | Cancel/return after resolution and settlement/payment | Existing reversal guards apply; adjustment-aware audit | `reverse_commission_entries` guard behavior preserved |
-| 8 | Concurrency/idempotency | Concurrent PE submit + recheck + scheduler scan | Single consistent state transition | row locks, version checks, no duplicate payable/resolved CE |
-| 8 | Concurrency/idempotency | Retry after partial failure during resolution | Operation resumes or no-ops safely | operation log/evidence hash prevents duplicate financial recognition |
+| 1 | DR-01 visibility/immutability | Attempt to resolve Pending Cost by normal `doc.save()` changing earned/basis/snapshot | Blocked by `CommissionEntry.validate` | Validation error for immutable field; only controlled service may transition allowed fields |
+| 1 | DR-01 | Controlled Pending Cost transition service updates allowed status fields | Succeeds with audit log/evidence | `db.set_value`/allowlisted fields only; immutable snapshots unchanged |
+| 2 | DR-02 creation/non-stock | SI submit with GP rule and missing SLE for stock row | Invoice submits; Pending Cost CE created; no throw | CE has deterministic `event_key`, zero financial eligibility, missing-cost evidence |
+| 2 | DR-02 | Duplicate submit/retry after partial failure | No duplicate CE | Same `event_key`, DuplicateEntryError/no-op |
+| 3 | DR-03 bundles | Bundle/packed item with incomplete row-level cost attribution | Pending Cost/blocked per approved policy | No GP payable/eligible amount; evidence identifies unresolved bundle rows |
+| 3 | DR-03 | Bundle with complete posted row-level attribution | Resolves only through approved deterministic path | Cost evidence traceable to row-level posted SLEs; no valuation fallback |
+| 4 | DR-04 On Payment | Payment Entry submit triggers On Payment GP plan, COGS missing | Pending Cost CE created/maintained; no payable amount | `generate_commission_on_payment` path does not throw; CE not Payable |
+| 4 | DR-04 | Partial payments before resolution, then another PE | Cumulative ratio recalculated but Pending Cost remains blocked | `collection_eligible_amount`/`payable_amount` stay 0 or blocked until resolved |
+| 4 | DR-04 | Multiple PEs after resolution | Eligibility follows cumulative ratio once | `update_commission_payment_status` applies normal rules after resolution |
+| 5 | DR-05 post-accrual | COGS changes after accrual, before payment | Adjustment/reversal-reaccrual workflow created; no in-place mutation | Accrual batch/JE immutable; CE marked adjustment-required until processed |
+| 5 | DR-05 | Cost resolved before accrual | Normal resolved CE enters accrual eligibility | No adjustment JE needed |
+| 6 | DR-06 post-payment | COGS changes after payment | Recovery case created; payout blocked/frozen as policy | No paid ledger rewrite; Finance/Product-approved recovery path required |
+| 6 | DR-06 | Post-settlement unpaid cost change | Settlement frozen/reversed/reissued per approved policy | No silent settlement mutation |
+| 7 | DR-07 manual override | Unauthorized/manual COGS override attempt | Rejected | No mutation of resolved cost/commission without approved control path |
+| 7 | DR-07 | Approved manual override control (only if separately approved) | Immutable audit trail and approval evidence required | Override cannot bypass audit/approval records |
+| 8 | DR-08 target/reporting | Net Sales target + GP commission Pending Cost same invoice row | Net Sales target credit recorded if snapshot valid; GP target incomplete | `target_net_sales_company_amount` present; GP target incomplete/no GP credit |
+| 8 | DR-08 | GP target only, missing COGS | Incomplete/blocked, no actual GP credit | `target_performance` incomplete flag; no payable GP commission |
+| All | Concurrency/idempotency | Concurrent PE submit + recheck + scheduler scan | Single consistent state transition | Row locks, version checks, no duplicate payable/resolved CE |
+| All | Returns/cancellations | SI cancel/return before Pending Cost resolution | Pending Cost closed/cancelled, zero financial impact | No payable/accrual/payout deltas |
+| All | Returns/cancellations | Cancel/return after resolution and settlement/payment | Existing reversal guards apply; adjustment-aware audit | `reverse_commission_entries` guard behavior preserved |
 
-## 9. Blocking Finance/Product Decisions
+## 9. Decision Register (Finance/Product Sign-Off Required)
 
-1. **Provisional amount visibility:** show zero eligible with provisional audit snapshot, or show provisional amount in UI/reporting with clear “not payable” label?
-2. **Non-stock/service GP items:** are they Pending Cost, not applicable, or configuration errors when GP basis applies?
-3. **Bundle/packed-item costing:** rollup packed-item posted SLE cost, parent-only, or block unresolved bundles?
-4. **On Payment + missing COGS:** treat as earned-but-blocked or not-earned-until-resolved?
-5. **Post-accrual COGS change:** automatic reversal/reaccrual vs manual adjustment batch; period-close handling.
-6. **Post-payment COGS change:** recovery mechanism (future deduction, recovery document, manual JE, write-off) and approval authority.
-7. **Manual override:** can authorized users override COGS, or must resolution come only from posted SLE evidence?
-8. **Target/reporting policy:** how dashboards communicate Net Sales credited vs GP Pending Cost/incomplete.
+**Status rule:** All decisions below are **Pending Approval**. The recommended defaults are architectural recommendations only. They are **not approved** and **must not be treated as authorization to implement**.
 
-## 10. Implementation Contract Readiness
+| Decision ID | Exact decision question | Recommended default (proposed, not approved) | Financial and operational rationale | Trade-offs and risks | Impacted application files/functions | Required regression tests | Approver | Approval date | Decision status |
+|---|---|---|---|---|---|---|---|---|---|
+| DR-01 | When GP COGS is missing, what provisional commission visibility should users see? | Show pending status and calculation context, but no eligible commission amount. | Prevents premature payable/accrual signals while preserving operational visibility into why commission is blocked. | Users may want a provisional number; showing it risks being mistaken for payable/earned eligibility. Hiding it requires clear UX and reporting. | `doctype/commission_entry/commission_entry.py` (`_calculate_basis`, `generate_commission_entries`, `_insert_entry`, `update_commission_payment_status`); `doctype/commission_entry/commission_entry.json`; `target_performance.py`; report/UI surfaces for Commission Entry and target dashboards. | Pending Cost visibility tests; no-payable/no-accrual/no-settlement assertions; status/report rendering tests; immutability/controlled transition tests. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-02 | How should non-stock/service items be handled when a GP commission basis applies? | Explicitly configure as Not Applicable or reject unsupported GP configuration. | Current resolver returns `None` for non-stock items; silently treating them as Pending Cost can create permanent blockage, while silent fallback would be financially unsafe. | Strict rejection may require plan/data cleanup; Not Applicable requires explicit configuration semantics and reporting. | `target_performance.py` (`_resolve_posted_cost`); `doctype/commission_entry/commission_entry.py` (`_resolve_posted_cost`, `_calculate_basis`, generation path); `doctype/commission_plan/commission_plan.json` or rule/config schema if new configuration is approved. | Non-stock GP rule tests; configuration validation tests; no silent payable creation; Pending Cost/not-applicable behavior per approved option. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-03 | How should bundle/packed-item costing be handled for GP commission? | Require reliable row-level cost attribution; otherwise remain Pending. | Bundle cost rollups can misstate GP if component costs, returns, or reposts are not traceably attributed to the sold row. | May delay commission recognition for bundles; requires clear evidence and operational recheck path. | `target_performance.py` (`_resolve_posted_cost`, `_sum_outgoing_sle_cost`); `doctype/commission_entry/commission_entry.py` generation/resolution paths; potential bundle identity/evidence fields in `commission_entry.json`. | Bundle/packed-item missing-cost tests; resolved bundle attribution tests; no valuation fallback; duplicate/recheck idempotency tests. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-04 | For On Payment plans with missing COGS, what happens at payment time? | Record collection independently; commission remains blocked until cost resolution. | Preserves cash/collection facts without recognizing GP commission before cost is known. Avoids overstating payable commission. | Sales/ops may expect On Payment commission visibility at payment; requires clear blocked-state communication. | `doctype/commission_entry/commission_entry.py` (`generate_commission_on_payment`, `generate_commission_entries`, `update_commission_payment_status`); `hooks.py` Payment Entry handlers; `payout/unreconciliation.py` where collection/allocation behavior intersects. | Partial payment tests; multiple PE tests; POS submit tests; blocked Pending Cost with collection evidence; post-resolution cumulative eligibility tests. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-05 | How should post-accrual cost changes be handled? | Controlled reversal/adjustment with Finance approval. | Accrual batches/JEs are accounting events; in-place mutation creates audit and GL integrity risk. | Slower operational correction; requires adjustment workflow, permissions, and period-close policy. | `doctype/commission_accrual_batch/commission_accrual_batch.py`; `doctype/commission_entry/commission_entry.py` (controlled transition/adjustment services); settlement/payout guards in `commission_settlement.py`, `payout/status.py`, `payout/lifecycle.py`. | Pre-accrual resolution tests; post-accrual COGS delta tests; no in-place CE/accrual mutation; adjustment/reversal batch tests; period handling tests. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-06 | How should post-payment cost changes be handled? | Separate recovery/offset workflow; no automatic deduction. | Paid commissions may involve legal/HR/payroll constraints; automatic deduction can be unauthorized or operationally unsafe. | Recovery may be slower and may require manual Finance action; potential unrecoverable amounts need write-off policy. | `doctype/commission_entry/commission_entry.py`; `payout/status.py`; `payout/lifecycle.py`; `doctype/commission_settlement/commission_settlement.py`; potential recovery/adjustment DocType or workflow if approved. | Post-payment COGS delta tests; no paid ledger rewrite; payout freeze/block tests; recovery case/audit trail tests; write-off/approval path tests if approved. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-07 | May COGS be manually overridden to resolve Pending Cost? | Posted SLE evidence only initially; manual override requires separately approved controls. | The current resolver is designed around traceable posted SLE evidence. Manual overrides without strict controls create audit and fraud risk. | Some legitimate edge cases may remain blocked until inventory/posting is corrected; separate control design is needed for overrides. | `target_performance.py` (`_resolve_posted_cost`); `doctype/commission_entry/commission_entry.py` resolution/recheck services; permission/audit controls; any future override DocType/workflow only if separately approved. | Unauthorized override rejection tests; resolver uses posted SLE evidence only; audit-log tests; if override approved later, immutable approval/evidence tests. | TBD (Finance/Product) | TBD | Pending Approval |
+| DR-08 | How should target/reporting behave when Net Sales is known but GP is unresolved? | Net Sales confirmed independently; GP visibly incomplete until resolution. | Aligns with current target behavior where Net Sales can be computed without COGS but GP cannot be safely computed. | Requires careful dashboard/report wording to avoid confusion between credited Net Sales and blocked GP commission. | `target_performance.py` (`compute_rows`); `doctype/commission_entry/commission_entry.py` target snapshot population; reporting/dashboard surfaces consuming target and Pending Cost states. | Net Sales credited with missing GP tests; GP target incomplete tests; reporting state tests; no GP payable/eligible amount while Pending Cost. | TBD (Finance/Product) | TBD | Pending Approval |
 
-**Not ready for implementation commit.** The design is directionally sound but requires explicit decisions on immutability transition mechanism, Pending Cost status/schema, On Payment semantics, and post-payment recovery policy. Option 1 and Option 3 remain blocked until Finance/Product sign-off.
+## 10. Authorization Policy Sign-Off (Separate from Commission Accounting Decisions)
 
-## 11. Review Completion Checklist
+This section is a **separate sign-off area**. It must be approved independently of DR-01 through DR-08. No implementation may use authorization behavior outside this approved policy.
 
-- [x] Reviewed current source files and key functions listed above.
-- [x] Updated design document with exact references and observed line numbers.
-- [x] Added explicit existing/proposed/decision-needed distinctions.
-- [x] Added state-transition table, transaction boundaries, and retry behavior.
-- [x] Added test matrix covering the eight critical questions.
-- [x] Listed blocking Finance/Product decisions.
-- [x] No application code changed.
-- [x] No tests, migrations, scans, or commits executed as part of this review.
+| Authorization control | Proposed policy (pending sign-off) | Rationale | Risks if ignored | Impacted files/functions (expected) | Required tests | Approver | Approval date | Status |
+|---|---|---|---|---|---|---|---|---|
+| Company isolation | Commission data access must be scoped to the user's authorized Company context. A user must not receive Commission Entry, Pending Cost, target, settlement, payout, or evidence data for companies they are not authorized to access. | Prevents cross-company data leakage in multi-company deployments. | Confidential financial leakage; incorrect operational decisions; audit/compliance exposure. | `doctype/commission_entry/commission_entry.py` query/report helpers; report modules under `report/`; dashboard/target performance access paths; any whitelisted APIs added for Pending Cost/recheck. | Permission tests for unauthorized company access; report/query filtering tests; multi-company regression tests. | TBD (Security/Product/Finance) | TBD | Pending Approval |
+| Beneficiary access | Beneficiaries may access only records where they are the authorized beneficiary (or where an explicitly approved role grants broader access). Beneficiary self-service views must not expose other beneficiaries' amounts, evidence, or adjustment details. | Limits sensitive compensation data to least privilege. | Compensation data leakage; internal trust/compliance issues. | Commission Entry list/report filters; target performance and dashboard APIs; any Pending Cost evidence UI/API. | Beneficiary-only access tests; manager/admin role tests; no cross-beneficiary data leak tests. | TBD (Security/Product/Finance) | TBD | Pending Approval |
+| Unsafe Company read-permission fallback | **Explicitly prohibited.** The implementation must not fall back to broad Company read permission as a substitute for Commission Entry/beneficiary/company-scope authorization. | Company read access is not equivalent to commission-data entitlement. A fallback can silently grant excessive access. | Privilege escalation/data exposure through permissive fallback behavior. | Any permission guard in `commission_entry.py`, report query builders, whitelisted methods, and target/report endpoints. | Negative tests proving Company read permission alone does not grant unauthorized commission data access; regression tests for explicit role/company/beneficiary checks. | TBD (Security/Product/Finance) | TBD | Pending Approval |
+
+## 11. Implementation Contract
+
+### 11.1 Contract rules
+
+1. **No implementation before approval.** Implementation may proceed only when all relevant decisions are approved and recorded in this document (or an explicitly linked signed addendum). "Relevant decisions" includes DR-01 through DR-08 for Pending Cost behavior and the Authorization Policy Sign-Off for any exposed data/access path.
+2. **No default-as-approval.** Unapproved defaults must never be treated as authorization to code, configure, migrate, or release behavior.
+3. **Documentation-only until sign-off.** This document is a design/sign-off artifact. It does not authorize schema changes, hooks, migrations, background jobs, UI changes, or production logic changes.
+4. **Evidence before claims.** Any future implementation must provide test evidence, migration/scans as applicable, and explicit mapping from approved decisions to code changes.
+5. **Immutable accounting safety.** No implementation may silently mutate submitted accrual, settlement, payout, or paid ledgers. Post-accrual/payment changes require immutable adjustment/recovery workflows approved by Finance/Product.
+6. **No unsupported hook assumptions.** COGS recheck implementation must not claim LCV/SLE/repost hook coverage unless verified against the target ERPNext/Frappe version and documented.
+7. **Authorization is mandatory.** Any data surface introduced or modified by Pending Cost must enforce company isolation, beneficiary access rules, and must not include the prohibited Company read-permission fallback.
+
+### 11.2 Required sign-off package before implementation planning
+
+- [ ] DR-01 approved and recorded.
+- [ ] DR-02 approved and recorded.
+- [ ] DR-03 approved and recorded.
+- [ ] DR-04 approved and recorded.
+- [ ] DR-05 approved and recorded.
+- [ ] DR-06 approved and recorded.
+- [ ] DR-07 approved and recorded.
+- [ ] DR-08 approved and recorded.
+- [ ] Authorization Policy Sign-Off approved and recorded.
+- [ ] Implementation scope mapped to approved decisions.
+- [ ] Regression test plan approved for impacted flows.
+
+### 11.3 Readiness statement
+
+**Not ready for implementation commit or implementation planning.** This document is refined for Finance/Product sign-off. All eight decision-register items and the separate authorization policy sign-off remain Pending Approval. No Python changes, schema changes, migrations, tests claimed as passed, or implementation commits are authorized by this revision.
