@@ -181,15 +181,135 @@ class TestCommissionEngine(IntegrationTestCase):
         entry.insert(ignore_permissions=True)
         entry.submit()
 
-        fields = [
-            ("target_net_sales_company_amount", 900),
-            ("target_cogs_company_amount", 500),
-            ("target_gross_profit_company_amount", 300),
-            ("beneficiary_allocation_pct", 70),
-        ]
-        for fieldname, value in fields:
+        original_values = {
+            "target_net_sales_company_amount": 1000,
+            "target_cogs_company_amount": 600,
+            "target_gross_profit_company_amount": 400,
+            "beneficiary_allocation_pct": 100,
+        }
+        for fieldname, original in original_values.items():
+            mutated = {
+                "target_net_sales_company_amount": 900,
+                "target_cogs_company_amount": 500,
+                "target_gross_profit_company_amount": 300,
+                "beneficiary_allocation_pct": 70,
+            }[fieldname]
             submitted = frappe.get_doc("Commission Entry", entry.name)
-            submitted.set(fieldname, value)
+            submitted.set(fieldname, mutated)
             with self.assertRaises(frappe.ValidationError, msg=fieldname):
-                submitted.validate()
+                submitted.save(ignore_permissions=True)
+
+            reloaded = frappe.get_doc("Commission Entry", entry.name)
+            self.assertEqual(reloaded.get(fieldname), original, msg=fieldname)
+
+    def test_resolve_posted_cost_is_row_specific_for_duplicate_item_codes(self):
+        """Duplicate item codes on one invoice must not share SLE cost across rows."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _resolve_posted_cost,
+        )
+
+        item_a = SimpleNamespace(name="SII-A", item_code="ITEM-A", parent="SINV-1")
+        item_b = SimpleNamespace(name="SII-B", item_code="ITEM-A", parent="SINV-1")
+
+        def fake_get_all(doctype, filters=None, fields=None, **kwargs):
+            if doctype != "Stock Ledger Entry":
+                return []
+            if filters.get("voucher_detail_no") == "SII-A":
+                return [{"stock_value_difference": -600, "actual_qty": -2}]
+            if filters.get("voucher_detail_no") == "SII-B":
+                return [{"stock_value_difference": -400, "actual_qty": -1}]
+            return []
+
+        with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            return_value=1,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            side_effect=lambda *args, **kwargs: None,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_all",
+            side_effect=fake_get_all,
+        ):
+            cost_a = _resolve_posted_cost(item_a, "Test Co", "USD")
+            cost_b = _resolve_posted_cost(item_b, "Test Co", "USD")
+
+        self.assertEqual(cost_a, 600.0)
+        self.assertEqual(cost_b, 400.0)
+
+    def test_resolve_posted_cost_dn_row_mapping_is_specific(self):
+        """DN-linked SI rows must resolve COGS by corresponding DN item row."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _resolve_posted_cost,
+        )
+
+        item_a = SimpleNamespace(
+            name="SII-A",
+            item_code="ITEM-A",
+            parent="SINV-1",
+            dn_detail="DNI-A",
+            delivery_note="DN-1",
+        )
+        item_b = SimpleNamespace(
+            name="SII-B",
+            item_code="ITEM-A",
+            parent="SINV-1",
+            dn_detail="DNI-B",
+            delivery_note="DN-1",
+        )
+
+        def fake_get_all(doctype, filters=None, fields=None, **kwargs):
+            if doctype != "Stock Ledger Entry":
+                return []
+            self.assertEqual(filters.get("voucher_type"), "Delivery Note")
+            self.assertEqual(filters.get("voucher_no"), "DN-1")
+            if filters.get("voucher_detail_no") == "DNI-A":
+                return [{"stock_value_difference": -600, "actual_qty": -2}]
+            if filters.get("voucher_detail_no") == "DNI-B":
+                return [{"stock_value_difference": -400, "actual_qty": -1}]
+            return []
+
+        with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            return_value=1,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            side_effect=lambda *args, **kwargs: None,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_all",
+            side_effect=fake_get_all,
+        ):
+            self.assertEqual(_resolve_posted_cost(item_a, "Test Co", "USD"), 600.0)
+            self.assertEqual(_resolve_posted_cost(item_b, "Test Co", "USD"), 400.0)
+
+    def test_resolve_posted_cost_returns_none_when_dn_row_mapping_unreliable(self):
+        """If DN mapping cannot be established reliably, COGS must not be guessed."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _resolve_posted_cost,
+        )
+
+        item = SimpleNamespace(name="SII-A", item_code="ITEM-A", parent="SINV-1")
+
+        with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            return_value=1,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            side_effect=lambda doctype, name, field=None, *args, **kwargs: "DN-1"
+            if doctype == "Sales Invoice" and field == "delivery_note"
+            else None,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_all",
+            return_value=[{"stock_value_difference": -1000, "actual_qty": -3}],
+        ) as mock_get_all:
+            self.assertIsNone(_resolve_posted_cost(item, "Test Co", "USD"))
+            mock_get_all.assert_not_called()
 

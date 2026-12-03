@@ -735,7 +735,6 @@ def compute_rows(filters=None):
                             continue
                         if ev_date < bfrom or ev_date > bto:
                             continue
-                        operation_identity = ev.get("allocation_operation_id") or ev.get("event_key") or ev.get("name")
                         source_identity = ev.get("collection_source_key")
                         if not source_identity:
                             # Legacy fallback: derive a payment-reference identity so
@@ -750,9 +749,16 @@ def compute_rows(filters=None):
                             else:
                                 source_identity = ev.get("event_key") or ev.get("name")
                         # Dedup by allocation operation/revision identity AND source row.
-                        # collection_source_key is a stable grouping identity only.
+                        # collection_source_key is a stable cross-entry grouping identity;
+                        # event_key includes CE identity and must not be preferred over it
+                        # for historical records without allocation_operation_id.
                         item_identity = row_name or e.get("item_code") or e.get("name")
-                        dedup_identity = operation_identity or source_identity
+                        dedup_identity = (
+                            ev.get("allocation_operation_id")
+                            or source_identity
+                            or ev.get("event_key")
+                            or ev.get("name")
+                        )
                         dedup_key = (
                             (eben, dedup_identity, item_identity)
                             if credit_method == "Allocated Share"

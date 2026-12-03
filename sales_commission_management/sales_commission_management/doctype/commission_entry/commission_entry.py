@@ -170,92 +170,115 @@ def _is_sales_person_group(name):
 
 def _resolve_posted_cost(item, company, company_currency):
     """Attempt to resolve actual posted cost for an item row from Stock Ledger Entry.
-    Returns cost in company currency (positive outgoing cost), or None if no traceable source exists."""
+
+    Returns cost in company currency (positive outgoing cost), or None if no
+    traceable row-specific source exists. Row specificity is mandatory: summing
+    voucher/item-code SLE rows across different invoice/DN rows can misstate
+    duplicate item codes.
+    """
     item_code = getattr(item, "item_code", None)
     if not item_code:
         return None
     is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
     if not is_stock:
         return None
-    voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
-    if not voucher_no:
-        return None
-    # Cache the delivery_note lookup per voucher (request-scoped) so we don't
-    # query Sales Invoice once per item row.
-    cache = getattr(frappe.local, "commission_dn_cache", None)
-    if cache is None:
-        cache = {}
-        try:
-            frappe.local.commission_dn_cache = cache
-        except Exception:
-            cache = None
-    dn = None
-    if cache is not None and voucher_no in cache:
-        dn = cache[voucher_no]
-    else:
-        try:
-            dn = frappe.db.get_value("Sales Invoice", voucher_no, "delivery_note")
-        except Exception:
-            dn = None
-        if cache is not None:
-            cache[voucher_no] = dn
-    # Prefer the Delivery Note as the posted-cost source when the invoice is linked
-    # to one; otherwise use the Sales Invoice's own stock movement. Never sum
-    # both sources, to avoid double-counting the same outgoing movement.
-    if dn:
-        voucher_types = ["Delivery Note"]
-        voucher_no_for_lookup = dn
-    else:
-        voucher_types = ["Sales Invoice"]
-        voucher_no_for_lookup = voucher_no
 
-    for vt in voucher_types:
+    voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
+    item_row_name = getattr(item, "name", None)
+    if not voucher_no or not item_row_name:
+        return None
+
+    dn_cache = getattr(frappe.local, "commission_dn_cache", None)
+    if dn_cache is None:
+        dn_cache = {}
         try:
-            # Only outgoing movements (actual_qty < 0) that are not cancelled.
-            sle_rows = frappe.get_all(
-                "Stock Ledger Entry",
-                filters={
-                    "voucher_type": vt,
-                    "voucher_no": voucher_no_for_lookup,
-                    "item_code": item_code,
-                    "is_cancelled": 0,
-                },
-                fields=["stock_value_difference", "actual_qty"],
-            )
-            total_cost = 0.0
-            found = False
-            for r in sle_rows:
-                if flt(r.get("actual_qty")) >= 0:
-                    continue
-                total_cost += abs(flt(r.get("stock_value_difference")))
-                found = True
-            if found:
-                return flt(total_cost, 6)
+            frappe.local.commission_dn_cache = dn_cache
         except Exception:
-            continue
-    # Fallback: try by voucher_detail_no (Delivery Note line linkage)
+            dn_cache = None
+
+    if dn_cache is not None and voucher_no in dn_cache:
+        header_dn = dn_cache[voucher_no]
+    else:
+        try:
+            header_dn = frappe.db.get_value("Sales Invoice", voucher_no, "delivery_note")
+        except Exception:
+            header_dn = None
+        if dn_cache is not None:
+            dn_cache[voucher_no] = header_dn
+
+    dn_detail = getattr(item, "dn_detail", None)
+    item_delivery_note = getattr(item, "delivery_note", None)
+    if (not dn_detail or not item_delivery_note) and item_row_name:
+        try:
+            row_info = frappe.db.get_value(
+                "Sales Invoice Item",
+                item_row_name,
+                ["dn_detail", "delivery_note"],
+                as_dict=True,
+            )
+        except Exception:
+            row_info = None
+        if row_info:
+            if not dn_detail:
+                dn_detail = row_info.get("dn_detail")
+            if not item_delivery_note:
+                item_delivery_note = row_info.get("delivery_note")
+
+    # Prefer the Delivery Note posted cost when the invoice row is DN-linked.
+    # If a DN exists but the exact DN item row cannot be resolved reliably,
+    # return None rather than summing all same-item SLE rows on the voucher.
+    dn_name = item_delivery_note or header_dn
+    if dn_detail or dn_name:
+        if dn_detail and not dn_name:
+            try:
+                dn_name = frappe.db.get_value("Delivery Note Item", dn_detail, "parent")
+            except Exception:
+                dn_name = None
+        if not dn_detail or not dn_name:
+            return None
+        return _sum_outgoing_sle_cost(
+            {
+                "voucher_type": "Delivery Note",
+                "voucher_no": dn_name,
+                "voucher_detail_no": dn_detail,
+                "item_code": item_code,
+                "is_cancelled": 0,
+            }
+        )
+
+    # Sales Invoice update-stock movement: SLE voucher_detail_no is SI Item name.
+    return _sum_outgoing_sle_cost(
+        {
+            "voucher_type": "Sales Invoice",
+            "voucher_no": voucher_no,
+            "voucher_detail_no": item_row_name,
+            "item_code": item_code,
+            "is_cancelled": 0,
+        }
+    )
+
+
+def _sum_outgoing_sle_cost(filters):
+    """Sum outgoing SLE stock value for an exact voucher detail row."""
     try:
         sle_rows = frappe.get_all(
             "Stock Ledger Entry",
-            filters={
-                "voucher_detail_no": getattr(item, "name", None),
-                "item_code": item_code,
-                "is_cancelled": 0,
-            },
+            filters=filters,
             fields=["stock_value_difference", "actual_qty"],
         )
-        total_cost = 0.0
-        found = False
-        for r in sle_rows:
-            if flt(r.get("actual_qty")) >= 0:
-                continue
-            total_cost += abs(flt(r.get("stock_value_difference")))
-            found = True
-        if found:
-            return flt(total_cost, 6)
     except Exception:
-        pass
-    return None
+        return None
+
+    total_cost = 0.0
+    found = False
+    for r in sle_rows or []:
+        if flt(r.get("actual_qty")) >= 0:
+            continue
+        total_cost += abs(flt(r.get("stock_value_difference")))
+        found = True
+    if not found:
+        return None
+    return flt(total_cost, 6)
 
 
 def _is_return(doc):
@@ -4326,6 +4349,7 @@ def update_commission_payment_status(
                         "event_key": event_key,
                         "legacy_event_key": legacy_event_key,
                         "allocation_operation_id": allocation_operation_id,
+                        "operation_type": operation_type,
                         "collection_source_key": collection_source_key,
                         "parent": e.name,
                         "parentfield": "collection_events",
@@ -4888,12 +4912,13 @@ def _recompute_one_period(period):
                             _item_obj, e.get("company"), company_currency
                         )
                         if cogs_company is None:
-                            _conv = flt(_item.get("conversion_factor") or 1) or 1.0
-                            cogs_company = (
-                                flt(_item.get("valuation_rate") or 0)
-                                * flt(_item.get("qty") or 0)
-                                * _conv
+                            frappe.log_error(
+                                "Unresolved posted COGS for {0} row {1}; skipping GP target contribution.".format(
+                                    _invoice_name, _row_name
+                                ),
+                                "Commission Target COGS",
                             )
+                            continue
                         amount = net_company - flt(cogs_company or 0)
                     else:
                         amount = net_company
@@ -4995,8 +5020,23 @@ def build_collection_event_key(commission_entry_name, allocation_operation_id, e
     frappe.throw(_("allocation_operation_id or legacy_event_key is required."))
 
 
+def _is_original_legacy_collection_operation(operation_type):
+    """Return True when legacy event-key fallback is safe.
+
+    Original PE submit/cancel operations may need to adopt pre-op-id legacy
+    events. Increase/Decrease allocation revisions must not match the original
+    submission's legacy event key, otherwise a later revision can be swallowed
+    by the historical row.
+    """
+    return operation_type in (None, "", "Submit", "Cancel")
+
+
 def _find_existing_collection_event(
-    event_key, parent, allocation_operation_id=None, legacy_event_key=None
+    event_key,
+    parent,
+    allocation_operation_id=None,
+    legacy_event_key=None,
+    operation_type=None,
 ):
     """Locking lookup for an existing collection event by operation identity or key."""
     if allocation_operation_id:
@@ -5009,7 +5049,13 @@ def _find_existing_collection_event(
         if locked:
             return locked[0].name
 
-    for key in (event_key, legacy_event_key):
+    keys = [event_key]
+    if legacy_event_key and (
+        not allocation_operation_id or _is_original_legacy_collection_operation(operation_type)
+    ):
+        keys.append(legacy_event_key)
+
+    for key in keys:
         if not key:
             continue
         locked = frappe.db.sql(
@@ -5033,7 +5079,10 @@ def get_or_create_collection_event(event_data):
     When allocation_operation_id is provided, idempotency is keyed by that
     operation identity (same operation retried => same event; different
     revisions => different events). Legacy rows without allocation_operation_id
-    remain discoverable by event_key.
+    remain discoverable by event_key only for the same original legacy
+    operation (Submit/Cancel). Increase/Decrease revisions must not fall back
+    to legacy event keys, otherwise a new revision can be swallowed by a
+    historical row.
     """
     import time
 
@@ -5043,6 +5092,7 @@ def get_or_create_collection_event(event_data):
     parent = event_data.get("parent")
     allocation_operation_id = event_data.get("allocation_operation_id")
     legacy_event_key = event_data.get("legacy_event_key")
+    operation_type = event_data.get("operation_type")
     if not event_key:
         frappe.throw(_("Event Key is required."))
     if not parent:
@@ -5051,7 +5101,7 @@ def get_or_create_collection_event(event_data):
     canonical = {
         k: v
         for k, v in event_data.items()
-        if k not in ("doctype", "event_key", "legacy_event_key")
+        if k not in ("doctype", "event_key", "legacy_event_key", "operation_type")
     }
     doc_data = dict(canonical)
     doc_data["doctype"] = "Commission Collection Event"
@@ -5064,6 +5114,7 @@ def get_or_create_collection_event(event_data):
                 parent,
                 allocation_operation_id=allocation_operation_id,
                 legacy_event_key=legacy_event_key,
+                operation_type=operation_type,
             )
             if existing:
                 return existing
@@ -5098,6 +5149,7 @@ def get_or_create_collection_event(event_data):
                     parent,
                     allocation_operation_id=allocation_operation_id,
                     legacy_event_key=legacy_event_key,
+                    operation_type=operation_type,
                 )
                 if existing:
                     return existing
