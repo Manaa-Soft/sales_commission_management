@@ -781,10 +781,12 @@ def compute_rows(filters=None):
                             collected_net = collected_company * net_factor * item_share
                         amount = collected_net
                         if credit_method == "Allocated Share":
-                            cb = flt(e.get("company_basis_amount"))
-                            cba = flt(e.get("commission_basis_amount"))
-                            if cb:
-                                amount = amount * (cba / cb)
+                            alloc_pct = e.get("beneficiary_allocation_pct")
+                            if alloc_pct is None or alloc_pct == "":
+                                cb = flt(e.get("company_basis_amount"))
+                                cba = flt(e.get("commission_basis_amount"))
+                                alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                            amount = amount * (flt(alloc_pct) / 100.0)
                         if target_currency and company_currency_e and target_currency != company_currency_e:
                             txn_date = ev.get("posting_date") or bfrom
                             try:

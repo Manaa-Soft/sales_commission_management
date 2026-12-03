@@ -73,7 +73,7 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
         entry.update(overrides)
         return entry
 
-    def _run_compute(self, targets, entries, filters=None):
+    def _run_compute(self, targets, entries, filters=None, collection_events=None, invoice_net_grand=None, item_net_amount=None):
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
 
         def get_all_side_effect(doctype, *args, **kwargs):
@@ -101,6 +101,15 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
         ), patch(
             "sales_commission_management.sales_commission_management.target_performance.frappe.db.exists",
             return_value=False,
+        ), patch(
+            "sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry",
+            side_effect=lambda name: (collection_events or {}).get(name, []),
+        ), patch(
+            "sales_commission_management.sales_commission_management.target_performance._invoice_net_grand",
+            side_effect=lambda company, inv: (invoice_net_grand or (0, 0)),
+        ), patch(
+            "sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount",
+            side_effect=lambda inv, row: item_net_amount,
         ):
             return compute_rows(filters or self._base_filters())
 
@@ -240,3 +249,71 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["status"], "Incomplete")
         self.assertAlmostEqual(rows[0]["actual"], 0.0, places=2)
+
+    def test_collected_net_sales_allocated_share_uses_beneficiary_allocation_pct(self):
+        """Phase 2: Collected Net Sales Allocated Share uses beneficiary_allocation_pct."""
+        target = self._base_target(
+            target_metric="Collected Net Sales",
+            target_credit_method="Allocated Share",
+            target_value=1000,
+        )
+        entry = self._base_entry(
+            name="CE-1",
+            beneficiary_allocation_pct=70,
+            company_basis_amount=1000,
+            commission_basis_amount=700,
+        )
+        rows = self._run_compute(
+            [target],
+            [entry],
+            collection_events={
+                "CE-1": [
+                    {
+                        "name": "EV-1",
+                        "posting_date": "2026-01-15",
+                        "allocation_operation_id": "op-1",
+                        "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
+                        "company_currency_allocation_delta": 1000,
+                        "is_reversal": 0,
+                    }
+                ]
+            },
+            invoice_net_grand=(1000, 1000),
+            item_net_amount=1000,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0]["actual"], 700.0, places=2)
+
+    def test_collected_net_sales_allocated_share_legacy_fallback(self):
+        """Phase 2: legacy fallback uses commission basis ratio when allocation pct missing."""
+        target = self._base_target(
+            target_metric="Collected Net Sales",
+            target_credit_method="Allocated Share",
+            target_value=1000,
+        )
+        entry = self._base_entry(
+            name="CE-1",
+            beneficiary_allocation_pct=None,
+            company_basis_amount=1000,
+            commission_basis_amount=300,
+        )
+        rows = self._run_compute(
+            [target],
+            [entry],
+            collection_events={
+                "CE-1": [
+                    {
+                        "name": "EV-1",
+                        "posting_date": "2026-01-15",
+                        "allocation_operation_id": "op-1",
+                        "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
+                        "company_currency_allocation_delta": 1000,
+                        "is_reversal": 0,
+                    }
+                ]
+            },
+            invoice_net_grand=(1000, 1000),
+            item_net_amount=1000,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0]["actual"], 300.0, places=2)

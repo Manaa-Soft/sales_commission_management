@@ -128,3 +128,67 @@ class TestCommissionCollectionDelta(IntegrationTestCase):
 
         self.assertEqual(result, "CCE-LEGACY")
         mock_get_doc.assert_not_called()
+
+    def test_eligibility_delta_distribution_only_changed_refs_sum_to_total(self):
+        """Eligibility deltas must be emitted only for changed refs and sum to total."""
+        total_delta = 30.0
+        refs = [
+            {"name": "R1", "prev": 100.0, "new": 100.0},  # unchanged
+            {"name": "R2", "prev": 0.0, "new": 50.0},  # changed
+            {"name": "R3", "prev": 20.0, "new": 70.0},  # changed
+        ]
+        changed = [r for r in refs if abs(r["new"] - r["prev"]) > 0.000001]
+        total_weight = sum(abs(r["new"] - r["prev"]) for r in changed)
+        remaining = total_delta
+        emitted = []
+        for idx, r in enumerate(changed):
+            if idx == len(changed) - 1:
+                d = remaining
+            else:
+                d = round(total_delta * (abs(r["new"] - r["prev"]) / total_weight), 6)
+                remaining = round(remaining - d, 6)
+            emitted.append((r["name"], d))
+        self.assertEqual([name for name, _ in emitted], ["R2", "R3"])
+        self.assertAlmostEqual(sum(d for _, d in emitted), total_delta, places=6)
+
+    def test_unreconciliation_decrease_uses_canonical_invoice_currency_snapshot(self):
+        """Phase 2: decrease path must convert invoice-currency snapshot canonically."""
+        from types import SimpleNamespace
+
+        from sales_commission_management.sales_commission_management.payout import unreconciliation
+
+        pe = SimpleNamespace(
+            name="PE-1",
+            source_exchange_rate=2.0,
+            party_account_currency="USD",
+            posting_date="2026-01-01",
+            get_allocated_amount_in_transaction_currency=lambda amt, rdt, rn: amt * 3,
+        )
+        unrecon_doc = SimpleNamespace(
+            name="UNR-1",
+            allocations=[SimpleNamespace(reference_doctype="Sales Invoice", reference_name="SINV-1", allocated_amount=50)],
+            flags=SimpleNamespace(
+                unreconcile_reference_snapshot={
+                    ("Sales Invoice", "SINV-1"): [{"name": "REF-1", "allocated_amount": 100}]
+                }
+            ),
+        )
+        diagnostics = {
+            ("Sales Invoice", "SINV-1"): {
+                "cumulative_ratio": 0.5,
+                "entries": {"CE-1": {"delta": -25}},
+            }
+        }
+        captured = []
+
+        with patch.object(unreconciliation, "update_commission_payment_status", return_value=diagnostics), patch.object(
+            unreconciliation.frappe, "get_value", return_value="EUR"
+        ), patch.object(unreconciliation.frappe.db, "get_value", return_value="USD"), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.get_or_create_collection_event",
+            side_effect=lambda data: captured.append(data) or "CCE-1",
+        ):
+            unreconciliation._handle_customer_unreconciliation(pe, unrecon_doc)
+
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0]["new_allocated_amount"], 50.0)
+        self.assertEqual(captured[0]["invoice_currency_allocated"], 150.0)

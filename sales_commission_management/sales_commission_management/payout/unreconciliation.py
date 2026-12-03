@@ -147,22 +147,53 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
             if total_raw <= 0:
                 total_raw = 1.0
 
-            remaining_delta = flt(delta, 6)
             remaining_removed = flt(removed_raw_total, 6)
+            changed_rows = []
+            total_changed_weight = 0.0
             for idx, srow in enumerate(snap_rows):
                 srow_name = srow.get("name")
                 srow_amt = flt(srow.get("allocated_amount", 0))
                 share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
                 if idx == len(snap_rows) - 1:
-                    row_delta = flt(remaining_delta, 6)
                     removed_share = flt(remaining_removed, 6)
                 else:
-                    row_delta = flt(delta * share, 6)
                     removed_share = flt(removed_raw_total * share, 6)
-                    remaining_delta = flt(remaining_delta - row_delta, 6)
                     remaining_removed = flt(remaining_removed - removed_share, 6)
 
                 removed_share = min(max(flt(removed_share, 6), 0.0), flt(srow_amt, 6))
+                previous_allocated = flt(srow_amt, 6)
+                new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
+                allocation_delta = flt(new_allocated - previous_allocated, 6)
+                if abs(allocation_delta) <= 0.000001:
+                    continue
+                weight = abs(allocation_delta)
+                changed_rows.append(
+                    {
+                        "srow_name": srow_name,
+                        "previous_allocated": previous_allocated,
+                        "new_allocated": new_allocated,
+                        "allocation_delta": allocation_delta,
+                        "weight": weight,
+                    }
+                )
+                total_changed_weight += weight
+
+            remaining_eligibility_delta = flt(delta, 6)
+            for idx, changed in enumerate(changed_rows):
+                srow_name = changed["srow_name"]
+                previous_allocated = changed["previous_allocated"]
+                new_allocated = changed["new_allocated"]
+                allocation_delta = changed["allocation_delta"]
+                if idx == len(changed_rows) - 1:
+                    row_delta = flt(remaining_eligibility_delta, 6)
+                else:
+                    share = (
+                        changed["weight"] / total_changed_weight
+                        if total_changed_weight
+                        else (1.0 / len(changed_rows))
+                    )
+                    row_delta = flt(delta * share, 6)
+                    remaining_eligibility_delta = flt(remaining_eligibility_delta - row_delta, 6)
 
                 collection_source_key = "|".join([
                     pe.name or "",
@@ -182,9 +213,6 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     get_or_create_collection_event,
                 )
 
-                previous_allocated = flt(srow_amt, 6)
-                new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
-                allocation_delta = flt(new_allocated - previous_allocated, 6)
                 company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
                 operation_token = (
                     _get_attr(unrecon_doc, "operation_token", None)
@@ -206,6 +234,9 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     "Reversal",
                     legacy_event_key=legacy_event_key,
                 )
+                new_allocated_tx = pe.get_allocated_amount_in_transaction_currency(
+                    flt(new_allocated, 6), rdt, rname
+                )
                 get_or_create_collection_event({
                     "event_key": event_key,
                     "legacy_event_key": legacy_event_key,
@@ -222,7 +253,7 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     "commission_currency": commission_currency,
                     "company_currency": company_currency,
                     "allocated_amount": flt(new_allocated, 6),
-                    "invoice_currency_allocated": flt(new_allocated, 6),
+                    "invoice_currency_allocated": flt(new_allocated_tx, 6),
                     "company_currency_allocated": flt(new_allocated * source_rate, 6),
                     "previous_allocated_amount": previous_allocated,
                     "new_allocated_amount": new_allocated,
@@ -523,28 +554,52 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
         if not after_refs:
             continue
 
-        # Distribute eligibility delta across refs by current allocation share.
-        total_after_raw = sum(flt(_get_attr(r, "allocated_amount", 0)) for r in after_refs) or 1.0
+        # Distribute eligibility delta only across refs whose allocations actually changed.
+        changed_refs = []
+        total_changed_weight = 0.0
+        for ref in after_refs:
+            ref_name = _get_attr(ref, "name", None)
+            if not ref_name:
+                continue
+            new_allocated = flt(_get_attr(ref, "allocated_amount", 0), 6)
+            previous_allocated = flt(before_refs.get(ref_name, 0.0), 6)
+            allocation_delta = flt(new_allocated - previous_allocated, 6)
+            if abs(allocation_delta) <= 0.000001:
+                continue
+            weight = abs(allocation_delta)
+            changed_refs.append(
+                {
+                    "ref": ref,
+                    "ref_name": ref_name,
+                    "new_allocated": new_allocated,
+                    "previous_allocated": previous_allocated,
+                    "allocation_delta": allocation_delta,
+                    "weight": weight,
+                }
+            )
+            total_changed_weight += weight
 
         for ce_name, info in (entries or {}).items():
             total_eligibility_delta = flt((info or {}).get("delta", 0))
             remaining_eligibility_delta = flt(total_eligibility_delta, 6)
-            for idx, ref in enumerate(after_refs):
-                ref_name = _get_attr(ref, "name", None)
-                if not ref_name:
-                    continue
-                new_allocated = flt(_get_attr(ref, "allocated_amount", 0), 6)
-                previous_allocated = flt(before_refs.get(ref_name, 0.0), 6)
-                allocation_delta = flt(new_allocated - previous_allocated, 6)
-                if abs(allocation_delta) <= 0.000001:
-                    continue
-
-                share = (new_allocated / total_after_raw) if total_after_raw else (1.0 / len(after_refs))
-                if idx == len(after_refs) - 1:
+            for idx, changed in enumerate(changed_refs):
+                ref = changed["ref"]
+                ref_name = changed["ref_name"]
+                new_allocated = changed["new_allocated"]
+                previous_allocated = changed["previous_allocated"]
+                allocation_delta = changed["allocation_delta"]
+                if idx == len(changed_refs) - 1:
                     ref_eligibility_delta = flt(remaining_eligibility_delta, 6)
                 else:
+                    share = (
+                        changed["weight"] / total_changed_weight
+                        if total_changed_weight
+                        else (1.0 / len(changed_refs))
+                    )
                     ref_eligibility_delta = flt(total_eligibility_delta * share, 6)
-                    remaining_eligibility_delta = flt(remaining_eligibility_delta - ref_eligibility_delta, 6)
+                    remaining_eligibility_delta = flt(
+                        remaining_eligibility_delta - ref_eligibility_delta, 6
+                    )
 
                 company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
                 allocation_operation_id = build_allocation_operation_id(
