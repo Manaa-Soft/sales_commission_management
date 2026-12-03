@@ -24,7 +24,8 @@
     "period_type",
     "monthly_distribution",
     "column_break_3",
-    "attainment_percentage"
+    "attainment_percentage",
+    "attainment_status"
   ],
   "fields": [
     {
@@ -170,6 +171,13 @@
       "label": "Attainment Percentage",
       "read_only": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "attainment_status",
+      "fieldtype": "Data",
+      "label": "Attainment Status",
+      "read_only": 1,
+      "in_list_view": 0
     }
   ],
   "istable": 1,

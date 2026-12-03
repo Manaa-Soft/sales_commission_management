@@ -116,27 +116,146 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
     return None
 
 
-def _resolve_posted_cost(item_obj, company, company_currency):
-    """Resolve actual COGS for a Sales Invoice Item row. Returns amount in
-    company currency or None when it cannot be established."""
+def _sum_outgoing_sle_cost(filters):
+    """Sum outgoing SLE stock value for an exact voucher detail row."""
     try:
-        # ERPNext GL-based actual cost
-        from erpnext.accounts.utils import get_stock_value
-
-        # Best-effort: use valuation_rate * qty if posted cost not available.
-        pass
+        sle_rows = frappe.get_all(
+            "Stock Ledger Entry",
+            filters=filters,
+            fields=["stock_value_difference", "actual_qty"],
+        )
     except Exception:
-        pass
-    # Try Sales Invoice Item's incoming_rate / actual cost fields
-    for fld in ("incoming_rate", "valuation_rate"):
-        v = getattr(item_obj, fld, None)
-        if v:
+        return None
+
+    total_cost = 0.0
+    found = False
+    for r in sle_rows or []:
+        if flt(r.get("actual_qty")) >= 0:
+            continue
+        total_cost += abs(flt(r.get("stock_value_difference")))
+        found = True
+    if not found:
+        return None
+    return flt(total_cost, 6)
+
+
+def _resolve_posted_cost(item_obj, company, company_currency):
+    """Resolve actual posted COGS for a Sales/POS Invoice Item row.
+
+    Returns cost in company currency (positive outgoing cost), or None if no
+    traceable row-specific posted source exists. Missing/unresolvable COGS must
+    be treated as incomplete by callers; never substitute valuation estimates.
+    """
+    item = item_obj
+    item_code = getattr(item, "item_code", None)
+    if not item_code:
+        return None
+    try:
+        is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
+    except Exception:
+        is_stock = None
+    if not is_stock:
+        return None
+
+    voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
+    item_row_name = getattr(item, "name", None)
+    if not voucher_no or not item_row_name:
+        return None
+
+    source_doctype = getattr(item, "source_doctype", None)
+    if source_doctype not in ("Sales Invoice", "POS Invoice"):
+        source_doctype = None
+        try:
+            if frappe.db.exists("Sales Invoice", voucher_no):
+                source_doctype = "Sales Invoice"
+        except Exception:
+            pass
+        if not source_doctype:
             try:
-                qty = flt(getattr(item_obj, "qty", 0))
-                conv = flt(getattr(item_obj, "conversion_factor", 1) or 1) or 1.0
-                return flt(v) * qty * conv
+                if frappe.db.exists("POS Invoice", voucher_no):
+                    source_doctype = "POS Invoice"
             except Exception:
                 pass
+
+    if source_doctype == "Sales Invoice":
+        dn_cache = getattr(frappe.local, "commission_dn_cache", None)
+        if dn_cache is None:
+            dn_cache = {}
+            try:
+                frappe.local.commission_dn_cache = dn_cache
+            except Exception:
+                dn_cache = None
+
+        if dn_cache is not None and voucher_no in dn_cache:
+            header_dn = dn_cache[voucher_no]
+        else:
+            try:
+                header_dn = frappe.db.get_value("Sales Invoice", voucher_no, "delivery_note")
+            except Exception:
+                header_dn = None
+            if dn_cache is not None:
+                dn_cache[voucher_no] = header_dn
+
+        dn_detail = getattr(item, "dn_detail", None)
+        item_delivery_note = getattr(item, "delivery_note", None)
+        if (not dn_detail or not item_delivery_note) and item_row_name:
+            try:
+                row_info = frappe.db.get_value(
+                    "Sales Invoice Item",
+                    item_row_name,
+                    ["dn_detail", "delivery_note"],
+                    as_dict=True,
+                )
+            except Exception:
+                row_info = None
+            if row_info:
+                if not dn_detail:
+                    dn_detail = row_info.get("dn_detail")
+                if not item_delivery_note:
+                    item_delivery_note = row_info.get("delivery_note")
+
+        dn_name = item_delivery_note or header_dn
+        if dn_detail or dn_name:
+            if dn_detail and not dn_name:
+                try:
+                    dn_name = frappe.db.get_value("Delivery Note Item", dn_detail, "parent")
+                except Exception:
+                    dn_name = None
+            if not dn_detail or not dn_name:
+                return None
+            return _sum_outgoing_sle_cost(
+                {
+                    "voucher_type": "Delivery Note",
+                    "voucher_no": dn_name,
+                    "voucher_detail_no": dn_detail,
+                    "item_code": item_code,
+                    "is_cancelled": 0,
+                }
+            )
+
+        return _sum_outgoing_sle_cost(
+            {
+                "voucher_type": "Sales Invoice",
+                "voucher_no": voucher_no,
+                "voucher_detail_no": item_row_name,
+                "item_code": item_code,
+                "is_cancelled": 0,
+            }
+        )
+
+    if source_doctype == "POS Invoice":
+        # Exact POS Invoice Item -> Stock Ledger Entry row mapping.
+        return _sum_outgoing_sle_cost(
+            {
+                "voucher_type": "POS Invoice",
+                "voucher_no": voucher_no,
+                "voucher_detail_no": item_row_name,
+                "item_code": item_code,
+                "is_cancelled": 0,
+            }
+        )
+
+    # Unsupported/unknown source: fail closed for GP.
     return None
 
 
@@ -908,16 +1027,23 @@ def compute_rows(filters=None):
                     amount = 0.0
                     item = None
                     if row_name:
-                        try:
-                            item = frappe.db.get_value(
-                                "Sales Invoice Item",
-                                row_name,
-                                ["item_code", "item_group", "net_amount", "base_net_amount",
-                                 "valuation_rate", "qty", "conversion_factor", "uom"],
-                                as_dict=True,
-                            )
-                        except Exception:
-                            item = None
+                        for item_dt in ("Sales Invoice Item", "POS Invoice Item"):
+                            try:
+                                item = frappe.db.get_value(
+                                    item_dt,
+                                    row_name,
+                                    ["name", "parent", "item_code", "item_group", "net_amount", "base_net_amount",
+                                     "qty", "conversion_factor", "uom", "dn_detail", "delivery_note"],
+                                    as_dict=True,
+                                )
+                            except Exception:
+                                item = None
+                            if item:
+                                if not item.get("parent"):
+                                    item["parent"] = invoice_name
+                                item["_parent"] = item.get("parent") or invoice_name
+                                item["source_doctype"] = "Sales Invoice" if item_dt == "Sales Invoice Item" else "POS Invoice"
+                                break
                     if item:
                         net_company = flt(item.get("base_net_amount"))
                         if not net_company:

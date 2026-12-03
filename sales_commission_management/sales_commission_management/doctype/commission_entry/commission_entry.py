@@ -4664,309 +4664,92 @@ def _plan_cumulative_metric(plan, company, posting_date):
 
 
 def _recompute_one_period(period):
+    """Recompute target attainment for one Commission Period using the canonical engine.
+
+    This is the scheduled recalculation path. It must not calculate target
+    performance independently; it delegates to target_performance.compute_rows().
+    """
     period_from = period.get("period_from")
     period_to = period.get("period_to")
     company = period.get("company")
     if not period_from or not period_to:
         return
 
-    filters = {
-        "docstatus": 1,
-        "posting_date": ["between", [period_from, period_to]],
-    }
-    if company:
-        filters["company"] = company
-
-    entries = frappe.get_all(
-        "Commission Entry",
-        filters=filters,
-        fields=[
-            "beneficiary_type",
-            "sales_person",
-            "sales_partner",
-            "commission_basis",
-            "company_basis_amount",
-            "commission_basis_amount",
-            "source_name",
-            "source_row",
-            "sales_invoice",
-            "company",
-            "company_currency",
-            "plan",
-            "item_code",
-            "item_group",
-            "commission_qty",
-            "commission_uom",
-            "source_qty",
-            "source_uom",
-        ],
+    from sales_commission_management.sales_commission_management.target_performance import (
+        compute_rows,
     )
 
-    # Aggregate target metric per (beneficiary_type, beneficiary), deduping by
-    # source invoice+row so multi-contributor invoices are not double-counted.
-    attainment = {}
-    seen_by_ben = {}
-    for e in entries or []:
-        bt = e.get("beneficiary_type")
-        ben = e.get("sales_person") if bt == "Sales Person" else e.get("sales_partner")
-        if not ben:
-            continue
-        basis_name = e.get("commission_basis")
-        metric_key = (bt, ben)
-        seen = seen_by_ben.setdefault(metric_key, set())
-        src_key = (e.get("sales_invoice") or e.get("source_name"), e.get("source_row"))
-        if src_key in seen:
-            continue
-        seen.add(src_key)
-        attainment.setdefault(metric_key, 0.0)
-        attainment[metric_key] += flt(e.get("company_basis_amount"))
+    period_type = (period.get("period_type") or "Monthly").strip()
+    if period_type not in ("Monthly", "Quarterly", "Yearly"):
+        period_type = "Monthly"
 
-    # Update matching Commission Targets. For group (Sales Person container)
-    # targets, aggregate across descendants.
-    # First, collect all targets in this period's company.
-    target_filters = {"docstatus": ["!=", 2]}
-    if company:
-        try:
-            plan_names = (
-                frappe.get_all(
-                    "Commission Plan",
-                    filters={"company": company, "docstatus": ["!=", 2]},
-                    pluck="name",
-                )
-                or []
-            )
-        except Exception:
-            plan_names = []
-        if plan_names:
-            target_filters["parent"] = ["in", plan_names]
+    rows = compute_rows(
+        {
+            "company": company,
+            "from_date": period_from,
+            "to_date": period_to,
+            "period": period_type,
+        }
+    ) or []
+
+    # Aggregate per Commission Target in case the window spans multiple buckets.
+    by_target = {}
+    for r in rows:
+        target_name = r.get("commission_target")
+        if not target_name:
+            continue
+        agg = by_target.setdefault(
+            target_name,
+            {
+                "target": 0.0,
+                "actual": 0.0,
+                "incomplete": False,
+                "period_from": r.get("period_from"),
+                "period_to": r.get("period_to"),
+            },
+        )
+        agg["target"] += flt(r.get("target"))
+        agg["actual"] += flt(r.get("actual"))
+        agg["incomplete"] = agg["incomplete"] or bool(cint(r.get("incomplete")))
+        if r.get("period_from") and (
+            not agg["period_from"] or getdate(r.get("period_from")) < getdate(agg["period_from"])
+        ):
+            agg["period_from"] = r.get("period_from")
+        if r.get("period_to") and (
+            not agg["period_to"] or getdate(r.get("period_to")) > getdate(agg["period_to"])
+        ):
+            agg["period_to"] = r.get("period_to")
+
     try:
-        all_targets = frappe.get_all(
-            "Commission Target",
-            filters=target_filters,
-            fields=[
-                "name",
-                "beneficiary_type",
-                "sales_person",
-                "sales_partner",
-                "target_value",
-                "target_metric",
-                "target_credit_method",
-                "target_currency",
-                "target_uom",
-                "item_group",
-                "item_code",
-                "parent",
-            ],
+        from sales_commission_management.sales_commission_management.target_performance import (
+            _status_for_progress,
         )
     except Exception:
-        all_targets = []
+        _status_for_progress = None
 
-    # Build a map from beneficiary to its descendants (for group expansion).
-    descendant_cache = {}
-
-    def _descendants(name):
-        if name in descendant_cache:
-            return descendant_cache[name]
+    for target_name, agg in by_target.items():
+        target_val = flt(agg["target"])
+        actual_val = flt(agg["actual"])
+        pct = (actual_val / target_val * 100.0) if target_val else 0.0
+        pf = agg.get("period_from") or period_from
+        pt = agg.get("period_to") or period_to
+        if _status_for_progress:
+            status = _status_for_progress(
+                actual_val, target_val, pf, pt, incomplete=agg.get("incomplete")
+            )
+        else:
+            status = "Incomplete" if agg.get("incomplete") else ("Achieved" if target_val and actual_val >= target_val else "Not Started")
+        values = {
+            "attainment_percentage": flt(pct, 2),
+        }
         try:
-            is_group = frappe.get_cached_value("Sales Person", name, "is_group")
+            meta = frappe.get_meta("Commission Target")
+            if meta.has_field("attainment_status"):
+                values["attainment_status"] = status
         except Exception:
-            is_group = 0
-        if not is_group:
-            res = [name]
-        else:
-            try:
-                lft, rgt = frappe.get_cached_value("Sales Person", name, ["lft", "rgt"])
-            except Exception:
-                lft, rgt = None, None
-            if not lft or not rgt:
-                res = [name]
-            else:
-                try:
-                    res = frappe.get_all(
-                        "Sales Person",
-                        filters={"lft": [">=", lft], "rgt": ["<=", rgt]},
-                        pluck="name",
-                    ) or [name]
-                except Exception:
-                    res = [name]
-        descendant_cache[name] = res
-        return res
-
-    for t in all_targets or []:
-        bt = t.get("beneficiary_type")
-        ben = t.get("sales_person") if bt == "Sales Person" else t.get("sales_partner")
-        if not ben:
-            continue
-        target_metric = t.get("target_metric")
-        target_basis = _METRIC_TO_BASIS.get(target_metric)
-        target_value = flt(t.get("target_value"))
-        if target_value <= 0:
-            continue
-        credit_method = getattr(t, "target_credit_method", None) or "Full Value"
-        target_currency = getattr(t, "target_currency", None)
-        target_uom = getattr(t, "target_uom", None)
-        target_item_code = getattr(t, "item_code", None)
-        target_item_group = getattr(t, "item_group", None)
-        # Determine the set of beneficiaries to aggregate.
-        if bt == "Sales Person":
-            members = _descendants(ben)
-        else:
-            members = [ben]
-        total_metric = 0.0
-        seen2 = set()
-        for e in entries or []:
-            ebt = e.get("beneficiary_type")
-            eben = (
-                e.get("sales_person")
-                if ebt == "Sales Person"
-                else e.get("sales_partner")
-            )
-            if ebt != bt or eben not in members:
-                continue
-            # Scope by parent plan so a target is only credited entries
-            # generated under its own Commission Plan.
-            if t.get("parent") and e.get("plan") and e.get("plan") != t.get("parent"):
-                continue
-            # Item scope: exact item or item group.
-            e_item_code = e.get("item_code")
-            e_item_group = e.get("item_group")
-            if target_item_code and e_item_code != target_item_code:
-                continue
-            if (not target_item_code) and target_item_group:
-                if target_item_group not in _item_group_path(e_item_group):
-                    continue
-            # Monetary targets are now computed independently of the Commission
-            # Entry's commission basis (see the monetary branch below), so no
-            # basis-coupling filter is applied here. Quantity targets aggregate
-            # quantity regardless of basis.
-            src_key = (
-                e.get("sales_invoice") or e.get("source_name"),
-                e.get("source_row"),
-            )
-            # For allocated-share policy, credit per-beneficiary (no source
-            # dedup across beneficiaries); still dedup within the same beneficiary
-            # to avoid double counting the same source row.
-            if credit_method == "Allocated Share":
-                dedup_key = (eben, src_key)
-            else:
-                dedup_key = src_key
-            if dedup_key in seen2:
-                continue
-            seen2.add(dedup_key)
-
-            if target_metric == "Quantity":
-                qty = flt(e.get("commission_qty") or e.get("source_qty") or 0)
-                from_uom = e.get("commission_uom") or e.get("source_uom")
-                if target_uom and from_uom and from_uom != target_uom:
-                    _factor = _conversion_factor_item_to_uom(
-                        e_item_code, from_uom, target_uom
-                    )
-                    if _factor is None:
-                        frappe.log_error(
-                            "Unresolved UOM conversion {0} -> {1} for item {2}; entry skipped for quantity target.".format(
-                                from_uom, target_uom, e_item_code
-                            ),
-                            "Commission UOM Conversion",
-                        )
-                        continue
-                    qty = flt(qty * _factor, 6)
-                total_metric += qty
-            else:
-                # Monetary targets are computed independently of the Commission
-                # Entry's commission basis: derive the metric from the underlying
-                # Sales Invoice Item transaction amounts.
-                company_currency = e.get("company_currency") or _company_currency(e.get("company"))
-                amount = 0.0
-                _invoice_name = e.get("sales_invoice") or e.get("source_name")
-                _row_name = e.get("source_row")
-                _item = None
-                if _row_name:
-                    try:
-                        _item = frappe.db.get_value(
-                            "Sales Invoice Item",
-                            _row_name,
-                            [
-                                "item_code",
-                                "item_group",
-                                "net_amount",
-                                "base_net_amount",
-                                "valuation_rate",
-                                "qty",
-                                "conversion_factor",
-                                "uom",
-                            ],
-                            as_dict=True,
-                        )
-                    except Exception:
-                        _item = None
-                if _item:
-                    net_company = flt(_item.get("base_net_amount"))
-                    if not net_company:
-                        net_company = flt(_item.get("net_amount"))
-                    if target_metric in ("Gross Profit", "Net Profit"):
-                        _item_obj = frappe._dict(_item)
-                        _item_obj._parent = _invoice_name
-                        _item_obj.parent = _invoice_name
-                        _item_obj.item_code = _item.get("item_code")
-                        cogs_company = _resolve_posted_cost(
-                            _item_obj, e.get("company"), company_currency
-                        )
-                        if cogs_company is None:
-                            frappe.log_error(
-                                "Unresolved posted COGS for {0} row {1}; skipping GP target contribution.".format(
-                                    _invoice_name, _row_name
-                                ),
-                                "Commission Target COGS",
-                            )
-                            continue
-                        amount = net_company - flt(cogs_company or 0)
-                    else:
-                        amount = net_company
-                    # Allocated share: apply the beneficiary split ratio.
-                    if credit_method == "Allocated Share":
-                        _cb = flt(e.get("company_basis_amount"))
-                        _cba = flt(e.get("commission_basis_amount"))
-                        if _cb:
-                            amount = amount * (_cba / _cb)
-                else:
-                    # Fallback: use the stored basis only when it matches the
-                    # target metric (legacy behaviour).
-                    if target_basis and e.get("commission_basis") != target_basis:
-                        continue
-                    amount = flt(e.get("company_basis_amount"))
-                    if credit_method == "Allocated Share":
-                        amount = flt(e.get("commission_basis_amount"))
-
-                # Currency conversion to target currency (multiply by rate).
-                if target_currency and company_currency and target_currency != company_currency:
-                    _txn_date = e.get("posting_date") or period_from
-                    try:
-                        from erpnext.setup.utils import get_exchange_rate
-
-                        rate = get_exchange_rate(
-                            company_currency, target_currency, _txn_date
-                        )
-                        if not rate or flt(rate) <= 0:
-                            raise ValueError("no rate")
-                        amount = amount * flt(rate)
-                    except Exception:
-                        frappe.log_error(
-                            "Currency conversion failed {0} -> {1} on {2}; entry skipped for monetary target.".format(
-                                company_currency, target_currency, _txn_date
-                            ),
-                            "Commission Target FX",
-                        )
-                        continue
-                total_metric += amount
-
-        pct = (total_metric / target_value) * 100.0 if target_value else 0.0
+            pass
         try:
-            frappe.db.set_value(
-                "Commission Target",
-                t.get("name"),
-                {"attainment_percentage": flt(pct, 2)},
-                update_modified=False,
-            )
+            frappe.db.set_value("Commission Target", target_name, values, update_modified=False)
         except Exception:
             pass
 
