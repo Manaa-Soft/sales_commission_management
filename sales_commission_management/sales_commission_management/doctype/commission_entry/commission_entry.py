@@ -4139,25 +4139,41 @@ def update_commission_payment_status(payment_entry, method=None, extra_invoices=
                     ref_delta = flt(total_add_eligible * share, 6)
                     remaining_delta = flt(remaining_delta - ref_delta, 6)
 
+                event_type_name = "Reversal" if is_cancel else "Collection"
+                payment_ref_name = getattr(matching_ref, "name", None) or ""
+                # Payment-reference-level identity: used for dedup/allocation across
+                # Commission Entries. Event key remains per-entry for idempotent inserts.
+                collection_source_key = "|".join([
+                    payment_entry.name or "",
+                    payment_ref_name,
+                    rdt or "",
+                    invoice or "",
+                    event_type_name,
+                ])
                 event_key = "|".join([
                     e.name or "",
                     payment_entry.name or "",
-                    getattr(matching_ref, "name", None) or "",
-                    "Collection" if not is_cancel else "Reversal",
+                    payment_ref_name,
+                    event_type_name,
                 ])
 
                 # Idempotency: skip if event already exists.
                 source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
                 if source_rate <= 0:
-                    frappe.throw("Invalid source exchange rate for Payment Entry {0}".format(payment_entry.name))
+                    frappe.throw(
+                        "Invalid source exchange rate for Payment Entry {0}".format(
+                            payment_entry.name
+                        )
+                    )
 
                 get_or_create_collection_event({
                     "event_key": event_key,
+                    "collection_source_key": collection_source_key,
                     "parent": e.name,
                     "parentfield": "collection_events",
                     "parenttype": "Commission Entry",
                     "payment_entry": payment_entry.name,
-                    "payment_reference": getattr(matching_ref, "name", None),
+                    "payment_reference": payment_ref_name,
                     "posting_date": getattr(payment_entry, "posting_date", None),
                     "party_account_currency": getattr(payment_entry, "party_account_currency", None),
                     "invoice_currency": frappe.get_value(rdt, invoice, "currency"),

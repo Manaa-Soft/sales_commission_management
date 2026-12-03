@@ -6,6 +6,7 @@
   "engine": "InnoDB",
   "field_order": [
     "event_key",
+    "collection_source_key",
     "payment_entry",
     "column_break_1",
     "payment_reference",
@@ -34,6 +35,14 @@
       "read_only": 1,
       "unique": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "collection_source_key",
+      "fieldtype": "Data",
+      "label": "Collection Source Key",
+      "read_only": 1,
+      "in_list_view": 1,
+      "description": "Payment-reference-level collection identity used for deduplication/allocation."
     },
     {
       "fieldname": "payment_entry",

@@ -157,6 +157,13 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     remaining_delta = flt(remaining_delta - row_delta, 6)
 
                 event_key = "|".join([ce_name or "", pe.name or "", srow_name or "", "Reversal"])
+                collection_source_key = "|".join([
+                    pe.name or "",
+                    srow_name or "",
+                    rdt or "",
+                    rname or "",
+                    "Reversal",
+                ])
                 party_currency = _get_attr(pe, "party_account_currency", None)
                 invoice_currency = frappe.get_value(rdt, rname, "currency")
                 commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
@@ -165,6 +172,7 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import get_or_create_collection_event
                 get_or_create_collection_event({
                     "event_key": event_key,
+                    "collection_source_key": collection_source_key,
                     "parent": ce_name,
                     "parentfield": "collection_events",
                     "parenttype": "Commission Entry",

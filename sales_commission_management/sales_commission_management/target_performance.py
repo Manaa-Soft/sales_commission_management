@@ -274,23 +274,35 @@ def _fetch_entries(filters, from_date=None, to_date=None, ignore_date=False):
         f["sales_person"] = filters["sales_person"]
     if filters.get("sales_partner"):
         f["sales_partner"] = filters["sales_partner"]
-    try:
-        return frappe.get_all(
-            "Commission Entry",
-            filters=f,
-            fields=[
-                "name", "event_type",
-                "beneficiary_type", "sales_person", "sales_partner",
-                "commission_basis", "company_basis_amount", "commission_basis_amount",
-                "source_name", "source_row", "sales_invoice", "company",
-                "company_currency", "plan", "item_code", "item_group",
-                "commission_qty", "commission_uom", "source_qty", "source_uom",
-                "posting_date", "source_payment_entry",
-            ],
-            limit_page_length=0,
-        ) or []
-    except Exception:
-        return []
+    return frappe.get_all(
+        "Commission Entry",
+        filters=f,
+        fields=[
+            "name",
+            "event_type",
+            "beneficiary_type",
+            "sales_person",
+            "sales_partner",
+            "commission_basis",
+            "company_basis_amount",
+            "commission_basis_amount",
+            "source_name",
+            "source_row",
+            "sales_invoice",
+            "company",
+            "company_currency",
+            "plan",
+            "item_code",
+            "item_group",
+            "commission_qty",
+            "commission_uom",
+            "source_qty",
+            "source_uom",
+            "posting_date",
+            "source_payment_entry",
+        ],
+        limit_page_length=0,
+    ) or []
 
 
 def _match_target(target, entry):
@@ -378,19 +390,23 @@ def _collection_events_for_entry(entry_name):
     """Fetch collection events for a Commission Entry."""
     if not entry_name:
         return []
-    try:
-        return frappe.get_all(
-            "Commission Collection Event",
-            filters={"parent": entry_name, "parenttype": "Commission Entry"},
-            fields=[
-                "name", "event_key", "payment_entry", "payment_reference",
-                "posting_date", "company_currency_allocated", "allocated_amount",
-                "collection_ratio", "is_reversal",
-            ],
-            limit_page_length=0,
-        ) or []
-    except Exception:
-        return []
+    return frappe.get_all(
+        "Commission Collection Event",
+        filters={"parent": entry_name, "parenttype": "Commission Entry"},
+        fields=[
+            "name",
+            "event_key",
+            "collection_source_key",
+            "payment_entry",
+            "payment_reference",
+            "posting_date",
+            "company_currency_allocated",
+            "allocated_amount",
+            "collection_ratio",
+            "is_reversal",
+        ],
+        limit_page_length=0,
+    ) or []
 
 
 def normalize_achievement_event(
@@ -498,21 +514,29 @@ def compute_rows(filters=None):
         else:
             return []
 
-    try:
-        all_targets = frappe.get_all(
-            "Commission Target",
-            filters=tf,
-            fields=[
-                "name", "parent", "beneficiary_type", "sales_person", "sales_partner",
-                "target_metric", "target_value", "target_currency", "target_uom",
-                "target_credit_method", "item_group", "item_code",
-                "period_type", "monthly_distribution", "fiscal_year",
-                "attainment_percentage",
-            ],
-            limit_page_length=0,
-        ) or []
-    except Exception:
-        all_targets = []
+    all_targets = frappe.get_all(
+        "Commission Target",
+        filters=tf,
+        fields=[
+            "name",
+            "parent",
+            "beneficiary_type",
+            "sales_person",
+            "sales_partner",
+            "target_metric",
+            "target_value",
+            "target_currency",
+            "target_uom",
+            "target_credit_method",
+            "item_group",
+            "item_code",
+            "period_type",
+            "monthly_distribution",
+            "fiscal_year",
+            "attainment_percentage",
+        ],
+        limit_page_length=0,
+    ) or []
 
     # Enrich with plan company
     plan_cache = {}
@@ -636,10 +660,21 @@ def compute_rows(filters=None):
                         ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
                         if ev_date and (ev_date < bfrom or ev_date > bto):
                             continue
-                        ev_key = ev.get("event_key") or ev.get("name") or (
-                            e.get("name"), ev.get("payment_entry"), ev.get("payment_reference"), ev.get("is_reversal")
+                        source_identity = ev.get("collection_source_key") or ev.get("event_key") or ev.get("name")
+                        if not source_identity:
+                            source_identity = (
+                                e.get("name"),
+                                ev.get("payment_entry"),
+                                ev.get("payment_reference"),
+                                ev.get("is_reversal"),
+                            )
+                        # Full Value: same collection source counts once per target scope.
+                        # Allocated Share: same source counts once per beneficiary share.
+                        dedup_key = (
+                            (eben, source_identity)
+                            if credit_method == "Allocated Share"
+                            else source_identity
                         )
-                        dedup_key = (eben, ev_key) if credit_method == "Allocated Share" else ev_key
                         if dedup_key in seen:
                             continue
                         seen.add(dedup_key)
@@ -849,12 +884,16 @@ def _achievement_identity(row):
 
 
 @frappe.whitelist()
-def rebuild_target_achievements(filters=None):
+def rebuild_target_achievements(filters=None, allow_delete_stale=0):
     """Rebuild Commission Target Achievement records deterministically.
 
-    This is a genuine rebuild: it upserts the computed achievement rows for the
-    selected scope and removes stale achievement records for that same scope.
-    It does not modify historical Commission Entries.
+    Safety-first rebuild:
+    - upserts computed achievement rows for the selected scope;
+    - does NOT delete stale records by default (upsert-only first correction);
+    - stale deletion is only allowed when explicitly requested and scope is
+      complete, identical for calculation and cleanup, and the rebuild succeeds.
+
+    This does not modify historical Commission Entries.
     """
     if not (
         frappe.has_permission("Commission Target Achievement", "write")
@@ -867,91 +906,140 @@ def rebuild_target_achievements(filters=None):
         try:
             filters = frappe.parse_json(filters)
         except Exception:
-            filters = {}
-    filters = filters or {}
-    rows = compute_rows(filters)
-    if not frappe.db.exists("DocType", "Commission Target Achievement"):
-        return {"created_or_updated": 0, "removed": 0}
+            frappe.throw(_("Invalid rebuild filters."))
+    filters = frappe._dict(filters or {})
 
-    existing_filters = {}
+    scope_filters = _rebuild_scope_filters(filters)
+    if not scope_filters:
+        frappe.throw(
+            _(
+                "Target achievement rebuild requires an explicit scope "
+                "(company, commission_plan, fiscal_year, or beneficiary_type)."
+            )
+        )
+
+    allow_delete_stale = cint(allow_delete_stale)
+    lock_name = "commission_target_achievement_rebuild"
+    got_lock = False
+    try:
+        lock_row = frappe.db.sql("SELECT GET_LOCK(%s, 0) AS locked", (lock_name,), as_dict=True)
+        got_lock = bool(lock_row and cint(lock_row[0].get("locked")) == 1)
+    except Exception:
+        got_lock = False
+    if not got_lock:
+        frappe.throw(_("Another target achievement rebuild is in progress. Please retry."))
+
+    try:
+        if not frappe.db.exists("DocType", "Commission Target Achievement"):
+            return {"created_or_updated": 0, "removed": 0, "stale_deletion": "disabled"}
+
+        rows = compute_rows(filters)
+
+        existing = frappe.get_all(
+            "Commission Target Achievement",
+            filters=scope_filters,
+            fields=[
+                "name",
+                "commission_plan",
+                "commission_target",
+                "beneficiary_type",
+                "beneficiary",
+                "target_metric",
+                "period_from",
+                "period_to",
+                "fiscal_year",
+            ],
+            limit_page_length=0,
+        ) or []
+
+        seen_names = set()
+        upserted = 0
+        for r in rows:
+            identity = _achievement_identity(r)
+            name = "CTA-" + identity
+            payload = {
+                "doctype": "Commission Target Achievement",
+                "name": name,
+                "commission_plan": r.get("commission_plan"),
+                "commission_target": r.get("commission_target"),
+                "beneficiary_type": r.get("beneficiary_type"),
+                "beneficiary": r.get("beneficiary"),
+                "target_metric": r.get("target_metric"),
+                "period": r.get("period"),
+                "period_from": r.get("period_from"),
+                "period_to": r.get("period_to"),
+                "fiscal_year": r.get("fiscal_year"),
+                "target_value": flt(r.get("target")),
+                "target_currency": r.get("target_currency"),
+                "target_uom": r.get("target_uom"),
+                "actual_value": flt(r.get("actual")),
+                "variance": flt(r.get("variance")),
+                "achievement_pct": flt(r.get("achievement_pct")),
+                "remaining": flt(r.get("remaining")),
+                "status": r.get("status"),
+                "credit_method": r.get("credit_method"),
+                "incomplete": cint(r.get("incomplete")),
+                "calculated_on": frappe.utils.now_datetime(),
+            }
+            if frappe.db.exists("Commission Target Achievement", name):
+                doc = frappe.get_doc("Commission Target Achievement", name)
+                doc.update(payload)
+                doc.flags.ignore_permissions = True
+                doc.save()
+            else:
+                doc = frappe.get_doc(payload)
+                doc.flags.ignore_permissions = True
+                doc.insert()
+            seen_names.add(name)
+            upserted += 1
+
+        removed = 0
+        stale_deletion = "disabled"
+        if allow_delete_stale:
+            stale_deletion = "enabled"
+            for ex in existing:
+                if ex.name not in seen_names:
+                    frappe.delete_doc(
+                        "Commission Target Achievement",
+                        ex.name,
+                        ignore_permissions=True,
+                        force=1,
+                    )
+                    removed += 1
+
+        return {
+            "created_or_updated": upserted,
+            "removed": removed,
+            "stale_deletion": stale_deletion,
+            "scope": scope_filters,
+        }
+    finally:
+        if got_lock:
+            try:
+                frappe.db.sql("SELECT RELEASE_LOCK(%s)", (lock_name,))
+            except Exception:
+                pass
+
+
+def _rebuild_scope_filters(filters):
+    """Build deterministic, non-empty scope filters for achievement rebuild."""
+    filters = filters or {}
+    scope = {}
     if filters.get("company"):
-        # scope by plans in company
         plan_names = frappe.get_all(
             "Commission Plan",
             filters={"company": filters["company"], "docstatus": ["!=", 2]},
             pluck="name",
         ) or []
-        existing_filters["commission_plan"] = ["in", plan_names] if plan_names else "__none__"
+        scope["commission_plan"] = ["in", plan_names] if plan_names else "__none__"
     if filters.get("commission_plan"):
-        existing_filters["commission_plan"] = filters["commission_plan"]
+        scope["commission_plan"] = filters["commission_plan"]
     if filters.get("fiscal_year"):
-        existing_filters["fiscal_year"] = filters["fiscal_year"]
+        scope["fiscal_year"] = filters["fiscal_year"]
     if filters.get("beneficiary_type"):
-        existing_filters["beneficiary_type"] = filters["beneficiary_type"]
-
-    # Require scope to avoid accidental global deletion.
-    has_scope = bool(existing_filters) and existing_filters.get("commission_plan") != "__none__"
-    existing = []
-    if has_scope:
-        try:
-            existing = frappe.get_all(
-                "Commission Target Achievement",
-                filters=existing_filters,
-                fields=["name", "commission_plan", "commission_target", "beneficiary_type",
-                        "beneficiary", "target_metric", "period_from", "period_to", "fiscal_year"],
-                limit_page_length=0,
-            ) or []
-        except Exception:
-            existing = []
-
-    seen_names = set()
-    upserted = 0
-    for r in rows:
-        identity = _achievement_identity(r)
-        name = "CTA-" + identity
-        payload = {
-            "doctype": "Commission Target Achievement",
-            "name": name,
-            "commission_plan": r.get("commission_plan"),
-            "commission_target": r.get("commission_target"),
-            "beneficiary_type": r.get("beneficiary_type"),
-            "beneficiary": r.get("beneficiary"),
-            "target_metric": r.get("target_metric"),
-            "period": r.get("period"),
-            "period_from": r.get("period_from"),
-            "period_to": r.get("period_to"),
-            "fiscal_year": r.get("fiscal_year"),
-            "target_value": flt(r.get("target")),
-            "target_currency": r.get("target_currency"),
-            "target_uom": r.get("target_uom"),
-            "actual_value": flt(r.get("actual")),
-            "variance": flt(r.get("variance")),
-            "achievement_pct": flt(r.get("achievement_pct")),
-            "remaining": flt(r.get("remaining")),
-            "status": r.get("status"),
-            "credit_method": r.get("credit_method"),
-            "incomplete": cint(r.get("incomplete")),
-            "calculated_on": frappe.utils.now_datetime(),
-        }
-        if frappe.db.exists("Commission Target Achievement", name):
-            doc = frappe.get_doc("Commission Target Achievement", name)
-            doc.update(payload)
-            doc.flags.ignore_permissions = True
-            doc.save()
-        else:
-            doc = frappe.get_doc(payload)
-            doc.flags.ignore_permissions = True
-            doc.insert()
-        seen_names.add(name)
-        upserted += 1
-
-    removed = 0
-    for ex in existing:
-        if ex.name not in seen_names:
-            try:
-                frappe.delete_doc("Commission Target Achievement", ex.name, ignore_permissions=True, force=1)
-                removed += 1
-            except Exception:
-                pass
-
-    return {"created_or_updated": upserted, "removed": removed}
+        scope["beneficiary_type"] = filters["beneficiary_type"]
+    if filters.get("beneficiary") and filters.get("beneficiary_type"):
+        scope["beneficiary"] = filters["beneficiary"]
+    if scope.get("commission_plan") == "__none__":
+        return {}
+    return scope
