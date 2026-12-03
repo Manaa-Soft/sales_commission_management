@@ -333,6 +333,11 @@ def _period_buckets(period_type, from_date, to_date):
     to_date = getdate(to_date)
     buckets = []
     pt = (period_type or "Monthly").strip()
+    if pt == "Per Invoice":
+        # Per-invoice targets are evaluated per source invoice, not by calendar bucketing.
+        # For range reporting, treat the selected range as a single explicit bucket.
+        buckets.append(("Per Invoice {} to {}".format(from_date, to_date), from_date, to_date))
+        return buckets
     if pt == "Yearly":
         y = from_date.year
         while y <= to_date.year:
@@ -359,6 +364,10 @@ def _period_buckets(period_type, from_date, to_date):
                 cur = date(cur.year + 1, 1, 1)
             else:
                 cur = date(cur.year, q * 3 + 1, 1)
+        return buckets
+    if pt != "Monthly":
+        # Do not silently remap unknown period types to Monthly.
+        buckets.append(("{} {} to {}".format(pt, from_date, to_date), from_date, to_date))
         return buckets
     # Monthly default
     cur = date(from_date.year, from_date.month, 1)
@@ -1331,3 +1340,8 @@ def _rebuild_scope_filters(filters):
     if scope.get("commission_plan") == "__none__":
         return {}
     return scope
+
+
+# Public aliases for the canonical shared COGS resolver.
+resolve_posted_cost = _resolve_posted_cost
+sum_outgoing_sle_cost = _sum_outgoing_sle_cost

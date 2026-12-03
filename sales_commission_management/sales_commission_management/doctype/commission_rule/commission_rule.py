@@ -24,13 +24,19 @@ def synchronise_rule_basis_fields(rule):
     """Synchronise ``basis`` and ``calculation_basis`` on a single Commission
     Rule row. ``basis`` is authoritative for monetary bases.
 
-    Legacy ``Quantity`` calculation_basis values are preserved (they drive
-    quantity-based target attainment, not the monetary commission amount) and
-    ``basis`` defaults to ``Net Total`` in that case. This is an explicit
-    compatibility policy, not a silent fallback.
+    Net Profit is explicitly rejected until item-level direct expense and
+    overhead allocation is implemented with auditable allocation snapshots.
     """
     basis = getattr(rule, "basis", None)
     calc = getattr(rule, "calculation_basis", None)
+
+    if basis == "Net Profit" or calc == "Net Profit":
+        frappe.throw(
+            _(
+                "Net Profit commission basis is not supported until item-level direct "
+                "expense and overhead allocation is implemented. Use Gross Profit or Net Total."
+            )
+        )
 
     if basis in _BASIS_TO_CALCULATION_BASIS:
         # basis authoritative: mirror to calculation_basis, unless the row

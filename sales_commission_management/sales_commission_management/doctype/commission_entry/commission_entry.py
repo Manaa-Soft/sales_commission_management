@@ -169,116 +169,26 @@ def _is_sales_person_group(name):
 
 
 def _resolve_posted_cost(item, company, company_currency):
-    """Attempt to resolve actual posted cost for an item row from Stock Ledger Entry.
+    """Resolve actual posted COGS using the canonical shared resolver.
 
-    Returns cost in company currency (positive outgoing cost), or None if no
-    traceable row-specific source exists. Row specificity is mandatory: summing
-    voucher/item-code SLE rows across different invoice/DN rows can misstate
-    duplicate item codes.
+    Returns positive outgoing cost in company currency, or None when no
+    traceable row-specific posted source exists. Callers must treat None as
+    incomplete/pending cost - never substitute valuation estimates.
     """
-    item_code = getattr(item, "item_code", None)
-    if not item_code:
-        return None
-    is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
-    if not is_stock:
-        return None
-
-    voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
-    item_row_name = getattr(item, "name", None)
-    if not voucher_no or not item_row_name:
-        return None
-
-    dn_cache = getattr(frappe.local, "commission_dn_cache", None)
-    if dn_cache is None:
-        dn_cache = {}
-        try:
-            frappe.local.commission_dn_cache = dn_cache
-        except Exception:
-            dn_cache = None
-
-    if dn_cache is not None and voucher_no in dn_cache:
-        header_dn = dn_cache[voucher_no]
-    else:
-        try:
-            header_dn = frappe.db.get_value("Sales Invoice", voucher_no, "delivery_note")
-        except Exception:
-            header_dn = None
-        if dn_cache is not None:
-            dn_cache[voucher_no] = header_dn
-
-    dn_detail = getattr(item, "dn_detail", None)
-    item_delivery_note = getattr(item, "delivery_note", None)
-    if (not dn_detail or not item_delivery_note) and item_row_name:
-        try:
-            row_info = frappe.db.get_value(
-                "Sales Invoice Item",
-                item_row_name,
-                ["dn_detail", "delivery_note"],
-                as_dict=True,
-            )
-        except Exception:
-            row_info = None
-        if row_info:
-            if not dn_detail:
-                dn_detail = row_info.get("dn_detail")
-            if not item_delivery_note:
-                item_delivery_note = row_info.get("delivery_note")
-
-    # Prefer the Delivery Note posted cost when the invoice row is DN-linked.
-    # If a DN exists but the exact DN item row cannot be resolved reliably,
-    # return None rather than summing all same-item SLE rows on the voucher.
-    dn_name = item_delivery_note or header_dn
-    if dn_detail or dn_name:
-        if dn_detail and not dn_name:
-            try:
-                dn_name = frappe.db.get_value("Delivery Note Item", dn_detail, "parent")
-            except Exception:
-                dn_name = None
-        if not dn_detail or not dn_name:
-            return None
-        return _sum_outgoing_sle_cost(
-            {
-                "voucher_type": "Delivery Note",
-                "voucher_no": dn_name,
-                "voucher_detail_no": dn_detail,
-                "item_code": item_code,
-                "is_cancelled": 0,
-            }
-        )
-
-    # Sales Invoice update-stock movement: SLE voucher_detail_no is SI Item name.
-    return _sum_outgoing_sle_cost(
-        {
-            "voucher_type": "Sales Invoice",
-            "voucher_no": voucher_no,
-            "voucher_detail_no": item_row_name,
-            "item_code": item_code,
-            "is_cancelled": 0,
-        }
+    from sales_commission_management.sales_commission_management.target_performance import (
+        resolve_posted_cost,
     )
+
+    return resolve_posted_cost(item, company, company_currency)
 
 
 def _sum_outgoing_sle_cost(filters):
     """Sum outgoing SLE stock value for an exact voucher detail row."""
-    try:
-        sle_rows = frappe.get_all(
-            "Stock Ledger Entry",
-            filters=filters,
-            fields=["stock_value_difference", "actual_qty"],
-        )
-    except Exception:
-        return None
+    from sales_commission_management.sales_commission_management.target_performance import (
+        sum_outgoing_sle_cost,
+    )
 
-    total_cost = 0.0
-    found = False
-    for r in sle_rows or []:
-        if flt(r.get("actual_qty")) >= 0:
-            continue
-        total_cost += abs(flt(r.get("stock_value_difference")))
-        found = True
-    if not found:
-        return None
-    return flt(total_cost, 6)
+    return sum_outgoing_sle_cost(filters)
 
 
 def _is_return(doc):
@@ -535,9 +445,34 @@ def _validate_plan_target_consistency(plan):
     """
     if not plan:
         return
+
+    if getattr(plan, "target_metric", None) == "Net Profit":
+        frappe.throw(
+            _(
+                "Commission Plan {0} uses Net Profit target metric, which is not supported "
+                "until item-level direct expense and overhead allocation is implemented. "
+                "Use Net Sales, Gross Profit, Collected Net Sales, or Quantity."
+            ).format(getattr(plan, "name", None) or _("(unsaved)"))
+        )
+
     targets = getattr(plan, "targets", None) or []
     if not targets:
         return
+
+    net_profit_targets = [
+        getattr(t, "name", None) or _("(row)")
+        for t in targets
+        if getattr(t, "target_metric", None) == "Net Profit"
+    ]
+    if net_profit_targets:
+        frappe.throw(
+            _(
+                "Commission Plan {0} has Net Profit targets ({1}). Net Profit is not supported "
+                "until item-level direct expense and overhead allocation is implemented. "
+                "Use Gross Profit or Contribution Profit (when available)."
+            ).format(getattr(plan, "name", None) or _("(unsaved)"), ", ".join(net_profit_targets))
+        )
+
     periods = {getattr(t, "period_type", None) for t in targets}
     periods.discard(None)
     if len(periods) > 1:
@@ -577,30 +512,32 @@ def _calculate_basis(item, rule, doc, target_uom=None):
         or getattr(rule, "calculation_basis", None)
         or "Net Total"
     )
-    if basis == "Gross Profit" or basis == "Net Profit":
-        # Attempt to use actual posted cost from Stock Ledger Entry when available.
-        # Fall back to valuation_rate only as a documented best-effort; flag if
-        # no cost source can be traced so finance can review.
+    if basis == "Net Profit":
+        frappe.throw(
+            _(
+                "Commission Rule {0} uses Net Profit basis, which is not supported until "
+                "item-level direct expense and overhead allocation is implemented. "
+                "Use Gross Profit or Net Total instead."
+            ).format(getattr(rule, "name", "") or getattr(rule, "commission_rule", ""))
+        )
+    if basis == "Gross Profit":
         cogs_company = _resolve_posted_cost(item, doc.company, company_currency)
         if cogs_company is None:
-            conversion_factor = flt(getattr(item, "conversion_factor", 1) or 1)
-            cogs_company = valuation_rate * flt(item.qty) * conversion_factor
-            frappe.log_error(
-                "No posted cost source found for item {} on {}; falling back to valuation_rate.".format(
-                    getattr(item, "item_code", ""), getattr(doc, "name", "")
-                ),
-                "Commission Gross Profit Cost Source",
+            frappe.throw(
+                _(
+                    "Cannot calculate Gross Profit commission for item {0} on {1}: "
+                    "no row-specific posted COGS (Stock Ledger Entry) was found. "
+                    "Commission accrual is blocked until posted cost is resolved."
+                ).format(
+                    getattr(item, "item_code", "") or getattr(item, "name", ""),
+                    getattr(doc, "name", ""),
+                )
             )
         exchange_rate = flt(getattr(doc, "conversion_rate", 1)) or 1.0
         cogs_txn = cogs_company / exchange_rate if exchange_rate else cogs_company
-        basis_company = net_company - cogs_company
+        basis_company = net_company - flt(cogs_company)
         basis_txn = net_txn - cogs_txn
-        # Commissionable Net Profit = Adjusted Net Sales - COGS - allocated
-        # direct expenses - allocated overhead. Direct expenses and overhead
-        # allocation are not yet implemented; the value here is the
-        # best-effort (Net Sales - COGS) baseline. Future expense allocations
-        # must be subtracted here before applying beneficiary splits.
-        basis_name = "Net Profit" if basis == "Net Profit" else "Gross Profit"
+        basis_name = "Gross Profit"
     elif basis in ("Fixed Amount", "Fixed"):
         basis_company = flt(item.qty) * flt(getattr(rule, "fixed_amount", 0))
         basis_txn = flt(item.qty) * flt(getattr(rule, "fixed_amount", 0))
@@ -4596,11 +4533,17 @@ def _plan_target_value(plan):
 
 
 def _plan_cumulative_metric(plan, company, posting_date):
-    """Aggregate target metric from existing (submitted) Commission Entries for
-    this plan within the period containing posting_date. Dedupes by source so
-    multi-contributor invoices are not double-counted."""
+    """Aggregate plan target metric from submitted Commission Entries in the
+    period containing posting_date.
+
+    Target attainment is independent of Commission Rule basis. Use
+    target-independent snapshots for Net Sales / Gross Profit, actual collection
+    events for Collected Net Sales, and quantity snapshots for Quantity.
+    Dedupe by source so multi-contributor invoices are not double-counted.
+    """
     if not plan or not posting_date:
         return 0.0
+
     period_type = "Monthly"
     for _t in getattr(plan, "targets", None) or []:
         _pt = getattr(_t, "period_type", None)
@@ -4609,10 +4552,10 @@ def _plan_cumulative_metric(plan, company, posting_date):
             break
     pf, pt = _period_range(posting_date, period_type)
     target_metric = getattr(plan, "target_metric", None)
-    basis_name = _METRIC_TO_BASIS.get(target_metric)
-
-    # Quantity targets are tracked by quantity, not by a monetary basis.
-    quantity_metric = target_metric == "Quantity"
+    if not target_metric:
+        return 0.0
+    if target_metric == "Net Profit":
+        return 0.0
 
     filters = {
         "docstatus": 1,
@@ -4627,39 +4570,151 @@ def _plan_cumulative_metric(plan, company, posting_date):
             "Commission Entry",
             filters=filters,
             fields=[
+                "name",
+                "event_type",
                 "commission_basis",
                 "company_basis_amount",
+                "commission_basis_amount",
                 "source_name",
                 "source_row",
+                "source_doctype",
                 "posting_date",
                 "sales_invoice",
                 "commission_qty",
                 "source_qty",
+                "target_net_sales_company_amount",
+                "target_gross_profit_company_amount",
+                "target_cogs_company_amount",
+                "beneficiary_allocation_pct",
+                "company_currency",
             ],
         )
     except Exception:
         return 0.0
 
-    # Dedupe by source invoice+row; keep one company_basis_amount per source.
     seen = set()
     total = 0.0
-    for e in entries or []:
-        if quantity_metric:
-            # No monetary basis filter; aggregate quantity.
-            qty = flt(e.get("commission_qty") or e.get("source_qty") or 0)
-            key = (e.get("sales_invoice") or e.get("source_name"), e.get("source_row"))
-            if key in seen:
+
+    if target_metric == "Collected Net Sales":
+        try:
+            from sales_commission_management.sales_commission_management.target_performance import (
+                _collection_events_for_entry,
+                _invoice_item_net_amount,
+                _invoice_net_grand,
+            )
+        except Exception:
+            _collection_events_for_entry = None
+            _invoice_item_net_amount = None
+            _invoice_net_grand = None
+
+        for e in entries or []:
+            invoice_name = e.get("sales_invoice") or e.get("source_name")
+            row_name = e.get("source_row")
+            if not invoice_name or not row_name or not _collection_events_for_entry:
                 continue
-            seen.add(key)
-            total += qty
-            continue
-        if basis_name and e.get("commission_basis") != basis_name:
-            continue
+            events = _collection_events_for_entry(e.get("name"))
+            if not events:
+                continue
+
+            inv_net, inv_grand = (None, None)
+            if _invoice_net_grand:
+                try:
+                    inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
+                except Exception:
+                    inv_net, inv_grand = (None, None)
+            if not inv_grand or not flt(inv_net):
+                continue
+            net_factor = flt(inv_net) / flt(inv_grand)
+
+            item_net = None
+            if _invoice_item_net_amount:
+                try:
+                    item_net = _invoice_item_net_amount(invoice_name, row_name)
+                except Exception:
+                    item_net = None
+            if item_net is None:
+                continue
+            item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
+
+            for ev in events:
+                ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
+                if not ev_date or ev_date < getdate(pf) or ev_date > getdate(pt):
+                    continue
+
+                source_identity = ev.get("collection_source_key")
+                if not source_identity:
+                    pe = ev.get("payment_entry")
+                    pref = ev.get("payment_reference")
+                    rev = cint(ev.get("is_reversal"))
+                    if pe and pref and invoice_name:
+                        etype = "Reversal" if rev else "Collection"
+                        rdt = e.get("source_doctype") or "Sales Invoice"
+                        source_identity = "|".join([pe, pref, rdt, invoice_name, etype])
+                    else:
+                        source_identity = ev.get("event_key") or ev.get("name")
+
+                item_identity = row_name or e.get("item_code") or e.get("name")
+                dedup_identity = (
+                    ev.get("allocation_operation_id")
+                    or source_identity
+                    or ev.get("event_key")
+                    or ev.get("name")
+                )
+                dedup_key = (dedup_identity, item_identity)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+
+                delta_company = ev.get("company_currency_allocation_delta")
+                if delta_company is None or delta_company == "":
+                    collected_company = flt(ev.get("company_currency_allocated"))
+                    if not collected_company:
+                        continue
+                    collected_net = collected_company * net_factor * item_share
+                    if cint(ev.get("is_reversal")):
+                        collected_net = -abs(collected_net)
+                else:
+                    collected_company = flt(delta_company)
+                    if not collected_company:
+                        continue
+                    collected_net = collected_company * net_factor * item_share
+
+                total += flt(collected_net)
+        return flt(total)
+
+    for e in entries or []:
         key = (e.get("sales_invoice") or e.get("source_name"), e.get("source_row"))
         if key in seen:
             continue
         seen.add(key)
-        total += flt(e.get("company_basis_amount"))
+
+        if target_metric == "Quantity":
+            qty = flt(e.get("commission_qty") or e.get("source_qty") or 0)
+            ev_type = e.get("event_type")
+            if ev_type in ("Cancellation Reversal", "Return Adjustment") and qty > 0:
+                qty = -qty
+            total += qty
+            continue
+
+        if target_metric == "Net Sales":
+            amount = e.get("target_net_sales_company_amount")
+            if amount is None:
+                # Legacy fallback only when the entry basis is Net Total.
+                if e.get("commission_basis") == "Net Total":
+                    amount = flt(e.get("company_basis_amount"))
+                else:
+                    continue
+            total += flt(amount)
+            continue
+
+        if target_metric == "Gross Profit":
+            amount = e.get("target_gross_profit_company_amount")
+            if amount is None:
+                # Fail closed for GP: do not infer from valuation or mismatched basis.
+                continue
+            total += flt(amount)
+            continue
+
     return flt(total)
 
 
@@ -4680,8 +4735,21 @@ def _recompute_one_period(period):
     )
 
     period_type = (period.get("period_type") or "Monthly").strip()
+    if period_type == "Per Invoice":
+        frappe.log_error(
+            "Commission Period {0} has period type 'Per Invoice', which is not supported by scheduled target recalculation. "
+            "Recompute Per Invoice targets through the canonical target performance engine with an explicit invoice scope.".format(
+                period.get("name")
+            ),
+            "Commission Target Recompute Unsupported Period",
+        )
+        return
     if period_type not in ("Monthly", "Quarterly", "Yearly"):
-        period_type = "Monthly"
+        frappe.throw(
+            _(
+                "Commission Period {0} has unsupported period type '{1}'. Supported types: Monthly, Quarterly, Yearly."
+            ).format(period.get("name"), period_type)
+        )
 
     rows = compute_rows(
         {
@@ -4751,7 +4819,13 @@ def _recompute_one_period(period):
         try:
             frappe.db.set_value("Commission Target", target_name, values, update_modified=False)
         except Exception:
-            pass
+            frappe.log_error(
+                frappe.get_traceback(),
+                "Commission Target Recompute Persistence Failed: {0} / {1}".format(
+                    period.get("name"), target_name
+                ),
+            )
+            raise
 
 def build_allocation_operation_id(
     pe_name,

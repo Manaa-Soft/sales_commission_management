@@ -12,7 +12,12 @@ from sales_commission_management.sales_commission_management.target_performance 
 
 
 class TestTargetRecomputeParity(IntegrationTestCase):
-    """Phase 1 parity: scheduled recalculation must use the same canonical engine as compute_rows."""
+    """Mocked parity regression: scheduled recalculation must use the same canonical engine as compute_rows.
+
+    These tests mock DB reads/writes and are not DB-backed integration evidence.
+    They guard calculation parity; run real Frappe integration/staging scenarios
+    before production approval.
+    """
 
     def _base_filters(self):
         return {
@@ -367,3 +372,162 @@ class TestTargetRecomputeParity(IntegrationTestCase):
 
         row, _ = self._assert_parity(rows, persisted)
         self.assertAlmostEqual(row["actual"], 1100.0, places=2)
+
+    def test_parity_positive_pos_cogs_mapping(self):
+        target = self._target(target_metric="Gross Profit", target_value=1000)
+        entry = self._entry(
+            name="CE-POS-OK",
+            source_doctype="POS Invoice",
+            source_name="POS-1",
+            sales_invoice="POS-1",
+            source_row="POS-ROW-1",
+            target_net_sales_company_amount=1000,
+            target_cogs_company_amount=None,
+            target_gross_profit_company_amount=None,
+        )
+
+        plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
+        persisted = {}
+        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+
+        def fake_set_value(doctype, name, values, update_modified=False):
+            if doctype == "Commission Target":
+                persisted.setdefault(name, {}).update(values)
+
+        def get_all_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            if doctype == "Commission Target":
+                return [target]
+            return []
+
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
+             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="USD"), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=False), \
+             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value={"name": "POS-ROW-1", "parent": "POS-1", "item_code": "ITEM-1", "item_group": "All Item Groups", "net_amount": 1000, "base_net_amount": 1000, "qty": 1, "conversion_factor": 1, "uom": "Nos"}), \
+             patch("sales_commission_management.sales_commission_management.target_performance._sum_outgoing_sle_cost", return_value=600), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta):
+            rows = compute_rows(self._base_filters())
+            _recompute_one_period(self._period())
+
+        row, _ = self._assert_parity(rows, persisted)
+        self.assertAlmostEqual(row["actual"], 400.0, places=2)
+        self.assertEqual(row["status"], "Not Started")
+
+    def test_parity_duplicate_item_code_rows_use_row_specific_amounts(self):
+        target = self._target(target_metric="Net Sales", target_value=1000)
+        entries = [
+            self._entry(name="CE-A", source_row="ROW-A", target_net_sales_company_amount=300),
+            self._entry(name="CE-B", source_row="ROW-B", target_net_sales_company_amount=500),
+        ]
+        rows, persisted = self._run_parity([target], entries)
+        row, _ = self._assert_parity(rows, persisted)
+        self.assertAlmostEqual(row["actual"], 800.0, places=2)
+
+    def test_parity_multibucket_nonuniform_monthly_distribution(self):
+        target = self._target(
+            target_metric="Net Sales",
+            target_value=1200,
+            period_type="Monthly",
+            monthly_distribution="MD-NONUNIFORM",
+        )
+        entries = [
+            self._entry(name="CE-JAN", posting_date="2026-01-15", target_net_sales_company_amount=100),
+            self._entry(name="CE-FEB", posting_date="2026-02-15", target_net_sales_company_amount=300),
+        ]
+
+        plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
+        persisted = {}
+        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+
+        def fake_set_value(doctype, name, values, update_modified=False):
+            if doctype == "Commission Target":
+                persisted.setdefault(name, {}).update(values)
+
+        def get_all_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            if doctype == "Commission Target":
+                return [target]
+            return []
+
+        def md_pct(md_name, month):
+            # Jan 10%, Feb 20%, rest 70/10
+            if month == 1:
+                return 10.0
+            if month == 2:
+                return 20.0
+            return 7.0
+
+        period = {
+            "name": "PER-Q1",
+            "period_from": "2026-01-01",
+            "period_to": "2026-03-31",
+            "company": "Test Co",
+            "period_type": "Quarterly",
+        }
+
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=entries), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
+             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="USD"), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True), \
+             patch("sales_commission_management.sales_commission_management.target_performance.get_monthly_distribution_pct", side_effect=md_pct), \
+             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta):
+            rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-03-31"})
+            _recompute_one_period(period)
+
+        row, _ = self._assert_parity(rows, persisted)
+        self.assertAlmostEqual(row["actual"], 400.0, places=2)
+
+    def test_recompute_per_invoice_period_is_rejected_not_remapped(self):
+        period = self._period()
+        period["period_type"] = "Per Invoice"
+        with patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.log_error") as log_error, \
+             patch("sales_commission_management.sales_commission_management.target_performance.compute_rows") as compute_rows_mock:
+            _recompute_one_period(period)
+        log_error.assert_called_once()
+        compute_rows_mock.assert_not_called()
+
+    def test_recompute_persistence_failure_is_logged_and_raised(self):
+        target = self._target(target_metric="Net Sales", target_value=1000)
+        entry = self._entry(name="CE-1")
+
+        plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
+        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+
+        def get_all_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            if doctype == "Commission Target":
+                return [target]
+            return []
+
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
+             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="USD"), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=False), \
+             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=RuntimeError("db fail")), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.log_error") as log_error, \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_traceback", return_value="trace"):
+            with self.assertRaises(RuntimeError):
+                _recompute_one_period(self._period())
+        log_error.assert_called()
