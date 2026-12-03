@@ -2972,6 +2972,7 @@ def handle_return_invoice(doc, method=None):
 
         clawback_commission = -1 * flt(orig.earned_commission) * ratio
         clawback_basis = -1 * flt(orig.commission_basis_amount) * ratio
+        clawback_company_basis = -1 * flt(orig.company_basis_amount) * ratio
 
         from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import _accrued_for_entry
 
@@ -3019,6 +3020,7 @@ def handle_return_invoice(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
+                "company_basis_amount": flt(clawback_company_basis, 2),
                 "commission_basis_amount": flt(clawback_basis, 2),
                 "transaction_currency": orig.transaction_currency,
                 "company_currency": orig.company_currency,
@@ -3170,6 +3172,7 @@ def handle_return_invoice(doc, method=None):
 
         clawback_commission = -1 * flt(orig.earned_commission) * ratio
         clawback_basis = -1 * flt(orig.commission_basis_amount) * ratio
+        clawback_company_basis = -1 * flt(orig.company_basis_amount) * ratio
 
         # Reverse the accrued portion proportionally.
         from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import _accrued_for_entry
@@ -3220,6 +3223,7 @@ def handle_return_invoice(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
+                "company_basis_amount": flt(clawback_company_basis, 2),
                 "commission_basis_amount": flt(clawback_basis, 2),
                 "transaction_currency": orig.transaction_currency,
                 "company_currency": orig.company_currency,

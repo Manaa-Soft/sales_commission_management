@@ -289,9 +289,11 @@ def _fetch_entries(filters, from_date=None, to_date=None, ignore_date=False):
             "source_name",
             "source_row",
             "sales_invoice",
+            "source_doctype",
             "company",
             "company_currency",
             "plan",
+            "pool_code",
             "item_code",
             "item_group",
             "commission_qty",
@@ -384,6 +386,51 @@ def _invoice_net_grand(company, invoice_name):
         except Exception:
             continue
     return None, None
+
+
+def _invoice_item_net_amount(invoice_name, row_name):
+    """Return base net amount for a Sales/POS Invoice Item row.
+
+    Used for item-specific collection allocation. Returns None when the row
+    cannot be resolved so callers can mark the achievement incomplete rather
+    than guessing.
+    """
+    if not invoice_name or not row_name:
+        return None
+    cache = getattr(frappe.local, "_commission_item_net_cache", None)
+    if cache is None:
+        cache = {}
+        try:
+            frappe.local._commission_item_net_cache = cache
+        except Exception:
+            cache = None
+    key = (invoice_name, row_name)
+    if cache is not None and key in cache:
+        return cache[key]
+
+    val = None
+    for dt in ("Sales Invoice Item", "POS Invoice Item"):
+        try:
+            row = frappe.db.get_value(
+                dt,
+                row_name,
+                ["parent", "base_net_amount", "net_amount"],
+                as_dict=True,
+            )
+            if not row:
+                continue
+            if row.get("parent") and row.get("parent") != invoice_name:
+                continue
+            val = flt(row.get("base_net_amount"))
+            if not val:
+                val = flt(row.get("net_amount"))
+            break
+        except Exception:
+            continue
+
+    if cache is not None:
+        cache[key] = val
+    return val
 
 
 def _collection_events_for_entry(entry_name):
@@ -601,9 +648,8 @@ def compute_rows(filters=None):
         md_name = target.get("monthly_distribution")
         plan_company = getattr(plan, "company", None)
         company_currency = _company_currency(plan_company)
-        incomplete = False
-
         for (label, bfrom, bto) in buckets:
+            incomplete = False
             # target for this bucket - always a share of the annual target,
             # never inflated by the selected reporting window.
             pct = _distribution_pct_for_period(
@@ -648,19 +694,51 @@ def compute_rows(filters=None):
                     # Collection events are incremental and may be reversals.
                     events = _collection_events_for_entry(e.get("name"))
                     if not events:
-                        # No event trail: cannot prove actual collected allocation.
-                        incomplete = True
+                        # No collection events means no collected achievement yet.
+                        # Do not mark the period incomplete solely because the
+                        # invoice is unpaid.
                         continue
                     inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
-                    if not inv_grand:
+                    if not inv_grand or not flt(inv_net):
                         incomplete = True
                         continue
-                    net_factor = (flt(inv_net) / flt(inv_grand)) if flt(inv_grand) else 0.0
+                    net_factor = flt(inv_net) / flt(inv_grand)
+
+                    # Item-specific allocation (Critical 1): allocate the invoice's
+                    # net-of-tax collection to this commission entry's source row.
+                    # Formula: Item Collection = Invoice Net Collection * (Item Net / Invoice Net Total)
+                    # This is a documented allocation policy; discounts/taxes/returns/FX
+                    # are handled via net amounts, net/grand factor, signed events, and FX conversion.
+                    item_net = None
+                    if row_name:
+                        item_net = _invoice_item_net_amount(invoice_name, row_name)
+                    if item_net is None:
+                        incomplete = True
+                        continue
+                    item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
+
                     for ev in events:
                         ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
-                        if ev_date and (ev_date < bfrom or ev_date > bto):
+                        if not ev_date:
+                            # Missing posting date: mark incomplete and never count
+                            # in multiple buckets.
+                            incomplete = True
                             continue
-                        source_identity = ev.get("collection_source_key") or ev.get("event_key") or ev.get("name")
+                        if ev_date < bfrom or ev_date > bto:
+                            continue
+                        source_identity = ev.get("collection_source_key")
+                        if not source_identity:
+                            # Legacy fallback: derive a payment-reference identity so
+                            # un-backfilled events do not double-count across entries.
+                            pe = ev.get("payment_entry")
+                            pref = ev.get("payment_reference")
+                            rev = cint(ev.get("is_reversal"))
+                            if pe and pref and invoice_name:
+                                etype = "Reversal" if rev else "Collection"
+                                rdt = e.get("source_doctype") or "Sales Invoice"
+                                source_identity = "|".join([pe, pref, rdt, invoice_name, etype])
+                            else:
+                                source_identity = ev.get("event_key") or ev.get("name")
                         if not source_identity:
                             source_identity = (
                                 e.get("name"),
@@ -668,12 +746,16 @@ def compute_rows(filters=None):
                                 ev.get("payment_reference"),
                                 ev.get("is_reversal"),
                             )
-                        # Full Value: same collection source counts once per target scope.
-                        # Allocated Share: same source counts once per beneficiary share.
+                        # Dedup by payment source identity AND source row because
+                        # collection is allocated per invoice item row. This prevents
+                        # double-counting the same payment for the same item while
+                        # allowing different item rows of the same invoice payment
+                        # to contribute their own allocated shares.
+                        item_identity = row_name or e.get("item_code") or e.get("name")
                         dedup_key = (
-                            (eben, source_identity)
+                            (eben, source_identity, item_identity)
                             if credit_method == "Allocated Share"
-                            else source_identity
+                            else (source_identity, item_identity)
                         )
                         if dedup_key in seen:
                             continue
@@ -685,7 +767,7 @@ def compute_rows(filters=None):
                             # if missing, mark incomplete rather than guessing.
                             incomplete = True
                             continue
-                        collected_net = collected_company * net_factor
+                        collected_net = collected_company * net_factor * item_share
                         if cint(ev.get("is_reversal")):
                             collected_net = -abs(collected_net)
                         amount = collected_net
@@ -709,9 +791,21 @@ def compute_rows(filters=None):
                         total_metric += amount
                     continue
 
-                # Non-collected metrics: dedup by source row (or beneficiary+row for allocated share)
-                src_key = (invoice_name, row_name)
-                dedup_key = (eben, src_key) if credit_method == "Allocated Share" else src_key
+                # Non-collected metrics: dedup by immutable event identity so
+                # return/cancellation reversals remain separate signed events (Critical 4).
+                ev_type = e.get("event_type") or "Invoice Earned"
+                canonical_event = (
+                    e.get("source_name") or invoice_name,
+                    row_name,
+                    ev_type,
+                    e.get("plan"),
+                    e.get("pool_code"),
+                )
+                dedup_key = (
+                    (eben, canonical_event)
+                    if credit_method == "Allocated Share"
+                    else canonical_event
+                )
                 if dedup_key in seen:
                     continue
                 seen.add(dedup_key)
@@ -732,62 +826,75 @@ def compute_rows(filters=None):
                     continue
 
                 # monetary: derive from source transaction
-                amount = 0.0
-                item = None
-                if row_name:
-                    try:
-                        item = frappe.db.get_value(
-                            "Sales Invoice Item",
-                            row_name,
-                            ["item_code", "item_group", "net_amount", "base_net_amount",
-                             "valuation_rate", "qty", "conversion_factor", "uom"],
-                            as_dict=True,
-                        )
-                    except Exception:
-                        item = None
-                if item:
-                    net_company = flt(item.get("base_net_amount"))
-                    if not net_company:
-                        net_company = flt(item.get("net_amount"))
-                    if target_metric == "Net Profit":
-                        # Net Profit requires documented expense allocation.
-                        incomplete = True
-                        continue
-                    if target_metric == "Gross Profit":
-                        cogs_company = _resolve_posted_cost(
-                            frappe._dict(item), e.get("company"), company_currency_e
-                        )
-                        if cogs_company is None:
-                            incomplete = True
-                            continue
-                        amount = net_company - flt(cogs_company or 0)
-                    else:
-                        amount = net_company
-                    if credit_method == "Allocated Share":
-                        cb = flt(e.get("company_basis_amount"))
-                        cba = flt(e.get("commission_basis_amount"))
-                        if cb:
-                            amount = amount * (cba / cb)
-                else:
-                    # fallback to stored basis if metric matches
-                    basis_name_map = {
-                        "Net Sales": "Net Total",
-                        "Gross Profit": "Gross Profit",
-                        "Net Profit": "Net Profit",
-                    }
-                    bn = basis_name_map.get(target_metric)
-                    if bn and e.get("commission_basis") != bn:
-                        continue
+                ev_type = e.get("event_type")
+                is_reversal_event = ev_type in ("Cancellation Reversal", "Return Adjustment")
+
+                # For reversal events, use the stored signed amount from the
+                # Commission Entry. Re-deriving from the original invoice item
+                # row would reverse the full original amount and break partial
+                # returns (Critical 3).
+                if is_reversal_event:
                     if target_metric == "Net Profit":
                         incomplete = True
                         continue
                     amount = flt(e.get("company_basis_amount"))
                     if credit_method == "Allocated Share":
                         amount = flt(e.get("commission_basis_amount"))
-                # Signed events: returns/cancellations reduce achievement.
-                ev_type = e.get("event_type")
-                if ev_type in ("Cancellation Reversal", "Return Adjustment") and amount > 0:
-                    amount = -amount
+                    if amount > 0:
+                        amount = -amount
+                else:
+                    amount = 0.0
+                    item = None
+                    if row_name:
+                        try:
+                            item = frappe.db.get_value(
+                                "Sales Invoice Item",
+                                row_name,
+                                ["item_code", "item_group", "net_amount", "base_net_amount",
+                                 "valuation_rate", "qty", "conversion_factor", "uom"],
+                                as_dict=True,
+                            )
+                        except Exception:
+                            item = None
+                    if item:
+                        net_company = flt(item.get("base_net_amount"))
+                        if not net_company:
+                            net_company = flt(item.get("net_amount"))
+                        if target_metric == "Net Profit":
+                            # Net Profit requires documented expense allocation.
+                            incomplete = True
+                            continue
+                        if target_metric == "Gross Profit":
+                            cogs_company = _resolve_posted_cost(
+                                frappe._dict(item), e.get("company"), company_currency_e
+                            )
+                            if cogs_company is None:
+                                incomplete = True
+                                continue
+                            amount = net_company - flt(cogs_company or 0)
+                        else:
+                            amount = net_company
+                        if credit_method == "Allocated Share":
+                            cb = flt(e.get("company_basis_amount"))
+                            cba = flt(e.get("commission_basis_amount"))
+                            if cb:
+                                amount = amount * (cba / cb)
+                    else:
+                        # fallback to stored basis if metric matches
+                        basis_name_map = {
+                            "Net Sales": "Net Total",
+                            "Gross Profit": "Gross Profit",
+                            "Net Profit": "Net Profit",
+                        }
+                        bn = basis_name_map.get(target_metric)
+                        if bn and e.get("commission_basis") != bn:
+                            continue
+                        if target_metric == "Net Profit":
+                            incomplete = True
+                            continue
+                        amount = flt(e.get("company_basis_amount"))
+                        if credit_method == "Allocated Share":
+                            amount = flt(e.get("commission_basis_amount"))
 
                 # FX conversion
                 if target_currency and company_currency_e and target_currency != company_currency_e:
@@ -889,9 +996,9 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
 
     Safety-first rebuild:
     - upserts computed achievement rows for the selected scope;
-    - does NOT delete stale records by default (upsert-only first correction);
-    - stale deletion is only allowed when explicitly requested and scope is
-      complete, identical for calculation and cleanup, and the rebuild succeeds.
+    - does NOT delete stale records. Stale deletion is disabled until cleanup
+      scope equality (including item/metric/credit method/period filters) and
+      transactional behavior are fully implemented and tested (Critical 5).
 
     This does not modify historical Commission Entries.
     """
@@ -919,6 +1026,14 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
         )
 
     allow_delete_stale = cint(allow_delete_stale)
+    if allow_delete_stale:
+        frappe.throw(
+            _(
+                "Stale achievement deletion is disabled. Rebuild is upsert-only "
+                "until complete scope equality and transactional deletion are "
+                "implemented and tested."
+            )
+        )
     lock_name = "commission_target_achievement_rebuild"
     got_lock = False
     try:
@@ -935,24 +1050,6 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
 
         rows = compute_rows(filters)
 
-        existing = frappe.get_all(
-            "Commission Target Achievement",
-            filters=scope_filters,
-            fields=[
-                "name",
-                "commission_plan",
-                "commission_target",
-                "beneficiary_type",
-                "beneficiary",
-                "target_metric",
-                "period_from",
-                "period_to",
-                "fiscal_year",
-            ],
-            limit_page_length=0,
-        ) or []
-
-        seen_names = set()
         upserted = 0
         for r in rows:
             identity = _achievement_identity(r)
@@ -990,27 +1087,12 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
                 doc = frappe.get_doc(payload)
                 doc.flags.ignore_permissions = True
                 doc.insert()
-            seen_names.add(name)
             upserted += 1
-
-        removed = 0
-        stale_deletion = "disabled"
-        if allow_delete_stale:
-            stale_deletion = "enabled"
-            for ex in existing:
-                if ex.name not in seen_names:
-                    frappe.delete_doc(
-                        "Commission Target Achievement",
-                        ex.name,
-                        ignore_permissions=True,
-                        force=1,
-                    )
-                    removed += 1
 
         return {
             "created_or_updated": upserted,
-            "removed": removed,
-            "stale_deletion": stale_deletion,
+            "removed": 0,
+            "stale_deletion": "disabled",
             "scope": scope_filters,
         }
     finally:
