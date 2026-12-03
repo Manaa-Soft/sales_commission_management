@@ -492,6 +492,17 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             }).insert(ignore_permissions=True)
         self.company = company_name
 
+        # Ensure currency exchange rate exists for company currency (USD) and
+        # any price-list currency (YER) used by the test environment.
+        if not frappe.db.exists("Currency Exchange", {"from_currency": "YER", "to_currency": "USD"}):
+            frappe.get_doc({
+                "doctype": "Currency Exchange",
+                "date": "2025-06-15",
+                "from_currency": "YER",
+                "to_currency": "USD",
+                "exchange_rate": 1,
+            }).insert(ignore_permissions=True)
+
         sp_name = f"SP-{self.uid}"
         if not frappe.db.exists("Sales Person", sp_name):
             frappe.get_doc({
