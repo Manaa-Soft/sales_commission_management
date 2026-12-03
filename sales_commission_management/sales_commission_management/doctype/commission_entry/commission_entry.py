@@ -784,6 +784,17 @@ def _insert_entry(
     if existing:
         return existing
 
+    net_sales_company = flt(getattr(item, "base_net_amount", None))
+    if not net_sales_company:
+        net_sales_company = flt(getattr(item, "net_amount", 0))
+    cogs_company = _resolve_posted_cost(item, doc.company, company_currency)
+    if cogs_company is None:
+        valuation_rate = flt(getattr(item, "valuation_rate", 0))
+        conversion_factor = flt(getattr(item, "conversion_factor", 1) or 1)
+        cogs_company = valuation_rate * flt(getattr(item, "qty", 0)) * conversion_factor
+    gross_profit_company = flt(net_sales_company) - flt(cogs_company or 0)
+    beneficiary_allocation_pct = flt(split_share) * 100.0
+
     entry = frappe.get_doc(
         {
             "doctype": "Commission Entry",
@@ -828,6 +839,10 @@ def _insert_entry(
             "sales_invoice": doc.name if _source_doctype == "Sales Invoice" else None,
             "commission_basis": basis_name,
             "commission_basis_amount": flt(basis_company * split_share, 6),
+            "target_net_sales_company_amount": flt(net_sales_company, 6),
+            "target_cogs_company_amount": flt(cogs_company or 0, 6),
+            "target_gross_profit_company_amount": flt(gross_profit_company, 6),
+            "beneficiary_allocation_pct": flt(beneficiary_allocation_pct, 6),
             "exchange_rate": exchange_rate,
             "earned_commission": flt(item_commission, 2),
             "payable_amount": 0,
@@ -2999,6 +3014,49 @@ def handle_return_invoice(doc, method=None):
         # Validate only entries that will generate a Return Adjustment.
         _validate_commission_fx_snapshot(orig)
 
+        alloc_pct = flt(getattr(orig, "beneficiary_allocation_pct", 0) or 0, 6)
+        if not alloc_pct:
+            cb = abs(flt(getattr(orig, "company_basis_amount", 0)))
+            cba = abs(flt(getattr(orig, "commission_basis_amount", 0)))
+            alloc_pct = flt((cba / cb * 100.0) if cb else 100.0, 6)
+
+        orig_net = getattr(orig, "target_net_sales_company_amount", None)
+        orig_cogs = getattr(orig, "target_cogs_company_amount", None)
+        orig_gp = getattr(orig, "target_gross_profit_company_amount", None)
+        if orig_net is None:
+            # Fallback: derive from source item if available. Do not guess COGS;
+            # leave GP/COGS snapshots unset when posted cost is not traceable.
+            try:
+                src_row = getattr(orig, "source_row", None)
+                if src_row and frappe.db.exists("Sales Invoice Item", src_row):
+                    src_item = frappe.db.get_value(
+                        "Sales Invoice Item",
+                        src_row,
+                        ["base_net_amount", "net_amount", "valuation_rate", "qty", "conversion_factor"],
+                        as_dict=True,
+                    )
+                    orig_net = flt(src_item.get("base_net_amount") or src_item.get("net_amount"))
+                    cogs_full = _resolve_posted_cost(
+                        frappe._dict(
+                            {
+                                **src_item,
+                                "item_code": orig.item_code,
+                                "name": src_row,
+                                "parent": original_name,
+                            }
+                        ),
+                        doc.company,
+                        getattr(orig, "company_currency", None),
+                    )
+                    if cogs_full is not None:
+                        orig_cogs = flt(cogs_full, 6)
+                        orig_gp = flt(orig_net - orig_cogs, 6)
+                    else:
+                        orig_cogs = None
+                        orig_gp = None
+            except Exception:
+                pass
+
         entry = frappe.get_doc(
             {
                 "doctype": "Commission Entry",
@@ -3016,12 +3074,16 @@ def handle_return_invoice(doc, method=None):
                 "sales_person": orig.sales_person,
                 "sales_partner": orig.sales_partner,
                 "source_row": getattr(orig, "source_row", None),
-                "source_qty": flt(original_qty, 6),
+                "source_qty": flt(-abs(original_qty), 6),
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
                 "company_basis_amount": flt(clawback_company_basis, 2),
                 "commission_basis_amount": flt(clawback_basis, 2),
+                "target_net_sales_company_amount": flt(-abs(flt(orig_net or 0)), 6) if orig_net is not None else None,
+                "target_cogs_company_amount": flt(-abs(flt(orig_cogs or 0)), 6) if orig_cogs is not None else None,
+                "target_gross_profit_company_amount": flt(-abs(flt(orig_gp if orig_gp is not None else (flt(orig_net or 0) - flt(orig_cogs or 0)))), 6) if orig_net is not None else None,
+                "beneficiary_allocation_pct": alloc_pct,
                 "transaction_currency": orig.transaction_currency,
                 "company_currency": orig.company_currency,
                 "conversion_rate_snapshot": orig.conversion_rate_snapshot,
@@ -3202,6 +3264,30 @@ def handle_return_invoice(doc, method=None):
         # Validate only entries that will generate a Return Adjustment.
         _validate_commission_fx_snapshot(orig)
 
+        alloc_pct = flt(_get_original_split_share(orig, snapshot) * 100.0, 6)
+        returned_net_sales = flt(allocation.get("net_company", 0), 6)
+        returned_cogs = None
+        # Compute actual returned COGS (full, before split) for target-independent GP.
+        # Do not guess COGS; if not traceable, leave COGS/GP snapshots unset.
+        try:
+            original_stock_qty = _get_row_stock_qty(original_item)
+            if original_stock_qty > 0:
+                cogs_full = _resolve_posted_cost(
+                    original_item, doc.company, getattr(orig, "company_currency", None)
+                )
+                if cogs_full is not None:
+                    returned_cogs = flt(
+                        flt(cogs_full) * flt(allocation.get("stock_qty", 0)) / original_stock_qty,
+                        6,
+                    )
+        except Exception:
+            returned_cogs = None
+        returned_gp = (
+            flt(returned_net_sales - flt(returned_cogs), 6)
+            if returned_cogs is not None
+            else None
+        )
+
         entry = frappe.get_doc(
             {
                 "doctype": "Commission Entry",
@@ -3219,12 +3305,20 @@ def handle_return_invoice(doc, method=None):
                 "sales_person": orig.sales_person,
                 "sales_partner": orig.sales_partner,
                 "source_row": getattr(orig, "source_row", None),
-                "source_qty": flt(effective_returned, 6),
+                "source_qty": flt(-abs(effective_returned), 6),
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
                 "company_basis_amount": flt(clawback_company_basis, 2),
                 "commission_basis_amount": flt(clawback_basis, 2),
+                "target_net_sales_company_amount": flt(-abs(returned_net_sales), 6),
+                "target_cogs_company_amount": (
+                    flt(-abs(flt(returned_cogs)), 6) if returned_cogs is not None else None
+                ),
+                "target_gross_profit_company_amount": (
+                    flt(-abs(flt(returned_gp)), 6) if returned_gp is not None else None
+                ),
+                "beneficiary_allocation_pct": alloc_pct,
                 "transaction_currency": orig.transaction_currency,
                 "company_currency": orig.company_currency,
                 "conversion_rate_snapshot": orig.conversion_rate_snapshot,
@@ -3395,6 +3489,13 @@ def reverse_commission_entries(doc, method=None):
         clawback.earned_commission = -1 * flt(original.earned_commission)
         clawback.commission_basis_amount = -1 * flt(original.commission_basis_amount)
         clawback.earned_delta = -1 * flt(original.earned_delta)
+        if getattr(original, "target_net_sales_company_amount", None) is not None:
+            clawback.target_net_sales_company_amount = -1 * flt(original.target_net_sales_company_amount)
+        if getattr(original, "target_cogs_company_amount", None) is not None:
+            clawback.target_cogs_company_amount = -1 * flt(original.target_cogs_company_amount)
+        if getattr(original, "target_gross_profit_company_amount", None) is not None:
+            clawback.target_gross_profit_company_amount = -1 * flt(original.target_gross_profit_company_amount)
+        clawback.beneficiary_allocation_pct = flt(getattr(original, "beneficiary_allocation_pct", 0) or 0)
         # Reverse all financial balances, not just earned.
         clawback.collection_eligible_amount = -1 * flt(original.collection_eligible_amount)
         clawback.payable_amount = -1 * flt(original.payable_amount)
@@ -3751,6 +3852,19 @@ def reconcile_return_cancellation(doc, method=None):
             comp.payable_amount = flt(alloc["commission"], 2)
             comp.outstanding_amount = flt(alloc["commission"], 2)
             comp.source_qty = flt(alloc["qty"], 6)
+            # Negate target-independent snapshots proportionally.
+            adj_net = getattr(adj_doc, "target_net_sales_company_amount", None)
+            adj_cogs = getattr(adj_doc, "target_cogs_company_amount", None)
+            adj_gp = getattr(adj_doc, "target_gross_profit_company_amount", None)
+            adj_basis = abs(flt(getattr(adj_doc, "commission_basis_amount", 0)))
+            ratio = (flt(alloc["basis"], 6) / adj_basis) if adj_basis else 1.0
+            if adj_net is not None:
+                comp.target_net_sales_company_amount = flt(-1 * flt(adj_net) * ratio, 6)
+            if adj_cogs is not None:
+                comp.target_cogs_company_amount = flt(-1 * flt(adj_cogs) * ratio, 6)
+            if adj_gp is not None:
+                comp.target_gross_profit_company_amount = flt(-1 * flt(adj_gp) * ratio, 6)
+            comp.beneficiary_allocation_pct = flt(getattr(adj_doc, "beneficiary_allocation_pct", 0) or 0)
             comp.status = "Reversed"
             comp.collection_status = "Not Eligible"
             comp.settlement_status = "Not Reserved"

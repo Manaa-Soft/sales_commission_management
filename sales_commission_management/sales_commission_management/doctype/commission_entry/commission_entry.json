@@ -70,6 +70,11 @@
     "sales_invoice",
     "commission_basis",
     "commission_basis_amount",
+    "section_target_snapshots",
+    "target_net_sales_company_amount",
+    "target_cogs_company_amount",
+    "target_gross_profit_company_amount",
+    "beneficiary_allocation_pct",
     "exchange_rate",
     "section_final",
     "earned_commission",
@@ -517,6 +522,42 @@
       "label": "Commission Basis Amount",
       "read_only": 1,
       "options": "company_currency"
+    },
+    {
+      "fieldname": "section_target_snapshots",
+      "fieldtype": "Section Break",
+      "label": "Target Snapshots"
+    },
+    {
+      "fieldname": "target_net_sales_company_amount",
+      "fieldtype": "Currency",
+      "label": "Target Net Sales (Company Currency)",
+      "options": "company_currency",
+      "read_only": 1,
+      "description": "Target-independent net sales snapshot in company currency."
+    },
+    {
+      "fieldname": "target_cogs_company_amount",
+      "fieldtype": "Currency",
+      "label": "Target COGS (Company Currency)",
+      "options": "company_currency",
+      "read_only": 1,
+      "description": "Target-independent posted COGS snapshot in company currency."
+    },
+    {
+      "fieldname": "target_gross_profit_company_amount",
+      "fieldtype": "Currency",
+      "label": "Target Gross Profit (Company Currency)",
+      "options": "company_currency",
+      "read_only": 1,
+      "description": "Target-independent gross profit snapshot in company currency."
+    },
+    {
+      "fieldname": "beneficiary_allocation_pct",
+      "fieldtype": "Percent",
+      "label": "Beneficiary Allocation %",
+      "read_only": 1,
+      "description": "Actual beneficiary allocation percentage for target metrics."
     },
     {
       "fieldname": "exchange_rate",

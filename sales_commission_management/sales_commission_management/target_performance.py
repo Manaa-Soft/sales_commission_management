@@ -302,6 +302,10 @@ def _fetch_entries(filters, from_date=None, to_date=None, ignore_date=False):
             "source_uom",
             "posting_date",
             "source_payment_entry",
+            "target_net_sales_company_amount",
+            "target_cogs_company_amount",
+            "target_gross_profit_company_amount",
+            "beneficiary_allocation_pct",
         ],
         limit_page_length=0,
     ) or []
@@ -816,8 +820,8 @@ def compute_rows(filters=None):
                 seen.add(dedup_key)
 
                 if target_metric == "Quantity":
-                    qty = flt(e.get("commission_qty") or e.get("source_qty") or 0)
-                    from_uom = e.get("commission_uom") or e.get("source_uom")
+                    qty = flt(e.get("source_qty") or e.get("commission_qty") or 0)
+                    from_uom = e.get("source_uom") or e.get("commission_uom")
                     if target_uom and from_uom and from_uom != target_uom:
                         factor = _conversion_factor_item_to_uom(ec, from_uom, target_uom)
                         if factor is None:
@@ -827,6 +831,13 @@ def compute_rows(filters=None):
                     ev_type = e.get("event_type")
                     if ev_type in ("Cancellation Reversal", "Return Adjustment") and qty > 0:
                         qty = -qty
+                    if credit_method == "Allocated Share":
+                        alloc_pct = e.get("beneficiary_allocation_pct")
+                        if alloc_pct is None or alloc_pct == "":
+                            cb = flt(e.get("company_basis_amount"))
+                            cba = flt(e.get("commission_basis_amount"))
+                            alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                        qty = flt(qty * (flt(alloc_pct) / 100.0), 6)
                     total_metric += qty
                     continue
 
@@ -838,15 +849,49 @@ def compute_rows(filters=None):
                 # Commission Entry. Re-deriving from the original invoice item
                 # row would reverse the full original amount and break partial
                 # returns (Critical 3).
+                def _metric_snapshot_amount(ev, metric, company_ccy):
+                    if metric == "Net Sales":
+                        val = ev.get("target_net_sales_company_amount")
+                        return None if val is None else flt(val)
+                    if metric == "Gross Profit":
+                        val = ev.get("target_gross_profit_company_amount")
+                        return None if val is None else flt(val)
+                    if metric == "Net Profit":
+                        # Net Profit requires documented expense allocation.
+                        return "incomplete"
+                    return None
+
                 if is_reversal_event:
                     if target_metric == "Net Profit":
                         incomplete = True
                         continue
-                    amount = flt(e.get("company_basis_amount"))
-                    if credit_method == "Allocated Share":
-                        amount = flt(e.get("commission_basis_amount"))
-                    if amount > 0:
-                        amount = -amount
+                    amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
+                    if amount == "incomplete":
+                        incomplete = True
+                        continue
+                    if amount is None:
+                        # Legacy fallback: only safe when target metric matches commission basis.
+                        basis_name_map = {
+                            "Net Sales": "Net Total",
+                            "Gross Profit": "Gross Profit",
+                        }
+                        bn = basis_name_map.get(target_metric)
+                        if not bn or e.get("commission_basis") != bn:
+                            incomplete = True
+                            continue
+                        amount = flt(e.get("company_basis_amount"))
+                        if credit_method == "Allocated Share":
+                            amount = flt(e.get("commission_basis_amount"))
+                        if amount > 0:
+                            amount = -amount
+                    else:
+                        if credit_method == "Allocated Share":
+                            alloc_pct = e.get("beneficiary_allocation_pct")
+                            if alloc_pct is None or alloc_pct == "":
+                                cb = flt(e.get("company_basis_amount"))
+                                cba = flt(e.get("commission_basis_amount"))
+                                alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                            amount = flt(amount) * (flt(alloc_pct) / 100.0)
                 else:
                     amount = 0.0
                     item = None
@@ -880,26 +925,42 @@ def compute_rows(filters=None):
                         else:
                             amount = net_company
                         if credit_method == "Allocated Share":
-                            cb = flt(e.get("company_basis_amount"))
-                            cba = flt(e.get("commission_basis_amount"))
-                            if cb:
-                                amount = amount * (cba / cb)
+                            alloc_pct = e.get("beneficiary_allocation_pct")
+                            if alloc_pct is None or alloc_pct == "":
+                                cb = flt(e.get("company_basis_amount"))
+                                cba = flt(e.get("commission_basis_amount"))
+                                alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                            amount = flt(amount) * (flt(alloc_pct) / 100.0)
                     else:
-                        # fallback to stored basis if metric matches
-                        basis_name_map = {
-                            "Net Sales": "Net Total",
-                            "Gross Profit": "Gross Profit",
-                            "Net Profit": "Net Profit",
-                        }
-                        bn = basis_name_map.get(target_metric)
-                        if bn and e.get("commission_basis") != bn:
-                            continue
-                        if target_metric == "Net Profit":
+                        # fallback to stored target-independent snapshots if present
+                        snap_amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
+                        if snap_amount == "incomplete":
                             incomplete = True
                             continue
-                        amount = flt(e.get("company_basis_amount"))
-                        if credit_method == "Allocated Share":
-                            amount = flt(e.get("commission_basis_amount"))
+                        if snap_amount is not None:
+                            amount = flt(snap_amount)
+                            if credit_method == "Allocated Share":
+                                alloc_pct = e.get("beneficiary_allocation_pct")
+                                if alloc_pct is None or alloc_pct == "":
+                                    cb = flt(e.get("company_basis_amount"))
+                                    cba = flt(e.get("commission_basis_amount"))
+                                    alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                                amount = flt(amount) * (flt(alloc_pct) / 100.0)
+                        else:
+                            basis_name_map = {
+                                "Net Sales": "Net Total",
+                                "Gross Profit": "Gross Profit",
+                                "Net Profit": "Net Profit",
+                            }
+                            bn = basis_name_map.get(target_metric)
+                            if bn and e.get("commission_basis") != bn:
+                                continue
+                            if target_metric == "Net Profit":
+                                incomplete = True
+                                continue
+                            amount = flt(e.get("company_basis_amount"))
+                            if credit_method == "Allocated Share":
+                                amount = flt(e.get("commission_basis_amount"))
 
                 # FX conversion
                 if target_currency and company_currency_e and target_currency != company_currency_e:
