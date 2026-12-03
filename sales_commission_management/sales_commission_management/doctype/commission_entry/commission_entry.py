@@ -1349,7 +1349,7 @@ def _load_invoice_attribution(doc, required=False):
     return parsed
 
 
-def generate_commission_entries(doc, method=None, force=False):
+def generate_commission_entries(doc, method=None, force=False, payment_entry=None):
     """Triggered on Sales Invoice / POS Invoice on_submit. Creates Commission Entry records."""
     if not _source_enabled(doc):
         return
@@ -1652,7 +1652,7 @@ def generate_commission_entries(doc, method=None, force=False):
     # Plan-level target value and cumulative target metric for the period.
     _target_value = _plan_target_value(plan)
     _db_cumulative_metric = _plan_cumulative_metric(
-        plan, doc.company, getattr(doc, "posting_date", None)
+        plan, doc.company, getattr(doc, "posting_date", None), payment_entry=payment_entry
     )
     _running_current_metric = [0.0]
 
@@ -1700,6 +1700,15 @@ def generate_commission_entries(doc, method=None, force=False):
         if basis_company <= 0:
             continue
 
+        _item_target_delta = _target_metric_current_delta(
+            plan,
+            item,
+            doc,
+            source_qty,
+            target_uom=_quantity_target_uom,
+            payment_entry=payment_entry,
+        )
+
         calc_method = getattr(rule, "calculation_method", None) or "Percentage"
         item_commission = 0.0
 
@@ -1737,13 +1746,9 @@ def generate_commission_entries(doc, method=None, force=False):
                     "Commission Slab Basis Mismatch",
                 )
             if _target_value and _target_value > 0:
-                # Quantity targets are tracked in quantity units, not money.
-                # Use the item quantity delta for attainment while keeping the
-                # monetary basis_company for the commission amount (Phase A.1.1).
-                if getattr(plan, "target_metric", None) == "Quantity":
-                    _current_delta = flt(source_qty)
-                else:
-                    _current_delta = basis_company
+                # Slab attainment uses the plan's target metric, independent of the
+                # Commission Rule basis. Commission amount still uses rule basis.
+                _current_delta = _item_target_delta
                 _prev_att = (
                     (_db_cumulative_metric + _running_current_metric[0])
                     / _target_value
@@ -1795,13 +1800,10 @@ def generate_commission_entries(doc, method=None, force=False):
         if commission_to_company_rate and commission_to_company_rate != 1.0:
             item_commission = flt(item_commission) / commission_to_company_rate
 
-        # Accumulate this item's basis into the period's running metric so
-        # subsequent items see the updated attainment. Quantity targets track
-        # quantity units; monetary targets track the monetary basis (Phase A.1.1).
-        if getattr(plan, "target_metric", None) == "Quantity":
-            _running_current_metric[0] += flt(source_qty)
-        else:
-            _running_current_metric[0] += basis_company
+        # Accumulate this item's target-metric delta into the period's running
+        # metric so subsequent items see updated attainment. Metric is independent
+        # of commission rule basis.
+        _running_current_metric[0] += flt(_item_target_delta)
 
         for rep in contributors:
             split_share = (flt(rep.get("allocated_percentage", 0)) or 0) / 100.0
@@ -2270,7 +2272,9 @@ def generate_commission_on_payment(payment_entry, method=None):
         # Entry-level idempotency (F-31): do not skip the whole invoice
         # when some entries already exist; _insert_entry() dedups per entry.
         # generate (force=True bypasses the earning_event check)
-        generate_commission_entries(inv, method=method, force=True)
+        generate_commission_entries(
+            inv, method=method, force=True, payment_entry=payment_entry
+        )
 
 
 def _get_row_stock_qty(item):
@@ -4514,6 +4518,113 @@ _METRIC_TO_BASIS = {
 }
 
 
+def _target_metric_current_delta(
+    plan, item, doc, source_qty, target_uom=None, payment_entry=None
+):
+    """Current transaction contribution to the plan's target metric.
+
+    Independent of the Commission Rule basis. Used for slab attainment and
+    running cumulative progress so mixed basis/metric plans do not miscalculate.
+    """
+    target_metric = getattr(plan, "target_metric", None)
+    if not target_metric or target_metric == "Net Profit":
+        return 0.0
+
+    if target_metric == "Quantity":
+        qty = flt(source_qty)
+        return qty
+
+    company_currency = _company_currency(doc.company)
+    net_company = flt(getattr(item, "base_net_amount", None))
+    if not net_company:
+        net_company = flt(getattr(item, "net_amount", 0))
+
+    if target_metric == "Net Sales":
+        return flt(net_company, 6)
+
+    if target_metric == "Gross Profit":
+        posted_cogs = _resolve_posted_cost(item, doc.company, company_currency)
+        if posted_cogs is None:
+            frappe.throw(
+                _(
+                    "Cannot calculate Gross Profit target metric for item {0} on {1}: "
+                    "no row-specific posted COGS (Stock Ledger Entry) was found. "
+                    "Commission accrual is blocked until posted cost is resolved."
+                ).format(
+                    getattr(item, "item_code", "") or getattr(item, "name", ""),
+                    getattr(doc, "name", ""),
+                )
+            )
+        return flt(net_company - posted_cogs, 6)
+
+    if target_metric == "Collected Net Sales":
+        if not payment_entry:
+            return 0.0
+        if getattr(payment_entry, "payment_type", None) != "Receive":
+            return 0.0
+        if getattr(payment_entry, "party_type", None) != "Customer":
+            return 0.0
+        pe_name = getattr(payment_entry, "name", None)
+        if pe_name:
+            try:
+                if frappe.db.exists(
+                    "Commission Collection Event",
+                    {"payment_entry": pe_name, "parenttype": "Commission Entry"},
+                ):
+                    return 0.0
+            except Exception:
+                pass
+
+        invoice_name = getattr(doc, "name", None)
+        rdt = getattr(doc, "doctype", "Sales Invoice")
+        refs = [
+            r
+            for r in (payment_entry.get("references") or [])
+            if getattr(r, "reference_doctype", None) == rdt
+            and getattr(r, "reference_name", None) == invoice_name
+            and flt(getattr(r, "allocated_amount", 0)) > 0
+        ]
+        if not refs:
+            return 0.0
+
+        inv_total = abs(
+            flt(
+                getattr(doc, "base_grand_total", None)
+                or getattr(doc, "base_rounded_total", 0)
+            )
+        )
+        inv_net = flt(getattr(doc, "base_net_total", None))
+        if not inv_net:
+            inv_net = flt(getattr(doc, "net_total", 0))
+        if inv_total <= 0 or inv_net <= 0:
+            return 0.0
+        net_factor = flt(inv_net) / flt(inv_total)
+
+        item_net = net_company
+        item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
+        if item_share <= 0:
+            return 0.0
+
+        # allocated_amount is in party/receivable currency; convert to company
+        # currency using source_exchange_rate (paid-from -> company), matching
+        # update_commission_payment_status.
+        source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
+        if source_rate <= 0:
+            frappe.throw(
+                _("Invalid source exchange rate in Payment Entry {0}.").format(
+                    getattr(payment_entry, "name", "")
+                )
+            )
+        collected_company = 0.0
+        for r in refs:
+            collected_company += abs(flt(getattr(r, "allocated_amount", 0))) * source_rate
+        if collected_company <= 0:
+            return 0.0
+        return flt(collected_company * net_factor * item_share, 6)
+
+    return 0.0
+
+
 def _plan_target_value(plan):
     """Sum target values from plan's targets child table.
 
@@ -4532,7 +4643,7 @@ def _plan_target_value(plan):
     return flt(total)
 
 
-def _plan_cumulative_metric(plan, company, posting_date):
+def _plan_cumulative_metric(plan, company, posting_date, payment_entry=None):
     """Aggregate plan target metric from submitted Commission Entries in the
     period containing posting_date.
 
@@ -4560,10 +4671,13 @@ def _plan_cumulative_metric(plan, company, posting_date):
     filters = {
         "docstatus": 1,
         "plan": plan.name,
-        "posting_date": ["between", [pf, pt]],
     }
     if company:
         filters["company"] = company
+    # Collected Net Sales is attributed by collection event posting date, not
+    # invoice posting date. Fetch all plan entries and filter by event dates.
+    if target_metric != "Collected Net Sales":
+        filters["posting_date"] = ["between", [pf, pt]]
 
     try:
         entries = frappe.get_all(
@@ -4680,10 +4794,107 @@ def _plan_cumulative_metric(plan, company, posting_date):
                     collected_net = collected_company * net_factor * item_share
 
                 total += flt(collected_net)
+
+        # Include current Payment Entry allocation before collection events are
+        # persisted (P1: on-payment generation runs before status update).
+        if payment_entry and getattr(payment_entry, "docstatus", 0) == 1:
+            if (
+                getattr(payment_entry, "payment_type", None) == "Receive"
+                and getattr(payment_entry, "party_type", None) == "Customer"
+            ):
+                pe_date = getdate(getattr(payment_entry, "posting_date", None))
+                if pe_date and getdate(pf) <= pe_date <= getdate(pt):
+                    pe_name = getattr(payment_entry, "name", None)
+                    pe_has_events = False
+                    if pe_name:
+                        try:
+                            pe_has_events = bool(
+                                frappe.db.exists(
+                                    "Commission Collection Event",
+                                    {
+                                        "payment_entry": pe_name,
+                                        "parenttype": "Commission Entry",
+                                    },
+                                )
+                            )
+                        except Exception:
+                            pe_has_events = False
+                    if not pe_has_events:
+                        source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
+                        if source_rate <= 0:
+                            frappe.throw(
+                                _("Invalid source exchange rate in Payment Entry {0}.").format(
+                                    pe_name or ""
+                                )
+                            )
+                        pe_refs = [
+                            r
+                            for r in (payment_entry.get("references") or [])
+                            if getattr(r, "reference_doctype", None)
+                            in ("Sales Invoice", "POS Invoice")
+                            and getattr(r, "reference_name", None)
+                            and flt(getattr(r, "allocated_amount", 0)) > 0
+                        ]
+                        # Aggregate by invoice for net_factor/item_share calculation.
+                        inv_ref_alloc = {}
+                        for r in pe_refs:
+                            inv_name = getattr(r, "reference_name")
+                            inv_rdt = getattr(r, "reference_doctype")
+                            inv_ref_alloc.setdefault((inv_rdt, inv_name), 0.0)
+                            inv_ref_alloc[(inv_rdt, inv_name)] += abs(
+                                flt(getattr(r, "allocated_amount", 0))
+                            ) * source_rate
+
+                        for (inv_rdt, inv_name), collected_company in inv_ref_alloc.items():
+                            if collected_company <= 0:
+                                continue
+                            inv_net, inv_grand = (None, None)
+                            if _invoice_net_grand:
+                                try:
+                                    inv_net, inv_grand = _invoice_net_grand(company, inv_name)
+                                except Exception:
+                                    inv_net, inv_grand = (None, None)
+                            if not inv_grand or not flt(inv_net):
+                                continue
+                            net_factor = flt(inv_net) / flt(inv_grand)
+                            for e in entries or []:
+                                e_inv = e.get("sales_invoice") or e.get("source_name")
+                                e_rdt = e.get("source_doctype") or "Sales Invoice"
+                                if e_inv != inv_name:
+                                    continue
+                                if e_rdt not in (inv_rdt, "Sales Invoice", "POS Invoice"):
+                                    continue
+                                row_name = e.get("source_row")
+                                if not row_name:
+                                    continue
+                                item_net = None
+                                if _invoice_item_net_amount:
+                                    try:
+                                        item_net = _invoice_item_net_amount(inv_name, row_name)
+                                    except Exception:
+                                        item_net = None
+                                if item_net is None:
+                                    continue
+                                item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
+                                if item_share <= 0:
+                                    continue
+                                syn_key = (pe_name, inv_rdt, inv_name, row_name)
+                                if syn_key in seen:
+                                    continue
+                                seen.add(syn_key)
+                                total += flt(collected_company * net_factor * item_share)
+
         return flt(total)
 
     for e in entries or []:
-        key = (e.get("sales_invoice") or e.get("source_name"), e.get("source_row"))
+        ev_type = e.get("event_type") or "Invoice Earned"
+        key = (
+            e.get("sales_invoice") or e.get("source_name"),
+            e.get("source_row"),
+            ev_type,
+            e.get("plan"),
+            e.get("pool_code"),
+        )
         if key in seen:
             continue
         seen.add(key)
