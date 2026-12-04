@@ -1,0 +1,860 @@
+# Copyright (c) 2026, Manaa-Soft and contributors
+# Stage 2: independent Commission Target Progress ledger.
+# Target progress events are KPI measurements, not commission obligations.
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import flt, getdate
+
+from sales_commission_management.sales_commission_management.target_performance import (
+    _company_currency,
+    _conversion_factor_item_to_uom,
+    _item_group_ancestors,
+    _resolve_posted_cost,
+)
+
+
+def _json_default(value):
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _canonical_json(payload) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=_json_default)
+
+
+def _sha256_hex(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def build_progress_event_key(identity_payload: dict) -> str:
+    return _sha256_hex(_canonical_json(identity_payload))
+
+
+def _safe_json(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return _canonical_json(value)
+
+
+def _target_scope_type(target) -> str:
+    if (target.get("item_code") or "").strip():
+        return "Item Code"
+    if (target.get("item_group") or "").strip():
+        return "Item Group"
+    return "All Items"
+
+
+def _target_config_hash(target) -> str:
+    payload = {
+        "beneficiary_type": target.get("beneficiary_type") or "",
+        "sales_person": target.get("sales_person") or "",
+        "sales_partner": target.get("sales_partner") or "",
+        "item_group": target.get("item_group") or "",
+        "item_code": target.get("item_code") or "",
+        "target_metric": target.get("target_metric") or "",
+        "target_value": flt(target.get("target_value")),
+        "target_currency": target.get("target_currency") or "",
+        "target_uom": target.get("target_uom") or "",
+        "target_credit_method": target.get("target_credit_method") or "",
+        "period_type": target.get("period_type") or "",
+        "fiscal_year": target.get("fiscal_year") or "",
+        "monthly_distribution": target.get("monthly_distribution") or "",
+        "scope_type": _target_scope_type(target),
+    }
+    return _sha256_hex(_canonical_json(payload))
+
+
+def _target_beneficiary(target):
+    if target.get("beneficiary_type") == "Sales Person":
+        return target.get("sales_person") or ""
+    return target.get("sales_partner") or ""
+
+
+def _is_descendant(sales_person, ancestor):
+    if not sales_person or not ancestor:
+        return False
+    if sales_person == ancestor:
+        return True
+    try:
+        ancestors = frappe.get_ancestors("Sales Person", sales_person) or []
+    except Exception:
+        ancestors = []
+    return ancestor in ancestors
+
+
+def _get_item_group(item):
+    group = getattr(item, "item_group", None)
+    if group:
+        return group
+    item_code = getattr(item, "item_code", None)
+    if not item_code:
+        return None
+    try:
+        return frappe.db.get_value("Item", item_code, "item_group")
+    except Exception:
+        return None
+
+
+def _item_matches_scope(target, item) -> bool:
+    item_code = getattr(item, "item_code", None)
+    target_code = (target.get("item_code") or "").strip()
+    if target_code:
+        return item_code == target_code
+    target_group = (target.get("item_group") or "").strip()
+    if target_group:
+        group = _get_item_group(item)
+        if not group:
+            return False
+        if group == target_group:
+            return True
+        return target_group in _item_group_ancestors(group)
+    return True  # All Items
+
+
+def _get_source_currency(doc):
+    return (
+        getattr(doc, "currency", None)
+        or getattr(doc, "party_account_currency", None)
+        or getattr(doc, "price_list_currency", None)
+    )
+
+
+def _get_source_to_company_rate(doc, company_currency):
+    src = _get_source_currency(doc)
+    if not src or not company_currency or src == company_currency:
+        return 1.0
+    rate = getattr(doc, "conversion_rate", None)
+    if rate is None:
+        # POS/SI naming differences
+        rate = getattr(doc, "plc_conversion_rate", None)
+    rate = flt(rate)
+    return rate if rate else None
+
+
+def _get_company_to_target_rate(target_currency, company_currency, posting_date):
+    if not target_currency or not company_currency or target_currency == company_currency:
+        return 1.0
+    try:
+        from erpnext.setup.utils import get_exchange_rate
+        rate = get_exchange_rate(company_currency, target_currency, posting_date)
+        return flt(rate) if flt(rate) else None
+    except Exception:
+        return None
+
+
+def _load_plan_targets(plan_name: str):
+    try:
+        plan = frappe.get_doc("Commission Plan", plan_name)
+    except Exception:
+        return None, []
+    targets = []
+    for row in (plan.get("targets") or []):
+        data = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+        data["parent"] = plan.name
+        data["parenttype"] = "Commission Plan"
+        data["_plan_company"] = getattr(plan, "company", None)
+        targets.append(data)
+    return plan, targets
+
+
+def _resolve_active_plans(company, posting_date):
+    filters = {"disabled": 0}
+    if company:
+        # include company-specific and global plans
+        plans = frappe.get_all(
+            "Commission Plan",
+            filters={"disabled": 0},
+            fields=["name", "company", "is_active", "effective_from", "effective_to", "beneficiary_type"],
+            order_by="modified desc",
+        )
+    else:
+        plans = frappe.get_all(
+            "Commission Plan",
+            filters={"disabled": 0},
+            fields=["name", "company", "is_active", "effective_from", "effective_to", "beneficiary_type"],
+            order_by="modified desc",
+        )
+    out = []
+    pd = getdate(posting_date) if posting_date else None
+    for p in plans or []:
+        if p.get("company") and company and p.get("company") != company:
+            continue
+        if cint(p.get("is_active", 1)) != 1:
+            continue
+        ef = getdate(p.get("effective_from")) if p.get("effective_from") else None
+        et = getdate(p.get("effective_to")) if p.get("effective_to") else None
+        if pd:
+            if ef and pd < ef:
+                continue
+            if et and pd > et:
+                continue
+        out.append(p)
+    return out
+
+
+def _source_sales_person_allocations(doc):
+    """Return {sales_person: allocated_percentage} from source document sales team."""
+    out = {}
+    for row in (doc.get("sales_team") or []):
+        sp = (row.get("sales_person") or "").strip()
+        if not sp:
+            continue
+        out[sp] = out.get(sp, 0.0) + flt(row.get("allocated_percentage"))
+    return out
+
+
+def _source_sales_partner(doc):
+    partner = (getattr(doc, "sales_partner", None) or "").strip()
+    if not partner:
+        return None
+    pct = flt(getattr(doc, "commission_rate", None))
+    # If no explicit partner rate, treat as 100% attribution presence (conservative KPI credit).
+    if pct <= 0:
+        pct = 100.0
+    return {"sales_partner": partner, "allocated_percentage": pct}
+
+
+def _beneficiary_allocation_for_target(target, sp_allocs: dict, partner_info):
+    btype = target.get("beneficiary_type")
+    if btype == "Sales Partner":
+        if not partner_info:
+            return 0.0, []
+        if partner_info.get("sales_partner") == target.get("sales_partner"):
+            return flt(partner_info.get("allocated_percentage")), [{"sales_partner": partner_info.get("sales_partner"), "allocated_percentage": flt(partner_info.get("allocated_percentage"))}]
+        return 0.0, []
+    # Sales Person
+    target_sp = (target.get("sales_person") or "").strip()
+    if not target_sp:
+        return 0.0, []
+    matched = []
+    total = 0.0
+    for sp, pct in sp_allocs.items():
+        if _is_descendant(sp, target_sp):
+            matched.append({"sales_person": sp, "allocated_percentage": flt(pct)})
+            total += flt(pct)
+    return total, matched
+
+
+def _metric_source_amount(doc, item, target_metric):
+    qty = flt(getattr(item, "qty", None))
+    net_amount = getattr(item, "net_amount", None)
+    if net_amount is None:
+        net_amount = flt(getattr(item, "rate", None)) * qty
+    net_amount = flt(net_amount)
+    if target_metric == "Quantity":
+        return {"status": "Complete", "source_amount": net_amount, "source_quantity": qty}
+    if target_metric == "Net Sales":
+        return {"status": "Complete", "source_amount": net_amount, "source_quantity": qty}
+    if target_metric == "Collected Net Sales":
+        # Collection progress is generated from allocation events, not invoice submit.
+        return {"status": "Incomplete", "source_amount": net_amount, "source_quantity": qty, "reason": "collected_net_sales_requires_allocation_event"}
+    if target_metric in ("Gross Profit", "Net Profit"):
+        company = getattr(doc, "company", None)
+        company_currency = _company_currency(company)
+        posted_cost = _resolve_posted_cost(item, company, company_currency)
+        if posted_cost is None:
+            return {"status": "Incomplete", "source_amount": None, "source_quantity": qty, "reason": "missing_posted_cogs"}
+        gp = net_amount - flt(posted_cost)
+        # Stage 2: preserve existing app metric definition; Net Profit currently uses COGS-based
+        # approximation where full expense allocation is unavailable. Mark incomplete when we cannot
+        # prove a distinct net-profit figure beyond GP evidence.
+        if target_metric == "Net Profit":
+            return {"status": "Incomplete", "source_amount": gp, "source_quantity": qty, "reason": "net_profit_definition_pending"}
+        return {"status": "Complete", "source_amount": gp, "source_quantity": qty, "posted_cost": posted_cost}
+    return {"status": "Incomplete", "source_amount": None, "source_quantity": qty, "reason": "unsupported_metric"}
+
+
+def _compute_credited_value(target, metric_result, allocation_pct, doc):
+    status = metric_result.get("status")
+    metric = target.get("target_metric")
+    company = getattr(doc, "company", None)
+    company_currency = _company_currency(company)
+    src_currency = _get_source_currency(doc) or company_currency
+    posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
+
+    result = {
+        "calculation_status": status,
+        "source_currency": src_currency,
+        "source_amount": metric_result.get("source_amount"),
+        "company_currency": company_currency,
+        "company_currency_amount": None,
+        "target_currency": target.get("target_currency") or company_currency,
+        "credited_amount": None,
+        "source_to_company_exchange_rate": None,
+        "company_to_target_exchange_rate": None,
+        "exchange_rate_date": posting_date,
+        "source_quantity": metric_result.get("source_quantity"),
+        "source_uom": metric_result.get("source_uom"),
+        "target_uom": target.get("target_uom"),
+        "credited_quantity": None,
+        "reason": metric_result.get("reason"),
+    }
+
+    if metric == "Quantity":
+        # quantity conversion
+        item = metric_result.get("_item")
+        source_uom = metric_result.get("source_uom") or (getattr(item, "uom", None) if item else None) or (getattr(item, "stock_uom", None) if item else None)
+        target_uom = target.get("target_uom")
+        qty = flt(metric_result.get("source_quantity"))
+        if not source_uom or not target_uom or source_uom == target_uom:
+            factor = 1.0
+        else:
+            factor = _conversion_factor_item_to_uom(getattr(item, "item_code", None) if item else None, source_uom, target_uom)
+        if factor is None:
+            result["calculation_status"] = "Incomplete"
+            result["reason"] = "missing_uom_conversion"
+            result["source_uom"] = source_uom
+            return result
+        credited_qty = qty * flt(factor)
+        if (target.get("target_credit_method") or "Full Value") == "Allocated Share":
+            credited_qty = credited_qty * flt(allocation_pct) / 100.0
+        result["credited_quantity"] = credited_qty
+        result["source_uom"] = source_uom
+        result["calculation_status"] = "Complete"
+        return result
+
+    # Monetary
+    if status != "Complete":
+        return result
+    source_amount = flt(metric_result.get("source_amount"))
+    if (target.get("target_credit_method") or "Full Value") == "Allocated Share":
+        source_amount = source_amount * flt(allocation_pct) / 100.0
+
+    src_to_company = _get_source_to_company_rate(doc, company_currency)
+    if src_to_company is None:
+        result["calculation_status"] = "Incomplete"
+        result["reason"] = "missing_source_to_company_fx"
+        return result
+    company_amount = flt(source_amount) * flt(src_to_company)
+
+    target_currency = target.get("target_currency") or company_currency
+    company_to_target = _get_company_to_target_rate(target_currency, company_currency, posting_date)
+    if company_to_target is None:
+        result["calculation_status"] = "Incomplete"
+        result["reason"] = "missing_company_to_target_fx"
+        result["source_to_company_exchange_rate"] = src_to_company
+        result["company_currency_amount"] = company_amount
+        return result
+
+    result["source_to_company_exchange_rate"] = src_to_company
+    result["company_currency_amount"] = company_amount
+    result["company_to_target_exchange_rate"] = company_to_target
+    result["target_currency"] = target_currency
+    result["credited_amount"] = flt(company_amount) * flt(company_to_target)
+    result["calculation_status"] = "Complete"
+    return result
+
+
+def _immutable_payload_for_compare(doc):
+    # Compare immutable business fields; ignore DB metadata.
+    fields = [
+        "event_key","source_event_key","event_type","calculation_status","posting_date","company",
+        "commission_plan","commission_target_row_id","beneficiary_type","sales_person","sales_partner",
+        "source_doctype","source_document","source_row","source_payment_entry","source_payment_reference",
+        "source_collection_allocation_event","target_metric","source_currency","source_amount","company_currency",
+        "company_currency_amount","target_currency","credited_amount","source_to_company_exchange_rate",
+        "company_to_target_exchange_rate","exchange_rate_date","source_quantity","source_uom","target_uom",
+        "credited_quantity","target_credit_method","beneficiary_allocation_pct","target_value_snapshot",
+        "target_period_type","target_fiscal_year","target_monthly_distribution","target_scope_type",
+        "target_item_group","target_item_code","target_config_hash","is_reversal","reverses_event",
+        "attribution_snapshot","calculation_snapshot",
+    ]
+    out = {}
+    for f in fields:
+        v = doc.get(f)
+        if isinstance(v, float):
+            # normalize float noise for comparison
+            out[f] = round(v, 9)
+        else:
+            out[f] = v
+    return out
+
+
+def insert_progress_event(payload: dict):
+    event_key = (payload.get("event_key") or "").strip()
+    if not event_key:
+        frappe.throw(_("Progress event key is required."))
+    existing_name = frappe.db.exists("Commission Target Progress Event", event_key)
+    if existing_name:
+        existing = frappe.get_doc("Commission Target Progress Event", existing_name)
+        existing_cmp = _immutable_payload_for_compare(existing)
+        new_cmp = _immutable_payload_for_compare(frappe._dict(payload))
+        # compare only keys present in payload; existing has full set
+        diffs = {}
+        for k, v in new_cmp.items():
+            if k not in existing_cmp:
+                continue
+            if existing_cmp.get(k) != v:
+                diffs[k] = {"existing": existing_cmp.get(k), "new": v}
+        if diffs:
+            frappe.log_error(title="Commission Target Progress Event conflict", message=_canonical_json({"event_key": event_key, "diffs": diffs}))
+            frappe.throw(_("Commission Target Progress Event integrity conflict for {0}.").format(event_key))
+        return existing
+
+    doc = frappe.get_doc({"doctype": "Commission Target Progress Event", **payload})
+    doc.flags.ignore_permissions = True
+    doc.insert(ignore_permissions=True)
+    return doc
+
+
+def _source_revision_token(doc):
+    # Use modified timestamp as revision token for submitted docs; stable enough for idempotent submit retries.
+    return str(getattr(doc, "modified", None) or getattr(doc, "creation", None) or "")
+
+
+def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, matched_sources, sign=1, event_type="Invoice Credit", source_event_key=None, reverses_event=None):
+    metric = target.get("target_metric")
+    metric_result = _metric_source_amount(doc, item, metric)
+    metric_result["_item"] = item
+    metric_result["source_uom"] = getattr(item, "uom", None) or getattr(item, "stock_uom", None)
+    credit = _compute_credited_value(target, metric_result, allocation_pct, doc)
+    # apply sign for returns/reversals
+    if credit.get("credited_amount") is not None:
+        credit["credited_amount"] = flt(credit["credited_amount"]) * sign
+    if credit.get("credited_quantity") is not None:
+        credit["credited_quantity"] = flt(credit["credited_quantity"]) * sign
+    if credit.get("company_currency_amount") is not None:
+        credit["company_currency_amount"] = flt(credit["company_currency_amount"]) * sign
+    if credit.get("source_amount") is not None:
+        credit["source_amount"] = flt(credit["source_amount"]) * sign
+
+    source_row = getattr(item, "name", None) or ""
+    source_doctype = getattr(doc, "doctype", "Sales Invoice")
+    source_document = getattr(doc, "name", "")
+    if not source_event_key:
+        source_event_key = build_progress_event_key({
+            "source_doctype": source_doctype,
+            "source_document": source_document,
+            "source_row": source_row,
+            "source_revision": _source_revision_token(doc),
+            "event_family": event_type,
+        })
+
+    identity = {
+        "company": getattr(doc, "company", None) or "",
+        "plan": plan_name or "",
+        "target_row_id": target.get("name") or "",
+        "target_beneficiary_type": target.get("beneficiary_type") or "",
+        "target_beneficiary": _target_beneficiary(target),
+        "source_doctype": source_doctype,
+        "source_document": source_document,
+        "source_row": source_row,
+        "event_type": event_type,
+        "source_event_key": source_event_key,
+    }
+    event_key = build_progress_event_key(identity)
+    payload = {
+        "doctype": "Commission Target Progress Event",
+        "event_key": event_key,
+        "source_event_key": source_event_key,
+        "event_type": event_type,
+        "calculation_status": credit.get("calculation_status") or "Incomplete",
+        "posting_date": getdate(getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)),
+        "company": getattr(doc, "company", None),
+        "commission_plan": plan_name,
+        "commission_target_row_id": target.get("name"),
+        "beneficiary_type": target.get("beneficiary_type"),
+        "sales_person": target.get("sales_person") if target.get("beneficiary_type") == "Sales Person" else None,
+        "sales_partner": target.get("sales_partner") if target.get("beneficiary_type") == "Sales Partner" else None,
+        "source_doctype": source_doctype,
+        "source_document": source_document,
+        "source_row": source_row,
+        "target_metric": metric,
+        "source_currency": credit.get("source_currency"),
+        "source_amount": credit.get("source_amount"),
+        "company_currency": credit.get("company_currency"),
+        "company_currency_amount": credit.get("company_currency_amount"),
+        "target_currency": credit.get("target_currency"),
+        "credited_amount": credit.get("credited_amount"),
+        "source_to_company_exchange_rate": credit.get("source_to_company_exchange_rate"),
+        "company_to_target_exchange_rate": credit.get("company_to_target_exchange_rate"),
+        "exchange_rate_date": credit.get("exchange_rate_date"),
+        "source_quantity": credit.get("source_quantity"),
+        "source_uom": credit.get("source_uom") or getattr(item, "uom", None) or getattr(item, "stock_uom", None),
+        "target_uom": credit.get("target_uom"),
+        "credited_quantity": credit.get("credited_quantity"),
+        "target_credit_method": target.get("target_credit_method") or "Full Value",
+        "beneficiary_allocation_pct": flt(allocation_pct),
+        "target_value_snapshot": flt(target.get("target_value")),
+        "target_period_type": target.get("period_type"),
+        "target_fiscal_year": target.get("fiscal_year"),
+        "target_monthly_distribution": target.get("monthly_distribution"),
+        "target_scope_type": _target_scope_type(target),
+        "target_item_group": target.get("item_group"),
+        "target_item_code": target.get("item_code"),
+        "target_config_hash": _target_config_hash(target),
+        "is_reversal": 1 if sign < 0 else 0,
+        "reverses_event": reverses_event,
+        "attribution_snapshot": _safe_json(matched_sources),
+        "calculation_snapshot": _safe_json({
+            "metric_result": {k: v for k, v in metric_result.items() if k != "_item"},
+            "credit": credit,
+            "sign": sign,
+            "source_revision": _source_revision_token(doc),
+        }),
+    }
+    return payload
+
+
+def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source_event_key_prefix=None):
+    company = getattr(doc, "company", None)
+    posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
+    plans = _resolve_active_plans(company, posting_date)
+    if not plans:
+        return []
+
+    sp_allocs = _source_sales_person_allocations(doc)
+    partner_info = _source_sales_partner(doc)
+    events = []
+    for plan_meta in plans:
+        plan, targets = _load_plan_targets(plan_meta.get("name"))
+        if not plan or not targets:
+            continue
+        for item in (doc.get("items") or []):
+            item_code = getattr(item, "item_code", None)
+            if not item_code:
+                continue
+            for target in targets:
+                if not _item_matches_scope(target, item):
+                    continue
+                # metric is on target; no CE/rule dependency
+                allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                if not matched_sources:
+                    continue
+                # For Full Value, credit is full value per target (allocation snapshot kept for audit)
+                credit_method = (target.get("target_credit_method") or "Full Value")
+                effective_pct = 100.0 if credit_method == "Full Value" else allocation_pct
+                payload = _build_invoice_event_payload(
+                    doc, item, target, plan.name, effective_pct, matched_sources,
+                    sign=sign, event_type=event_type,
+                    source_event_key=None, reverses_event=None,
+                )
+                # make source_event_key stable across retries but distinct per event type family
+                if source_event_key_prefix:
+                    payload["source_event_key"] = build_progress_event_key({
+                        "prefix": source_event_key_prefix,
+                        "source_doctype": payload["source_doctype"],
+                        "source_document": payload["source_document"],
+                        "source_row": payload["source_row"],
+                        "target_row_id": payload["commission_target_row_id"],
+                    })
+                    identity = {
+                        "company": payload["company"] or "",
+                        "plan": payload["commission_plan"] or "",
+                        "target_row_id": payload["commission_target_row_id"] or "",
+                        "target_beneficiary_type": payload["beneficiary_type"] or "",
+                        "target_beneficiary": _target_beneficiary({"beneficiary_type": payload["beneficiary_type"], "sales_person": payload.get("sales_person"), "sales_partner": payload.get("sales_partner")}),
+                        "source_doctype": payload["source_doctype"],
+                        "source_document": payload["source_document"],
+                        "source_row": payload["source_row"] or "",
+                        "event_type": payload["event_type"],
+                        "source_event_key": payload["source_event_key"],
+                    }
+                    payload["event_key"] = build_progress_event_key(identity)
+                events.append(payload)
+    return events
+
+
+def _is_return(doc) -> bool:
+    return bool(getattr(doc, "is_return", False) or getattr(doc, "return_against", None))
+
+
+def create_invoice_target_progress_events(doc, method=None):
+    """Create independent target progress events for submitted Sales/POS Invoice.
+
+    Stage 2: KPI ledger only. Never creates Commission Entries or settlement records.
+    """
+    if getattr(doc, "docstatus", None) != 1:
+        return
+    if not (getattr(doc, "items", None) or []):
+        return
+
+    if _is_return(doc):
+        _create_return_progress_events(doc)
+        return
+
+    events = _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit")
+    for payload in events:
+        insert_progress_event(payload)
+
+
+def _create_return_progress_events(doc):
+    """Create negative progress events for a return invoice.
+
+    If original invoice/row mapping is not confidently available, fail closed.
+    """
+    return_against = getattr(doc, "return_against", None)
+    if not return_against:
+        frappe.throw(_("Return invoice is missing 'return_against'; cannot map target progress reversal safely."))
+
+    # Build reversal events by matching return rows to original rows.
+    # ERPNext links return rows via `sales_invoice_item` / `pos_invoice_item` / `si_detail` depending on version.
+    original_rows = {}
+    try:
+        original = frappe.get_doc(doc.doctype, return_against)
+        for row in (original.get("items") or []):
+            original_rows[getattr(row, "name", "")] = row
+    except Exception:
+        original = None
+
+    sp_allocs = _source_sales_person_allocations(doc)
+    partner_info = _source_sales_partner(doc)
+    company = getattr(doc, "company", None)
+    posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
+    plans = _resolve_active_plans(company, posting_date)
+    if not plans:
+        return
+
+    for item in (doc.get("items") or []):
+        orig_row_name = (
+            getattr(item, "sales_invoice_item", None)
+            or getattr(item, "pos_invoice_item", None)
+            or getattr(item, "si_detail", None)
+            or getattr(item, "so_detail", None)
+            or ""
+        )
+        if not orig_row_name or orig_row_name not in original_rows:
+            frappe.throw(
+                _("Cannot map return row {0} to an original source row; target progress reversal requires explicit row mapping.")
+                .format(getattr(item, "name", None) or item.idx)
+            )
+        orig_item = original_rows[orig_row_name]
+        for plan_meta in plans:
+            plan, targets = _load_plan_targets(plan_meta.get("name"))
+            if not plan or not targets:
+                continue
+            for target in targets:
+                # Match based on original item scope (return item should match same item)
+                if not _item_matches_scope(target, orig_item):
+                    continue
+                allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                if not matched_sources:
+                    continue
+                credit_method = (target.get("target_credit_method") or "Full Value")
+                effective_pct = 100.0 if credit_method == "Full Value" else allocation_pct
+                # Source event key for original invoice credit
+                original_source_event_key = build_progress_event_key({
+                    "source_doctype": doc.doctype,
+                    "source_document": return_against,
+                    "source_row": orig_row_name,
+                    "source_revision": _source_revision_token(original) if original else "",
+                    "event_family": "Invoice Credit",
+                })
+                # find original event for linkage
+                original_identity = {
+                    "company": company or "",
+                    "plan": plan.name or "",
+                    "target_row_id": target.get("name") or "",
+                    "target_beneficiary_type": target.get("beneficiary_type") or "",
+                    "target_beneficiary": _target_beneficiary(target),
+                    "source_doctype": doc.doctype,
+                    "source_document": return_against,
+                    "source_row": orig_row_name,
+                    "event_type": "Invoice Credit",
+                    "source_event_key": original_source_event_key,
+                }
+                original_event_key = build_progress_event_key(original_identity)
+                reverses_event = original_event_key if frappe.db.exists("Commission Target Progress Event", original_event_key) else None
+
+                payload = _build_invoice_event_payload(
+                    doc, item, target, plan.name, effective_pct, matched_sources,
+                    sign=-1, event_type="Return Reversal",
+                    source_event_key=build_progress_event_key({
+                        "prefix": "return",
+                        "source_doctype": doc.doctype,
+                        "source_document": doc.name,
+                        "source_row": getattr(item, "name", "") or "",
+                        "original_source_event_key": original_source_event_key,
+                        "target_row_id": target.get("name") or "",
+                    }),
+                    reverses_event=reverses_event,
+                )
+                insert_progress_event(payload)
+
+
+def reverse_invoice_target_progress_events(doc, method=None):
+    """Create cancellation reversals for all unreversed invoice-credit progress events of a source doc.
+
+    Append-only: inserts negative reversal events; never edits/deletes originals.
+    """
+    if getattr(doc, "docstatus", None) != 2:
+        # called on_cancel; docstatus may be 2
+        pass
+    originals = frappe.get_all(
+        "Commission Target Progress Event",
+        filters={
+            "source_doctype": getattr(doc, "doctype", None),
+            "source_document": getattr(doc, "name", None),
+            "is_reversal": 0,
+            "event_type": ["in", ["Invoice Credit", "Return Reversal"]],
+        },
+        fields=["name", "event_key"],
+    )
+    for row in originals or []:
+        existing_reversal = frappe.db.exists(
+            "Commission Target Progress Event",
+            {
+                "reverses_event": row["name"],
+                "event_type": "Cancellation Reversal",
+                "is_reversal": 1,
+            },
+        )
+        if existing_reversal:
+            continue
+        original = frappe.get_doc("Commission Target Progress Event", row["name"])
+        payload = {}
+        for f in original.meta.get_valid_columns():
+            if f in ("name", "creation", "modified", "modified_by", "owner", "docstatus", "idx"):
+                continue
+            payload[f] = original.get(f)
+        # reverse signs
+        for amt in ("source_amount", "company_currency_amount", "credited_amount", "credited_quantity"):
+            if payload.get(amt) is not None:
+                payload[amt] = -flt(payload.get(amt))
+        payload["event_type"] = "Cancellation Reversal"
+        payload["is_reversal"] = 1
+        payload["reverses_event"] = original.name
+        payload["posting_date"] = getdate(getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None) or frappe.utils.nowdate())
+        payload["source_event_key"] = build_progress_event_key({
+            "prefix": "cancel",
+            "original_event_key": original.event_key,
+            "source_document": getattr(doc, "name", None),
+        })
+        identity = {
+            "company": payload.get("company") or "",
+            "plan": payload.get("commission_plan") or "",
+            "target_row_id": payload.get("commission_target_row_id") or "",
+            "target_beneficiary_type": payload.get("beneficiary_type") or "",
+            "target_beneficiary": _target_beneficiary(payload),
+            "source_doctype": payload.get("source_doctype") or "",
+            "source_document": payload.get("source_document") or "",
+            "source_row": payload.get("source_row") or "",
+            "event_type": "Cancellation Reversal",
+            "source_event_key": payload["source_event_key"],
+        }
+        payload["event_key"] = build_progress_event_key(identity)
+        # prevent over-reversal if a reversal already exists by key
+        insert_progress_event(payload)
+
+
+def insert_collection_allocation_event(payload: dict):
+    """Insert standalone Commission Collection Allocation Event idempotently.
+
+    Idempotency key is event_key/allocation_operation_id. Duplicate-key races are
+    resolved by fetching the existing row and comparing fact fields. Genuine
+    conflicts or persistence/validation errors are propagated (never swallowed).
+    """
+    event_key = (payload.get("event_key") or "").strip()
+    if not event_key:
+        frappe.throw(_("Collection allocation event key is required."))
+
+    compare_fields = (
+        "event_key",
+        "allocation_operation_id",
+        "operation_type",
+        "posting_date",
+        "company",
+        "reference_doctype",
+        "reference_name",
+        "invoice_currency",
+        "company_currency",
+        "invoice_total_snapshot",
+        "payment_entry",
+        "payment_reference",
+        "party_account_currency",
+        "previous_allocated_amount",
+        "new_allocated_amount",
+        "allocation_delta",
+        "invoice_currency_allocation_delta",
+        "company_currency_allocation_delta",
+        "source_exchange_rate",
+        "new_collection_ratio",
+        "collection_ratio_delta",
+        "is_reversal",
+    )
+    float_fields = {
+        "invoice_total_snapshot",
+        "previous_allocated_amount",
+        "new_allocated_amount",
+        "allocation_delta",
+        "invoice_currency_allocation_delta",
+        "company_currency_allocation_delta",
+        "source_exchange_rate",
+        "new_collection_ratio",
+        "collection_ratio_delta",
+    }
+
+    def _values_match(field, existing_value, new_value):
+        if new_value is None:
+            return True
+        if field in float_fields:
+            precision = 9 if field == "source_exchange_rate" else 12 if "ratio" in field else 6
+            return abs(flt(existing_value, precision) - flt(new_value, precision)) <= (10 ** -(precision))
+        if field == "posting_date":
+            return str(getdate(existing_value)) == str(getdate(new_value))
+        if field == "is_reversal":
+            return int(flt(existing_value)) == int(flt(new_value))
+        return (existing_value or "") == (new_value or "")
+
+    def _load_existing(name):
+        return frappe.db.get_value(
+            "Commission Collection Allocation Event",
+            name,
+            list(compare_fields),
+            as_dict=True,
+        )
+
+    def _conflicts(existing_row):
+        diffs = {}
+        for field in compare_fields:
+            if field not in payload:
+                continue
+            new_value = payload.get(field)
+            if not _values_match(field, existing_row.get(field), new_value):
+                diffs[field] = {"existing": existing_row.get(field), "new": new_value}
+        return diffs
+
+    existing_name = frappe.db.exists("Commission Collection Allocation Event", event_key)
+    if existing_name:
+        existing = _load_existing(existing_name)
+        if existing:
+            diffs = _conflicts(existing)
+            if diffs:
+                frappe.throw(
+                    _("Commission Collection Allocation Event integrity conflict for {0}: {1}").format(
+                        event_key, _canonical_json(diffs)
+                    )
+                )
+        return existing_name
+
+    doc = frappe.get_doc({"doctype": "Commission Collection Allocation Event", **payload})
+    doc.flags.ignore_permissions = True
+    try:
+        doc.insert(ignore_permissions=True)
+        return doc.name
+    except frappe.DuplicateEntryError:
+        existing_name = frappe.db.exists("Commission Collection Allocation Event", event_key)
+        if not existing_name:
+            raise
+        existing = _load_existing(existing_name)
+        if existing:
+            diffs = _conflicts(existing)
+            if diffs:
+                frappe.throw(
+                    _("Commission Collection Allocation Event integrity conflict for {0}: {1}").format(
+                        event_key, _canonical_json(diffs)
+                    )
+                )
+        return existing_name

@@ -128,55 +128,126 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
 
         removed_raw_total = _raw_removed_for(unrecon_doc, rdt, rname)
 
+        if not snap_rows:
+            # No ref rows to key against; recalculation only.
+            continue
+
+        if source_rate is None:
+            source_rate = flt(_get_attr(pe, "source_exchange_rate", 0))
+            if source_rate <= 0:
+                frappe.throw(
+                    _("Invalid source exchange rate for Payment Entry {0}.").format(pe.name)
+                )
+
+        total_raw = sum(flt(r.get("allocated_amount", 0)) for r in snap_rows) or 0.0
+        if total_raw <= 0:
+            total_raw = 1.0
+
+        remaining_removed = flt(removed_raw_total, 6)
+        changed_rows = []
+        total_changed_weight = 0.0
+        for idx, srow in enumerate(snap_rows):
+            srow_name = srow.get("name")
+            srow_amt = flt(srow.get("allocated_amount", 0))
+            share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
+            if idx == len(snap_rows) - 1:
+                removed_share = flt(remaining_removed, 6)
+            else:
+                removed_share = flt(removed_raw_total * share, 6)
+                remaining_removed = flt(remaining_removed - removed_share, 6)
+
+            removed_share = min(max(flt(removed_share, 6), 0.0), flt(srow_amt, 6))
+            previous_allocated = flt(srow_amt, 6)
+            new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
+            allocation_delta = flt(new_allocated - previous_allocated, 6)
+            if abs(allocation_delta) <= 0.000001:
+                continue
+            weight = abs(allocation_delta)
+            changed_rows.append(
+                {
+                    "srow_name": srow_name,
+                    "previous_allocated": previous_allocated,
+                    "new_allocated": new_allocated,
+                    "allocation_delta": allocation_delta,
+                    "weight": weight,
+                }
+            )
+            total_changed_weight += weight
+
+        # 2.4a: emit one standalone allocation reversal per snapshot row / operation.
+        # This is independent of Commission Entry existence and uses the snapshot
+        # captured before ERPNext removed the reference rows.
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            build_allocation_operation_id,
+            build_collection_event_key,
+            get_or_create_collection_event,
+            _record_standalone_collection_allocation_event,
+        )
+
+        operation_token = (
+            _get_attr(unrecon_doc, "operation_token", None)
+            or unrecon_name
+            or "PE-UPDATE-{}".format(pe.name)
+        )
+        invoice_currency = frappe.get_value(rdt, rname, "currency")
+        invoice_company = frappe.get_value(rdt, rname, "company") or _get_attr(pe, "company", None)
+        company_currency_invoice = (
+            frappe.get_cached_value("Company", invoice_company, "default_currency") if invoice_company else None
+        )
+        invoice_total_snapshot = abs(
+            flt(
+                frappe.db.get_value(rdt, rname, "base_grand_total")
+                or frappe.db.get_value(rdt, rname, "base_rounded_total")
+                or 0
+            )
+        )
+        for changed in changed_rows:
+            srow_name = changed["srow_name"]
+            previous_allocated = changed["previous_allocated"]
+            new_allocated = changed["new_allocated"]
+            allocation_delta = changed["allocation_delta"]
+            company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
+            allocation_operation_id = build_allocation_operation_id(
+                pe.name,
+                srow_name,
+                previous_allocated,
+                new_allocated,
+                "Decrease",
+                operation_token,
+            )
+            prev_allocated_tx = flt(
+                pe.get_allocated_amount_in_transaction_currency(previous_allocated, rdt, rname), 6
+            )
+            new_allocated_tx = flt(
+                pe.get_allocated_amount_in_transaction_currency(new_allocated, rdt, rname), 6
+            )
+            _record_standalone_collection_allocation_event(
+                allocation_operation_id=allocation_operation_id,
+                operation_type="Decrease",
+                posting_date=_get_attr(pe, "posting_date", None) or nowdate(),
+                company=invoice_company,
+                reference_doctype=rdt,
+                reference_name=rname,
+                invoice_currency=invoice_currency,
+                company_currency=company_currency_invoice,
+                invoice_total_snapshot=flt(invoice_total_snapshot, 6),
+                payment_entry=pe.name,
+                payment_reference=srow_name,
+                party_account_currency=_get_attr(pe, "party_account_currency", None),
+                previous_allocated_amount=previous_allocated,
+                new_allocated_amount=new_allocated,
+                allocation_delta=allocation_delta,
+                invoice_currency_allocation_delta=flt(new_allocated_tx - prev_allocated_tx, 6),
+                company_currency_allocation_delta=company_currency_allocation_delta,
+                source_exchange_rate=source_rate,
+                cumulative_ratio=cumulative_ratio,
+                is_reversal=1,
+            )
+
         for ce_name, info in (entries or {}).items():
             delta = flt((info or {}).get("delta", 0))
             if abs(delta) <= 0.000001:
                 continue
-            if not snap_rows:
-                # No ref rows to key against; recalculation only.
-                continue
-
-            if source_rate is None:
-                source_rate = flt(_get_attr(pe, "source_exchange_rate", 0))
-                if source_rate <= 0:
-                    frappe.throw(
-                        _("Invalid source exchange rate for Payment Entry {0}.").format(pe.name)
-                    )
-
-            total_raw = sum(flt(r.get("allocated_amount", 0)) for r in snap_rows) or 0.0
-            if total_raw <= 0:
-                total_raw = 1.0
-
-            remaining_removed = flt(removed_raw_total, 6)
-            changed_rows = []
-            total_changed_weight = 0.0
-            for idx, srow in enumerate(snap_rows):
-                srow_name = srow.get("name")
-                srow_amt = flt(srow.get("allocated_amount", 0))
-                share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
-                if idx == len(snap_rows) - 1:
-                    removed_share = flt(remaining_removed, 6)
-                else:
-                    removed_share = flt(removed_raw_total * share, 6)
-                    remaining_removed = flt(remaining_removed - removed_share, 6)
-
-                removed_share = min(max(flt(removed_share, 6), 0.0), flt(srow_amt, 6))
-                previous_allocated = flt(srow_amt, 6)
-                new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
-                allocation_delta = flt(new_allocated - previous_allocated, 6)
-                if abs(allocation_delta) <= 0.000001:
-                    continue
-                weight = abs(allocation_delta)
-                changed_rows.append(
-                    {
-                        "srow_name": srow_name,
-                        "previous_allocated": previous_allocated,
-                        "new_allocated": new_allocated,
-                        "allocation_delta": allocation_delta,
-                        "weight": weight,
-                    }
-                )
-                total_changed_weight += weight
 
             remaining_eligibility_delta = flt(delta, 6)
             for idx, changed in enumerate(changed_rows):
@@ -203,22 +274,10 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     "Reversal",
                 ])
                 party_currency = _get_attr(pe, "party_account_currency", None)
-                invoice_currency = frappe.get_value(rdt, rname, "currency")
                 commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
                 company_currency = frappe.db.get_value("Commission Entry", ce_name, "company_currency")
 
-                from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
-                    build_allocation_operation_id,
-                    build_collection_event_key,
-                    get_or_create_collection_event,
-                )
-
                 company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
-                operation_token = (
-                    _get_attr(unrecon_doc, "operation_token", None)
-                    or unrecon_name
-                    or "PE-UPDATE-{}".format(pe.name)
-                )
                 allocation_operation_id = build_allocation_operation_id(
                     pe.name,
                     srow_name,

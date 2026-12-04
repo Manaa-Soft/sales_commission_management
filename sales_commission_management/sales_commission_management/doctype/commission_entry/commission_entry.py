@@ -3997,12 +3997,21 @@ def update_commission_payment_status(
     for rdt, invoice in sorted(invoices):
         # Read invoice total via locking read after acquiring the invoice lock.
         _table = "tabSales Invoice" if rdt == "Sales Invoice" else "tabPOS Invoice"
-        locked_inv = frappe.db.sql(
-            "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total FROM `{0}` WHERE name = %s FOR UPDATE".format(_table),
-            (invoice,),
-            as_dict=True,
-        )
+        if rdt == "Sales Invoice":
+            locked_inv = frappe.db.sql(
+                "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total, company FROM `tabSales Invoice` WHERE name = %s FOR UPDATE",
+                (invoice,),
+                as_dict=True,
+            )
+        else:
+            locked_inv = frappe.db.sql(
+                "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total, company FROM `tabPOS Invoice` WHERE name = %s FOR UPDATE",
+                (invoice,),
+                as_dict=True,
+            )
         inv_total = flt(locked_inv[0].base_grand_total) if locked_inv else 0.0
+        invoice_company = (locked_inv[0].company if locked_inv else None) or getattr(payment_entry, "company", None)
+        company_currency = frappe.get_cached_value("Company", invoice_company, "default_currency") if invoice_company else None
         invoice_total = abs(inv_total)
         if invoice_total <= 0:
             frappe.throw(_("Invalid invoice total for {0}.").format(invoice))
@@ -4088,6 +4097,77 @@ def update_commission_payment_status(
 
         cumulative_ratio = min(max(cumulative_allocated / invoice_total, 0.0), 1.0)
         diagnostics[(rdt, invoice)] = {"cumulative_ratio": cumulative_ratio, "entries": {}}
+
+        is_cancel = getattr(payment_entry, "docstatus", 0) == 2
+        matching_refs = [
+            r for r in (payment_entry.get("references") or [])
+            if r.reference_doctype == rdt and r.reference_name == invoice
+        ]
+
+        # 2.4a: record standalone invoice-level allocation fact once per
+        # reference row / allocation operation. This is independent of
+        # Commission Entry existence and independent of CE eligibility deltas.
+        if emit_collection_events and matching_refs:
+            for matching_ref in matching_refs:
+                ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0))
+                source_rate = flt(getattr(payment_entry, "source_exchange_rate", 0))
+                if source_rate <= 0:
+                    frappe.throw(
+                        "Invalid source exchange rate for Payment Entry {0}".format(
+                            payment_entry.name
+                        )
+                    )
+                previous_allocated = flt(ref_allocated_raw, 6) if is_cancel else 0.0
+                new_allocated = 0.0 if is_cancel else flt(ref_allocated_raw, 6)
+                allocation_delta = flt(new_allocated - previous_allocated, 6)
+                company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
+                operation_token = payment_entry.name
+                operation_type = "Cancel" if is_cancel else "Submit"
+                payment_ref_name = getattr(matching_ref, "name", None) or ""
+                allocation_operation_id = build_allocation_operation_id(
+                    payment_entry.name,
+                    payment_ref_name,
+                    previous_allocated,
+                    new_allocated,
+                    operation_type,
+                    operation_token,
+                )
+                prev_allocated_tx = 0.0
+                if previous_allocated:
+                    prev_allocated_tx = flt(
+                        payment_entry.get_allocated_amount_in_transaction_currency(
+                            previous_allocated, rdt, invoice
+                        ),
+                        6,
+                    )
+                new_allocated_tx = 0.0 if is_cancel else flt(
+                    payment_entry.get_allocated_amount_in_transaction_currency(
+                        new_allocated, rdt, invoice
+                    ),
+                    6,
+                )
+                _record_standalone_collection_allocation_event(
+                    allocation_operation_id=allocation_operation_id,
+                    operation_type=operation_type,
+                    posting_date=getattr(payment_entry, "posting_date", None),
+                    company=getattr(payment_entry, "company", None) or invoice_company,
+                    reference_doctype=rdt,
+                    reference_name=invoice,
+                    invoice_currency=frappe.get_value(rdt, invoice, "currency"),
+                    company_currency=company_currency or frappe.get_cached_value("Company", getattr(payment_entry, "company", None), "default_currency"),
+                    invoice_total_snapshot=flt(invoice_total, 6),
+                    payment_entry=payment_entry.name,
+                    payment_reference=payment_ref_name,
+                    party_account_currency=getattr(payment_entry, "party_account_currency", None),
+                    previous_allocated_amount=previous_allocated,
+                    new_allocated_amount=new_allocated,
+                    allocation_delta=allocation_delta,
+                    invoice_currency_allocation_delta=flt(new_allocated_tx - prev_allocated_tx, 6),
+                    company_currency_allocation_delta=company_currency_allocation_delta,
+                    source_exchange_rate=source_rate,
+                    cumulative_ratio=cumulative_ratio,
+                    is_reversal=1 if is_cancel else 0,
+                )
 
         if rdt == "Sales Invoice":
             _entry_filters = {"docstatus": 1}
@@ -5151,6 +5231,116 @@ def _find_existing_collection_event(
         if locked:
             return locked[0].name
     return None
+
+
+def _record_standalone_collection_allocation_event(
+    *,
+    allocation_operation_id,
+    operation_type,
+    posting_date,
+    company,
+    reference_doctype,
+    reference_name,
+    invoice_currency,
+    company_currency,
+    invoice_total_snapshot,
+    payment_entry,
+    payment_reference,
+    party_account_currency,
+    previous_allocated_amount,
+    new_allocated_amount,
+    allocation_delta,
+    invoice_currency_allocation_delta,
+    company_currency_allocation_delta,
+    source_exchange_rate,
+    cumulative_ratio,
+    is_reversal,
+):
+    """2.4a plumbing: record invoice-level allocation fact as a standalone event.
+
+    Idempotent by allocation_operation_id/event_key. This does NOT decide which
+    targets receive collection credit (2.4b).
+    """
+    if not allocation_operation_id:
+        return None
+    if not company or not reference_doctype or not reference_name:
+        return None
+    if not payment_entry or not payment_reference:
+        return None
+    invoice_total_snapshot = flt(invoice_total_snapshot, 6)
+    if invoice_total_snapshot <= 0:
+        return None
+
+    # Ratio delta is derived from the company-currency allocation delta over the
+    # invoice company-currency total snapshot. This is deterministic and does not
+    # depend on target policy (2.4b).
+    collection_ratio_delta = flt(
+        flt(company_currency_allocation_delta, 6) / invoice_total_snapshot, 12
+    )
+    # Store the cumulative collection ratio snapshot after this operation.
+    # Do NOT derive/store an authoritative "previous cumulative ratio" from
+    # (cumulative - delta): cumulative is invoice-level while delta is this
+    # reference-row operation; the subtraction is not a reliable per-reference
+    # previous invoice snapshot.
+    new_collection_ratio = flt(cumulative_ratio, 12)
+    if new_collection_ratio < 0:
+        new_collection_ratio = 0.0
+    if new_collection_ratio > 1:
+        new_collection_ratio = 1.0
+
+    event_key = allocation_operation_id
+    payload = {
+        "event_key": event_key,
+        "allocation_operation_id": allocation_operation_id,
+        "operation_type": operation_type or ("Cancel" if is_reversal else "Submit"),
+        "posting_date": posting_date,
+        "company": company,
+        "reference_doctype": reference_doctype,
+        "reference_name": reference_name,
+        "invoice_currency": invoice_currency,
+        "company_currency": company_currency,
+        "invoice_total_snapshot": invoice_total_snapshot,
+        "payment_entry": payment_entry,
+        "payment_reference": payment_reference,
+        "party_account_currency": party_account_currency,
+        "previous_allocated_amount": flt(previous_allocated_amount, 6),
+        "new_allocated_amount": flt(new_allocated_amount, 6),
+        "allocation_delta": flt(allocation_delta, 6),
+        "invoice_currency_allocation_delta": flt(invoice_currency_allocation_delta, 6),
+        "company_currency_allocation_delta": flt(company_currency_allocation_delta, 6),
+        "source_exchange_rate": flt(source_exchange_rate, 9),
+        "new_collection_ratio": new_collection_ratio,
+        "collection_ratio_delta": collection_ratio_delta,
+        "is_reversal": 1 if is_reversal else 0,
+        "calculation_snapshot": _safe_json_for_collection_event(
+            {
+                "allocation_operation_id": allocation_operation_id,
+                "reference_doctype": reference_doctype,
+                "reference_name": reference_name,
+                "invoice_total_snapshot": invoice_total_snapshot,
+                "company_currency_allocation_delta": flt(company_currency_allocation_delta, 6),
+                "collection_ratio_delta": collection_ratio_delta,
+                "cumulative_collection_ratio_snapshot": flt(cumulative_ratio, 12),
+                "note": "Standalone allocation fact; target credit policy decided in 2.4b. previous_collection_ratio intentionally omitted.",
+            }
+        ),
+    }
+    from sales_commission_management.sales_commission_management.target_progress import (
+        insert_collection_allocation_event,
+    )
+
+    return insert_collection_allocation_event(payload)
+
+
+def _safe_json_for_collection_event(payload):
+    import json
+
+    def _default(value):
+        if hasattr(value, "isoformat"):
+            return value.isoformat()
+        return str(value)
+
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=_default)
 
 
 def get_or_create_collection_event(event_data):
