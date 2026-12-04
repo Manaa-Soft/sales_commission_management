@@ -62,6 +62,7 @@ class TestCommissionApi(IntegrationTestCase):
                         "user_id": user,
                         "status": "Active",
                         "date_of_joining": nowdate(),
+                        "date_of_birth": "1990-01-01",
                         "gender": "Other",
                     }
                 )
