@@ -7,6 +7,8 @@ app_color = "#2980b9"
 app_email = "manaamnaa2018@gmail.com"
 app_license = "mit"
 
+required_apps = ["frappe/erpnext"]
+
 add_to_apps_screen = [
     {
         "name": app_name,
