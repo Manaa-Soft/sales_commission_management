@@ -1399,7 +1399,7 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                     expected = False
                     expected_reason = "no_applicable_non_collection_target_match"
                     for plan_meta in plans:
-                        plan, targets = _load_plan_targets(plan_meta.get("name"))
+                        plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
                         if not plan or not targets:
                             continue
                         attribution = _resolve_source_attribution(doc, plan=plan)
@@ -1549,7 +1549,7 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
 
             expected_targets = []
             for plan_meta in plans:
-                plan, targets = _load_plan_targets(plan_meta.get("name"))
+                plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
                 if not plan or not targets:
                     continue
                 attribution = _resolve_source_attribution(invoice, plan=plan)

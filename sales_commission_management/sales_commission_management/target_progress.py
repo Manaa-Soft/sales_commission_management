@@ -154,10 +154,12 @@ def _get_company_to_target_rate(target_currency, company_currency, posting_date)
         return None
 
 
-def _load_plan_targets(plan_name: str):
+def _load_plan_targets(plan_name: str, raise_on_error=False):
     try:
         plan = frappe.get_doc("Commission Plan", plan_name)
     except Exception:
+        if raise_on_error:
+            raise
         return None, []
     targets = []
     for row in (plan.get("targets") or []):

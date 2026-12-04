@@ -23,6 +23,23 @@ class CommissionPlan(Document):
         # Enforce a single plan-wide target configuration (metric, period, UOM).
         _validate_plan_target_consistency(self)
 
+    def on_trash(self):
+        self._validate_no_progress_events_for_plan_targets()
+
+    def _validate_no_progress_events_for_plan_targets(self):
+        """Fail closed: do not delete plans with progress-event history."""
+        target_names = [(row.name or "").strip() for row in (self.get("targets") or []) if (row.name or "").strip()]
+        try:
+            has = False
+            if self.name:
+                has = frappe.db.exists("Commission Target Progress Event", {"commission_plan": self.name})
+            if not has and target_names:
+                has = frappe.db.exists("Commission Target Progress Event", {"commission_target_row_id": ["in", target_names]})
+        except Exception:
+            frappe.throw(_("Cannot verify target progress event history for plan {0}; deletion is blocked.").format(self.name or ""))
+        if has:
+            frappe.throw(_("Cannot delete Commission Plan {0} because Commission Target Progress Events already exist.").format(self.name or ""))
+
     def _validate_no_removed_targets_with_progress_events(self):
         """Block deletion of historical target rows that already have progress events.
 

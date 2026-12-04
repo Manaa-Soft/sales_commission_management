@@ -68,14 +68,30 @@ class CommissionTarget(Document):
         """Block credit-affecting target changes after progress events exist (Stage 2.5)."""
         if not self.name or self.is_new():
             return
-        old_doc = self.get_doc_before_save()
-        if not old_doc:
-            return
         credit_fields = [
             "beneficiary_type", "sales_person", "sales_partner", "target_metric", "period_type", "fiscal_year",
             "item_group", "item_code", "target_value", "target_currency", "target_uom",
             "target_credit_method", "monthly_distribution",
         ]
+        old_doc = self.get_doc_before_save()
+        if not old_doc:
+            try:
+                old_doc = frappe.db.get_value("Commission Target", self.name, credit_fields, as_dict=True)
+            except Exception:
+                old_doc = None
+        if not old_doc:
+            # Fail closed for persisted rows: cannot prove no credit-affecting change.
+            try:
+                has_events = frappe.db.exists("Commission Target Progress Event", {
+                    "commission_target_row_id": self.name,
+                    "commission_plan": self.parent,
+                })
+            except Exception:
+                frappe.throw(_("Cannot verify target progress event history; credit-affecting target changes are blocked."))
+            if has_events:
+                frappe.throw(_("Cannot verify previous target configuration for {0}; credit-affecting changes are blocked because progress events exist.").format(self.name))
+            return
+
         changed = []
         for f in credit_fields:
             old_v = old_doc.get(f)
