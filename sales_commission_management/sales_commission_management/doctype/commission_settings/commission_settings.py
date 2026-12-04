@@ -9,20 +9,27 @@ class CommissionSettings(Document):
         self._validate_account_mappings()
         acct = getattr(self, "default_payout_account", None)
         if acct:
-            try:
-                info = frappe.get_cached_value(
-                    "Account", acct, ["company", "account_type", "is_group", "disabled"], as_dict=True
+            info = frappe.db.get_value(
+                "Account",
+                acct,
+                ["company", "account_type", "is_group", "disabled"],
+                as_dict=True,
+            )
+            if not info:
+                frappe.throw(
+                    _("Default payout account {0} does not exist.").format(acct)
                 )
-            except Exception:
-                info = None
+
+            info = frappe._dict(info)
             if (
-                not info
-                or getattr(info, "account_type", None) not in ("Cash", "Bank")
-                or cint(getattr(info, "is_group", 0))
-                or cint(getattr(info, "disabled", 0))
+                info.get("account_type") not in ("Cash", "Bank")
+                or cint(info.get("is_group"))
+                or cint(info.get("disabled"))
             ):
                 frappe.throw(
-                    _("Default payout account must be an enabled, non-group Cash or Bank account.")
+                    _(
+                        "Default payout account must be an enabled, non-group Cash or Bank account."
+                    )
                 )
 
     def _validate_account_mappings(self):
