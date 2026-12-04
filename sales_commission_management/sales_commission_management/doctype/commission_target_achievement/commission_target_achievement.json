@@ -48,7 +48,7 @@
     {"fieldname": "credit_method", "fieldtype": "Data", "label": "Credit Method"},
     {"fieldname": "incomplete", "fieldtype": "Check", "label": "Incomplete"},
     {"fieldname": "calculated_on", "fieldtype": "Datetime", "label": "Calculated On"},
-    {"fieldname": "details", "fieldtype": "Table", "label": "Details", "options": "Commission Target Achievement Detail"}
+    {"fieldname": "details", "fieldtype": "Table", "label": "Details (Summary Only)", "options": "Commission Target Achievement Detail", "read_only": 1, "hidden": 1, "description": "Summary only. Drill-down detail rows are not generated in this phase; do not rely on this table for audit traceability."}
   ],
   "links": [],
   "modified": "2026-01-01 00:00:00.000000",
