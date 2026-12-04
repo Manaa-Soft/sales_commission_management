@@ -18,8 +18,95 @@ class CommissionPlan(Document):
         # save lifecycle. Synchronise the Commission Rule basis fields here so
         # `basis` (authoritative) and `calculation_basis` can never disagree.
         synchronise_plan_rule_basis_fields(self)
+        self._validate_no_removed_targets_with_progress_events()
+        self._validate_target_rows()
         # Enforce a single plan-wide target configuration (metric, period, UOM).
         _validate_plan_target_consistency(self)
+
+    def on_trash(self):
+        self._validate_no_progress_events_for_plan_targets()
+
+    def _validate_no_progress_events_for_plan_targets(self):
+        """Fail closed: do not delete plans with progress-event history."""
+        target_names = [(row.name or "").strip() for row in (self.get("targets") or []) if (row.name or "").strip()]
+        try:
+            has = False
+            if self.name:
+                has = frappe.db.exists("Commission Target Progress Event", {"commission_plan": self.name})
+            if not has and target_names:
+                has = frappe.db.exists("Commission Target Progress Event", {"commission_target_row_id": ["in", target_names]})
+        except Exception:
+            frappe.throw(_("Cannot verify target progress event history for plan {0}; deletion is blocked.").format(self.name or ""))
+        if has:
+            frappe.throw(_("Cannot delete Commission Plan {0} because Commission Target Progress Events already exist.").format(self.name or ""))
+
+    def _validate_no_removed_targets_with_progress_events(self):
+        """Block deletion of historical target rows that already have progress events.
+
+        Stage 2.5: event rows reference commission_target_row_id; removing the row
+        would orphan KPI history from normal target-performance queries.
+        Fail closed when event history cannot be verified.
+        """
+        old_doc = self.get_doc_before_save()
+        if not old_doc:
+            return
+        old_names = {
+            (row.name or "").strip()
+            for row in (old_doc.get("targets") or [])
+            if (row.name or "").strip()
+        }
+        new_names = {
+            (row.name or "").strip()
+            for row in (self.get("targets") or [])
+            if (row.name or "").strip()
+        }
+        removed = old_names - new_names
+        if not removed:
+            return
+        # Best-effort serialization with progress writers that lock the plan row.
+        try:
+            frappe.db.sql("select name from `tabCommission Plan` where name=%s for update", (self.name,))
+        except Exception:
+            # Keep the history check fail-closed below; lock shape may not be
+            # available on every backend/diagnostic path.
+            pass
+        for target_row_id in sorted(removed):
+            try:
+                has_events = frappe.db.exists(
+                    "Commission Target Progress Event",
+                    {
+                        "commission_target_row_id": target_row_id,
+                        "commission_plan": self.name,
+                    },
+                )
+            except Exception:
+                frappe.throw(
+                    _(
+                        "Cannot verify target progress event history for removed target row {0}; removal is blocked."
+                    ).format(target_row_id)
+                )
+            if has_events:
+                frappe.throw(
+                    _(
+                        "Cannot remove target row {0} because Commission Target Progress Events already exist. Keep historical target rows and add a new row for new configuration."
+                    ).format(target_row_id)
+                )
+
+    def _validate_target_rows(self):
+        """Validate embedded Commission Target child rows.
+
+        Reuses CommissionTarget.validate() so beneficiary, metric/unit, and
+        target-level rules cannot be bypassed by saving the parent plan.
+        """
+        targets = self.get("targets") or []
+        for target in targets:
+            target._plan_targets = targets
+        for idx, target in enumerate(targets, start=1):
+            try:
+                target.validate()
+            except frappe.ValidationError as e:
+                msg = e.args[0] if getattr(e, "args", None) else str(e)
+                frappe.throw(_("Target row {0}: {1}").format(idx, msg))
 
 
 @frappe.whitelist()

@@ -64,3 +64,7 @@ Handling policy:
   the defined starting point for accurate attainment.
 
 No silent comparison between normalised and legacy quantities is performed.
+
+
+## Stage 2 note
+Stage 2 target-progress cutover uses Commission Settings.target_progress_cutover_date (separate from quantity-normalization decisions). Do not conflate the two cutovers.

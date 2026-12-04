@@ -1,5 +1,15 @@
 # Change Log
 
+## Stage 2 WIP - Target Progress Ledger (2026-05-08, branch eat/commission-target-progress-ledger)
+
+- Added immutable DocTypes Commission Target Progress Event and Commission Collection Allocation Event (controllers/indexes/basic tests).
+- Added sales_commission_management/target_progress.py: deterministic event keys, idempotent insert/conflict checks, plan/target/attribution resolution, SI/POS invoice credit + return/cancel reversal generation (append-only), and collection-progress generation from standalone allocation events.
+- Wired SI/POS hooks to create/reverse target progress events (separate from Commission Entry generation/reversal).
+- Added standalone collection-allocation event recording in commission-entry payment-status/unreconcile flows (idempotent shared keying).
+- 	arget_performance.py: cutover partitioning (legacy pre-cutover, progress events on/after cutover), config-hash mismatch/incomplete handling, dry-run legacy-vs-event reconciliation diagnostics (read-only, bounded).
+- Safety/fail-closed guards: no Collected Net Sales invoice/return progress generation; malformed attribution snapshot does not fall back to live attribution; missing Sales Team allocation preserved as unknown; target credit-field changes blocked after progress events; target-row removal/plan deletion blocked when progress-event history exists.
+- Status: WIP, not bench-validated (no v15/v16 DB tests/migrate/Semgrep in this environment). Do not enable cutover/merge as production-complete.
+
 This file records changes to the Sales Commission Management for ERPNext app so coders can track what changed in the codebase. Entries are grouped by module.
 
 ## commission_entry (doctype/commission_entry/commission_entry.py)

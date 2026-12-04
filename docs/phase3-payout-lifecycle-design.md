@@ -498,3 +498,6 @@ All links below are pinned to the reviewed baseline commit:
 - Application hooks
 - Settlement tests
 - Commission Entry tests
+
+## Stage 2 boundary note (2026-05-08)
+Stage 2 target-progress ledger WIP is separate and does not implement Stage 3 payout/slab/accrual/settlement financial isolation. Stage 3 remains Finance/Product-gated.

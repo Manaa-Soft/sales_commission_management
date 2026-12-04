@@ -84,3 +84,8 @@ expenses and overhead, which is **not yet implemented** (Phase B). Until Phase B
   allocation, returned quantity/expense) instead of treating overhead as COGS.
 
 Submitted `Commission Entry` records are immutable except for payment-tracking fields (`paid_amount`, `outstanding_amount`, `status`, `payable_amount`, `paid_delta`), which are written via `frappe.db.set_value`.
+
+
+## Stage 2 Target Progress (WIP, separate from commission calculation)
+
+Target KPI progress is being decoupled into immutable progress events (see docs/stage2-target-progress-ledger-status.md). This does **not** change commission calculation/accrual/settlement formulas. Collected Net Sales target progress is derived from collection allocation events (allocation delta / ratio delta), not from commission-entry amounts.

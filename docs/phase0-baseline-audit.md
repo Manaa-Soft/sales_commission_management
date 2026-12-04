@@ -348,3 +348,6 @@ Phase 0 baseline audit complete. Key findings:
 **Recommended next step:** Proceed to Phase 2 (multi-currency accounting) or complete remaining Phase 1 verification (API authorization tests, accrual rate edge cases).
 
 **No source files were modified during this audit except the Phase 1 fixes noted above.**
+
+## Stage 2 WIP update (2026-05-08)
+Stage 2 target-progress ledger implementation started on eat/commission-target-progress-ledger (WIP, unvalidated in this environment). See docs/stage2-target-progress-ledger-status.md. This does not replace Phase 0 audit evidence.

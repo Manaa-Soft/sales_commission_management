@@ -336,6 +336,31 @@ Child table on `Commission Entry` (`collection_events` field). Immutable audit r
 
 **Idempotency**: The unique `event_key` constraint prevents duplicate events. Repeated hook execution skips existing events.
 
+
+## Commission Target Progress Event (Stage 2, WIP)
+
+Standalone immutable DocType for per-target KPI progress movements (invoice credit, return/cancel reversals, collection credit/reversal). Not a commission/accrual/settlement record.
+
+Key fields: `event_key` (unique idempotency key), `source_event_key`, `event_type`, `calculation_status`, `posting_date`, `company`, `commission_plan`, `commission_target_row_id`, beneficiary fields, source document/row/payment/allocation refs, metric/currency/qty/credited values, `target_config_hash`, `is_reversal`, `reverses_event`, `attribution_snapshot`, `calculation_snapshot`.
+Rules:
+- Immutable after insert (no updates/deletes except controlled admin cleanup where explicitly allowed by controller policy).
+- Idempotent insert by event_key; conflicting payload => fail closed.
+- Collected Net Sales progress is generated from standalone allocation events only (not invoice submit/return invoice events).
+
+## Commission Collection Allocation Event (Stage 2, WIP)
+
+Standalone immutable ledger for customer collection allocation movements used by Collected Net Sales target progress. Not a commission/accrual/settlement record.
+
+Key fields: `event_key`, `allocation_operation_id`, `operation_type`, posting/reference/company fields, invoice/payment refs, previous/new allocation amounts, deltas, `collection_ratio_delta`, `new_collection_ratio`, `is_reversal`, `calculation_snapshot`.
+Rules:
+- Immutable/idempotent by event_key.
+- Generated from shared allocation-operation logic (no separate FX/allocation math path).
+- Standalone path supports invoices with zero Commission Entries.
+
+## Commission Settings (Stage 2 field)
+
+- `target_progress_cutover_date` (Date, optional): when set, target performance/achievement partitions buckets by this date (legacy before cutover, progress-event aggregation on/after cutover). Blank = legacy behavior. Read errors fail closed (missing schema field treated as pre-migration).
+
 ## Native-overlap hook
 
 `Commission Settings.block_native_hrms_overlap` gates the `before_submit` hook `neutralize_native_commission` on `Sales Invoice` (and `before_update_after_submit` -> `neutralize_native_commission_on_update`), which zeroes native ERPNext commission fields on the Sales Team to prevent double counting. See `docs/hooks.md`.
