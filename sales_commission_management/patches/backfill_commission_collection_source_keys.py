@@ -90,7 +90,6 @@ def execute():
             msg_lines.append(f"- ... {len(flagged) - 200} more")
         frappe.log_error("\n".join(msg_lines), "Commission Collection Source Key Backfill")
 
-    frappe.db.commit()
     print(
         "backfill_collection_source_keys: updated {}, flagged {}".format(
             updated, len(flagged)
