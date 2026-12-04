@@ -4016,13 +4016,13 @@ def update_commission_payment_status(
         _table = "tabSales Invoice" if rdt == "Sales Invoice" else "tabPOS Invoice"
         if rdt == "Sales Invoice":
             locked_inv = frappe.db.sql(
-                "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total, company FROM `tabSales Invoice` WHERE name = %s FOR UPDATE",
+                "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total, base_rounded_total, company FROM `tabSales Invoice` WHERE name = %s FOR UPDATE",
                 (invoice,),
                 as_dict=True,
             )
         else:
             locked_inv = frappe.db.sql(
-                "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total, company FROM `tabPOS Invoice` WHERE name = %s FOR UPDATE",
+                "SELECT COALESCE(base_grand_total, base_rounded_total, 0) AS base_grand_total, base_rounded_total, company FROM `tabPOS Invoice` WHERE name = %s FOR UPDATE",
                 (invoice,),
                 as_dict=True,
             )
