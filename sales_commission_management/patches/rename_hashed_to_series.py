@@ -26,8 +26,6 @@ def _rename_hashed(doctype, series_pattern):
                 frappe.get_traceback(),
                 f"rename_hashed failed for {doctype} {old}",
             )
-    if renamed:
-        frappe.db.commit()
     return renamed
 
 

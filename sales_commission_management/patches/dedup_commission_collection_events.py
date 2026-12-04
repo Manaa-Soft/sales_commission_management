@@ -37,6 +37,4 @@ def execute():
                 frappe.db.delete("Commission Collection Event", name)
                 removed += 1
 
-    if removed:
-        frappe.db.commit()
     print("dedup_collection_events: removed {} duplicate rows".format(removed))
