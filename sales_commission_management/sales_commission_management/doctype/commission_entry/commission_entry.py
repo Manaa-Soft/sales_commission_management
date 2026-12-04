@@ -254,8 +254,16 @@ def _item_group_path(item_group):
     return path
 
 
-def _resolve_plan(customer, customer_group, territory, company, posting_date):
-    """Resolve applicable Commission Plan using scope precedence and priority."""
+def get_applicable_commission_plans(customer, customer_group, territory, company, posting_date):
+    """Return applicable Commission Plans matching scope/date/company, sorted by precedence.
+
+    Shared eligibility resolver used by both commission generation and target-progress
+    ledger. Precedence: Specific Customer > Customer Group > Territory > All, then
+    higher priority first. This does not create a second interpretation of plan
+    eligibility.
+    """
+    if not company:
+        return []
     candidates = frappe.get_all(
         "Commission Plan",
         filters={"enabled": 1, "company": company},
@@ -295,9 +303,6 @@ def _resolve_plan(customer, customer_group, territory, company, posting_date):
             continue
         valid.append(p)
 
-    if not valid:
-        return None
-
     # scope precedence: Specific Customer > Customer Group > Territory > All
     scope_rank = {"Specific Customer": 0, "Customer Group": 1, "Territory": 2, "All": 3}
     valid.sort(
@@ -306,6 +311,16 @@ def _resolve_plan(customer, customer_group, territory, company, posting_date):
             -flt(p.get("priority") or 0),
         )
     )
+    return valid
+
+
+def _resolve_plan(customer, customer_group, territory, company, posting_date):
+    """Resolve applicable Commission Plan using scope precedence and priority."""
+    valid = get_applicable_commission_plans(
+        customer, customer_group, territory, company, posting_date
+    )
+    if not valid:
+        return None
     return frappe.get_doc("Commission Plan", valid[0]["name"])
 
 

@@ -212,7 +212,7 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                 srow_name,
                 previous_allocated,
                 new_allocated,
-                "Decrease",
+                "Unreconcile",
                 operation_token,
             )
             prev_allocated_tx = flt(
@@ -223,7 +223,7 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
             )
             _record_standalone_collection_allocation_event(
                 allocation_operation_id=allocation_operation_id,
-                operation_type="Decrease",
+                operation_type="Unreconcile",
                 posting_date=_get_attr(pe, "posting_date", None) or nowdate(),
                 company=invoice_company,
                 reference_doctype=rdt,
@@ -594,8 +594,6 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
                     break
         cumulative_ratio = flt((diag or {}).get("cumulative_ratio", 0))
         entries = (diag or {}).get("entries") or {}
-        if not entries:
-            continue
 
         # Build per-ref before/after maps.
         before_refs = {
@@ -638,6 +636,71 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
                 }
             )
             total_changed_weight += weight
+
+        # 2.4a: record standalone invoice-level allocation fact once per changed
+        # reference row, independently of Commission Entry existence.
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _record_standalone_collection_allocation_event,
+        )
+
+        invoice_currency = frappe.get_value(rdt, rname, "currency")
+        invoice_company = frappe.get_value(rdt, rname, "company") or _get_attr(pe, "company", None)
+        company_currency_invoice = (
+            frappe.get_cached_value("Company", invoice_company, "default_currency") if invoice_company else None
+        )
+        invoice_total_snapshot = abs(
+            flt(
+                frappe.db.get_value(rdt, rname, "base_grand_total")
+                or frappe.db.get_value(rdt, rname, "base_rounded_total")
+                or 0
+            )
+        )
+
+        for changed in changed_refs:
+            ref_name = changed["ref_name"]
+            new_allocated = changed["new_allocated"]
+            previous_allocated = changed["previous_allocated"]
+            allocation_delta = changed["allocation_delta"]
+            company_currency_allocation_delta = flt(allocation_delta * source_rate, 6)
+            allocation_operation_id = build_allocation_operation_id(
+                pe_name,
+                ref_name,
+                previous_allocated,
+                new_allocated,
+                "Reconcile",
+                operation_token,
+            )
+            prev_allocated_tx = flt(
+                pe.get_allocated_amount_in_transaction_currency(previous_allocated, rdt, rname), 6
+            )
+            new_allocated_tx = flt(
+                pe.get_allocated_amount_in_transaction_currency(new_allocated, rdt, rname), 6
+            )
+            _record_standalone_collection_allocation_event(
+                allocation_operation_id=allocation_operation_id,
+                operation_type="Reconcile",
+                posting_date=_get_attr(pe, "posting_date", None) or nowdate(),
+                company=invoice_company,
+                reference_doctype=rdt,
+                reference_name=rname,
+                invoice_currency=invoice_currency,
+                company_currency=company_currency_invoice,
+                invoice_total_snapshot=flt(invoice_total_snapshot, 6),
+                payment_entry=pe_name,
+                payment_reference=ref_name,
+                party_account_currency=_get_attr(pe, "party_account_currency", None),
+                previous_allocated_amount=previous_allocated,
+                new_allocated_amount=new_allocated,
+                allocation_delta=allocation_delta,
+                invoice_currency_allocation_delta=flt(new_allocated_tx - prev_allocated_tx, 6),
+                company_currency_allocation_delta=company_currency_allocation_delta,
+                source_exchange_rate=source_rate,
+                cumulative_ratio=cumulative_ratio,
+                is_reversal=0,
+            )
+
+        if not entries:
+            continue
 
         for ce_name, info in (entries or {}).items():
             total_eligibility_delta = flt((info or {}).get("delta", 0))

@@ -10,7 +10,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate
+from frappe.utils import cint, flt, getdate
 
 from sales_commission_management.sales_commission_management.target_performance import (
     _company_currency,
@@ -169,39 +169,37 @@ def _load_plan_targets(plan_name: str):
     return plan, targets
 
 
-def _resolve_active_plans(company, posting_date):
-    filters = {"disabled": 0}
-    if company:
-        # include company-specific and global plans
-        plans = frappe.get_all(
-            "Commission Plan",
-            filters={"disabled": 0},
-            fields=["name", "company", "is_active", "effective_from", "effective_to", "beneficiary_type"],
-            order_by="modified desc",
-        )
-    else:
-        plans = frappe.get_all(
-            "Commission Plan",
-            filters={"disabled": 0},
-            fields=["name", "company", "is_active", "effective_from", "effective_to", "beneficiary_type"],
-            order_by="modified desc",
-        )
-    out = []
-    pd = getdate(posting_date) if posting_date else None
-    for p in plans or []:
-        if p.get("company") and company and p.get("company") != company:
-            continue
-        if cint(p.get("is_active", 1)) != 1:
-            continue
-        ef = getdate(p.get("effective_from")) if p.get("effective_from") else None
-        et = getdate(p.get("effective_to")) if p.get("effective_to") else None
-        if pd:
-            if ef and pd < ef:
-                continue
-            if et and pd > et:
-                continue
-        out.append(p)
-    return out
+def _resolve_active_plans_for_doc(doc):
+    """Resolve applicable Commission Plan for a source document.
+
+    Uses the same plan eligibility/scope precedence rules as commission generation.
+    Returns only the winning plan (same precedence as _resolve_plan) to avoid a
+    second interpretation / plan-stacking drift.
+    """
+    company = getattr(doc, "company", None)
+    posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
+    customer = getattr(doc, "customer", None)
+    customer_group = getattr(doc, "customer_group", None)
+    territory = getattr(doc, "territory", None)
+
+    if customer and not customer_group:
+        customer_group = frappe.db.get_value("Customer", customer, "customer_group")
+    if customer and not territory:
+        territory = frappe.db.get_value("Customer", customer, "territory")
+
+    from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+        get_applicable_commission_plans,
+    )
+
+    plans = get_applicable_commission_plans(
+        customer=customer,
+        customer_group=customer_group,
+        territory=territory,
+        company=company,
+        posting_date=posting_date,
+    )
+    # Match commission generation: single winning plan by precedence/priority.
+    return plans[:1]
 
 
 def _source_sales_person_allocations(doc):
@@ -216,14 +214,124 @@ def _source_sales_person_allocations(doc):
 
 
 def _source_sales_partner(doc):
+    """Return partner attribution info without substituting commission rate as allocation."""
     partner = (getattr(doc, "sales_partner", None) or "").strip()
     if not partner:
         return None
-    pct = flt(getattr(doc, "commission_rate", None))
-    # If no explicit partner rate, treat as 100% attribution presence (conservative KPI credit).
-    if pct <= 0:
-        pct = 100.0
-    return {"sales_partner": partner, "allocated_percentage": pct}
+    # commission_rate is a commission rate, not a sales-allocation percentage.
+    # Presence is recorded; allocated_share_percent is only set when a genuine
+    # allocation percentage is known.
+    return {
+        "sales_partner": partner,
+        "allocated_percentage": None,
+        "allocation_source": "invoice_partner_presence",
+    }
+
+
+def _pct_or_none(value):
+    if value is None or value == "":
+        return None
+    return flt(value)
+
+
+def _plan_contributor_allocations(plan):
+    """Return sales-person and partner allocations from plan contributors."""
+    sp_out = {}
+    partner = None
+    for pc in (plan.get("contributors") or []):
+        ctype = (getattr(pc, "contributor_type", None) or "Sales Person").strip()
+        pct = _pct_or_none(getattr(pc, "split_percentage", None))
+        if ctype == "Sales Partner":
+            spartner = (getattr(pc, "sales_partner", None) or "").strip()
+            if spartner:
+                partner = {
+                    "sales_partner": spartner,
+                    "allocated_percentage": pct,
+                    "allocation_source": "plan_contributor",
+                }
+        else:
+            sales_person = (getattr(pc, "sales_person", None) or "").strip()
+            if sales_person:
+                if pct is None:
+                    sp_out[sales_person] = None
+                else:
+                    prev = sp_out.get(sales_person)
+                    sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
+    return sp_out, partner
+
+
+def _load_invoice_attribution_snapshot(doc):
+    try:
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _load_invoice_attribution,
+        )
+
+        return _load_invoice_attribution(doc, required=False)
+    except Exception:
+        return None
+
+
+def _attribution_from_snapshot(snapshot):
+    if not snapshot or not isinstance(snapshot, dict):
+        return None
+    sp_out = {}
+    partner = None
+    for c in (snapshot.get("contributors") or []):
+        if not isinstance(c, dict):
+            continue
+        ctype = (c.get("contributor_type") or "Sales Person").strip()
+        pct = _pct_or_none(c.get("allocated_percentage"))
+        if ctype == "Sales Partner":
+            spartner = (c.get("sales_partner") or "").strip()
+            if spartner:
+                partner = {
+                    "sales_partner": spartner,
+                    "allocated_percentage": pct,
+                    "allocation_source": "snapshot_contributor",
+                }
+        else:
+            sales_person = (c.get("sales_person") or "").strip()
+            if sales_person:
+                if pct is None:
+                    sp_out[sales_person] = None
+                else:
+                    prev = sp_out.get(sales_person)
+                    sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
+
+    snap_partner = (snapshot.get("sales_partner") or "").strip()
+    if not partner and snap_partner:
+        partner = {
+            "sales_partner": snap_partner,
+            "allocated_percentage": None,
+            "allocation_source": "snapshot_partner_presence",
+        }
+    return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "snapshot"}
+
+
+def _resolve_source_attribution(doc, plan=None):
+    """Resolve beneficiary attribution consistently with commission engine.
+
+    Prefers frozen invoice attribution snapshot when present. Falls back to plan
+    contributor source or invoice sales team. Never treats Sales Partner commission
+    rate as an allocated share percentage.
+    """
+    snapshot = _load_invoice_attribution_snapshot(doc)
+    snap_attr = _attribution_from_snapshot(snapshot)
+    if snap_attr:
+        return snap_attr
+
+    contributor_source = ((plan.get("contributor_source") if plan else None) or "").strip()
+    if contributor_source == "Plan Contributors" and plan:
+        sp_out, partner = _plan_contributor_allocations(plan)
+        return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "plan_contributors"}
+    if contributor_source == "No Internal Contributors":
+        return {"sales_person_allocations": {}, "partner_info": _source_sales_partner(doc), "source": "no_internal_contributors"}
+
+    return {
+        "sales_person_allocations": _source_sales_person_allocations(doc),
+        "partner_info": _source_sales_partner(doc),
+        "source": "sales_team",
+    }
 
 
 def _beneficiary_allocation_for_target(target, sp_allocs: dict, partner_info):
@@ -232,7 +340,14 @@ def _beneficiary_allocation_for_target(target, sp_allocs: dict, partner_info):
         if not partner_info:
             return 0.0, []
         if partner_info.get("sales_partner") == target.get("sales_partner"):
-            return flt(partner_info.get("allocated_percentage")), [{"sales_partner": partner_info.get("sales_partner"), "allocated_percentage": flt(partner_info.get("allocated_percentage"))}]
+            alloc_pct = partner_info.get("allocated_percentage")
+            matched = [{
+                "sales_partner": partner_info.get("sales_partner"),
+                "allocated_percentage": alloc_pct,
+                "allocation_source": partner_info.get("allocation_source"),
+            }]
+            # None means partner exists but no genuine allocation percentage was provided.
+            return (None if alloc_pct is None else flt(alloc_pct)), matched
         return 0.0, []
     # Sales Person
     target_sp = (target.get("sales_person") or "").strip()
@@ -240,10 +355,17 @@ def _beneficiary_allocation_for_target(target, sp_allocs: dict, partner_info):
         return 0.0, []
     matched = []
     total = 0.0
+    has_unknown = False
     for sp, pct in sp_allocs.items():
         if _is_descendant(sp, target_sp):
-            matched.append({"sales_person": sp, "allocated_percentage": flt(pct)})
-            total += flt(pct)
+            matched.append({"sales_person": sp, "allocated_percentage": pct})
+            if pct is None:
+                has_unknown = True
+            else:
+                total += flt(pct)
+    if has_unknown:
+        # Genuine allocation percentage required for Allocated Share; do not guess.
+        return None, matched
     return total, matched
 
 
@@ -386,8 +508,8 @@ def insert_progress_event(payload: dict):
     event_key = (payload.get("event_key") or "").strip()
     if not event_key:
         frappe.throw(_("Progress event key is required."))
-    existing_name = frappe.db.exists("Commission Target Progress Event", event_key)
-    if existing_name:
+
+    def _compare_existing(existing_name):
         existing = frappe.get_doc("Commission Target Progress Event", existing_name)
         existing_cmp = _immutable_payload_for_compare(existing)
         new_cmp = _immutable_payload_for_compare(frappe._dict(payload))
@@ -403,10 +525,20 @@ def insert_progress_event(payload: dict):
             frappe.throw(_("Commission Target Progress Event integrity conflict for {0}.").format(event_key))
         return existing
 
+    existing_name = frappe.db.exists("Commission Target Progress Event", event_key)
+    if existing_name:
+        return _compare_existing(existing_name)
+
     doc = frappe.get_doc({"doctype": "Commission Target Progress Event", **payload})
     doc.flags.ignore_permissions = True
-    doc.insert(ignore_permissions=True)
-    return doc
+    try:
+        doc.insert(ignore_permissions=True)
+        return doc
+    except frappe.DuplicateEntryError:
+        existing_name = frappe.db.exists("Commission Target Progress Event", event_key)
+        if not existing_name:
+            raise
+        return _compare_existing(existing_name)
 
 
 def _source_revision_token(doc):
@@ -509,19 +641,18 @@ def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, m
 
 
 def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source_event_key_prefix=None):
-    company = getattr(doc, "company", None)
-    posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
-    plans = _resolve_active_plans(company, posting_date)
+    plans = _resolve_active_plans_for_doc(doc)
     if not plans:
         return []
 
-    sp_allocs = _source_sales_person_allocations(doc)
-    partner_info = _source_sales_partner(doc)
     events = []
     for plan_meta in plans:
         plan, targets = _load_plan_targets(plan_meta.get("name"))
         if not plan or not targets:
             continue
+        attribution = _resolve_source_attribution(doc, plan=plan)
+        sp_allocs = attribution.get("sales_person_allocations") or {}
+        partner_info = attribution.get("partner_info")
         for item in (doc.get("items") or []):
             item_code = getattr(item, "item_code", None)
             if not item_code:
@@ -535,12 +666,35 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
                     continue
                 # For Full Value, credit is full value per target (allocation snapshot kept for audit)
                 credit_method = (target.get("target_credit_method") or "Full Value")
-                effective_pct = 100.0 if credit_method == "Full Value" else allocation_pct
+                if credit_method == "Allocated Share":
+                    if allocation_pct is None:
+                        # Genuine allocation percentage required; do not substitute commission rate.
+                        effective_pct = 0.0
+                        missing_alloc_reason = "missing_genuine_allocation_percentage"
+                    else:
+                        effective_pct = flt(allocation_pct)
+                        missing_alloc_reason = None
+                else:
+                    effective_pct = 100.0
+                    missing_alloc_reason = None
                 payload = _build_invoice_event_payload(
                     doc, item, target, plan.name, effective_pct, matched_sources,
                     sign=sign, event_type=event_type,
                     source_event_key=None, reverses_event=None,
                 )
+                if missing_alloc_reason:
+                    payload["calculation_status"] = "Incomplete"
+                    snap = {}
+                    try:
+                        snap = json.loads(payload.get("calculation_snapshot") or "{}")
+                    except Exception:
+                        snap = {}
+                    snap["allocation_reason"] = missing_alloc_reason
+                    payload["calculation_snapshot"] = _safe_json(snap)
+                    # Preserve source evidence; null only credited/derived values.
+                    payload["credited_amount"] = None
+                    payload["credited_quantity"] = None
+                    payload["company_currency_amount"] = None
                 # make source_event_key stable across retries but distinct per event type family
                 if source_event_key_prefix:
                     payload["source_event_key"] = build_progress_event_key({
@@ -609,11 +763,8 @@ def _create_return_progress_events(doc):
     except Exception:
         original = None
 
-    sp_allocs = _source_sales_person_allocations(doc)
-    partner_info = _source_sales_partner(doc)
     company = getattr(doc, "company", None)
-    posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
-    plans = _resolve_active_plans(company, posting_date)
+    plans = _resolve_active_plans_for_doc(doc)
     if not plans:
         return
 
@@ -631,10 +782,24 @@ def _create_return_progress_events(doc):
                 .format(getattr(item, "name", None) or item.idx)
             )
         orig_item = original_rows[orig_row_name]
+
+        # ERPNext return rows usually carry negative qty/amounts. Use natural sign from the
+        # return row to avoid double-negation (negative amount * -1 => positive).
+        raw_amount = getattr(item, "net_amount", None)
+        if raw_amount is None:
+            raw_amount = flt(getattr(item, "rate", None)) * flt(getattr(item, "qty", None))
+        raw_qty = flt(getattr(item, "qty", None))
+        sign = 1
+        if flt(raw_amount) > 0 or (flt(raw_amount) == 0 and raw_qty > 0):
+            sign = -1
+
         for plan_meta in plans:
             plan, targets = _load_plan_targets(plan_meta.get("name"))
             if not plan or not targets:
                 continue
+            attribution = _resolve_source_attribution(doc, plan=plan)
+            sp_allocs = attribution.get("sales_person_allocations") or {}
+            partner_info = attribution.get("partner_info")
             for target in targets:
                 # Match based on original item scope (return item should match same item)
                 if not _item_matches_scope(target, orig_item):
@@ -643,7 +808,16 @@ def _create_return_progress_events(doc):
                 if not matched_sources:
                     continue
                 credit_method = (target.get("target_credit_method") or "Full Value")
-                effective_pct = 100.0 if credit_method == "Full Value" else allocation_pct
+                if credit_method == "Allocated Share":
+                    if allocation_pct is None:
+                        effective_pct = 0.0
+                        missing_alloc_reason = "missing_genuine_allocation_percentage"
+                    else:
+                        effective_pct = flt(allocation_pct)
+                        missing_alloc_reason = None
+                else:
+                    effective_pct = 100.0
+                    missing_alloc_reason = None
                 # Source event key for original invoice credit
                 original_source_event_key = build_progress_event_key({
                     "source_doctype": doc.doctype,
@@ -670,7 +844,7 @@ def _create_return_progress_events(doc):
 
                 payload = _build_invoice_event_payload(
                     doc, item, target, plan.name, effective_pct, matched_sources,
-                    sign=-1, event_type="Return Reversal",
+                    sign=sign, event_type="Return Reversal",
                     source_event_key=build_progress_event_key({
                         "prefix": "return",
                         "source_doctype": doc.doctype,
@@ -681,13 +855,27 @@ def _create_return_progress_events(doc):
                     }),
                     reverses_event=reverses_event,
                 )
+                if missing_alloc_reason:
+                    payload["calculation_status"] = "Incomplete"
+                    snap = {}
+                    try:
+                        snap = json.loads(payload.get("calculation_snapshot") or "{}")
+                    except Exception:
+                        snap = {}
+                    snap["allocation_reason"] = missing_alloc_reason
+                    payload["calculation_snapshot"] = _safe_json(snap)
+                    # Preserve source evidence; null only credited/derived values.
+                    payload["credited_amount"] = None
+                    payload["credited_quantity"] = None
+                    payload["company_currency_amount"] = None
                 insert_progress_event(payload)
 
 
 def reverse_invoice_target_progress_events(doc, method=None):
-    """Create cancellation reversals for all unreversed invoice-credit progress events of a source doc.
+    """Create cancellation reversals for all unreversed invoice/return progress events of a source doc.
 
     Append-only: inserts negative reversal events; never edits/deletes originals.
+    Cancellation of a return must also reverse the return's own Return Reversal events.
     """
     if getattr(doc, "docstatus", None) != 2:
         # called on_cancel; docstatus may be 2
@@ -697,7 +885,6 @@ def reverse_invoice_target_progress_events(doc, method=None):
         filters={
             "source_doctype": getattr(doc, "doctype", None),
             "source_document": getattr(doc, "name", None),
-            "is_reversal": 0,
             "event_type": ["in", ["Invoice Credit", "Return Reversal"]],
         },
         fields=["name", "event_key"],
