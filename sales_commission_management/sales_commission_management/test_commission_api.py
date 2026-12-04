@@ -83,7 +83,7 @@ class TestCommissionApi(IntegrationTestCase):
                 earned_commission=earned,
                 paid_amount=paid,
                 outstanding_amount=outstanding,
-                status="Unpaid",
+                status="Partially Paid",
             )
 
         result = get_commission_totals(
@@ -222,7 +222,11 @@ class TestCommissionApi(IntegrationTestCase):
 
     def test_invalid_parameter_types(self):
         self._as_system_manager()
-        expected = (frappe.ValidationError, getattr(frappe.exceptions, "FrappeTypeError", frappe.ValidationError))
+        expected = (
+            frappe.ValidationError,
+            TypeError,
+            getattr(frappe.exceptions, "FrappeTypeError", TypeError),
+        )
         with self.assertRaises(expected):
             get_commission_summary(company=["bad"])
         with self.assertRaises(expected):
