@@ -184,6 +184,8 @@ class TestCommissionPlan(IntegrationTestCase):
         self.assertEqual(plan.targets[0].target_credit_method, "Allocated Share")
 
     def test_missing_beneficiary_rejected_through_commission_plan(self):
+        company = self._ensure_company()
+        currency = self._company_currency(company)
         plan = self._make_plan(
             plan_name=f"_Test Missing Ben {frappe.generate_hash(length=6)}",
             targets=[
@@ -192,7 +194,7 @@ class TestCommissionPlan(IntegrationTestCase):
                     "sales_person": "",
                     "target_metric": "Net Sales",
                     "target_value": 1000,
-                    "target_currency": "USD",
+                    "target_currency": currency,
                     "period_type": "Monthly",
                 }
             ],
