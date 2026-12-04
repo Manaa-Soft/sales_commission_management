@@ -1,8 +1,8 @@
 ﻿# Stage 2 - Commission Target Progress Ledger (WIP Status)
 
-**Branch:** feat/commission-target-progress-ledger  
-**Baseline:** fix/target-uniqueness-scope (e9749765dc964277ea9b674ac1c2bc0f5d23bb2d)  
-**Spec:** C:\Users\lenovo\Downloads\STAGE_2_COMMISSION_TARGET_PROGRESS_LEDGER.md (design source)
+**Branch:** `feat/commission-target-progress-ledger`  
+**Baseline:** `fix/target-uniqueness-scope` (e9749765dc964277ea9b674ac1c2bc0f5d23bb2d)  
+**Spec:** `STAGE_2_COMMISSION_TARGET_PROGRESS_LEDGER.md` (design source; keep the reviewed copy in a reviewer-accessible shared location or repository path)
 
 ## Status
 WIP code slices implemented and pushed. **Not release-ready. Do not enable cutover / do not merge as production-complete.** Stage 3 (slab/financial isolation) remains Finance/Product-gated.
@@ -13,7 +13,7 @@ WIP code slices implemented and pushed. **Not release-ready. Do not enable cutov
 - **2.3 (partial):** SI/POS submit hooks create KPI progress events (invoice credit). Return/cancel create append-only reversals. Collected Net Sales is excluded from invoice/return progress generation (allocation events are authoritative).
 - **2.4a (partial):** Standalone collection allocation event plumbing in commission entry/unreconcile/reconcile paths (idempotent, shared key shape).
 - **2.4b (partial):** Collection Credit/Reversal target progress events generated from standalone allocation events (signed ratio delta, capped to [0,1] cumulative bounds, idempotent deterministic keys).
-- **2.5 (partial):** Global  arget_progress_cutover_date setting (blank = legacy).  arget_performance partitions bucket windows (legacy pre-cutover / event on/after cutover). Event aggregation uses Commission Target Progress Event; config-hash mismatch/missing credited values mark bucket incomplete. Dry-run reconciliation compares legacy vs event and reports missing/unverifiable source diagnostics (read-only, bounded).
+- **2.5 (partial):** Global `target_progress_cutover_date` setting (blank = legacy). `target_performance` partitions bucket windows (legacy pre-cutover / event on/after cutover). Event aggregation uses Commission Target Progress Event; config-hash mismatch/missing credited values mark bucket incomplete. Dry-run reconciliation compares legacy vs event and reports missing/unverifiable source diagnostics (read-only, bounded).
 - **Safety guards:** target credit-affecting field changes blocked after progress events exist; target-row removal blocked when events exist; plan deletion blocked when progress events exist; malformed existing attribution snapshot fails closed; cutover read errors fail closed (missing schema field treated as pre-migration).
 
 ## Known gaps / pending

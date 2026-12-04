@@ -63,6 +63,13 @@ class CommissionPlan(Document):
         removed = old_names - new_names
         if not removed:
             return
+        # Best-effort serialization with progress writers that lock the plan row.
+        try:
+            frappe.db.sql("select name from `tabCommission Plan` where name=%s for update", (self.name,))
+        except Exception:
+            # Keep the history check fail-closed below; lock shape may not be
+            # available on every backend/diagnostic path.
+            pass
         for target_row_id in sorted(removed):
             try:
                 has_events = frappe.db.exists(

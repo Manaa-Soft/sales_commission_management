@@ -842,9 +842,6 @@ def _create_return_progress_events(doc):
         original = None
 
     company = getattr(doc, "company", None)
-    plans = _resolve_active_plans_for_doc(doc)
-    if not plans:
-        return
 
     for item in (doc.get("items") or []):
         orig_row_name = (
@@ -892,10 +889,18 @@ def _create_return_progress_events(doc):
             for orig_ev in original_credit_events:
                 if (orig_ev.get("target_metric") or "") == "Collected Net Sales":
                     continue
-                plan_name = orig_ev.get("commission_plan")
+                plan_name = (orig_ev.get("commission_plan") or "").strip()
+                if not plan_name:
+                    frappe.throw(
+                        _("Original progress event {0} is missing commission_plan; cannot reverse safely.")
+                        .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
+                    )
                 plan, targets = _load_plan_targets(plan_name, raise_on_error=True)
                 if not plan or not targets:
-                    continue
+                    frappe.throw(
+                        _("Original commission plan {0} or its targets could not be loaded for return reversal.")
+                        .format(plan_name)
+                    )
                 target = None
                 for trow in targets:
                     if trow.get("name") == orig_ev.get("commission_target_row_id"):
@@ -903,20 +908,27 @@ def _create_return_progress_events(doc):
                         break
                 if not target:
                     frappe.throw(_("Original target row {0} not found for return reversal mapping.").format(orig_ev.get("commission_target_row_id")))
-                # Use original event's attribution snapshot where possible.
-                matched_sources = []
+
+                expected_hash = (orig_ev.get("target_config_hash") or "").strip()
+                if expected_hash and expected_hash != _target_config_hash(target):
+                    frappe.throw(
+                        _("Original target configuration changed for target row {0}; cannot reverse safely.")
+                        .format(target.get("name") or orig_ev.get("commission_target_row_id"))
+                    )
+
                 try:
                     matched_sources = json.loads(orig_ev.get("attribution_snapshot") or "[]")
                 except Exception:
-                    matched_sources = []
-                if not matched_sources:
-                    # Fallback to current attribution resolution.
-                    attribution = _resolve_source_attribution(doc, plan=plan)
-                    sp_allocs = attribution.get("sales_person_allocations") or {}
-                    partner_info = attribution.get("partner_info")
-                    allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
-                    if not matched_sources:
-                        continue
+                    frappe.throw(
+                        _("Original progress event {0} has invalid attribution_snapshot; cannot reverse safely.")
+                        .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
+                    )
+                if not isinstance(matched_sources, list) or not matched_sources:
+                    frappe.throw(
+                        _("Original progress event {0} is missing attribution_snapshot evidence; cannot reverse safely.")
+                        .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
+                    )
+
                 credit_method = (target.get("target_credit_method") or orig_ev.get("target_credit_method") or "Full Value")
                 if credit_method == "Allocated Share":
                     allocation_pct = orig_ev.get("beneficiary_allocation_pct")
@@ -959,11 +971,17 @@ def _create_return_progress_events(doc):
             continue
 
         # Fallback when no original credit events exist (legacy/pre-event history).
+        fallback_source = original if original else doc
+        plans = _resolve_active_plans_for_doc(fallback_source)
+        if not plans:
+            # No applicable plan on the original source and no stored original events to reverse.
+            return
+
         for plan_meta in plans:
             plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
             if not plan or not targets:
                 continue
-            attribution = _resolve_source_attribution(doc, plan=plan)
+            attribution = _resolve_source_attribution(fallback_source, plan=plan)
             sp_allocs = attribution.get("sales_person_allocations") or {}
             partner_info = attribution.get("partner_info")
             for target in targets:

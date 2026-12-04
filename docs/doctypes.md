@@ -341,7 +341,6 @@ Child table on `Commission Entry` (`collection_events` field). Immutable audit r
 
 Standalone immutable DocType for per-target KPI progress movements (invoice credit, return/cancel reversals, collection credit/reversal). Not a commission/accrual/settlement record.
 
-Key fields: event_key (unique idempotency key), source_event_key, event_type, calculation_status, posting_date, company, commission_plan, commission_target_row_id, beneficiary fields, source document/row/payment/allocation refs, metric/currency/qty/credited values, 	arget_config_hash, is_reversal, 
 Key fields: `event_key` (unique idempotency key), `source_event_key`, `event_type`, `calculation_status`, `posting_date`, `company`, `commission_plan`, `commission_target_row_id`, beneficiary fields, source document/row/payment/allocation refs, metric/currency/qty/credited values, `target_config_hash`, `is_reversal`, `reverses_event`, `attribution_snapshot`, `calculation_snapshot`.
 Rules:
 - Immutable after insert (no updates/deletes except controlled admin cleanup where explicitly allowed by controller policy).
@@ -360,7 +359,7 @@ Rules:
 
 ## Commission Settings (Stage 2 field)
 
-- 	arget_progress_cutover_date (Date, optional): when set, target performance/achievement partitions buckets by this date (legacy before cutover, progress-event aggregation on/after cutover). Blank = legacy behavior. Read errors fail closed (missing schema field treated as pre-migration).
+- `target_progress_cutover_date` (Date, optional): when set, target performance/achievement partitions buckets by this date (legacy before cutover, progress-event aggregation on/after cutover). Blank = legacy behavior. Read errors fail closed (missing schema field treated as pre-migration).
 
 ## Native-overlap hook
 
