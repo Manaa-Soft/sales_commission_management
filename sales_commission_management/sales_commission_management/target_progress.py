@@ -936,6 +936,225 @@ def reverse_invoice_target_progress_events(doc, method=None):
         insert_progress_event(payload)
 
 
+def _load_allocation_event(name):
+    return frappe.db.get_value(
+        "Commission Collection Allocation Event",
+        name,
+        [
+            "name", "event_key", "allocation_operation_id", "operation_type", "posting_date", "company",
+            "reference_doctype", "reference_name", "invoice_currency", "company_currency", "invoice_total_snapshot",
+            "payment_entry", "payment_reference", "party_account_currency",
+            "previous_allocated_amount", "new_allocated_amount", "allocation_delta",
+            "invoice_currency_allocation_delta", "company_currency_allocation_delta",
+            "source_exchange_rate", "new_collection_ratio", "collection_ratio_delta", "is_reversal",
+        ],
+        as_dict=True,
+    )
+
+
+def create_collection_target_progress_events_from_allocation(allocation_event_name):
+    """Stage 2.4b: generate Collected Net Sales target progress events from a
+    standalone Commission Collection Allocation Event.
+
+    Authoritative input is the allocation event (signed ratio delta / allocation delta).
+    Plan-linked matching only (winning plan by same precedence as commission generation).
+    Idempotent by deterministic event key. Fail-closed on missing/ambiguous data.
+    """
+    ev = _load_allocation_event(allocation_event_name)
+    if not ev:
+        frappe.throw(_("Commission Collection Allocation Event {0} not found.").format(allocation_event_name))
+
+    ref_dt = (ev.get("reference_doctype") or "").strip()
+    ref_name = (ev.get("reference_name") or "").strip()
+    if ref_dt not in ("Sales Invoice", "POS Invoice") or not ref_name:
+        frappe.throw(_("Allocation event {0} has unsupported reference.").format(ev.get("name")))
+
+    if not frappe.db.exists(ref_dt, ref_name):
+        frappe.throw(_("Source invoice {0} not found for allocation event {1}.").format(ref_name, ev.get("name")))
+
+    invoice = frappe.get_doc(ref_dt, ref_name)
+    if cint(getattr(invoice, "docstatus", 0)) != 1:
+        # No progress for non-submitted invoices.
+        return []
+
+    ratio_delta = flt(ev.get("collection_ratio_delta"), 12)
+    new_ratio = flt(ev.get("new_collection_ratio"), 12)
+    # Fail closed on invalid/over-collection snapshots.
+    if new_ratio < -0.000001 or new_ratio > 1.000001:
+        frappe.throw(_("Invalid cumulative collection ratio for allocation event {0}.").format(ev.get("name")))
+    # Cap effective delta to [0,1] cumulative bounds (defensive, no over-collection credit).
+    prev_ratio_est = new_ratio - ratio_delta
+    capped_new = min(max(new_ratio, 0.0), 1.0)
+    capped_prev = min(max(prev_ratio_est, 0.0), 1.0)
+    effective_ratio_delta = flt(capped_new - capped_prev, 12)
+    if abs(effective_ratio_delta) <= 0.000000000001:
+        return []
+
+    plans = _resolve_active_plans_for_doc(invoice)
+    if not plans:
+        return []
+
+    created = []
+    for plan_meta in plans:
+        plan, targets = _load_plan_targets(plan_meta.get("name"))
+        if not plan or not targets:
+            continue
+        attribution = _resolve_source_attribution(invoice, plan=plan)
+        sp_allocs = attribution.get("sales_person_allocations") or {}
+        partner_info = attribution.get("partner_info")
+
+        for item in (invoice.get("items") or []):
+            item_code = getattr(item, "item_code", None)
+            if not item_code:
+                continue
+            for target in targets:
+                if (target.get("target_metric") or "") != "Collected Net Sales":
+                    continue
+                if not _item_matches_scope(target, item):
+                    continue
+                allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                if not matched_sources:
+                    continue
+
+                credit_method = (target.get("target_credit_method") or "Full Value")
+                if credit_method == "Allocated Share":
+                    if allocation_pct is None:
+                        effective_pct = 0.0
+                        missing_alloc_reason = "missing_genuine_allocation_percentage"
+                    else:
+                        effective_pct = flt(allocation_pct)
+                        missing_alloc_reason = None
+                else:
+                    effective_pct = 100.0
+                    missing_alloc_reason = None
+
+                payload = _build_collection_progress_payload(
+                    invoice=invoice,
+                    item=item,
+                    target=target,
+                    plan_name=plan.name,
+                    allocation_pct=effective_pct,
+                    matched_sources=matched_sources,
+                    allocation_event=ev,
+                    ratio_delta=effective_ratio_delta,
+                )
+                if missing_alloc_reason:
+                    payload["calculation_status"] = "Incomplete"
+                    snap = {}
+                    try:
+                        snap = json.loads(payload.get("calculation_snapshot") or "{}")
+                    except Exception:
+                        snap = {}
+                    snap["allocation_reason"] = missing_alloc_reason
+                    payload["calculation_snapshot"] = _safe_json(snap)
+                    payload["credited_amount"] = None
+                    payload["credited_quantity"] = None
+                    payload["company_currency_amount"] = None
+                created.append(insert_progress_event(payload))
+    return created
+
+
+def _build_collection_progress_payload(*, invoice, item, target, plan_name, allocation_pct, matched_sources, allocation_event, ratio_delta):
+    # Source metric is item net sales (same as Net Sales target metric), scaled by signed ratio delta.
+    metric_result = _metric_source_amount(invoice, item, "Net Sales")
+    metric_result["_item"] = item
+    metric_result["source_uom"] = getattr(item, "uom", None) or getattr(item, "stock_uom", None)
+
+    # Apply collection ratio delta to the source amount before normal credit/FX computation.
+    if metric_result.get("source_amount") is not None:
+        metric_result["source_amount"] = flt(metric_result.get("source_amount")) * flt(ratio_delta)
+    if metric_result.get("source_quantity") is not None:
+        metric_result["source_quantity"] = flt(metric_result.get("source_quantity")) * flt(ratio_delta)
+
+    credit = _compute_credited_value(target, metric_result, allocation_pct, invoice)
+
+    source_row = getattr(item, "name", None) or ""
+    source_doctype = getattr(invoice, "doctype", "Sales Invoice")
+    source_document = getattr(invoice, "name", "")
+    alloc_event_key = (allocation_event.get("event_key") or allocation_event.get("name") or "").strip()
+    source_event_key = build_progress_event_key({
+        "source_doctype": source_doctype,
+        "source_document": source_document,
+        "source_row": source_row,
+        "allocation_event_key": alloc_event_key,
+        "event_family": "Collection Credit",
+    })
+
+    identity = {
+        "company": getattr(invoice, "company", None) or "",
+        "plan": plan_name or "",
+        "target_row_id": target.get("name") or "",
+        "target_beneficiary_type": target.get("beneficiary_type") or "",
+        "target_beneficiary": _target_beneficiary(target),
+        "source_doctype": source_doctype,
+        "source_document": source_document,
+        "source_row": source_row,
+        "event_type": "Collection Credit" if flt(ratio_delta) >= 0 else "Collection Reversal",
+        "source_event_key": source_event_key,
+    }
+    event_key = build_progress_event_key(identity)
+    event_type = "Collection Credit" if flt(ratio_delta) >= 0 else "Collection Reversal"
+
+    payload = {
+        "doctype": "Commission Target Progress Event",
+        "event_key": event_key,
+        "source_event_key": source_event_key,
+        "event_type": event_type,
+        "calculation_status": credit.get("calculation_status") or "Incomplete",
+        "posting_date": getdate(allocation_event.get("posting_date") or getattr(invoice, "posting_date", None) or getattr(invoice, "transaction_date", None)),
+        "company": getattr(invoice, "company", None),
+        "commission_plan": plan_name,
+        "commission_target_row_id": target.get("name"),
+        "beneficiary_type": target.get("beneficiary_type"),
+        "sales_person": target.get("sales_person") if target.get("beneficiary_type") == "Sales Person" else None,
+        "sales_partner": target.get("sales_partner") if target.get("beneficiary_type") == "Sales Partner" else None,
+        "source_doctype": source_doctype,
+        "source_document": source_document,
+        "source_row": source_row,
+        "source_payment_entry": allocation_event.get("payment_entry"),
+        "source_payment_reference": allocation_event.get("payment_reference"),
+        "source_collection_allocation_event": allocation_event.get("name"),
+        "target_metric": "Collected Net Sales",
+        "source_currency": credit.get("source_currency"),
+        "source_amount": credit.get("source_amount"),
+        "company_currency": credit.get("company_currency"),
+        "company_currency_amount": credit.get("company_currency_amount"),
+        "target_currency": credit.get("target_currency"),
+        "credited_amount": credit.get("credited_amount"),
+        "source_to_company_exchange_rate": credit.get("source_to_company_exchange_rate"),
+        "company_to_target_exchange_rate": credit.get("company_to_target_exchange_rate"),
+        "exchange_rate_date": credit.get("exchange_rate_date"),
+        "source_quantity": credit.get("source_quantity"),
+        "source_uom": credit.get("source_uom") or getattr(item, "uom", None) or getattr(item, "stock_uom", None),
+        "target_uom": credit.get("target_uom"),
+        "credited_quantity": credit.get("credited_quantity"),
+        "target_credit_method": target.get("target_credit_method") or "Full Value",
+        "beneficiary_allocation_pct": flt(allocation_pct),
+        "target_value_snapshot": flt(target.get("target_value")),
+        "target_period_type": target.get("period_type"),
+        "target_fiscal_year": target.get("fiscal_year"),
+        "target_monthly_distribution": target.get("monthly_distribution"),
+        "target_scope_type": _target_scope_type(target),
+        "target_item_group": target.get("item_group"),
+        "target_item_code": target.get("item_code"),
+        "target_config_hash": _target_config_hash(target),
+        "is_reversal": 1 if flt(ratio_delta) < 0 else 0,
+        "reverses_event": None,
+        "attribution_snapshot": _safe_json(matched_sources),
+        "calculation_snapshot": _safe_json({
+            "allocation_event_key": alloc_event_key,
+            "allocation_operation_id": allocation_event.get("allocation_operation_id"),
+            "collection_ratio_delta": ratio_delta,
+            "new_collection_ratio": allocation_event.get("new_collection_ratio"),
+            "invoice_total_snapshot": allocation_event.get("invoice_total_snapshot"),
+            "company_currency_allocation_delta": allocation_event.get("company_currency_allocation_delta"),
+            "metric_result": {k: v for k, v in metric_result.items() if k != "_item"},
+            "credit": credit,
+        }),
+    }
+    return payload
+
+
 def insert_collection_allocation_event(payload: dict):
     """Insert standalone Commission Collection Allocation Event idempotently.
 

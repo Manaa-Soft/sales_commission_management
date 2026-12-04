@@ -5342,9 +5342,15 @@ def _record_standalone_collection_allocation_event(
     }
     from sales_commission_management.sales_commission_management.target_progress import (
         insert_collection_allocation_event,
+        create_collection_target_progress_events_from_allocation,
     )
 
-    return insert_collection_allocation_event(payload)
+    event_name = insert_collection_allocation_event(payload)
+    # Stage 2.4b: generate Collected Net Sales target progress events from the
+    # standalone allocation event (authoritative source). Idempotent; fail-closed.
+    if event_name:
+        create_collection_target_progress_events_from_allocation(event_name)
+    return event_name
 
 
 def _safe_json_for_collection_event(payload):
