@@ -95,3 +95,12 @@ sales_commission_management/
 - `recompute_period_slabs()` is the daily slab-attainment recalculation hook.
 - Add new commission bases by extending the matching logic in `commission_entry`.
 - Add new settlement methods in `Commission Settlement`.
+
+
+## Stage 2 Target Progress Ledger (WIP)
+
+- New immutable ledgers: Commission Target Progress Event (KPI movements) and Commission Collection Allocation Event (collection allocation movements).
+- Invoice/POS submit/cancel hooks create/reverse KPI progress events (append-only). Collected Net Sales is driven by allocation events only.
+- 	arget_performance supports cutover partitioning via Commission Settings.target_progress_cutover_date (blank = legacy). Cutover read errors fail closed (missing schema field treated as pre-migration).
+- Guards: target config-hash mismatch/incomplete evidence marks bucket incomplete; credit-affecting target changes and target/plan deletion are blocked when progress-event history exists.
+- Stage 3 (slab/financial isolation/payout/accrual/settlement behavior) remains gated.

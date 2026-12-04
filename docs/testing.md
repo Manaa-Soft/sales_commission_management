@@ -69,3 +69,15 @@ ruff format .
 
 (No ruff config shipped yet; defaults apply.)
 " filepath="C:\Users\lenovo\Downloads\Sales Commission Management for ERPNext\sales_commission_management\docs\testing.md"
+
+
+## Stage 2 Target Progress Ledger (WIP)
+
+Code exists on eat/commission-target-progress-ledger but is **not bench-validated** in this Windows workspace.
+
+Minimum required validation before merge/cutover (v15 + v16):
+- ench --site <site> migrate
+- Run targeted tests for commission_target_progress_event, commission_collection_allocation_event, commission_target, commission_plan, commission_entry, and target-performance/report paths.
+- Integration scenarios: SI/POS submit/cancel/retry idempotency; return row mapping; partial/full payment and unreconcile/reconcile; zero-CE invoice still produces standalone allocation/progress events; collected-net-sales no invoice/return progress events; config-hash mismatch => incomplete; target-field change blocked after events; target-row removal/plan deletion blocked; cutover boundary (no double count); dry-run read-only.
+
+Current local evidence only: python -m py_compile on changed modules.

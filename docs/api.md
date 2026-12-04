@@ -66,3 +66,8 @@ frappe.call({
 ## Extending the API
 
 Add new whitelisted functions in `api.py` with `@frappe.whitelist()`. Use `frappe.get_all` / `frappe.db` for reads; wrap writes in permission checks.
+
+
+## Stage 2 (WIP)
+
+No new public whitelisted API was added for Stage 2 target progress ledger in this slice. Dry-run reconciliation is currently an internal Python function (	arget_performance.dry_run_target_progress_reconciliation) and should be exposed only with explicit permission controls if needed.

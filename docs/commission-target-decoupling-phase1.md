@@ -83,3 +83,8 @@ must not present that as fully-allocated Net Profit until Phase B accounting exi
 6. Add integration tests per the agreed scenario matrix (Gross Profit rule + Quantity
    target, multi-metric plan, UOM conversion, currency conversion, item scope, split
    credit, partial return reversal, slabs via explicit target).
+
+
+## Stage 2 status (WIP)
+
+Stage 2 implementation has started on eat/commission-target-progress-ledger (WIP, not merge/cutover ready). It adds immutable Commission Target Progress Event and Commission Collection Allocation Event ledgers, SI/POS submit/cancel progress hooks, standalone collection-allocation-driven Collected Net Sales progress, and cutover-partitioned target-performance aggregation. See docs/stage2-target-progress-ledger-status.md for implemented slices, guards, and required validation/sign-offs.
