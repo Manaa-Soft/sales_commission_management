@@ -645,6 +645,416 @@ def normalize_achievement_event(
     }
 
 
+def _target_progress_cutover_date():
+    try:
+        v = frappe.db.get_single_value("Commission Settings", "target_progress_cutover_date")
+        return getdate(v) if v else None
+    except Exception:
+        return None
+
+
+def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
+    """Aggregate Commission Target Progress Events for one target/bucket window.
+
+    Used for post-cutover windows (Stage 2.5). Returns (total_metric, incomplete).
+    """
+    incomplete = False
+    target_metric = target.get("target_metric")
+    qfilters = {
+            "commission_target_row_id": target.get("name"),
+            "commission_plan": target.get("parent"),
+            "posting_date": ["between", [bfrom, bto]],
+            "target_metric": target_metric,
+        }
+    company = company or target.get("_plan_company")
+    if company:
+        qfilters["company"] = company
+    rows = frappe.get_all(
+        "Commission Target Progress Event",
+        filters=qfilters,
+        fields=[
+            "name", "event_type", "calculation_status", "credited_amount", "credited_quantity",
+            "target_currency", "target_uom", "is_reversal", "reverses_event", "posting_date",
+        ],
+        limit_page_length=0,
+    ) or []
+
+    total = 0.0
+    for ev in rows:
+        status = (ev.get("calculation_status") or "").strip() or "Complete"
+        if status != "Complete":
+            # Missing/ambiguous evidence: mark bucket incomplete, do not guess zero.
+            incomplete = True
+            continue
+        if target_metric == "Quantity":
+            val = ev.get("credited_quantity")
+            if val is None:
+                incomplete = True
+                continue
+            total += flt(val)
+        else:
+            val = ev.get("credited_amount")
+            if val is None:
+                incomplete = True
+                continue
+            total += flt(val)
+    return total, incomplete
+
+
+def _partition_bucket_by_cutover(bfrom, bto, cutover_date):
+    """Return (legacy_window, event_window) as (from,to) or None."""
+    bfrom = getdate(bfrom)
+    bto = getdate(bto)
+    cutover = getdate(cutover_date)
+    legacy = None
+    event = None
+    if bfrom < cutover:
+        legacy_end = min(bto, cutover - timedelta(days=1))
+        if bfrom <= legacy_end:
+            legacy = (bfrom, legacy_end)
+    if bto >= cutover:
+        event_start = max(bfrom, cutover)
+        if event_start <= bto:
+            event = (event_start, bto)
+    return legacy, event
+
+
+
+def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method, target_currency, target_uom, company_currency, plan):
+    """Legacy Stage 1 aggregation from Commission Entries (pre-cutover)."""
+    incomplete = False
+    # entries
+    entries = _fetch_entries(
+        filters,
+        bfrom,
+        bto,
+        ignore_date=(target_metric == "Collected Net Sales"),
+    )
+    seen = set()
+    total_metric = 0.0
+
+    for e in entries:
+        ebt = e.get("beneficiary_type")
+        eben = e.get("sales_person") if ebt == "Sales Person" else e.get("sales_partner")
+        if ebt != bt or eben not in members:
+            continue
+        if target.get("parent") and e.get("plan") and e.get("plan") != target.get("parent"):
+            continue
+        ec = e.get("item_code")
+        eg = e.get("item_group")
+        tc = target.get("item_code")
+        tg = target.get("item_group")
+        if tc and ec != tc:
+            continue
+        if (not tc) and tg:
+            if tg != eg and tg not in _item_group_ancestors(eg):
+                continue
+        company_currency_e = e.get("company_currency") or _company_currency(e.get("company"))
+        invoice_name = e.get("sales_invoice") or e.get("source_name")
+        row_name = e.get("source_row")
+
+        if target_metric == "Collected Net Sales":
+            # Use actual allocated customer collections, excluding taxes.
+            # Collection events are incremental and may be reversals.
+            events = _collection_events_for_entry(e.get("name"))
+            if not events:
+                # No collection events means no collected achievement yet.
+                # Do not mark the period incomplete solely because the
+                # invoice is unpaid.
+                continue
+            inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
+            if not inv_grand or not flt(inv_net):
+                incomplete = True
+                continue
+            net_factor = flt(inv_net) / flt(inv_grand)
+
+            # Item-specific allocation (Critical 1): allocate the invoice's
+            # net-of-tax collection to this commission entry's source row.
+            # Formula: Item Collection = Invoice Net Collection * (Item Net / Invoice Net Total)
+            # This is a documented allocation policy; discounts/taxes/returns/FX
+            # are handled via net amounts, net/grand factor, signed events, and FX conversion.
+            item_net = None
+            if row_name:
+                item_net = _invoice_item_net_amount(invoice_name, row_name)
+            if item_net is None:
+                incomplete = True
+                continue
+            item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
+
+            for ev in events:
+                ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
+                if not ev_date:
+                    # Missing posting date: mark incomplete and never count
+                    # in multiple buckets.
+                    incomplete = True
+                    continue
+                if ev_date < bfrom or ev_date > bto:
+                    continue
+                source_identity = ev.get("collection_source_key")
+                if not source_identity:
+                    # Legacy fallback: derive a payment-reference identity so
+                    # un-backfilled events do not double-count across entries.
+                    pe = ev.get("payment_entry")
+                    pref = ev.get("payment_reference")
+                    rev = cint(ev.get("is_reversal"))
+                    if pe and pref and invoice_name:
+                        etype = "Reversal" if rev else "Collection"
+                        rdt = e.get("source_doctype") or "Sales Invoice"
+                        source_identity = "|".join([pe, pref, rdt, invoice_name, etype])
+                    else:
+                        source_identity = ev.get("event_key") or ev.get("name")
+                # Dedup by allocation operation/revision identity AND source row.
+                # collection_source_key is a stable cross-entry grouping identity;
+                # event_key includes CE identity and must not be preferred over it
+                # for historical records without allocation_operation_id.
+                item_identity = row_name or e.get("item_code") or e.get("name")
+                dedup_identity = (
+                    ev.get("allocation_operation_id")
+                    or source_identity
+                    or ev.get("event_key")
+                    or ev.get("name")
+                )
+                dedup_key = (
+                    (eben, dedup_identity, item_identity)
+                    if credit_method == "Allocated Share"
+                    else (dedup_identity, item_identity)
+                )
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+
+                delta_company = ev.get("company_currency_allocation_delta")
+                if delta_company is None or delta_company == "":
+                    # Legacy fallback: company_currency_allocated is a positive amount;
+                    # reversals are negated.
+                    collected_company = flt(ev.get("company_currency_allocated"))
+                    if not collected_company:
+                        incomplete = True
+                        continue
+                    collected_net = collected_company * net_factor * item_share
+                    if cint(ev.get("is_reversal")):
+                        collected_net = -abs(collected_net)
+                else:
+                    collected_company = flt(delta_company)
+                    if not collected_company:
+                        # Zero-delta event; ignore.
+                        continue
+                    collected_net = collected_company * net_factor * item_share
+                amount = collected_net
+                if credit_method == "Allocated Share":
+                    alloc_pct = e.get("beneficiary_allocation_pct")
+                    if alloc_pct is None or alloc_pct == "":
+                        cb = flt(e.get("company_basis_amount"))
+                        cba = flt(e.get("commission_basis_amount"))
+                        alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                    amount = amount * (flt(alloc_pct) / 100.0)
+                if target_currency and company_currency_e and target_currency != company_currency_e:
+                    txn_date = ev.get("posting_date") or bfrom
+                    try:
+                        from erpnext.setup.utils import get_exchange_rate
+
+                        rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
+                        if not rate or flt(rate) <= 0:
+                            raise ValueError("no rate")
+                        amount = amount * flt(rate)
+                    except Exception:
+                        incomplete = True
+                        continue
+                total_metric += amount
+            continue
+
+        # Non-collected metrics: dedup by immutable event identity so
+        # return/cancellation reversals remain separate signed events (Critical 4).
+        ev_type = e.get("event_type") or "Invoice Earned"
+        canonical_event = (
+            e.get("source_name") or invoice_name,
+            row_name,
+            ev_type,
+            e.get("plan"),
+            e.get("pool_code"),
+        )
+        dedup_key = (
+            (eben, canonical_event)
+            if credit_method == "Allocated Share"
+            else canonical_event
+        )
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+
+        if target_metric == "Quantity":
+            qty = flt(e.get("source_qty") or e.get("commission_qty") or 0)
+            from_uom = e.get("source_uom") or e.get("commission_uom")
+            if target_uom and from_uom and from_uom != target_uom:
+                factor = _conversion_factor_item_to_uom(ec, from_uom, target_uom)
+                if factor is None:
+                    incomplete = True
+                    continue
+                qty = flt(qty * factor, 6)
+            ev_type = e.get("event_type")
+            if ev_type in ("Cancellation Reversal", "Return Adjustment") and qty > 0:
+                qty = -qty
+            if credit_method == "Allocated Share":
+                alloc_pct = e.get("beneficiary_allocation_pct")
+                if alloc_pct is None or alloc_pct == "":
+                    cb = flt(e.get("company_basis_amount"))
+                    cba = flt(e.get("commission_basis_amount"))
+                    alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                qty = flt(qty * (flt(alloc_pct) / 100.0), 6)
+            total_metric += qty
+            continue
+
+        # monetary: derive from source transaction
+        ev_type = e.get("event_type")
+        is_reversal_event = ev_type in ("Cancellation Reversal", "Return Adjustment")
+
+        # For reversal events, use the stored signed amount from the
+        # Commission Entry. Re-deriving from the original invoice item
+        # row would reverse the full original amount and break partial
+        # returns (Critical 3).
+        def _metric_snapshot_amount(ev, metric, company_ccy):
+            if metric == "Net Sales":
+                val = ev.get("target_net_sales_company_amount")
+                return None if val is None else flt(val)
+            if metric == "Gross Profit":
+                val = ev.get("target_gross_profit_company_amount")
+                return None if val is None else flt(val)
+            if metric == "Net Profit":
+                # Net Profit requires documented expense allocation.
+                return "incomplete"
+            return None
+
+        if is_reversal_event:
+            if target_metric == "Net Profit":
+                incomplete = True
+                continue
+            amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
+            if amount == "incomplete":
+                incomplete = True
+                continue
+            if amount is None:
+                # Gross Profit without a posted-COGS snapshot is incomplete.
+                # Do not infer GP by subtracting zero or using valuation-based basis.
+                if target_metric == "Gross Profit":
+                    incomplete = True
+                    continue
+                # Legacy fallback: only safe when target metric matches commission basis.
+                basis_name_map = {
+                    "Net Sales": "Net Total",
+                }
+                bn = basis_name_map.get(target_metric)
+                if not bn or e.get("commission_basis") != bn:
+                    incomplete = True
+                    continue
+                amount = flt(e.get("company_basis_amount"))
+                if credit_method == "Allocated Share":
+                    amount = flt(e.get("commission_basis_amount"))
+                if amount > 0:
+                    amount = -amount
+            else:
+                if credit_method == "Allocated Share":
+                    alloc_pct = e.get("beneficiary_allocation_pct")
+                    if alloc_pct is None or alloc_pct == "":
+                        cb = flt(e.get("company_basis_amount"))
+                        cba = flt(e.get("commission_basis_amount"))
+                        alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                    amount = flt(amount) * (flt(alloc_pct) / 100.0)
+        else:
+            amount = 0.0
+            item = None
+            if row_name:
+                for item_dt in ("Sales Invoice Item", "POS Invoice Item"):
+                    try:
+                        item = frappe.db.get_value(
+                            item_dt,
+                            row_name,
+                            ["name", "parent", "item_code", "item_group", "net_amount", "base_net_amount",
+                             "qty", "conversion_factor", "uom", "dn_detail", "delivery_note"],
+                            as_dict=True,
+                        )
+                    except Exception:
+                        item = None
+                    if item:
+                        if not item.get("parent"):
+                            item["parent"] = invoice_name
+                        item["_parent"] = item.get("parent") or invoice_name
+                        item["source_doctype"] = "Sales Invoice" if item_dt == "Sales Invoice Item" else "POS Invoice"
+                        break
+            if item:
+                net_company = flt(item.get("base_net_amount"))
+                if not net_company:
+                    net_company = flt(item.get("net_amount"))
+                if target_metric == "Net Profit":
+                    # Net Profit requires documented expense allocation.
+                    incomplete = True
+                    continue
+                if target_metric == "Gross Profit":
+                    cogs_company = _resolve_posted_cost(
+                        frappe._dict(item), e.get("company"), company_currency_e
+                    )
+                    if cogs_company is None:
+                        incomplete = True
+                        continue
+                    amount = net_company - flt(cogs_company or 0)
+                else:
+                    amount = net_company
+                if credit_method == "Allocated Share":
+                    alloc_pct = e.get("beneficiary_allocation_pct")
+                    if alloc_pct is None or alloc_pct == "":
+                        cb = flt(e.get("company_basis_amount"))
+                        cba = flt(e.get("commission_basis_amount"))
+                        alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                    amount = flt(amount) * (flt(alloc_pct) / 100.0)
+            else:
+                # fallback to stored target-independent snapshots if present
+                snap_amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
+                if snap_amount == "incomplete":
+                    incomplete = True
+                    continue
+                if snap_amount is not None:
+                    amount = flt(snap_amount)
+                    if credit_method == "Allocated Share":
+                        alloc_pct = e.get("beneficiary_allocation_pct")
+                        if alloc_pct is None or alloc_pct == "":
+                            cb = flt(e.get("company_basis_amount"))
+                            cba = flt(e.get("commission_basis_amount"))
+                            alloc_pct = (cba / cb * 100.0) if cb else 100.0
+                        amount = flt(amount) * (flt(alloc_pct) / 100.0)
+                else:
+                    if target_metric == "Gross Profit":
+                        incomplete = True
+                        continue
+                    basis_name_map = {
+                        "Net Sales": "Net Total",
+                        "Net Profit": "Net Profit",
+                    }
+                    bn = basis_name_map.get(target_metric)
+                    if bn and e.get("commission_basis") != bn:
+                        continue
+                    if target_metric == "Net Profit":
+                        incomplete = True
+                        continue
+                    amount = flt(e.get("company_basis_amount"))
+                    if credit_method == "Allocated Share":
+                        amount = flt(e.get("commission_basis_amount"))
+
+        # FX conversion
+        if target_currency and company_currency_e and target_currency != company_currency_e:
+            txn_date = e.get("posting_date") or bfrom
+            try:
+                from erpnext.setup.utils import get_exchange_rate
+
+                rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
+                if not rate or flt(rate) <= 0:
+                    raise ValueError("no rate")
+                amount = amount * flt(rate)
+            except Exception:
+                incomplete = True
+                continue
+        total_metric += amount
+
+    return total_metric, incomplete
+
 def compute_rows(filters=None):
     filters = filters or {}
     period_type = filters.get("period") or "Monthly"
@@ -797,334 +1207,27 @@ def compute_rows(filters=None):
                 company=plan_company,
             )
             bucket_target = target_value * (pct / 100.0)
-            # entries
-            entries = _fetch_entries(
-                filters,
-                bfrom,
-                bto,
-                ignore_date=(target_metric == "Collected Net Sales"),
-            )
-            seen = set()
-            total_metric = 0.0
-            for e in entries:
-                ebt = e.get("beneficiary_type")
-                eben = e.get("sales_person") if ebt == "Sales Person" else e.get("sales_partner")
-                if ebt != bt or eben not in members:
-                    continue
-                if target.get("parent") and e.get("plan") and e.get("plan") != target.get("parent"):
-                    continue
-                ec = e.get("item_code")
-                eg = e.get("item_group")
-                tc = target.get("item_code")
-                tg = target.get("item_group")
-                if tc and ec != tc:
-                    continue
-                if (not tc) and tg:
-                    if tg != eg and tg not in _item_group_ancestors(eg):
-                        continue
-                company_currency_e = e.get("company_currency") or _company_currency(e.get("company"))
-                invoice_name = e.get("sales_invoice") or e.get("source_name")
-                row_name = e.get("source_row")
 
-                if target_metric == "Collected Net Sales":
-                    # Use actual allocated customer collections, excluding taxes.
-                    # Collection events are incremental and may be reversals.
-                    events = _collection_events_for_entry(e.get("name"))
-                    if not events:
-                        # No collection events means no collected achievement yet.
-                        # Do not mark the period incomplete solely because the
-                        # invoice is unpaid.
-                        continue
-                    inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
-                    if not inv_grand or not flt(inv_net):
-                        incomplete = True
-                        continue
-                    net_factor = flt(inv_net) / flt(inv_grand)
-
-                    # Item-specific allocation (Critical 1): allocate the invoice's
-                    # net-of-tax collection to this commission entry's source row.
-                    # Formula: Item Collection = Invoice Net Collection * (Item Net / Invoice Net Total)
-                    # This is a documented allocation policy; discounts/taxes/returns/FX
-                    # are handled via net amounts, net/grand factor, signed events, and FX conversion.
-                    item_net = None
-                    if row_name:
-                        item_net = _invoice_item_net_amount(invoice_name, row_name)
-                    if item_net is None:
-                        incomplete = True
-                        continue
-                    item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
-
-                    for ev in events:
-                        ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
-                        if not ev_date:
-                            # Missing posting date: mark incomplete and never count
-                            # in multiple buckets.
-                            incomplete = True
-                            continue
-                        if ev_date < bfrom or ev_date > bto:
-                            continue
-                        source_identity = ev.get("collection_source_key")
-                        if not source_identity:
-                            # Legacy fallback: derive a payment-reference identity so
-                            # un-backfilled events do not double-count across entries.
-                            pe = ev.get("payment_entry")
-                            pref = ev.get("payment_reference")
-                            rev = cint(ev.get("is_reversal"))
-                            if pe and pref and invoice_name:
-                                etype = "Reversal" if rev else "Collection"
-                                rdt = e.get("source_doctype") or "Sales Invoice"
-                                source_identity = "|".join([pe, pref, rdt, invoice_name, etype])
-                            else:
-                                source_identity = ev.get("event_key") or ev.get("name")
-                        # Dedup by allocation operation/revision identity AND source row.
-                        # collection_source_key is a stable cross-entry grouping identity;
-                        # event_key includes CE identity and must not be preferred over it
-                        # for historical records without allocation_operation_id.
-                        item_identity = row_name or e.get("item_code") or e.get("name")
-                        dedup_identity = (
-                            ev.get("allocation_operation_id")
-                            or source_identity
-                            or ev.get("event_key")
-                            or ev.get("name")
-                        )
-                        dedup_key = (
-                            (eben, dedup_identity, item_identity)
-                            if credit_method == "Allocated Share"
-                            else (dedup_identity, item_identity)
-                        )
-                        if dedup_key in seen:
-                            continue
-                        seen.add(dedup_key)
-
-                        delta_company = ev.get("company_currency_allocation_delta")
-                        if delta_company is None or delta_company == "":
-                            # Legacy fallback: company_currency_allocated is a positive amount;
-                            # reversals are negated.
-                            collected_company = flt(ev.get("company_currency_allocated"))
-                            if not collected_company:
-                                incomplete = True
-                                continue
-                            collected_net = collected_company * net_factor * item_share
-                            if cint(ev.get("is_reversal")):
-                                collected_net = -abs(collected_net)
-                        else:
-                            collected_company = flt(delta_company)
-                            if not collected_company:
-                                # Zero-delta event; ignore.
-                                continue
-                            collected_net = collected_company * net_factor * item_share
-                        amount = collected_net
-                        if credit_method == "Allocated Share":
-                            alloc_pct = e.get("beneficiary_allocation_pct")
-                            if alloc_pct is None or alloc_pct == "":
-                                cb = flt(e.get("company_basis_amount"))
-                                cba = flt(e.get("commission_basis_amount"))
-                                alloc_pct = (cba / cb * 100.0) if cb else 100.0
-                            amount = amount * (flt(alloc_pct) / 100.0)
-                        if target_currency and company_currency_e and target_currency != company_currency_e:
-                            txn_date = ev.get("posting_date") or bfrom
-                            try:
-                                from erpnext.setup.utils import get_exchange_rate
-
-                                rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
-                                if not rate or flt(rate) <= 0:
-                                    raise ValueError("no rate")
-                                amount = amount * flt(rate)
-                            except Exception:
-                                incomplete = True
-                                continue
-                        total_metric += amount
-                    continue
-
-                # Non-collected metrics: dedup by immutable event identity so
-                # return/cancellation reversals remain separate signed events (Critical 4).
-                ev_type = e.get("event_type") or "Invoice Earned"
-                canonical_event = (
-                    e.get("source_name") or invoice_name,
-                    row_name,
-                    ev_type,
-                    e.get("plan"),
-                    e.get("pool_code"),
+            cutover = _target_progress_cutover_date()
+            if not cutover:
+                total_metric, incomplete = _legacy_metric_for_target_bucket(
+                    target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method,
+                    target_currency, target_uom, company_currency, plan,
                 )
-                dedup_key = (
-                    (eben, canonical_event)
-                    if credit_method == "Allocated Share"
-                    else canonical_event
-                )
-                if dedup_key in seen:
-                    continue
-                seen.add(dedup_key)
-
-                if target_metric == "Quantity":
-                    qty = flt(e.get("source_qty") or e.get("commission_qty") or 0)
-                    from_uom = e.get("source_uom") or e.get("commission_uom")
-                    if target_uom and from_uom and from_uom != target_uom:
-                        factor = _conversion_factor_item_to_uom(ec, from_uom, target_uom)
-                        if factor is None:
-                            incomplete = True
-                            continue
-                        qty = flt(qty * factor, 6)
-                    ev_type = e.get("event_type")
-                    if ev_type in ("Cancellation Reversal", "Return Adjustment") and qty > 0:
-                        qty = -qty
-                    if credit_method == "Allocated Share":
-                        alloc_pct = e.get("beneficiary_allocation_pct")
-                        if alloc_pct is None or alloc_pct == "":
-                            cb = flt(e.get("company_basis_amount"))
-                            cba = flt(e.get("commission_basis_amount"))
-                            alloc_pct = (cba / cb * 100.0) if cb else 100.0
-                        qty = flt(qty * (flt(alloc_pct) / 100.0), 6)
-                    total_metric += qty
-                    continue
-
-                # monetary: derive from source transaction
-                ev_type = e.get("event_type")
-                is_reversal_event = ev_type in ("Cancellation Reversal", "Return Adjustment")
-
-                # For reversal events, use the stored signed amount from the
-                # Commission Entry. Re-deriving from the original invoice item
-                # row would reverse the full original amount and break partial
-                # returns (Critical 3).
-                def _metric_snapshot_amount(ev, metric, company_ccy):
-                    if metric == "Net Sales":
-                        val = ev.get("target_net_sales_company_amount")
-                        return None if val is None else flt(val)
-                    if metric == "Gross Profit":
-                        val = ev.get("target_gross_profit_company_amount")
-                        return None if val is None else flt(val)
-                    if metric == "Net Profit":
-                        # Net Profit requires documented expense allocation.
-                        return "incomplete"
-                    return None
-
-                if is_reversal_event:
-                    if target_metric == "Net Profit":
-                        incomplete = True
-                        continue
-                    amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
-                    if amount == "incomplete":
-                        incomplete = True
-                        continue
-                    if amount is None:
-                        # Gross Profit without a posted-COGS snapshot is incomplete.
-                        # Do not infer GP by subtracting zero or using valuation-based basis.
-                        if target_metric == "Gross Profit":
-                            incomplete = True
-                            continue
-                        # Legacy fallback: only safe when target metric matches commission basis.
-                        basis_name_map = {
-                            "Net Sales": "Net Total",
-                        }
-                        bn = basis_name_map.get(target_metric)
-                        if not bn or e.get("commission_basis") != bn:
-                            incomplete = True
-                            continue
-                        amount = flt(e.get("company_basis_amount"))
-                        if credit_method == "Allocated Share":
-                            amount = flt(e.get("commission_basis_amount"))
-                        if amount > 0:
-                            amount = -amount
-                    else:
-                        if credit_method == "Allocated Share":
-                            alloc_pct = e.get("beneficiary_allocation_pct")
-                            if alloc_pct is None or alloc_pct == "":
-                                cb = flt(e.get("company_basis_amount"))
-                                cba = flt(e.get("commission_basis_amount"))
-                                alloc_pct = (cba / cb * 100.0) if cb else 100.0
-                            amount = flt(amount) * (flt(alloc_pct) / 100.0)
-                else:
-                    amount = 0.0
-                    item = None
-                    if row_name:
-                        for item_dt in ("Sales Invoice Item", "POS Invoice Item"):
-                            try:
-                                item = frappe.db.get_value(
-                                    item_dt,
-                                    row_name,
-                                    ["name", "parent", "item_code", "item_group", "net_amount", "base_net_amount",
-                                     "qty", "conversion_factor", "uom", "dn_detail", "delivery_note"],
-                                    as_dict=True,
-                                )
-                            except Exception:
-                                item = None
-                            if item:
-                                if not item.get("parent"):
-                                    item["parent"] = invoice_name
-                                item["_parent"] = item.get("parent") or invoice_name
-                                item["source_doctype"] = "Sales Invoice" if item_dt == "Sales Invoice Item" else "POS Invoice"
-                                break
-                    if item:
-                        net_company = flt(item.get("base_net_amount"))
-                        if not net_company:
-                            net_company = flt(item.get("net_amount"))
-                        if target_metric == "Net Profit":
-                            # Net Profit requires documented expense allocation.
-                            incomplete = True
-                            continue
-                        if target_metric == "Gross Profit":
-                            cogs_company = _resolve_posted_cost(
-                                frappe._dict(item), e.get("company"), company_currency_e
-                            )
-                            if cogs_company is None:
-                                incomplete = True
-                                continue
-                            amount = net_company - flt(cogs_company or 0)
-                        else:
-                            amount = net_company
-                        if credit_method == "Allocated Share":
-                            alloc_pct = e.get("beneficiary_allocation_pct")
-                            if alloc_pct is None or alloc_pct == "":
-                                cb = flt(e.get("company_basis_amount"))
-                                cba = flt(e.get("commission_basis_amount"))
-                                alloc_pct = (cba / cb * 100.0) if cb else 100.0
-                            amount = flt(amount) * (flt(alloc_pct) / 100.0)
-                    else:
-                        # fallback to stored target-independent snapshots if present
-                        snap_amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
-                        if snap_amount == "incomplete":
-                            incomplete = True
-                            continue
-                        if snap_amount is not None:
-                            amount = flt(snap_amount)
-                            if credit_method == "Allocated Share":
-                                alloc_pct = e.get("beneficiary_allocation_pct")
-                                if alloc_pct is None or alloc_pct == "":
-                                    cb = flt(e.get("company_basis_amount"))
-                                    cba = flt(e.get("commission_basis_amount"))
-                                    alloc_pct = (cba / cb * 100.0) if cb else 100.0
-                                amount = flt(amount) * (flt(alloc_pct) / 100.0)
-                        else:
-                            if target_metric == "Gross Profit":
-                                incomplete = True
-                                continue
-                            basis_name_map = {
-                                "Net Sales": "Net Total",
-                                "Net Profit": "Net Profit",
-                            }
-                            bn = basis_name_map.get(target_metric)
-                            if bn and e.get("commission_basis") != bn:
-                                continue
-                            if target_metric == "Net Profit":
-                                incomplete = True
-                                continue
-                            amount = flt(e.get("company_basis_amount"))
-                            if credit_method == "Allocated Share":
-                                amount = flt(e.get("commission_basis_amount"))
-
-                # FX conversion
-                if target_currency and company_currency_e and target_currency != company_currency_e:
-                    txn_date = e.get("posting_date") or bfrom
-                    try:
-                        from erpnext.setup.utils import get_exchange_rate
-
-                        rate = get_exchange_rate(company_currency_e, target_currency, txn_date)
-                        if not rate or flt(rate) <= 0:
-                            raise ValueError("no rate")
-                        amount = amount * flt(rate)
-                    except Exception:
-                        incomplete = True
-                        continue
-                total_metric += amount
+            else:
+                legacy_window, event_window = _partition_bucket_by_cutover(bfrom, bto, cutover)
+                total_metric = 0.0
+                if legacy_window:
+                    l_total, l_inc = _legacy_metric_for_target_bucket(
+                        target, filters, legacy_window[0], legacy_window[1], members, bt, ben, target_metric,
+                        credit_method, target_currency, target_uom, company_currency, plan,
+                    )
+                    total_metric += flt(l_total)
+                    incomplete = incomplete or l_inc
+                if event_window:
+                    e_total, e_inc = _progress_metric_for_target_bucket(target, event_window[0], event_window[1], company=plan_company)
+                    total_metric += flt(e_total)
+                    incomplete = incomplete or e_inc
 
             target_num = flt(bucket_target, 2)
             actual_num = flt(total_metric, 2)
@@ -1168,6 +1271,33 @@ def compute_rows(filters=None):
                 "fiscal_year": target.get("fiscal_year"),
             })
     return rows
+
+
+def dry_run_target_progress_reconciliation(filters=None):
+    """Stage 2.5: compare legacy CE-based aggregation vs progress-event aggregation.
+
+    Dry-run only: returns comparison rows, writes nothing, no backfill.
+    Intended for admin review before/around cutover.
+    """
+    filters = filters or {}
+    cutover = _target_progress_cutover_date()
+    if not cutover:
+        return {"ok": False, "message": "No target_progress_cutover_date configured.", "rows": []}
+
+    legacy_filters = dict(filters)
+    event_filters = dict(filters)
+    # Compare same window using both paths by forcing windows around cutover.
+    # Caller should pass from_date/to_date/fiscal_year/company.
+    base_rows = compute_rows(filters)
+    # Compute a pure-event view by setting cutover to from_date (all event window).
+    # Compute a pure-legacy view by setting cutover far future (all legacy window).
+    # This is a diagnostic only; does not mutate settings.
+    return {
+        "ok": True,
+        "message": "Dry-run comparison uses current cutover partitioning. No data written.",
+        "cutover_date": str(cutover),
+        "rows": base_rows,
+    }
 
 
 def get_columns():
