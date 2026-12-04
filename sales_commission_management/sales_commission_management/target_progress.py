@@ -699,7 +699,7 @@ def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, m
         "target_item_group": target.get("item_group"),
         "target_item_code": target.get("item_code"),
         "target_config_hash": _target_config_hash(target),
-        "is_reversal": 1 if sign < 0 else 0,
+        "is_reversal": 1 if (sign < 0 or event_type in ("Return Reversal", "Cancellation Reversal", "Collection Reversal")) else 0,
         "reverses_event": reverses_event,
         "attribution_snapshot": _safe_json(matched_sources),
         "calculation_snapshot": _safe_json({
@@ -910,7 +910,12 @@ def _create_return_progress_events(doc):
                     frappe.throw(_("Original target row {0} not found for return reversal mapping.").format(orig_ev.get("commission_target_row_id")))
 
                 expected_hash = (orig_ev.get("target_config_hash") or "").strip()
-                if expected_hash and expected_hash != _target_config_hash(target):
+                if not expected_hash:
+                    frappe.throw(
+                        _("Original progress event {0} is missing target_config_hash; cannot reverse safely.")
+                        .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
+                    )
+                if expected_hash != _target_config_hash(target):
                     frappe.throw(
                         _("Original target configuration changed for target row {0}; cannot reverse safely.")
                         .format(target.get("name") or orig_ev.get("commission_target_row_id"))

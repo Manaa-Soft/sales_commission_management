@@ -2019,7 +2019,9 @@ def _update_pos_collection_eligibility(doc):
             return
         if not cint(getattr(settings, "enable_pos_invoice", 1)):
             return
-    invoice_total = abs(flt(getattr(doc, "base_grand_total", 0) or getattr(doc, "base_rounded_total", 0)))
+    _rounded = flt(getattr(doc, "base_rounded_total", 0))
+    _grand = flt(getattr(doc, "base_grand_total", 0))
+    invoice_total = abs(_rounded if abs(_rounded) > 0.000001 else _grand)
     if invoice_total <= 0:
         return
     cumulative = 0.0
