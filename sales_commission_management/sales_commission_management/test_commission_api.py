@@ -26,7 +26,12 @@ class TestCommissionApi(IntegrationTestCase):
 
     def _make_sales_person(self, name, user=None):
         if frappe.db.exists("Sales Person", {"sales_person_name": name}):
-            return frappe.db.get_value("Sales Person", {"sales_person_name": name}, "name")
+            sp_name = frappe.db.get_value(
+                "Sales Person", {"sales_person_name": name}, "name"
+            )
+            if user:
+                self._link_sales_person_user(sp_name, user)
+            return sp_name
         doc = frappe.get_doc(
             {
                 "doctype": "Sales Person",
@@ -35,10 +40,36 @@ class TestCommissionApi(IntegrationTestCase):
                 "is_group": 0,
             }
         )
-        if user:
-            doc.user = user
         doc.insert(ignore_permissions=True)
+        if user:
+            self._link_sales_person_user(doc.name, user)
         return doc.name
+
+    def _link_sales_person_user(self, sp_name, user):
+        sp_meta = frappe.get_meta("Sales Person")
+        if sp_meta.has_field("user"):
+            frappe.db.set_value("Sales Person", sp_name, "user", user, update_modified=False)
+            return
+        if sp_meta.has_field("employee"):
+            # Ensure Employee exists and is linked to user
+            emp = frappe.db.get_value("Employee", {"user_id": user}, "name")
+            if not emp:
+                emp_doc = frappe.get_doc(
+                    {
+                        "doctype": "Employee",
+                        "first_name": user.split("@")[0],
+                        "company": self.company,
+                        "user_id": user,
+                        "status": "Active",
+                        "date_of_joining": nowdate(),
+                        "gender": "Other",
+                    }
+                )
+                emp_doc.insert(ignore_permissions=True)
+                emp = emp_doc.name
+            frappe.db.set_value(
+                "Sales Person", sp_name, "employee", emp, update_modified=False
+            )
 
     def _make_ce(self, **kwargs):
         defaults = {

@@ -679,9 +679,20 @@ def _enforce_settlement_read_access(sett_name, sett_doc):
     )
 
     if beneficiary_type == "Sales Person":
-        linked = frappe.db.get_value(
-            "Sales Person", {"user": frappe.session.user}, "name"
-        )
+        sp_meta = frappe.get_meta("Sales Person")
+        linked = None
+        if sp_meta.has_field("user"):
+            linked = frappe.db.get_value(
+                "Sales Person", {"user": frappe.session.user}, "name"
+            )
+        if not linked and sp_meta.has_field("employee"):
+            linked_emp = frappe.db.get_value(
+                "Employee", {"user_id": frappe.session.user}, "name"
+            )
+            if linked_emp:
+                linked = frappe.db.get_value(
+                    "Sales Person", {"employee": linked_emp}, "name"
+                )
         sp = getattr(sett_doc, "sales_person", None)
         if isinstance(sett_doc, dict):
             sp = sp or sett_doc.get("sales_person")

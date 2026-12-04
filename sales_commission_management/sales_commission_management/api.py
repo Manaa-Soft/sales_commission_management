@@ -63,9 +63,24 @@ def _resolve_sales_person_scope(sales_person):
     if privileged & user_roles:
         return sales_person, True
 
-    linked = frappe.db.get_value("Sales Person", {"user": frappe.session.user}, "name")
-    if linked:
-        return linked, True
+    sp_meta = frappe.get_meta("Sales Person")
+    if sp_meta.has_field("user"):
+        linked = frappe.db.get_value(
+            "Sales Person", {"user": frappe.session.user}, "name"
+        )
+        if linked:
+            return linked, True
+
+    if sp_meta.has_field("employee"):
+        linked_emp = frappe.db.get_value(
+            "Employee", {"user_id": frappe.session.user}, "name"
+        )
+        if linked_emp:
+            linked = frappe.db.get_value(
+                "Sales Person", {"employee": linked_emp}, "name"
+            )
+            if linked:
+                return linked, True
 
     # No linked Sales Person for this user: deny rather than returning all rows.
     return None, False
@@ -181,10 +196,10 @@ def get_commission_totals(
         "Commission Entry",
         filters=filters,
         fields=[
-            "sum(earned_commission) as earned",
-            "sum(paid_amount) as paid",
-            "sum(outstanding_amount) as outstanding",
-            "count(name) as count",
+            {"SUM": "earned_commission", "as": "earned"},
+            {"SUM": "paid_amount", "as": "paid"},
+            {"SUM": "outstanding_amount", "as": "outstanding"},
+            {"COUNT": "name", "as": "count"},
         ],
         limit_page_length=1,
     )

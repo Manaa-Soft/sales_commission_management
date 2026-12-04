@@ -1599,11 +1599,27 @@ def get_eligible_commission_entries(
     # Non-privileged users may only query their own linked beneficiary.
     if not is_privileged:
         if beneficiary_type == "Sales Person":
-            linked = frappe.db.get_value("Sales Person", {"user": frappe.session.user}, "name")
+            sp_meta = frappe.get_meta("Sales Person")
+            linked = None
+            if sp_meta.has_field("user"):
+                linked = frappe.db.get_value(
+                    "Sales Person", {"user": frappe.session.user}, "name"
+                )
+            if not linked and sp_meta.has_field("employee"):
+                linked_emp = frappe.db.get_value(
+                    "Employee", {"user_id": frappe.session.user}, "name"
+                )
+                if linked_emp:
+                    linked = frappe.db.get_value(
+                        "Sales Person", {"employee": linked_emp}, "name"
+                    )
             if linked:
                 sales_person = linked
             else:
-                frappe.throw(_("No linked Sales Person for current user."), frappe.PermissionError)
+                frappe.throw(
+                    _("No linked Sales Person for current user."),
+                    frappe.PermissionError,
+                )
         else:
             frappe.throw(_("Insufficient permissions for partner settlements."), frappe.PermissionError)
 
