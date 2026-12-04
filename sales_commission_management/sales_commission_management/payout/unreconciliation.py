@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import flt, nowdate
+from frappe.utils import cint, flt, nowdate
 
 # FX snapshot fields are defined in event_factory and imported below.
 from sales_commission_management.sales_commission_management.payout import status as _status
@@ -79,6 +79,25 @@ def _customer_removed_invoices(unrecon_doc):
     return removed
 
 
+def _is_payment_entry_source_enabled():
+    """Return whether Payment Entry is an active commission source.
+
+    Mirrors update_commission_payment_status() source gating so allocation
+    adjustment handlers do not write standalone facts when the source is off.
+    """
+    if not frappe.db.exists("DocType", "Commission Settings"):
+        return True
+    enabled = frappe.db.get_single_value("Commission Settings", "enabled")
+    if enabled is None:
+        enabled = 1
+    if not cint(enabled):
+        return False
+    enable_payment_entry = frappe.db.get_single_value("Commission Settings", "enable_payment_entry")
+    if enable_payment_entry is None:
+        enable_payment_entry = 1
+    return bool(cint(enable_payment_entry))
+
+
 def _raw_removed_for(unrecon_doc, rdt, rname):
     total = 0.0
     for alloc in (_get_attr(unrecon_doc, "allocations", None) or []):
@@ -90,6 +109,8 @@ def _raw_removed_for(unrecon_doc, rdt, rname):
 def _handle_customer_unreconciliation(pe, unrecon_doc):
     removed = _customer_removed_invoices(unrecon_doc)
     if not removed:
+        return
+    if not _is_payment_entry_source_enabled():
         return
 
     snapshot = getattr(unrecon_doc, "flags", None)
@@ -143,22 +164,47 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
         if total_raw <= 0:
             total_raw = 1.0
 
+        # Build current (post-change) per-row amounts by PE reference row name.
+        # This avoids spreading an invoice-level net decrease across untouched rows
+        # when only one of several same-invoice references changed.
+        current_rows = {}
+        try:
+            for ref in (_get_attr(pe, "references", None) or []):
+                if (
+                    _get_attr(ref, "reference_doctype", None) == rdt
+                    and _get_attr(ref, "reference_name", None) == rname
+                ):
+                    ref_name = _get_attr(ref, "name", None)
+                    if ref_name:
+                        current_rows[ref_name] = flt(_get_attr(ref, "allocated_amount", 0), 6)
+        except Exception:
+            current_rows = {}
+
         remaining_removed = flt(removed_raw_total, 6)
         changed_rows = []
         total_changed_weight = 0.0
         for idx, srow in enumerate(snap_rows):
             srow_name = srow.get("name")
             srow_amt = flt(srow.get("allocated_amount", 0))
-            share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
-            if idx == len(snap_rows) - 1:
-                removed_share = flt(remaining_removed, 6)
-            else:
-                removed_share = flt(removed_raw_total * share, 6)
-                remaining_removed = flt(remaining_removed - removed_share, 6)
-
-            removed_share = min(max(flt(removed_share, 6), 0.0), flt(srow_amt, 6))
             previous_allocated = flt(srow_amt, 6)
-            new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
+
+            if srow_name and srow_name in current_rows:
+                # Exact row-level after amount is known.
+                new_allocated = min(max(flt(current_rows.get(srow_name), 6), 0.0), previous_allocated)
+            elif srow_name and current_rows:
+                # Row name known but missing from current refs => removed.
+                new_allocated = 0.0
+            else:
+                # Fallback (legacy/unidentifiable rows): proportional split.
+                share = (srow_amt / total_raw) if total_raw else (1.0 / len(snap_rows))
+                if idx == len(snap_rows) - 1:
+                    removed_share = flt(remaining_removed, 6)
+                else:
+                    removed_share = flt(removed_raw_total * share, 6)
+                    remaining_removed = flt(remaining_removed - removed_share, 6)
+                removed_share = min(max(flt(removed_share, 6), 0.0), flt(srow_amt, 6))
+                new_allocated = flt(max(previous_allocated - removed_share, 0.0), 6)
+
             allocation_delta = flt(new_allocated - previous_allocated, 6)
             if abs(allocation_delta) <= 0.000001:
                 continue
@@ -194,13 +240,10 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
         company_currency_invoice = (
             frappe.get_cached_value("Company", invoice_company, "default_currency") if invoice_company else None
         )
-        invoice_total_snapshot = abs(
-            flt(
-                frappe.db.get_value(rdt, rname, "base_grand_total")
-                or frappe.db.get_value(rdt, rname, "base_rounded_total")
-                or 0
-            )
-        )
+        # Prefer posted rounded receivable total when rounding applies.
+        rounded_total = flt(frappe.db.get_value(rdt, rname, "base_rounded_total"))
+        grand_total = flt(frappe.db.get_value(rdt, rname, "base_grand_total"))
+        invoice_total_snapshot = abs(rounded_total if abs(rounded_total) > 0.000001 else grand_total)
         for changed in changed_rows:
             srow_name = changed["srow_name"]
             previous_allocated = changed["previous_allocated"]
@@ -562,6 +605,9 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
         update_commission_payment_status,
     )
 
+    if not _is_payment_entry_source_enabled():
+        return
+
     # Refresh eligibility without emitting default submit events.
     diagnostics = update_commission_payment_status(
         pe, extra_invoices=increased_invoices, emit_collection_events=False
@@ -648,13 +694,10 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
         company_currency_invoice = (
             frappe.get_cached_value("Company", invoice_company, "default_currency") if invoice_company else None
         )
-        invoice_total_snapshot = abs(
-            flt(
-                frappe.db.get_value(rdt, rname, "base_grand_total")
-                or frappe.db.get_value(rdt, rname, "base_rounded_total")
-                or 0
-            )
-        )
+        # Prefer posted rounded receivable total when rounding applies.
+        rounded_total = flt(frappe.db.get_value(rdt, rname, "base_rounded_total"))
+        grand_total = flt(frappe.db.get_value(rdt, rname, "base_grand_total"))
+        invoice_total_snapshot = abs(rounded_total if abs(rounded_total) > 0.000001 else grand_total)
 
         for changed in changed_refs:
             ref_name = changed["ref_name"]

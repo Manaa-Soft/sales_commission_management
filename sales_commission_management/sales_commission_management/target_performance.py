@@ -79,18 +79,28 @@ def _item_group_ancestors(item_group):
 def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
     if not from_uom or not to_uom or from_uom == to_uom:
         return 1.0
-    # Try UOM conversion via Item
+    # Resolve via the item's own UOM conversion factors (UOM -> stock UOM).
     try:
         if item_code:
+            stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
             conversions = frappe.get_all(
                 "UOM Conversion Detail",
-                filters={"parent": item_code},
+                filters={"parent": item_code, "parenttype": "Item"},
                 fields=["uom", "conversion_factor"],
-            )
-            for c in conversions or []:
-                if c.get("uom") == from_uom:
-                    # conversion_factor converts from UOM to stock UOM; need chain
-                    pass
+            ) or []
+            factors_to_stock = {}
+            if stock_uom:
+                factors_to_stock[stock_uom] = 1.0
+            for c in conversions:
+                uom = c.get("uom")
+                factor = flt(c.get("conversion_factor"))
+                if uom and factor > 0:
+                    # conversion_factor is qty of stock UOM per 1 <uom>
+                    factors_to_stock[uom] = factor
+            from_factor = factors_to_stock.get(from_uom)
+            to_factor = factors_to_stock.get(to_uom)
+            if from_factor and to_factor:
+                return flt(from_factor) / flt(to_factor)
     except Exception:
         pass
     # Fallback: global UOM conversion table
@@ -105,12 +115,19 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
     except Exception:
         pass
     try:
-        # ERPNext helper
+        # ERPNext helper (path varies by version)
         from erpnext.stock.doctype.item.item import get_conversion_factor
 
-        cf = get_conversion_factor(item_code, from_uom, to_uom)
-        if cf:
-            return flt(cf)
+        cf = get_conversion_factor(item_code, from_uom)
+        # get_conversion_factor returns conversion factor to stock UOM in some versions;
+        # only use when both units resolve through the same helper.
+        if cf and cf.get("conversion_factor"):
+            from_factor = flt(cf.get("conversion_factor"))
+            cf_to = get_conversion_factor(item_code, to_uom)
+            if cf_to and cf_to.get("conversion_factor"):
+                to_factor = flt(cf_to.get("conversion_factor"))
+                if from_factor > 0 and to_factor > 0:
+                    return from_factor / to_factor
     except Exception:
         pass
     return None
@@ -653,7 +670,11 @@ def _target_progress_cutover_date():
     Missing-field schema errors are treated as not configured (pre-migration).
     """
     try:
-        v = frappe.db.get_single_value("Commission Settings", "target_progress_cutover_date")
+        raw = frappe.db.get_value(
+            "Singles",
+            {"doctype": "Commission Settings", "field": "target_progress_cutover_date"},
+            "value",
+        )
     except Exception as e:
         msg = str(e).lower()
         # Pre-migration missing field/column: treat as not configured.
@@ -663,10 +684,13 @@ def _target_progress_cutover_date():
         ):
             return None
         frappe.throw(
-            _("Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})")
-            .format(e)
+            _("Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})").format(
+                e
+            )
         )
-    return getdate(v) if v else None
+    if raw is None or not str(raw).strip():
+        return None
+    return getdate(raw)
 
 
 def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
@@ -799,6 +823,21 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
                 # Do not mark the period incomplete solely because the
                 # invoice is unpaid.
                 continue
+            in_window_events = []
+            for ev in events:
+                ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
+                if not ev_date:
+                    # Missing posting date: mark incomplete and never count
+                    # in multiple buckets.
+                    incomplete = True
+                    continue
+                if bfrom <= ev_date <= bto:
+                    in_window_events.append(ev)
+            if not in_window_events:
+                # No dated collections in this bucket; undated ones (if any)
+                # were already marked incomplete and must not be counted.
+                continue
+
             inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
             if not inv_grand or not flt(inv_net):
                 incomplete = True
@@ -818,15 +857,7 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
                 continue
             item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
 
-            for ev in events:
-                ev_date = getdate(ev.get("posting_date")) if ev.get("posting_date") else None
-                if not ev_date:
-                    # Missing posting date: mark incomplete and never count
-                    # in multiple buckets.
-                    incomplete = True
-                    continue
-                if ev_date < bfrom or ev_date > bto:
-                    continue
+            for ev in in_window_events:
                 source_identity = ev.get("collection_source_key")
                 if not source_identity:
                     # Legacy fallback: derive a payment-reference identity so
@@ -1232,6 +1263,8 @@ def compute_rows(filters=None, aggregation_mode=None):
         md_name = target.get("monthly_distribution")
         plan_company = getattr(plan, "company", None)
         company_currency = _company_currency(plan_company)
+        tc = target.get("item_code")
+        tg = target.get("item_group")
         for (label, bfrom, bto) in buckets:
             incomplete = False
             # target for this bucket - always a share of the annual target,
@@ -1398,6 +1431,7 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                 else:
                     expected = False
                     expected_reason = "no_applicable_non_collection_target_match"
+                    expected_target_rows = []
                     for plan_meta in plans:
                         plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
                         if not plan or not targets:
@@ -1450,11 +1484,11 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                                         continue
                                     _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                                     if matched:
+                                        key = (target.get("name"), "Return Reversal")
+                                        if key not in expected_target_rows:
+                                            expected_target_rows.append(key)
                                         expected = True
                                         expected_reason = None
-                                        break
-                                if expected:
-                                    break
                         else:
                             for item in items:
                                 if not getattr(item, "item_code", None):
@@ -1466,16 +1500,18 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                                         continue
                                     _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                                     if matched:
+                                        key = (target.get("name"), "Invoice Credit")
+                                        if key not in expected_target_rows:
+                                            expected_target_rows.append(key)
                                         expected = True
                                         expected_reason = None
-                                        break
-                                if expected:
-                                    break
-                        if expected:
-                            break
+                    if expected is False and expected_target_rows:
+                        expected = True
+                        expected_reason = None
             except Exception:
                 expected = None
                 expected_reason = "expectation_check_failed"
+                expected_target_rows = []
 
             if expected is False:
                 continue
@@ -1484,17 +1520,41 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                     return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
                 continue
 
-            try:
-                exists = frappe.db.exists("Commission Target Progress Event", {
-                    "source_doctype": dt,
-                    "source_document": name,
-                    "event_type": ["in", ["Invoice Credit", "Return Reversal"]],
-                })
-            except Exception:
-                if _add({"source_type": dt, "source_name": name, "reason": "unable_to_verify", "details": "event_lookup_failed"}):
-                    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+            expected_target_rows = list(expected_target_rows or [])
+            if not expected_target_rows:
+                try:
+                    exists = frappe.db.exists("Commission Target Progress Event", {
+                        "source_doctype": dt,
+                        "source_document": name,
+                        "event_type": ["in", ["Invoice Credit", "Return Reversal"]],
+                    })
+                except Exception:
+                    if _add({"source_type": dt, "source_name": name, "reason": "unable_to_verify", "details": "event_lookup_failed"}):
+                        return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                    continue
+                if not exists:
+                    if _add({"source_type": dt, "source_name": name, "reason": "missing_expected_progress_event"}):
+                        return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
                 continue
-            if not exists:
+
+            missing_expected = False
+            for target_row_id, event_type in expected_target_rows:
+                try:
+                    exists = frappe.db.exists("Commission Target Progress Event", {
+                        "source_doctype": dt,
+                        "source_document": name,
+                        "event_type": event_type,
+                        "commission_target_row_id": target_row_id,
+                    })
+                except Exception:
+                    if _add({"source_type": dt, "source_name": name, "reason": "unable_to_verify", "details": "event_lookup_failed"}):
+                        return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                    missing_expected = False
+                    break
+                if not exists:
+                    missing_expected = True
+                    break
+            if missing_expected:
                 if _add({"source_type": dt, "source_name": name, "reason": "missing_expected_progress_event"}):
                     return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
 
@@ -1597,11 +1657,26 @@ def dry_run_target_progress_reconciliation(filters=None):
 
     Dry-run only: returns comparison rows, writes nothing, no backfill.
     """
-    filters = filters or {}
+    filters = dict(filters or {})
     cutover = _target_progress_cutover_date()
 
-    legacy_rows = compute_rows(filters, aggregation_mode="legacy")
-    event_rows = compute_rows(filters, aggregation_mode="event")
+    # Achievement-status filtering hides rows needed for pairing/mismatch detection.
+    # Apply it (if ever needed) after pairing, not before reconciliation.
+    compare_filters = dict(filters)
+    compare_filters.pop("achievement_status", None)
+
+    comparison_scope = "full_window"
+    if cutover:
+        # Cutover parity should compare the post-cutover slice only; pre-cutover
+        # legacy credits are expected to be absent from the event ledger.
+        from_dt = getdate(compare_filters.get("from_date") or cutover)
+        cutover_dt = getdate(cutover)
+        if from_dt < cutover_dt:
+            compare_filters["from_date"] = str(cutover_dt)
+            comparison_scope = "post_cutover_only"
+
+    legacy_rows = compute_rows(compare_filters, aggregation_mode="legacy")
+    event_rows = compute_rows(compare_filters, aggregation_mode="event")
 
     legacy_map = {_row_compare_key(r): r for r in (legacy_rows or [])}
     event_map = {_row_compare_key(r): r for r in (event_rows or [])}
@@ -1663,9 +1738,10 @@ def dry_run_target_progress_reconciliation(filters=None):
         "ok": True,
         "message": "Dry-run comparison completed (read-only). No data written.",
         "cutover_date": str(cutover),
+        "comparison_scope": comparison_scope,
         "filters": filters,
         "rows": comparisons,
-        "missing_sources": _find_missing_progress_event_sources(filters),
+        "missing_sources": _find_missing_progress_event_sources(compare_filters),
     }
 
 

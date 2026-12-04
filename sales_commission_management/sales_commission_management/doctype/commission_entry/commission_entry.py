@@ -4024,8 +4024,12 @@ def update_commission_payment_status(
                 (invoice,),
                 as_dict=True,
             )
-        inv_total = flt(locked_inv[0].base_grand_total) if locked_inv else 0.0
-        invoice_company = (locked_inv[0].company if locked_inv else None) or getattr(payment_entry, "company", None)
+        # Prefer posted rounded receivable total when rounding applies; fallback to grand total.
+        inv_row = locked_inv[0] if locked_inv else {}
+        rounded = flt(inv_row.get("base_rounded_total")) if isinstance(inv_row, dict) else flt(getattr(inv_row, "base_rounded_total", 0))
+        grand = flt(inv_row.get("base_grand_total")) if isinstance(inv_row, dict) else flt(getattr(inv_row, "base_grand_total", 0))
+        inv_total = rounded if abs(rounded) > 0.000001 else grand
+        invoice_company = ((inv_row.get("company") if isinstance(inv_row, dict) else getattr(inv_row, "company", None)) if inv_row else None) or getattr(payment_entry, "company", None)
         company_currency = frappe.get_cached_value("Company", invoice_company, "default_currency") if invoice_company else None
         invoice_total = abs(inv_total)
         if invoice_total <= 0:

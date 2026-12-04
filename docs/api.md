@@ -70,4 +70,4 @@ Add new whitelisted functions in `api.py` with `@frappe.whitelist()`. Use `frapp
 
 ## Stage 2 (WIP)
 
-No new public whitelisted API was added for Stage 2 target progress ledger in this slice. Dry-run reconciliation is currently an internal Python function (	arget_performance.dry_run_target_progress_reconciliation) and should be exposed only with explicit permission controls if needed.
+No new public whitelisted API was added for Stage 2 target progress ledger in this slice. Dry-run reconciliation is currently an internal Python function (target_performance.dry_run_target_progress_reconciliation) and should be exposed only with explicit permission controls if needed.

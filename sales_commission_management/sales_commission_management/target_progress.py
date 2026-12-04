@@ -156,6 +156,15 @@ def _get_company_to_target_rate(target_currency, company_currency, posting_date)
 
 def _load_plan_targets(plan_name: str, raise_on_error=False):
     try:
+        if raise_on_error and plan_name:
+            # Serialize writer/diagnostic reads with plan/target structural edits.
+            try:
+                frappe.db.sql("select name from 	abCommission Plan where name=%s for update", (plan_name,))
+            except Exception:
+                # Best-effort: do not block read-only diagnostics on DBs/backends
+                # that cannot honor this lock shape; fail-closed write paths still
+                # rely on history checks.
+                pass
         plan = frappe.get_doc("Commission Plan", plan_name)
     except Exception:
         if raise_on_error:
@@ -421,13 +430,41 @@ def _metric_source_amount(doc, item, target_metric):
         posted_cost = _resolve_posted_cost(item, company, company_currency)
         if posted_cost is None:
             return {"status": "Incomplete", "source_amount": None, "source_quantity": qty, "reason": "missing_posted_cogs"}
-        gp = net_amount - flt(posted_cost)
+        src_currency = _get_source_currency(doc) or company_currency
+        if src_currency == company_currency:
+            net_amount_company = flt(net_amount)
+            src_to_company = 1.0
+        else:
+            src_to_company = _get_source_to_company_rate(doc, company_currency)
+            if src_to_company is None:
+                return {
+                    "status": "Incomplete",
+                    "source_amount": None,
+                    "source_quantity": qty,
+                    "reason": "missing_source_to_company_fx",
+                }
+            net_amount_company = flt(net_amount) * flt(src_to_company)
+        gp_company = flt(net_amount_company) - flt(posted_cost)
         # Stage 2: preserve existing app metric definition; Net Profit currently uses COGS-based
         # approximation where full expense allocation is unavailable. Mark incomplete when we cannot
         # prove a distinct net-profit figure beyond GP evidence.
         if target_metric == "Net Profit":
-            return {"status": "Incomplete", "source_amount": gp, "source_quantity": qty, "reason": "net_profit_definition_pending"}
-        return {"status": "Complete", "source_amount": gp, "source_quantity": qty, "posted_cost": posted_cost}
+            return {
+                "status": "Incomplete",
+                "source_amount": gp_company,
+                "source_quantity": qty,
+                "reason": "net_profit_definition_pending",
+                "source_currency": company_currency,
+                "source_to_company_exchange_rate": 1.0,
+            }
+        return {
+            "status": "Complete",
+            "source_amount": gp_company,
+            "source_quantity": qty,
+            "posted_cost": posted_cost,
+            "source_currency": company_currency,
+            "source_to_company_exchange_rate": 1.0,
+        }
     return {"status": "Incomplete", "source_amount": None, "source_quantity": qty, "reason": "unsupported_metric"}
 
 
@@ -436,7 +473,7 @@ def _compute_credited_value(target, metric_result, allocation_pct, doc):
     metric = target.get("target_metric")
     company = getattr(doc, "company", None)
     company_currency = _company_currency(company)
-    src_currency = _get_source_currency(doc) or company_currency
+    src_currency = metric_result.get("source_currency") or _get_source_currency(doc) or company_currency
     posting_date = getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None)
 
     result = {
@@ -487,7 +524,9 @@ def _compute_credited_value(target, metric_result, allocation_pct, doc):
     if (target.get("target_credit_method") or "Full Value") == "Allocated Share":
         source_amount = source_amount * flt(allocation_pct) / 100.0
 
-    src_to_company = _get_source_to_company_rate(doc, company_currency)
+    src_to_company = metric_result.get("source_to_company_exchange_rate")
+    if src_to_company is None:
+        src_to_company = _get_source_to_company_rate(doc, company_currency)
     if src_to_company is None:
         result["calculation_status"] = "Incomplete"
         result["reason"] = "missing_source_to_company_fx"
@@ -680,7 +719,7 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
 
     events = []
     for plan_meta in plans:
-        plan, targets = _load_plan_targets(plan_meta.get("name"))
+        plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
         if not plan or not targets:
             continue
         attribution = _resolve_source_attribution(doc, plan=plan)
@@ -854,7 +893,7 @@ def _create_return_progress_events(doc):
                 if (orig_ev.get("target_metric") or "") == "Collected Net Sales":
                     continue
                 plan_name = orig_ev.get("commission_plan")
-                plan, targets = _load_plan_targets(plan_name)
+                plan, targets = _load_plan_targets(plan_name, raise_on_error=True)
                 if not plan or not targets:
                     continue
                 target = None
@@ -921,7 +960,7 @@ def _create_return_progress_events(doc):
 
         # Fallback when no original credit events exist (legacy/pre-event history).
         for plan_meta in plans:
-            plan, targets = _load_plan_targets(plan_meta.get("name"))
+            plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
             if not plan or not targets:
                 continue
             attribution = _resolve_source_attribution(doc, plan=plan)
@@ -1124,7 +1163,7 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
 
     created = []
     for plan_meta in plans:
-        plan, targets = _load_plan_targets(plan_meta.get("name"))
+        plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
         if not plan or not targets:
             continue
         attribution = _resolve_source_attribution(invoice, plan=plan)
@@ -1318,6 +1357,11 @@ def insert_collection_allocation_event(payload: dict):
         "collection_ratio_delta",
         "is_reversal",
     )
+    # Cumulative ratio is a point-in-time invoice snapshot; a replay of the same
+    # operation can observe a different later cumulative ratio without meaning the
+    # operation's own facts conflict. Keep it stored, but do not treat it as an
+    # identity conflict for an otherwise-identical operation.
+    conflict_ignore_fields = {"new_collection_ratio"}
     float_fields = {
         "invoice_total_snapshot",
         "previous_allocated_amount",
@@ -1334,7 +1378,9 @@ def insert_collection_allocation_event(payload: dict):
         if new_value is None:
             return True
         if field in float_fields:
-            precision = 9 if field == "source_exchange_rate" else 12 if "ratio" in field else 6
+            # Use stored/realistic DB precision: ratios are Float (default precision)
+            # and can round-trip differently than Python 12dp representations.
+            precision = 9 if (field == "source_exchange_rate" or "ratio" in field) else 6
             return abs(flt(existing_value, precision) - flt(new_value, precision)) <= (10 ** -(precision))
         if field == "posting_date":
             return str(getdate(existing_value)) == str(getdate(new_value))
@@ -1353,6 +1399,8 @@ def insert_collection_allocation_event(payload: dict):
     def _conflicts(existing_row):
         diffs = {}
         for field in compare_fields:
+            if field in conflict_ignore_fields:
+                continue
             if field not in payload:
                 continue
             new_value = payload.get(field)
