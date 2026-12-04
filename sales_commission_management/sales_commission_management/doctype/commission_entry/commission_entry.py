@@ -12,6 +12,9 @@ class CommissionEntry(Document):
         if self.docstatus == 1 and self.is_new():
             return
         if self.docstatus == 1:
+            before = self.get_doc_before_save()
+            if not before:
+                return
             # Allow only payment-tracking field updates performed by the engine.
             immutable_fields = {
                 "earned_commission",
@@ -58,12 +61,25 @@ class CommissionEntry(Document):
                 "beneficiary_allocation_pct",
             }
             for f in immutable_fields:
-                if self.has_value_changed(f):
-                    frappe.throw(
-                        _(
-                            "Submitted Commission Entry field '{0}' cannot be modified."
-                        ).format(f)
-                    )
+                if not self.has_value_changed(f):
+                    continue
+                old = before.get(f)
+                new = self.get(f)
+                field = self.meta.get_field(f)
+                fieldtype = field.fieldtype if field else None
+                if fieldtype in ("Currency", "Float", "Percent"):
+                    if flt(old) == flt(new):
+                        continue
+                elif fieldtype in ("Int", "Check"):
+                    if cint(old) == cint(new):
+                        continue
+                elif old == new:
+                    continue
+                frappe.throw(
+                    _(
+                        "Submitted Commission Entry field '{0}' cannot be modified."
+                    ).format(f)
+                )
 
     def on_submit(self):
         pass
