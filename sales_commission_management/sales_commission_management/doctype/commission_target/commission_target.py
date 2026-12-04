@@ -10,6 +10,7 @@ class CommissionTarget(Document):
         self._validate_metric_unit()
         self._validate_item_scope()
         self._validate_uniqueness()
+        self._validate_immutable_after_progress_events()
 
     def _validate_beneficiary(self):
         bt = self.beneficiary_type
@@ -61,6 +62,43 @@ class CommissionTarget(Document):
                 _(
                     "A target with the same identity already exists in {0} (row {1})."
                 ).format(candidate.get("parent") or _("another target"), candidate.get("name"))
+            )
+
+    def _validate_immutable_after_progress_events(self):
+        """Block credit-affecting target changes after progress events exist (Stage 2.5)."""
+        if not self.name or self.is_new():
+            return
+        old_doc = self.get_doc_before_save()
+        if not old_doc:
+            return
+        credit_fields = [
+            "beneficiary_type", "sales_person", "sales_partner", "target_metric", "period_type", "fiscal_year",
+            "item_group", "item_code", "target_value", "target_currency", "target_uom",
+            "target_credit_method", "monthly_distribution",
+        ]
+        changed = []
+        for f in credit_fields:
+            old_v = old_doc.get(f)
+            new_v = self.get(f)
+            if f == "target_value":
+                if abs(flt(old_v) - flt(new_v)) > 1e-9:
+                    changed.append(f)
+            elif (old_v or "") != (new_v or ""):
+                changed.append(f)
+        if not changed:
+            return
+        # Fail closed: if we cannot determine, block credit-affecting changes.
+        try:
+            has_events = frappe.db.exists("Commission Target Progress Event", {
+                "commission_target_row_id": self.name,
+                "commission_plan": self.parent,
+            })
+        except Exception:
+            frappe.throw(_("Cannot verify target progress event history; credit-affecting target changes are blocked."))
+        if has_events:
+            frappe.throw(
+                _("Cannot change credit-affecting target fields ({0}) after Commission Target Progress Events exist. Create a new target row.")
+                .format(", ".join(changed))
             )
 
     def _target_identity_filters(self):

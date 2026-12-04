@@ -646,11 +646,27 @@ def normalize_achievement_event(
 
 
 def _target_progress_cutover_date():
+    """Return configured cutover date.
+
+    Blank/None = legacy behavior (explicitly not configured).
+    Read errors fail closed to avoid silently disabling a configured cutover.
+    Missing-field schema errors are treated as not configured (pre-migration).
+    """
     try:
         v = frappe.db.get_single_value("Commission Settings", "target_progress_cutover_date")
-        return getdate(v) if v else None
-    except Exception:
-        return None
+    except Exception as e:
+        msg = str(e).lower()
+        # Pre-migration missing field/column: treat as not configured.
+        if (
+            "target_progress_cutover_date" in msg
+            and ("unknown column" in msg or "no such column" in msg or "does not exist" in msg or "programmingerror" in msg)
+        ):
+            return None
+        frappe.throw(
+            _("Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})")
+            .format(e)
+        )
+    return getdate(v) if v else None
 
 
 def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
@@ -661,11 +677,11 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     incomplete = False
     target_metric = target.get("target_metric")
     qfilters = {
-            "commission_target_row_id": target.get("name"),
-            "commission_plan": target.get("parent"),
-            "posting_date": ["between", [bfrom, bto]],
-            "target_metric": target_metric,
-        }
+        "commission_target_row_id": target.get("name"),
+        "commission_plan": target.get("parent"),
+        "posting_date": ["between", [bfrom, bto]],
+        "target_metric": target_metric,
+    }
     company = company or target.get("_plan_company")
     if company:
         qfilters["company"] = company
@@ -675,12 +691,33 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         fields=[
             "name", "event_type", "calculation_status", "credited_amount", "credited_quantity",
             "target_currency", "target_uom", "is_reversal", "reverses_event", "posting_date",
+            "target_config_hash", "commission_target_row_id", "commission_plan",
         ],
         limit_page_length=0,
     ) or []
 
+    # Validate config hash compatibility (Stage 2.5 blocker fix).
+    try:
+        from sales_commission_management.sales_commission_management.target_progress import _target_config_hash
+        expected_hash = _target_config_hash(target)
+    except Exception:
+        # Fail closed: cannot verify config compatibility.
+        return 0.0, True
+
     total = 0.0
     for ev in rows:
+        ev_hash = (ev.get("target_config_hash") or "").strip()
+        if not ev_hash or ev_hash != expected_hash:
+            # Configuration changed or unknown; do not mix incompatible events.
+            incomplete = True
+            continue
+
+        # Collected Net Sales progress must come only from allocation-event-derived rows.
+        # Defensive guard for legacy/bad rows.
+        if target_metric == "Collected Net Sales" and (ev.get("event_type") in ("Invoice Credit", "Return Reversal")):
+            incomplete = True
+            continue
+
         status = (ev.get("calculation_status") or "").strip() or "Complete"
         if status != "Complete":
             # Missing/ambiguous evidence: mark bucket incomplete, do not guess zero.
@@ -1055,7 +1092,7 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
 
     return total_metric, incomplete
 
-def compute_rows(filters=None):
+def compute_rows(filters=None, aggregation_mode=None):
     filters = filters or {}
     period_type = filters.get("period") or "Monthly"
     from_date = filters.get("from_date")
@@ -1209,7 +1246,16 @@ def compute_rows(filters=None):
             bucket_target = target_value * (pct / 100.0)
 
             cutover = _target_progress_cutover_date()
-            if not cutover:
+            mode = (aggregation_mode or "").strip().lower() or None
+
+            if mode == "legacy":
+                total_metric, incomplete = _legacy_metric_for_target_bucket(
+                    target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method,
+                    target_currency, target_uom, company_currency, plan,
+                )
+            elif mode == "event":
+                total_metric, incomplete = _progress_metric_for_target_bucket(target, bfrom, bto, company=plan_company)
+            elif not cutover:
                 total_metric, incomplete = _legacy_metric_for_target_bucket(
                     target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method,
                     target_currency, target_uom, company_currency, plan,
@@ -1273,30 +1319,161 @@ def compute_rows(filters=None):
     return rows
 
 
+def _row_compare_key(row):
+    return (
+        row.get("commission_plan") or "",
+        row.get("commission_target") or "",
+        row.get("beneficiary_type") or "",
+        row.get("beneficiary") or "",
+        str(row.get("period_from") or ""),
+        str(row.get("period_to") or ""),
+        row.get("target_metric") or "",
+        row.get("target_scope") or "",
+        row.get("credit_method") or "",
+    )
+
+
+def _count_progress_events_for_row(row):
+    try:
+        return frappe.db.count("Commission Target Progress Event", {
+            "commission_plan": row.get("commission_plan"),
+            "commission_target_row_id": row.get("commission_target"),
+            "target_metric": row.get("target_metric"),
+            "posting_date": ["between", [row.get("period_from"), row.get("period_to")]],
+        })
+    except Exception:
+        return None
+
+
+def _find_missing_progress_event_sources(filters=None, limit=50):
+    """Best-effort diagnostic: source docs/allocations with no linked progress event."""
+    filters = filters or {}
+    missing = []
+    from_date = filters.get("from_date")
+    to_date = filters.get("to_date")
+    company = filters.get("company")
+    # Submitted SI/POS in window with no invoice-credit progress event.
+    for dt in ("Sales Invoice", "POS Invoice"):
+        try:
+            inv_filters = {"docstatus": 1}
+            if company:
+                inv_filters["company"] = company
+            if from_date and to_date:
+                inv_filters["posting_date"] = ["between", [from_date, to_date]]
+            names = frappe.get_all(dt, filters=inv_filters, pluck="name", limit_page_length=500)
+        except Exception:
+            names = []
+        for name in names:
+            try:
+                exists = frappe.db.exists("Commission Target Progress Event", {
+                    "source_doctype": dt,
+                    "source_document": name,
+                    "event_type": ["in", ["Invoice Credit", "Return Reversal"]],
+                })
+            except Exception:
+                exists = None
+            if not exists:
+                missing.append({"source_type": dt, "source_name": name, "reason": "no_invoice_progress_event"})
+                if len(missing) >= limit:
+                    return missing
+    # Standalone allocation events with no collection progress event.
+    try:
+        a_filters = {}
+        if company:
+            a_filters["company"] = company
+        if from_date and to_date:
+            a_filters["posting_date"] = ["between", [from_date, to_date]]
+        allocs = frappe.get_all("Commission Collection Allocation Event", filters=a_filters, fields=["name"], limit_page_length=500)
+    except Exception:
+        allocs = []
+    for a in allocs:
+        try:
+            exists = frappe.db.exists("Commission Target Progress Event", {
+                "source_collection_allocation_event": a.get("name"),
+            })
+        except Exception:
+            exists = None
+        if not exists:
+            missing.append({"source_type": "Commission Collection Allocation Event", "source_name": a.get("name"), "reason": "no_collection_progress_event"})
+            if len(missing) >= limit:
+                return missing
+    return missing
+
+
 def dry_run_target_progress_reconciliation(filters=None):
     """Stage 2.5: compare legacy CE-based aggregation vs progress-event aggregation.
 
     Dry-run only: returns comparison rows, writes nothing, no backfill.
-    Intended for admin review before/around cutover.
     """
     filters = filters or {}
     cutover = _target_progress_cutover_date()
-    if not cutover:
-        return {"ok": False, "message": "No target_progress_cutover_date configured.", "rows": []}
 
-    legacy_filters = dict(filters)
-    event_filters = dict(filters)
-    # Compare same window using both paths by forcing windows around cutover.
-    # Caller should pass from_date/to_date/fiscal_year/company.
-    base_rows = compute_rows(filters)
-    # Compute a pure-event view by setting cutover to from_date (all event window).
-    # Compute a pure-legacy view by setting cutover far future (all legacy window).
-    # This is a diagnostic only; does not mutate settings.
+    legacy_rows = compute_rows(filters, aggregation_mode="legacy")
+    event_rows = compute_rows(filters, aggregation_mode="event")
+
+    legacy_map = {_row_compare_key(r): r for r in (legacy_rows or [])}
+    event_map = {_row_compare_key(r): r for r in (event_rows or [])}
+    keys = []
+    seen = set()
+    for r in (legacy_rows or []):
+        k = _row_compare_key(r)
+        if k not in seen:
+            seen.add(k)
+            keys.append(k)
+    for r in (event_rows or []):
+        k = _row_compare_key(r)
+        if k not in seen:
+            seen.add(k)
+            keys.append(k)
+
+    comparisons = []
+    for k in keys:
+        l = legacy_map.get(k, {})
+        e = event_map.get(k, {})
+        base = e or l
+        legacy_actual = flt(l.get("actual")) if l else None
+        event_actual = flt(e.get("actual")) if e else None
+        legacy_incomplete = bool(l.get("incomplete")) if l else None
+        event_incomplete = bool(e.get("incomplete")) if e else None
+        difference = None
+        if legacy_actual is not None and event_actual is not None:
+            difference = flt(event_actual) - flt(legacy_actual)
+
+        if legacy_actual is None or event_actual is None:
+            status = "missing"
+        elif legacy_incomplete or event_incomplete:
+            status = "incomplete"
+        elif abs(flt(difference)) <= 0.0001:
+            status = "match"
+        else:
+            status = "mismatch"
+
+        comparisons.append({
+            "commission_plan": base.get("commission_plan"),
+            "commission_target": base.get("commission_target"),
+            "beneficiary_type": base.get("beneficiary_type"),
+            "beneficiary": base.get("beneficiary"),
+            "period": base.get("period"),
+            "period_from": base.get("period_from"),
+            "period_to": base.get("period_to"),
+            "target_metric": base.get("target_metric"),
+            "target_scope": base.get("target_scope"),
+            "legacy_actual": legacy_actual,
+            "event_actual": event_actual,
+            "difference": difference,
+            "legacy_incomplete": legacy_incomplete,
+            "event_incomplete": event_incomplete,
+            "event_count": _count_progress_events_for_row(base),
+            "status": status,
+        })
+
     return {
         "ok": True,
-        "message": "Dry-run comparison uses current cutover partitioning. No data written.",
+        "message": "Dry-run comparison completed (read-only). No data written.",
         "cutover_date": str(cutover),
-        "rows": base_rows,
+        "filters": filters,
+        "rows": comparisons,
+        "missing_sources": _find_missing_progress_event_sources(filters),
     }
 
 

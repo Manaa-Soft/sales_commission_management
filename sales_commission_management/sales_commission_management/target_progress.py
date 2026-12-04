@@ -203,13 +203,22 @@ def _resolve_active_plans_for_doc(doc):
 
 
 def _source_sales_person_allocations(doc):
-    """Return {sales_person: allocated_percentage} from source document sales team."""
+    """Return {sales_person: allocated_percentage or None} from source document sales team."""
     out = {}
     for row in (doc.get("sales_team") or []):
         sp = (row.get("sales_person") or "").strip()
         if not sp:
             continue
-        out[sp] = out.get(sp, 0.0) + flt(row.get("allocated_percentage"))
+        pct = _pct_or_none(row.get("allocated_percentage"))
+        if pct is None:
+            # Preserve unknown; do not coerce to 0.0.
+            out[sp] = None
+        else:
+            prev = out.get(sp)
+            if prev is None and sp in out:
+                out[sp] = None
+            else:
+                out[sp] = flt(prev or 0.0) + flt(pct)
     return out
 
 
@@ -261,14 +270,36 @@ def _plan_contributor_allocations(plan):
 
 
 def _load_invoice_attribution_snapshot(doc):
-    try:
-        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
-            _load_invoice_attribution,
-        )
+    """Load frozen attribution snapshot.
 
-        return _load_invoice_attribution(doc, required=False)
-    except Exception:
+    Distinguish absent snapshot (safe fallback for legacy docs) from malformed
+    snapshot (fail closed; do not fallback to live attribution).
+    """
+    dt = getattr(doc, "doctype", "Sales Invoice")
+    name = getattr(doc, "name", None)
+    try:
+        has_col = bool(frappe.db.has_column(dt, "commission_attribution_snapshot"))
+    except Exception as e:
+        frappe.throw(_("Cannot verify commission attribution snapshot column for {0}: {1}").format(name, e))
+    if not has_col:
         return None
+    try:
+        raw = frappe.db.get_value(dt, name, "commission_attribution_snapshot")
+    except Exception as e:
+        frappe.throw(_("Cannot read commission attribution snapshot for {0}: {1}").format(name, e))
+    if not raw:
+        return None  # truly absent (legacy/no-snapshot doc)
+
+    from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+        _load_invoice_attribution,
+    )
+    parsed = _load_invoice_attribution(doc, required=False)
+    if not isinstance(parsed, dict):
+        frappe.throw(
+            _("Commission attribution snapshot exists but is unreadable/invalid for {0}; refusing to fall back to live attribution.")
+            .format(name)
+        )
+    return parsed
 
 
 def _attribution_from_snapshot(snapshot):
