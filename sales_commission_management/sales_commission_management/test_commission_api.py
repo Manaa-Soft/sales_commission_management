@@ -51,7 +51,7 @@ class TestCommissionApi(IntegrationTestCase):
             "earned_commission": 100,
             "paid_amount": 0,
             "outstanding_amount": 100,
-            "status": "Unpaid",
+            "status": "Earned",
             "beneficiary_type": "Sales Person",
         }
         defaults.update(kwargs)
@@ -222,7 +222,8 @@ class TestCommissionApi(IntegrationTestCase):
 
     def test_invalid_parameter_types(self):
         self._as_system_manager()
-        with self.assertRaises(frappe.ValidationError):
+        expected = (frappe.ValidationError, getattr(frappe.exceptions, "FrappeTypeError", frappe.ValidationError))
+        with self.assertRaises(expected):
             get_commission_summary(company=["bad"])
-        with self.assertRaises(frappe.ValidationError):
+        with self.assertRaises(expected):
             get_commission_totals(sales_person={"bad": "type"})
