@@ -1346,13 +1346,24 @@ def _count_progress_events_for_row(row):
 
 
 def _find_missing_progress_event_sources(filters=None, limit=50):
-    """Best-effort diagnostic: source docs/allocations with no linked progress event."""
+    """Best-effort diagnostic: source docs/allocations with missing/unverifiable progress events.
+
+    Reports only when an applicable target/beneficiary actually requires an event.
+    Distinguishes missing from unable_to_verify. Bounded scan (no writes).
+    """
     filters = filters or {}
     missing = []
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     company = filters.get("company")
-    # Submitted SI/POS in window with no invoice-credit progress event.
+    scan_limit = 500
+    scan_limit_reached = False
+
+    def _add(row):
+        missing.append(row)
+        return len(missing) >= limit
+
+    # Submitted SI/POS in window.
     for dt in ("Sales Invoice", "POS Invoice"):
         try:
             inv_filters = {"docstatus": 1}
@@ -1360,10 +1371,119 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                 inv_filters["company"] = company
             if from_date and to_date:
                 inv_filters["posting_date"] = ["between", [from_date, to_date]]
-            names = frappe.get_all(dt, filters=inv_filters, pluck="name", limit_page_length=500)
+            names = frappe.get_all(dt, filters=inv_filters, pluck="name", limit_page_length=scan_limit)
         except Exception:
-            names = []
-        for name in names:
+            if _add({"source_type": dt, "source_name": None, "reason": "unable_to_verify", "details": "source_scan_failed"}):
+                return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+            continue
+        if len(names or []) >= scan_limit:
+            scan_limit_reached = True
+        for name in (names or []):
+            expected = None
+            expected_reason = None
+            try:
+                from sales_commission_management.sales_commission_management.target_progress import (
+                    _beneficiary_allocation_for_target,
+                    _is_return,
+                    _item_matches_scope,
+                    _load_plan_targets,
+                    _resolve_active_plans_for_doc,
+                    _resolve_source_attribution,
+                )
+                doc = frappe.get_doc(dt, name)
+                plans = _resolve_active_plans_for_doc(doc)
+                if not plans:
+                    expected = False
+                    expected_reason = "no_applicable_plan"
+                else:
+                    expected = False
+                    expected_reason = "no_applicable_non_collection_target_match"
+                    for plan_meta in plans:
+                        plan, targets = _load_plan_targets(plan_meta.get("name"))
+                        if not plan or not targets:
+                            continue
+                        attribution = _resolve_source_attribution(doc, plan=plan)
+                        sp_allocs = attribution.get("sales_person_allocations") or {}
+                        partner_info = attribution.get("partner_info")
+                        items = list(doc.get("items") or [])
+                        if _is_return(doc):
+                            original_rows = {}
+                            return_against = getattr(doc, "return_against", None)
+                            if return_against:
+                                try:
+                                    original = frappe.get_doc(dt, return_against)
+                                    original_rows = {getattr(r, "name", ""): r for r in (original.get("items") or [])}
+                                except Exception:
+                                    original_rows = {}
+                            # If mapping cannot be verified for any row, do not guess "no expected event".
+                            unmapped = False
+                            for item in items:
+                                orig_row_name = (
+                                    getattr(item, "sales_invoice_item", None)
+                                    or getattr(item, "pos_invoice_item", None)
+                                    or getattr(item, "si_detail", None)
+                                    or getattr(item, "so_detail", None)
+                                    or ""
+                                )
+                                if not orig_row_name or orig_row_name not in original_rows:
+                                    unmapped = True
+                                    break
+                            if unmapped:
+                                expected = None
+                                expected_reason = "return_row_mapping_unverifiable"
+                                break
+                            for item in items:
+                                orig_row_name = (
+                                    getattr(item, "sales_invoice_item", None)
+                                    or getattr(item, "pos_invoice_item", None)
+                                    or getattr(item, "si_detail", None)
+                                    or getattr(item, "so_detail", None)
+                                    or ""
+                                )
+                                orig_item = original_rows.get(orig_row_name)
+                                if not orig_item:
+                                    continue
+                                for target in targets:
+                                    if (target.get("target_metric") or "") == "Collected Net Sales":
+                                        continue
+                                    if not _item_matches_scope(target, orig_item):
+                                        continue
+                                    _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                                    if matched:
+                                        expected = True
+                                        expected_reason = None
+                                        break
+                                if expected:
+                                    break
+                        else:
+                            for item in items:
+                                if not getattr(item, "item_code", None):
+                                    continue
+                                for target in targets:
+                                    if (target.get("target_metric") or "") == "Collected Net Sales":
+                                        continue
+                                    if not _item_matches_scope(target, item):
+                                        continue
+                                    _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                                    if matched:
+                                        expected = True
+                                        expected_reason = None
+                                        break
+                                if expected:
+                                    break
+                        if expected:
+                            break
+            except Exception:
+                expected = None
+                expected_reason = "expectation_check_failed"
+
+            if expected is False:
+                continue
+            if expected is None:
+                if _add({"source_type": dt, "source_name": name, "reason": "unable_to_verify", "details": expected_reason}):
+                    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                continue
+
             try:
                 exists = frappe.db.exists("Commission Target Progress Event", {
                     "source_doctype": dt,
@@ -1371,34 +1491,106 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                     "event_type": ["in", ["Invoice Credit", "Return Reversal"]],
                 })
             except Exception:
-                exists = None
+                if _add({"source_type": dt, "source_name": name, "reason": "unable_to_verify", "details": "event_lookup_failed"}):
+                    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                continue
             if not exists:
-                missing.append({"source_type": dt, "source_name": name, "reason": "no_invoice_progress_event"})
-                if len(missing) >= limit:
-                    return missing
-    # Standalone allocation events with no collection progress event.
+                if _add({"source_type": dt, "source_name": name, "reason": "missing_expected_progress_event"}):
+                    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+
+    # Standalone allocation events with missing per-target collection progress events.
     try:
         a_filters = {}
         if company:
             a_filters["company"] = company
         if from_date and to_date:
             a_filters["posting_date"] = ["between", [from_date, to_date]]
-        allocs = frappe.get_all("Commission Collection Allocation Event", filters=a_filters, fields=["name"], limit_page_length=500)
+        allocs = frappe.get_all(
+            "Commission Collection Allocation Event",
+            filters=a_filters,
+            fields=["name", "reference_doctype", "reference_name", "company"],
+            limit_page_length=scan_limit,
+        )
     except Exception:
+        if _add({"source_type": "Commission Collection Allocation Event", "source_name": None, "reason": "unable_to_verify", "details": "source_scan_failed"}):
+            return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
         allocs = []
-    for a in allocs:
-        try:
-            exists = frappe.db.exists("Commission Target Progress Event", {
-                "source_collection_allocation_event": a.get("name"),
-            })
-        except Exception:
-            exists = None
-        if not exists:
-            missing.append({"source_type": "Commission Collection Allocation Event", "source_name": a.get("name"), "reason": "no_collection_progress_event"})
-            if len(missing) >= limit:
-                return missing
-    return missing
+    if len(allocs or []) >= scan_limit:
+        scan_limit_reached = True
 
+    for a in (allocs or []):
+        alloc_name = a.get("name")
+        ref_dt = (a.get("reference_doctype") or "").strip()
+        ref_name = (a.get("reference_name") or "").strip()
+        if ref_dt not in ("Sales Invoice", "POS Invoice") or not ref_name:
+            continue
+        try:
+            from sales_commission_management.sales_commission_management.target_progress import (
+                _beneficiary_allocation_for_target,
+                _item_matches_scope,
+                _load_allocation_event,
+                _load_plan_targets,
+                _resolve_active_plans_for_doc,
+                _resolve_source_attribution,
+            )
+            if not frappe.db.exists(ref_dt, ref_name):
+                if _add({"source_type": "Commission Collection Allocation Event", "source_name": alloc_name, "reason": "unable_to_verify", "details": "source_invoice_missing"}):
+                    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                continue
+            invoice = frappe.get_doc(ref_dt, ref_name)
+            plans = _resolve_active_plans_for_doc(invoice)
+            if not plans:
+                continue
+            alloc_ev = _load_allocation_event(alloc_name)
+            if not alloc_ev:
+                if _add({"source_type": "Commission Collection Allocation Event", "source_name": alloc_name, "reason": "unable_to_verify", "details": "allocation_event_missing"}):
+                    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                continue
+
+            expected_targets = []
+            for plan_meta in plans:
+                plan, targets = _load_plan_targets(plan_meta.get("name"))
+                if not plan or not targets:
+                    continue
+                attribution = _resolve_source_attribution(invoice, plan=plan)
+                sp_allocs = attribution.get("sales_person_allocations") or {}
+                partner_info = attribution.get("partner_info")
+                for item in (invoice.get("items") or []):
+                    if not getattr(item, "item_code", None):
+                        continue
+                    for target in targets:
+                        if (target.get("target_metric") or "") != "Collected Net Sales":
+                            continue
+                        if not _item_matches_scope(target, item):
+                            continue
+                        _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                        if not matched:
+                            continue
+                        key = (plan.name, target.get("name"))
+                        if key not in expected_targets:
+                            expected_targets.append(key)
+            if not expected_targets:
+                continue
+
+            for plan_name, target_row_id in expected_targets:
+                try:
+                    exists = frappe.db.exists("Commission Target Progress Event", {
+                        "source_collection_allocation_event": alloc_name,
+                        "commission_plan": plan_name,
+                        "commission_target_row_id": target_row_id,
+                        "event_type": ["in", ["Collection Credit", "Collection Reversal"]],
+                    })
+                except Exception:
+                    if _add({"source_type": "Commission Collection Allocation Event", "source_name": alloc_name, "reason": "unable_to_verify", "details": "event_lookup_failed", "target_row_id": target_row_id}):
+                        return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+                    continue
+                if not exists:
+                    if _add({"source_type": "Commission Collection Allocation Event", "source_name": alloc_name, "reason": "missing_expected_progress_event", "target_row_id": target_row_id, "commission_plan": plan_name}):
+                        return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+        except Exception:
+            if _add({"source_type": "Commission Collection Allocation Event", "source_name": alloc_name, "reason": "unable_to_verify", "details": "expectation_check_failed"}):
+                return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
+    return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": False}
 
 def dry_run_target_progress_reconciliation(filters=None):
     """Stage 2.5: compare legacy CE-based aggregation vs progress-event aggregation.

@@ -689,6 +689,9 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
             if not item_code:
                 continue
             for target in targets:
+                if (target.get("target_metric") or "") == "Collected Net Sales":
+                    # Collection progress is generated only from allocation events.
+                    continue
                 if not _item_matches_scope(target, item):
                     continue
                 # metric is on target; no CE/rule dependency
@@ -832,6 +835,9 @@ def _create_return_progress_events(doc):
             sp_allocs = attribution.get("sales_person_allocations") or {}
             partner_info = attribution.get("partner_info")
             for target in targets:
+                if (target.get("target_metric") or "") == "Collected Net Sales":
+                    # Collection progress is generated only from allocation events.
+                    continue
                 # Match based on original item scope (return item should match same item)
                 if not _item_matches_scope(target, orig_item):
                     continue
