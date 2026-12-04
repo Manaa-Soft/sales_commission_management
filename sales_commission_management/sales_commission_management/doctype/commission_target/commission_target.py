@@ -47,23 +47,21 @@ class CommissionTarget(Document):
         identity = self._target_identity_filters()
         candidates = self._get_overlapping_candidates(identity)
         for candidate in candidates:
-            if not self._scopes_overlap(candidate):
+            # Same identity => duplicate/conflicting config (identical scopes overlap by definition).
+            # Different scopes are allowed for independent KPI crediting.
+            if not self._is_same_target_identity(candidate):
                 continue
-            if self._is_same_target_identity(candidate):
-                if self._has_conflicting_configuration(candidate):
-                    frappe.throw(
-                        _(
-                            "Conflicting configuration attributes for the same target identity already exist in {0} (row {1})."
-                        ).format(candidate.get("parent") or _("another target"), candidate.get("name"))
-                    )
+            if self._has_conflicting_configuration(candidate):
                 frappe.throw(
                     _(
-                        "A target with the same identity already exists in {0} (row {1})."
+                        "Conflicting configuration attributes for the same target identity already exist in {0} (row {1})."
                     ).format(candidate.get("parent") or _("another target"), candidate.get("name"))
                 )
-            # Legitimate overlapping scopes (All Items vs group/code, ancestor/descendant
-            # groups, item code within group) are allowed for independent KPI crediting.
-            # Commission/slab double-count prevention is a separate contract (Stage 3).
+            frappe.throw(
+                _(
+                    "A target with the same identity already exists in {0} (row {1})."
+                ).format(candidate.get("parent") or _("another target"), candidate.get("name"))
+            )
 
     def _target_identity_filters(self):
         filters = {
@@ -80,7 +78,12 @@ class CommissionTarget(Document):
         return filters
 
     def _get_overlapping_candidates(self, identity_filters):
-        """Return candidate rows in the same identity bucket from DB and in-memory siblings."""
+        """Return candidate rows in the same identity bucket.
+
+        When validating inside a parent Commission Plan save, the in-memory
+        target list is the authoritative final state (DB rows may be stale,
+        removed, or edited). In that case skip DB rows entirely.
+        """
         fields = [
             "name",
             "parent",
@@ -102,10 +105,8 @@ class CommissionTarget(Document):
         candidates = []
         seen = set()
 
-        # Prefer in-memory siblings for the current save; DB rows for the same
-        # parent can be stale during child-table updates.
-        in_memory_names = set()
-        for sibling in self._iter_in_memory_siblings():
+        parent_targets = self._get_plan_targets()
+        for sibling in self._iter_in_memory_siblings(parent_targets):
             key = sibling.get("name") or id(sibling)
             if key in seen:
                 continue
@@ -113,11 +114,12 @@ class CommissionTarget(Document):
                 continue
             if not self._same_identity_bucket(sibling):
                 continue
-            sibling_name = sibling.get("name")
-            if sibling_name:
-                in_memory_names.add(sibling_name)
             seen.add(key)
             candidates.append(sibling)
+
+        # Parent-save context: in-memory list is complete; DB rows are stale/removed/updated.
+        if parent_targets is not None:
+            return candidates
 
         db_filters = dict(identity_filters)
         # Filter fiscal year in Python to normalize NULL/empty across DB backends.
@@ -128,15 +130,11 @@ class CommissionTarget(Document):
         if self.name:
             db_filters["name"] = ["!=", self.name]
 
-        rows = []
-        if self.parent:
-            rows = frappe.get_all("Commission Target", filters=db_filters, fields=fields)
+        rows = frappe.get_all("Commission Target", filters=db_filters, fields=fields)
         rows = [r for r in rows if (r.get("fiscal_year") or "") == (self.fiscal_year or "")]
 
         for row in rows:
             row_name = row.get("name")
-            if row_name and row_name in in_memory_names:
-                continue
             key = row_name or frappe.as_json(row)
             if key in seen:
                 continue
@@ -148,12 +146,17 @@ class CommissionTarget(Document):
 
         return candidates
 
-    def _iter_in_memory_siblings(self):
+    def _get_plan_targets(self):
         parent_targets = getattr(self, "_plan_targets", None)
         if parent_targets is None:
             parent_doc = getattr(self, "parent_doc", None)
             if parent_doc is not None:
                 parent_targets = parent_doc.get("targets") or []
+        return parent_targets
+
+    def _iter_in_memory_siblings(self, parent_targets=None):
+        if parent_targets is None:
+            parent_targets = self._get_plan_targets()
         if not parent_targets:
             return []
 

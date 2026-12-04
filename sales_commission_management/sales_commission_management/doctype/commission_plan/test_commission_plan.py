@@ -508,7 +508,7 @@ class TestCommissionPlan(IntegrationTestCase):
         company = self._ensure_company()
         currency = self._company_currency(company)
         fy1 = self._ensure_fiscal_year()
-        fy2 = "2098"
+        fy2 = "2098" if str(fy1) != "2098" else "2099"
         if not frappe.db.exists("Fiscal Year", fy2):
             frappe.get_doc(
                 {
@@ -729,3 +729,27 @@ class TestCommissionPlan(IntegrationTestCase):
         plan.append("targets", self._target_row(sp, currency, fy, item_group=child_group))
         plan.save(ignore_permissions=True)
         self.assertEqual(len(plan.targets), 2)
+
+    def test_replace_target_row_with_same_identity_on_save_does_not_match_stale_db_row(self):
+        sp = self._make_sales_person(f"_Test Replace Target SP {frappe.generate_hash(length=6)}")
+        company = self._ensure_company()
+        currency = self._company_currency(company)
+        fy = self._ensure_fiscal_year()
+        item = self._ensure_item(
+            f"_TEST-REPLACE-{frappe.generate_hash(length=6)}",
+            self._ensure_item_group("_Test Replace Group"),
+        )
+        plan = self._make_plan(
+            plan_name=f"_Test Replace Target {frappe.generate_hash(length=6)}",
+            targets=[
+                self._target_row(sp, currency, fy),
+                self._target_row(sp, currency, fy, item_code=item),
+            ],
+        )
+        plan.insert(ignore_permissions=True)
+
+        # Replace item-scoped row with a new row of same identity in one save.
+        plan.targets = [plan.targets[0], self._target_row(sp, currency, fy, item_code=item)]
+        plan.save(ignore_permissions=True)
+        self.assertEqual(len(plan.targets), 2)
+        self.assertEqual(plan.targets[1].item_code, item)
