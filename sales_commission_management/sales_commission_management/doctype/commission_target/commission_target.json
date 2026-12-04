@@ -127,7 +127,7 @@
       "fieldname": "target_credit_method",
       "fieldtype": "Select",
       "label": "Target Credit Method",
-      "options": "Full Value\\nAllocated Share",
+      "options": "Full Value\nAllocated Share",
       "default": "Full Value",
       "description": "Whether target attainment credits the full transaction value/quantity or only the beneficiary's allocated share."
     },

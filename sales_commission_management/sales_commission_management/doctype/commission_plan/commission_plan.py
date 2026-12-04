@@ -18,8 +18,22 @@ class CommissionPlan(Document):
         # save lifecycle. Synchronise the Commission Rule basis fields here so
         # `basis` (authoritative) and `calculation_basis` can never disagree.
         synchronise_plan_rule_basis_fields(self)
+        self._validate_target_rows()
         # Enforce a single plan-wide target configuration (metric, period, UOM).
         _validate_plan_target_consistency(self)
+
+    def _validate_target_rows(self):
+        """Validate embedded Commission Target child rows.
+
+        Reuses CommissionTarget.validate() so beneficiary, metric/unit, and
+        target-level rules cannot be bypassed by saving the parent plan.
+        """
+        for idx, target in enumerate(self.get("targets") or [], start=1):
+            try:
+                target.validate()
+            except frappe.ValidationError as e:
+                msg = e.args[0] if getattr(e, "args", None) else str(e)
+                frappe.throw(_("Target row {0}: {1}").format(idx, msg))
 
 
 @frappe.whitelist()
