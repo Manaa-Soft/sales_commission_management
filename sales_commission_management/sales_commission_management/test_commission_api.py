@@ -189,7 +189,7 @@ class TestCommissionApi(IntegrationTestCase):
                     "first_name": "Test",
                     "last_name": "Scope",
                     "send_welcome_email": 0,
-                    "roles": [{"role": "Sales User"}],
+                    "roles": [{"role": "Sales User"}, {"role": "Sales Person"}],
                 }
             )
             u.insert(ignore_permissions=True)
@@ -216,7 +216,7 @@ class TestCommissionApi(IntegrationTestCase):
                     "first_name": "Test",
                     "last_name": "SP",
                     "send_welcome_email": 0,
-                    "roles": [{"role": "Sales User"}],
+                    "roles": [{"role": "Sales User"}, {"role": "Sales Person"}],
                 }
             )
             u.insert(ignore_permissions=True)
