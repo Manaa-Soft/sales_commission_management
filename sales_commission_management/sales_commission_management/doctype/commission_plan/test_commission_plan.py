@@ -749,7 +749,8 @@ class TestCommissionPlan(IntegrationTestCase):
         plan.insert(ignore_permissions=True)
 
         # Replace item-scoped row with a new row of same identity in one save.
-        plan.targets = [plan.targets[0], self._target_row(sp, currency, fy, item_code=item)]
+        plan.targets = [plan.targets[0]]
+        plan.append("targets", self._target_row(sp, currency, fy, item_code=item))
         plan.save(ignore_permissions=True)
         self.assertEqual(len(plan.targets), 2)
         self.assertEqual(plan.targets[1].item_code, item)

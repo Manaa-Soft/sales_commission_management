@@ -73,10 +73,10 @@ ruff format .
 
 ## Stage 2 Target Progress Ledger (WIP)
 
-Code exists on eat/commission-target-progress-ledger but is **not bench-validated** in this Windows workspace.
+Code exists on feat/commission-target-progress-ledger but is **not bench-validated** in this Windows workspace.
 
 Minimum required validation before merge/cutover (v15 + v16):
-- ench --site <site> migrate
+- `b`bench --site <site> migrate``
 - Run targeted tests for commission_target_progress_event, commission_collection_allocation_event, commission_target, commission_plan, commission_entry, and target-performance/report paths.
 - Integration scenarios: SI/POS submit/cancel/retry idempotency; return row mapping; partial/full payment and unreconcile/reconcile; zero-CE invoice still produces standalone allocation/progress events; collected-net-sales no invoice/return progress events; config-hash mismatch => incomplete; target-field change blocked after events; target-row removal/plan deletion blocked; cutover boundary (no double count); dry-run read-only.
 

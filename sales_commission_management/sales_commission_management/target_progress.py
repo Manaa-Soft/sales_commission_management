@@ -331,7 +331,7 @@ def _attribution_from_snapshot(snapshot):
                     prev = sp_out.get(sales_person)
                     sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
 
-    snap_partner = (snapshot.get("sales_partner") or "").strip()
+    snap_partner = (snapshot.get("invoice_partner") or snapshot.get("sales_partner") or "").strip()
     if not partner and snap_partner:
         partner = {
             "sales_partner": snap_partner,
@@ -783,11 +783,14 @@ def create_invoice_target_progress_events(doc, method=None):
 def _create_return_progress_events(doc):
     """Create negative progress events for a return invoice.
 
-    If original invoice/row mapping is not confidently available, fail closed.
+    Standalone credit notes (no return_against) have no original-row mapping;
+    skip progress reversal generation rather than blocking submission.
+    Linked returns require explicit row mapping (fail closed).
     """
     return_against = getattr(doc, "return_against", None)
     if not return_against:
-        frappe.throw(_("Return invoice is missing 'return_against'; cannot map target progress reversal safely."))
+        # Standalone credit note: no original row linkage available.
+        return
 
     # Build reversal events by matching return rows to original rows.
     # ERPNext links return rows via `sales_invoice_item` / `pos_invoice_item` / `si_detail` depending on version.
@@ -829,6 +832,94 @@ def _create_return_progress_events(doc):
         if flt(raw_amount) > 0 or (flt(raw_amount) == 0 and raw_qty > 0):
             sign = -1
 
+        # Prefer stored original invoice credits (source of truth) to avoid plan drift.
+        original_credit_events = frappe.get_all(
+            "Commission Target Progress Event",
+            filters={
+                "source_doctype": doc.doctype,
+                "source_document": return_against,
+                "source_row": orig_row_name,
+                "event_type": "Invoice Credit",
+                "is_reversal": 0,
+            },
+            fields=[
+                "name", "event_key", "commission_plan", "commission_target_row_id", "beneficiary_type",
+                "sales_person", "sales_partner", "beneficiary_allocation_pct", "target_credit_method",
+                "target_metric", "attribution_snapshot", "target_config_hash",
+            ],
+        ) or []
+
+        if original_credit_events:
+            for orig_ev in original_credit_events:
+                if (orig_ev.get("target_metric") or "") == "Collected Net Sales":
+                    continue
+                plan_name = orig_ev.get("commission_plan")
+                plan, targets = _load_plan_targets(plan_name)
+                if not plan or not targets:
+                    continue
+                target = None
+                for trow in targets:
+                    if trow.get("name") == orig_ev.get("commission_target_row_id"):
+                        target = trow
+                        break
+                if not target:
+                    frappe.throw(_("Original target row {0} not found for return reversal mapping.").format(orig_ev.get("commission_target_row_id")))
+                # Use original event's attribution snapshot where possible.
+                matched_sources = []
+                try:
+                    matched_sources = json.loads(orig_ev.get("attribution_snapshot") or "[]")
+                except Exception:
+                    matched_sources = []
+                if not matched_sources:
+                    # Fallback to current attribution resolution.
+                    attribution = _resolve_source_attribution(doc, plan=plan)
+                    sp_allocs = attribution.get("sales_person_allocations") or {}
+                    partner_info = attribution.get("partner_info")
+                    allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+                    if not matched_sources:
+                        continue
+                credit_method = (target.get("target_credit_method") or orig_ev.get("target_credit_method") or "Full Value")
+                if credit_method == "Allocated Share":
+                    allocation_pct = orig_ev.get("beneficiary_allocation_pct")
+                    if allocation_pct is None:
+                        effective_pct = 0.0
+                        missing_alloc_reason = "missing_genuine_allocation_percentage"
+                    else:
+                        effective_pct = flt(allocation_pct)
+                        missing_alloc_reason = None
+                else:
+                    effective_pct = 100.0
+                    missing_alloc_reason = None
+
+                payload = _build_invoice_event_payload(
+                    doc, item, target, plan.name, effective_pct, matched_sources,
+                    sign=sign, event_type="Return Reversal",
+                    source_event_key=build_progress_event_key({
+                        "prefix": "return",
+                        "source_doctype": doc.doctype,
+                        "source_document": doc.name,
+                        "source_row": getattr(item, "name", "") or "",
+                        "original_source_event_key": orig_ev.get("event_key") or orig_ev.get("name"),
+                        "target_row_id": target.get("name") or "",
+                    }),
+                    reverses_event=orig_ev.get("name") or orig_ev.get("event_key"),
+                )
+                if missing_alloc_reason:
+                    payload["calculation_status"] = "Incomplete"
+                    snap = {}
+                    try:
+                        snap = json.loads(payload.get("calculation_snapshot") or "{}")
+                    except Exception:
+                        snap = {}
+                    snap["allocation_reason"] = missing_alloc_reason
+                    payload["calculation_snapshot"] = _safe_json(snap)
+                    payload["credited_amount"] = None
+                    payload["credited_quantity"] = None
+                    payload["company_currency_amount"] = None
+                insert_progress_event(payload)
+            continue
+
+        # Fallback when no original credit events exist (legacy/pre-event history).
         for plan_meta in plans:
             plan, targets = _load_plan_targets(plan_meta.get("name"))
             if not plan or not targets:
@@ -865,7 +956,6 @@ def _create_return_progress_events(doc):
                     "source_revision": _source_revision_token(original) if original else "",
                     "event_family": "Invoice Credit",
                 })
-                # find original event for linkage
                 original_identity = {
                     "company": company or "",
                     "plan": plan.name or "",
@@ -903,7 +993,6 @@ def _create_return_progress_events(doc):
                         snap = {}
                     snap["allocation_reason"] = missing_alloc_reason
                     payload["calculation_snapshot"] = _safe_json(snap)
-                    # Preserve source evidence; null only credited/derived values.
                     payload["credited_amount"] = None
                     payload["credited_quantity"] = None
                     payload["company_currency_amount"] = None

@@ -2,10 +2,13 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+try:
+    from frappe.tests import IntegrationTestCase as _BaseTestCase
+except Exception:
+    from frappe.tests.utils import FrappeTestCase as _BaseTestCase
 
 
-class TestCommissionTargetProgressEvent(FrappeTestCase):
+class TestCommissionTargetProgressEvent(_BaseTestCase):
     def _payload(self, **overrides):
         payload = {
             "doctype": "Commission Target Progress Event",
@@ -41,6 +44,7 @@ class TestCommissionTargetProgressEvent(FrappeTestCase):
 
     def test_insert_and_immutable(self):
         doc = frappe.get_doc(self._payload())
+        doc.flags.ignore_links = True
         doc.insert(ignore_permissions=True)
         doc.reload()
         doc.credited_amount = 200
@@ -49,6 +53,7 @@ class TestCommissionTargetProgressEvent(FrappeTestCase):
 
     def test_delete_blocked(self):
         doc = frappe.get_doc(self._payload())
+        doc.flags.ignore_links = True
         doc.insert(ignore_permissions=True)
         with self.assertRaises(frappe.ValidationError):
             doc.delete(ignore_permissions=True)

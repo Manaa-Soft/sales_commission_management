@@ -56,4 +56,4 @@ bench start
 
 ## Stage 2 WIP note
 
-Current eat/commission-target-progress-ledger branch includes new DocTypes (Commission Target Progress Event, Commission Collection Allocation Event) and a Commission Settings field (	arget_progress_cutover_date). Run ench --site <site> migrate after pulling. Do not set a cutover date in production until Stage 2 validation/sign-off is complete.
+Current `feat/commission-target-progress-ledger` branch includes new DocTypes (`Commission Target Progress Event`, `Commission Collection Allocation Event`) and a `Commission Settings` field (`target_progress_cutover_date`). Run `bench --site <site> migrate` after pulling. Do not set a cutover date in production until Stage 2 validation/sign-off is complete.
