@@ -220,7 +220,7 @@ class TestCommissionPlan(IntegrationTestCase):
         )
         with self.assertRaises(frappe.ValidationError) as ctx:
             plan.insert(ignore_permissions=True)
-        self.assertIn("Target Currency is required", str(ctx.exception))
+        self.assertIn("Target currency is required", str(ctx.exception))
 
     def test_missing_uom_rejected_for_quantity_metric_through_commission_plan(self):
         sp = self._make_sales_person("_Test Plan UOM SP")
