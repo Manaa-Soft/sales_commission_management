@@ -56,5 +56,6 @@
    "role": "Sales Manager"
   }
  ],
- "timeout": 0
+ "timeout": 0,
+ "default_print_format": "Commission Payable Aging"
 }

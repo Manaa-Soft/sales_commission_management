@@ -6,9 +6,26 @@
  "docstatus": 0,
  "doctype": "Report",
  "filters": [
-   {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "Company", "reqd": 0},
-   {"fieldname": "status", "fieldtype": "Select", "label": "Settlement Status", "options": "\nDraft\nSubmitted\nCancelled", "reqd": 0},
-   {"fieldname": "payout_status", "fieldtype": "Data", "label": "Payout Status", "reqd": 0}
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 0
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Settlement Status",
+   "options": "\nDraft\nSubmitted\nCancelled",
+   "reqd": 0
+  },
+  {
+   "fieldname": "payout_status",
+   "fieldtype": "Data",
+   "label": "Payout Status",
+   "reqd": 0
+  }
  ],
  "idx": 0,
  "is_standard": "Yes",
@@ -19,6 +36,17 @@
  "ref_doctype": "Commission Settlement",
  "report_name": "Settlement vs Actual Payments",
  "report_type": "Script Report",
- "roles": [{"role": "System Manager"},{"role": "Commission Manager"},{"role": "Accounts Manager"}],
- "timeout": 0
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  }
+ ],
+ "timeout": 0,
+ "default_print_format": "Settlement vs Actual Payments"
 }

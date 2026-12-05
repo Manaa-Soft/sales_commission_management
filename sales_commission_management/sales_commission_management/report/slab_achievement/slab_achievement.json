@@ -15,6 +15,20 @@
  "ref_doctype": "Commission Plan",
  "report_name": "Slab Achievement",
  "report_type": "Script Report",
- "roles": [{"role": "System Manager"},{"role": "Commission Manager"},{"role": "Accounts Manager"},{"role": "Sales Manager"}],
- "timeout": 0
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Sales Manager"
+  }
+ ],
+ "timeout": 0,
+ "default_print_format": "Slab Achievement"
 }

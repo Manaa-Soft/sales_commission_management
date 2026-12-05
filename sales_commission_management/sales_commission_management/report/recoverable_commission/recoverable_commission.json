@@ -6,7 +6,13 @@
  "docstatus": 0,
  "doctype": "Report",
  "filters": [
-   {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "Company", "reqd": 0}
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 0
+  }
  ],
  "idx": 0,
  "is_standard": "Yes",
@@ -17,6 +23,17 @@
  "ref_doctype": "Commission Entry",
  "report_name": "Recoverable Commission",
  "report_type": "Script Report",
- "roles": [{"role": "System Manager"},{"role": "Commission Manager"},{"role": "Accounts Manager"}],
- "timeout": 0
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  }
+ ],
+ "timeout": 0,
+ "default_print_format": "Recoverable Commission"
 }
