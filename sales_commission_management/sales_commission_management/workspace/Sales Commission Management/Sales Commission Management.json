@@ -123,6 +123,22 @@
   },
   {
    "color": "#2980b9",
+   "doc_view": "List",
+   "label": "Commission Target Achievement",
+   "link_to": "Commission Target Achievement",
+   "type": "DocType",
+   "url": ""
+  },
+  {
+   "color": "#2980b9",
+   "doc_view": "List",
+   "label": "Commission Target Progress Event",
+   "link_to": "Commission Target Progress Event",
+   "type": "DocType",
+   "url": ""
+  },
+  {
+   "color": "#2980b9",
    "doc_view": "Form",
    "label": "Commission Settings",
    "link_to": "Commission Settings",
@@ -270,6 +286,14 @@
    "doc_view": "",
    "label": "Commission ROI by Item Group",
    "link_to": "Commission Roi By Item Group",
+   "type": "Report",
+   "url": ""
+  },
+  {
+   "color": "#2980b9",
+   "doc_view": "",
+   "label": "Commission Target Performance",
+   "link_to": "Commission Target Performance",
    "type": "Report",
    "url": ""
   },
