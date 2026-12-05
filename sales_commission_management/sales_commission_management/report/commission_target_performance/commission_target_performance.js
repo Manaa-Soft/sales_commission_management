@@ -2,36 +2,29 @@
 // Commission Target Performance — UI only (no metric math; engine is Python).
 
 frappe.query_reports["Commission Target Performance"] = {
-	filters: [
-		// Filters are defined in commission_target_performance.json (source of truth).
-	],
-
 	onload(report) {
 		// Clear incompatible beneficiary dimension when type changes.
 		const typeFilter = report.get_filter("beneficiary_type");
 		if (typeFilter) {
+			const prevOnChange = typeFilter.df.onchange;
 			typeFilter.df.onchange = () => {
+				if (typeof prevOnChange === "function") {
+					prevOnChange.call(typeFilter);
+				}
 				const bt = report.get_filter_value("beneficiary_type");
-				if (bt !== "Sales Person") {
+				if (bt !== "Sales Person" && report.get_filter_value("sales_person")) {
 					report.set_filter_value("sales_person", "");
 				}
-				if (bt !== "Sales Partner") {
+				if (bt !== "Sales Partner" && report.get_filter_value("sales_partner")) {
 					report.set_filter_value("sales_partner", "");
 				}
 			};
 		}
 
-		report.page.add_inner_button(__("Reset View Filters"), () => {
-			report.set_filter_value("view", "Executive Overview");
-			report.set_filter_value("group_by", "");
-			report.set_filter_value("compare_to", "None");
-			report.set_filter_value("include_incomplete", 1);
-		});
-
 		report.page.add_inner_button(__("Open Reconciliation (Dry Run)"), () => {
 			const filters = report.get_values() || {};
 			frappe.call({
-				method: "sales_commission_management.sales_commission_management.target_performance.dry_run_target_progress_reconciliation",
+				method: "sales_commission_management.sales_commission_management.target_performance.get_target_progress_reconciliation",
 				args: { filters },
 				freeze: true,
 				callback(r) {

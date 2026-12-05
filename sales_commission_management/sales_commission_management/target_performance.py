@@ -1125,6 +1125,8 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
 
 def compute_rows(filters=None, aggregation_mode=None):
     filters = filters or {}
+    if not aggregation_mode:
+        aggregation_mode = (filters.get("aggregation_mode") or "").strip() or None
     period_type = filters.get("period") or "Monthly"
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
@@ -1163,18 +1165,15 @@ def compute_rows(filters=None, aggregation_mode=None):
         tf["fiscal_year"] = filters["fiscal_year"]
 
     # targets are child table; query via parent plan filter on company
-    # Build list of plans first if company filter
-    plan_names = None
+    # Build list of plans with permission-aware query so User Permissions apply.
+    plan_filters = {"docstatus": ["!=", 2]}
     if filters.get("company"):
-        plan_names = frappe.get_all(
-            "Commission Plan",
-            filters={"company": filters["company"], "docstatus": ["!=", 2]},
-            pluck="name",
-        ) or []
-        if plan_names:
-            tf["parent"] = ["in", plan_names]
-        else:
-            return []
+        plan_filters["company"] = filters["company"]
+    plan_names = frappe.get_list("Commission Plan", filters=plan_filters, pluck="name") or []
+    if plan_names:
+        tf["parent"] = ["in", plan_names]
+    else:
+        return []
 
     all_targets = frappe.get_all(
         "Commission Target",
@@ -1676,6 +1675,14 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                 return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": True}
     return {"missing": missing, "scan_limit": scan_limit, "scan_limit_reached": scan_limit_reached, "result_limit_reached": False}
 
+@frappe.whitelist(methods=["GET", "POST"])
+def get_target_progress_reconciliation(filters: str | dict | None = None):
+    """Read-only, permission-checked wrapper for dry-run reconciliation."""
+    _assert_target_performance_read_access()
+    filters = _normalize_report_filters(filters)
+    return dry_run_target_progress_reconciliation(filters)
+
+
 def dry_run_target_progress_reconciliation(filters=None):
     """Stage 2.5: compare legacy CE-based aggregation vs progress-event aggregation.
 
@@ -1786,7 +1793,7 @@ def _normalize_report_filters(filters=None):
         "period": {"Monthly", "Quarterly", "Yearly"},
         "beneficiary_type": {"Sales Person", "Sales Partner"},
         "target_metric": {"Net Sales", "Gross Profit", "Net Profit", "Quantity", "Collected Net Sales"},
-        "achievement_status": {"Achieved", "On Pace", "At Risk", "Not Started", "Incomplete"},
+        "achievement_status": {"Achieved", "On Pace", "On Track", "At Risk", "Not Started", "Incomplete"},
         "target_credit_method": {"Full Value", "Allocated Share"},
         "view": {"Executive Overview", "Period Analysis", "Beneficiary Analysis", "Product Analysis", "Transaction Details"},
         "group_by": {"Beneficiary", "Commission Plan", "Item Group", "Item", "Period", "Target Metric", "Status"},
@@ -1805,6 +1812,8 @@ def _normalize_report_filters(filters=None):
             val = val.strip()
             if not val:
                 continue
+            if key == "achievement_status" and val == "On Track":
+                val = "On Pace"
             if kind == "select" and key in select_allow and val not in select_allow[key]:
                 frappe.throw(_("Invalid value for {0}.").format(key))
             clean[key] = val
@@ -1830,13 +1839,9 @@ def _assert_target_performance_read_access():
 
 
 def _mixed_currency_uom(rows):
-    keys = {
-        (r.get("target_metric"), r.get("currency_or_uom") or "")
-        for r in (rows or [])
-        if not cint(r.get("incomplete"))
-    }
-    # Mixed when more than one currency/UOM exists for the same monetary/qty context.
-    units = {(r.get("currency_or_uom") or "") for r in (rows or [])}
+    # Consider only rows that contribute to metric totals (complete rows).
+    complete_rows = [r for r in (rows or []) if not cint(r.get("incomplete"))]
+    units = {(r.get("currency_or_uom") or "") for r in complete_rows}
     return len([u for u in units if u]) > 1
 
 
@@ -2025,17 +2030,17 @@ def get_target_performance_details(filters: str | dict | None = None, row_key: s
         "Commission Target Progress Event",
         filters=qf,
         fields=[
-            "name", "event_type", "posting_date", "status", "calculation_status",
-            "source_doctype", "source_document", "source_row_name",
+            "name", "event_type", "posting_date", "calculation_status",
+            "source_doctype", "source_document", "source_row",
             "source_payment_entry", "source_collection_allocation_event",
-            "metric_amount", "credited_amount", "metric_quantity", "credited_quantity",
-            "currency", "company_currency", "target_currency", "target_uom",
-            "exchange_rate", "exchange_rate_date", "is_reversal", "reverses_event",
-            "config_hash", "notes",
+            "source_amount", "credited_amount", "source_quantity", "credited_quantity",
+            "source_currency", "company_currency", "target_currency", "target_uom",
+            "source_to_company_exchange_rate", "company_to_target_exchange_rate", "exchange_rate_date",
+            "is_reversal", "reverses_event", "target_config_hash",
         ],
         order_by="posting_date asc, creation asc",
-        offset=limit_start,
-        limit=limit_page_length,
+        limit_start=limit_start,
+        limit_page_length=limit_page_length,
     ) or []
     records = []
     seen = set()
