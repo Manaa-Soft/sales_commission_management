@@ -39,15 +39,15 @@ def execute(filters=None):
 		"Commission Target Progress Event",
 		filters=query_filters,
 		fields=fields,
-		order_by="posting_date desc, creation desc",
+		order_by="posting_date desc, creation desc, name desc",
 		limit_page_length=limit + 1,
 	)
 	message = None
 	if len(rows) > limit:
 		rows = rows[:limit]
 		message = _(
-			"Showing first {0} matching rows. Narrow filters to review the complete register."
-		).format(limit)
+			"More than 5,000 records match the selected filters. Only the first 5,000 are displayed. This report is incomplete; narrow the filters to retrieve a complete result."
+		)
 
 	for row in rows:
 		# Beneficiary is stored as type + Sales Person/Sales Partner field on the DocType.

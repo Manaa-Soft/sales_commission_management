@@ -39,15 +39,15 @@ def execute(filters=None):
 		"Commission Target Achievement",
 		filters=query_filters,
 		fields=fields,
-		order_by="period_from desc, beneficiary asc, commission_plan asc",
+		order_by="period_from desc, beneficiary asc, commission_plan asc, name asc",
 		limit_page_length=limit + 1,
 	)
 	message = None
 	if len(rows) > limit:
 		rows = rows[:limit]
 		message = _(
-			"Showing first {0} matching rows. Narrow filters to review the complete register."
-		).format(limit)
+			"More than 5,000 records match the selected filters. Only the first 5,000 are displayed. This report is incomplete; narrow the filters to retrieve a complete result."
+		)
 
 	columns = [
 		{"fieldname": "name", "label": _("Target Achievement"), "fieldtype": "Link", "options": "Commission Target Achievement", "width": 170},
