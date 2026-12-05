@@ -1,0 +1,465 @@
+{
+ "doctype": "DocType",
+ "name": "Commission Target Progress Event",
+ "module": "Sales Commission Management",
+ "engine": "InnoDB",
+ "autoname": "field:event_key",
+ "allow_rename": 0,
+ "track_changes": 0,
+ "editable_grid": 0,
+ "field_order": [
+  "event_key",
+  "source_event_key",
+  "event_type",
+  "calculation_status",
+  "posting_date",
+  "section_scope",
+  "company",
+  "commission_plan",
+  "commission_target_row_id",
+  "beneficiary_type",
+  "sales_person",
+  "sales_partner",
+  "section_source",
+  "source_doctype",
+  "source_document",
+  "source_row",
+  "source_payment_entry",
+  "source_payment_reference",
+  "source_collection_allocation_event",
+  "section_metric",
+  "target_metric",
+  "source_currency",
+  "source_amount",
+  "company_currency",
+  "company_currency_amount",
+  "target_currency",
+  "credited_amount",
+  "source_to_company_exchange_rate",
+  "company_to_target_exchange_rate",
+  "exchange_rate_date",
+  "source_quantity",
+  "source_uom",
+  "target_uom",
+  "credited_quantity",
+  "section_credit",
+  "target_credit_method",
+  "beneficiary_allocation_pct",
+  "section_target_snapshot",
+  "target_value_snapshot",
+  "target_period_type",
+  "target_fiscal_year",
+  "target_monthly_distribution",
+  "target_scope_type",
+  "target_item_group",
+  "target_item_code",
+  "target_config_hash",
+  "section_audit",
+  "is_reversal",
+  "reverses_event",
+  "attribution_snapshot",
+  "calculation_snapshot"
+ ],
+ "fields": [
+  {
+   "fieldname": "event_key",
+   "label": "Event Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_event_key",
+   "label": "Source Event Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "event_type",
+   "label": "Event Type",
+   "fieldtype": "Select",
+   "options": "Invoice Credit\nReturn Reversal\nCancellation Reversal\nCollection Credit\nCollection Reversal\nAdjustment",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "calculation_status",
+   "label": "Calculation Status",
+   "fieldtype": "Select",
+   "options": "Complete\nIncomplete",
+   "default": "Complete",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "label": "Posting Date",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_scope",
+   "label": "Target Scope",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "commission_plan",
+   "label": "Commission Plan",
+   "fieldtype": "Link",
+   "options": "Commission Plan",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "commission_target_row_id",
+   "label": "Commission Target Row ID",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "Name of the Commission Target child row under commission_plan; not a Link because Commission Target is a child DocType."
+  },
+  {
+   "fieldname": "beneficiary_type",
+   "label": "Target Beneficiary Type",
+   "fieldtype": "Select",
+   "options": "Sales Person\nSales Partner",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "sales_person",
+   "label": "Target Sales Person",
+   "fieldtype": "Link",
+   "options": "Sales Person",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "sales_partner",
+   "label": "Target Sales Partner",
+   "fieldtype": "Link",
+   "options": "Sales Partner",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_source",
+   "label": "Source Reference",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "source_doctype",
+   "label": "Source DocType",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_document",
+   "label": "Source Document",
+   "fieldtype": "Dynamic Link",
+   "options": "source_doctype",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_row",
+   "label": "Source Row",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_payment_entry",
+   "label": "Source Payment Entry",
+   "fieldtype": "Link",
+   "options": "Payment Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_payment_reference",
+   "label": "Source Payment Reference",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_collection_allocation_event",
+   "label": "Source Collection Allocation Event",
+   "fieldtype": "Link",
+   "options": "Commission Collection Allocation Event",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_metric",
+   "label": "Metric Snapshot",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "target_metric",
+   "label": "Target Metric",
+   "fieldtype": "Select",
+   "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source_currency",
+   "label": "Source Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_amount",
+   "label": "Source Amount",
+   "fieldtype": "Currency",
+   "options": "source_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_currency",
+   "label": "Company Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_currency_amount",
+   "label": "Company Currency Amount",
+   "fieldtype": "Currency",
+   "options": "company_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_currency",
+   "label": "Target Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credited_amount",
+   "label": "Credited Amount",
+   "fieldtype": "Currency",
+   "options": "target_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_to_company_exchange_rate",
+   "label": "Source to Company Exchange Rate",
+   "fieldtype": "Float",
+   "precision": "9",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_to_target_exchange_rate",
+   "label": "Company to Target Exchange Rate",
+   "fieldtype": "Float",
+   "precision": "9",
+   "read_only": 1
+  },
+  {
+   "fieldname": "exchange_rate_date",
+   "label": "Exchange Rate Date",
+   "fieldtype": "Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_quantity",
+   "label": "Source Quantity",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_uom",
+   "label": "Source UOM",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_uom",
+   "label": "Target UOM",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credited_quantity",
+   "label": "Credited Quantity",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_credit",
+   "label": "Credit Method",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "target_credit_method",
+   "label": "Target Credit Method",
+   "fieldtype": "Select",
+   "options": "Full Value\nAllocated Share",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "beneficiary_allocation_pct",
+   "label": "Beneficiary Allocation %",
+   "fieldtype": "Percent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_target_snapshot",
+   "label": "Target Configuration Snapshot",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "target_value_snapshot",
+   "label": "Target Value Snapshot",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_period_type",
+   "label": "Target Period Type",
+   "fieldtype": "Select",
+   "options": "Monthly\nQuarterly\nYearly",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_fiscal_year",
+   "label": "Target Fiscal Year",
+   "fieldtype": "Link",
+   "options": "Fiscal Year",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_monthly_distribution",
+   "label": "Target Monthly Distribution",
+   "fieldtype": "Link",
+   "options": "Monthly Distribution",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_scope_type",
+   "label": "Target Scope Type",
+   "fieldtype": "Select",
+   "options": "All Items\nItem Group\nItem Code",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_item_group",
+   "label": "Target Item Group",
+   "fieldtype": "Link",
+   "options": "Item Group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_item_code",
+   "label": "Target Item Code",
+   "fieldtype": "Link",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_config_hash",
+   "label": "Target Configuration Hash",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_audit",
+   "label": "Audit Evidence",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "is_reversal",
+   "label": "Is Reversal",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverses_event",
+   "label": "Reverses Event",
+   "fieldtype": "Link",
+   "options": "Commission Target Progress Event",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attribution_snapshot",
+   "label": "Attribution Snapshot",
+   "fieldtype": "Code",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "calculation_snapshot",
+   "label": "Calculation Snapshot",
+   "fieldtype": "Code",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Commission Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  }
+ ],
+ "links": [],
+ "sort_field": "posting_date",
+ "sort_order": "DESC",
+ "index_web_pages_for_search": 0
+}

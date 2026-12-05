@@ -1,7 +1,28 @@
 {
  "app": "sales_commission_management",
- "charts": [],
- "content": "[]",
+ "charts": [
+  {
+   "chart_name": "Commission Trend",
+   "label": "Commission Trend"
+  },
+  {
+   "chart_name": "Commission by Beneficiary Type",
+   "label": "Commission by Beneficiary Type"
+  },
+  {
+   "chart_name": "Commission by Status",
+   "label": "Commission by Status"
+  },
+  {
+   "chart_name": "Commission by Sales Person",
+   "label": "Commission by Sales Person"
+  },
+  {
+   "chart_name": "Commission by Sales Partner",
+   "label": "Commission by Sales Partner"
+  }
+ ],
+ "content": "[{\"id\":\"nc0\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Earned Commission\",\"col\":4}},{\"id\":\"nc1\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Payable Commission\",\"col\":4}},{\"id\":\"nc2\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Paid Commission\",\"col\":4}},{\"id\":\"nc3\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Outstanding Commission\",\"col\":4}},{\"id\":\"nc4\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Accrued Commission\",\"col\":4}},{\"id\":\"nc5\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Commission Entries\",\"col\":4}},{\"id\":\"ch0\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission Trend\",\"col\":12}},{\"id\":\"ch1\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Beneficiary Type\",\"col\":6}},{\"id\":\"ch2\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Sales Person\",\"col\":6}},{\"id\":\"ch3\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Sales Partner\",\"col\":6}},{\"id\":\"ch4\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Status\",\"col\":6}}]",
  "creation": "2026-01-01 00:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -18,7 +39,32 @@
  "modified_by": "Administrator",
  "module": "Sales Commission Management",
  "name": "Sales Commission Management",
- "number_cards": [],
+ "number_cards": [
+  {
+   "label": "Total Earned Commission",
+   "number_card_name": "Total Earned Commission"
+  },
+  {
+   "label": "Total Payable Commission",
+   "number_card_name": "Total Payable Commission"
+  },
+  {
+   "label": "Total Paid Commission",
+   "number_card_name": "Total Paid Commission"
+  },
+  {
+   "label": "Outstanding Commission",
+   "number_card_name": "Outstanding Commission"
+  },
+  {
+   "label": "Total Accrued Commission",
+   "number_card_name": "Total Accrued Commission"
+  },
+  {
+   "label": "Total Commission Entries",
+   "number_card_name": "Total Commission Entries"
+  }
+ ],
  "owner": "Administrator",
  "parent_page": "",
  "public": 1,
@@ -77,6 +123,22 @@
   },
   {
    "color": "#2980b9",
+   "doc_view": "List",
+   "label": "Commission Target Achievement",
+   "link_to": "Commission Target Achievement",
+   "type": "DocType",
+   "url": ""
+  },
+  {
+   "color": "#2980b9",
+   "doc_view": "List",
+   "label": "Commission Target Progress Event",
+   "link_to": "Commission Target Progress Event",
+   "type": "DocType",
+   "url": ""
+  },
+  {
+   "color": "#2980b9",
    "doc_view": "Form",
    "label": "Commission Settings",
    "link_to": "Commission Settings",
@@ -111,7 +173,7 @@
    "color": "#2980b9",
    "doc_view": "",
    "label": "Commission Payable & Aging",
-   "link_to": "Commission Payable & Aging",
+   "link_to": "Commission Payable Aging",
    "type": "Report",
    "url": ""
   },
@@ -119,7 +181,7 @@
    "color": "#2980b9",
    "doc_view": "",
    "label": "GL Reconciliation",
-   "link_to": "Commission GL Reconciliation",
+   "link_to": "Commission Gl Reconciliation",
    "type": "Report",
    "url": ""
   },
@@ -127,7 +189,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Collection-Based Commission",
-   "link_to": "Collection-Based Commission",
+   "link_to": "Collection Based Commission",
    "type": "Report",
    "url": ""
   },
@@ -143,7 +205,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Commission by Item",
-   "link_to": "Commission by Item",
+   "link_to": "Commission By Item",
    "type": "Report",
    "url": ""
   },
@@ -151,7 +213,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Commission by Item Group",
-   "link_to": "Commission by Item Group",
+   "link_to": "Commission By Item Group",
    "type": "Report",
    "url": ""
   },
@@ -159,7 +221,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Commission by Plan",
-   "link_to": "Commission by Plan",
+   "link_to": "Commission By Plan",
    "type": "Report",
    "url": ""
   },
@@ -167,7 +229,7 @@
    "color": "#27ae60",
    "doc_view": "",
    "label": "Returns & Clawbacks",
-   "link_to": "Returns & Clawbacks",
+   "link_to": "Returns And Clawbacks",
    "type": "Report",
    "url": ""
   },
@@ -215,7 +277,7 @@
    "color": "#8e44ad",
    "doc_view": "",
    "label": "Gross Profit vs Commission",
-   "link_to": "Gross Profit vs Commission",
+   "link_to": "Gross Profit Vs Commission",
    "type": "Report",
    "url": ""
   },
@@ -223,9 +285,25 @@
    "color": "#8e44ad",
    "doc_view": "",
    "label": "Commission ROI by Item Group",
-   "link_to": "Commission ROI by Item Group",
+   "link_to": "Commission Roi By Item Group",
    "type": "Report",
    "url": ""
+  },
+  {
+   "color": "#2980b9",
+   "doc_view": "",
+   "label": "Commission Target Performance",
+   "link_to": "Commission Target Performance",
+   "type": "Report",
+   "url": ""
+  },
+  {
+   "color": "#2980b9",
+   "doc_view": "",
+   "label": "Commission Dashboard",
+   "link_to": "/app/sales-commission-management/dashboard-view/Sales Commission Management",
+   "type": "URL",
+   "url": "/app/sales-commission-management/dashboard-view/Sales Commission Management"
   }
  ],
  "sidebar_items": [
@@ -245,11 +323,24 @@
   {
    "child": 0,
    "collapsible": 1,
-   "icon": "settings",
+   "icon": "chart-column",
    "indent": 0,
    "keep_closed": 0,
+   "label": "Dashboard",
+   "link_to": "Sales Commission Management",
+   "link_type": "Dashboard",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 0,
+   "collapsible": 1,
+   "icon": "settings",
+   "indent": 1,
+   "keep_closed": 0,
    "label": "Plans & Rules",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -257,6 +348,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Plan",
@@ -269,6 +361,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Rule",
@@ -281,6 +374,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Slab",
@@ -293,6 +387,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Contributor",
@@ -306,10 +401,10 @@
    "child": 0,
    "collapsible": 1,
    "icon": "file-text",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Commission Ledger",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -317,6 +412,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Entry",
@@ -330,10 +426,10 @@
    "child": 0,
    "collapsible": 1,
    "icon": "coins",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Settlements",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -341,6 +437,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Settlement",
@@ -353,6 +450,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Accrual Batch",
@@ -366,10 +464,10 @@
    "child": 0,
    "collapsible": 1,
    "icon": "calendar",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Periods & Targets",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -377,6 +475,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Period",
@@ -389,6 +488,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Target",
@@ -402,10 +502,10 @@
    "child": 0,
    "collapsible": 1,
    "icon": "settings",
-   "indent": 0,
+   "indent": 1,
    "keep_closed": 0,
    "label": "Settings",
-   "link_type": "DocType",
+   "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Section Break"
@@ -413,6 +513,7 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "",
    "indent": 0,
    "keep_closed": 0,
    "label": "Commission Settings",

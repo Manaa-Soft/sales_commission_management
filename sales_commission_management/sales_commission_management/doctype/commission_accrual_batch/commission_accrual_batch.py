@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, nowdate
+from frappe.utils import cint, flt, nowdate
 
 
 def _company_currency(company):
@@ -12,16 +12,24 @@ def _company_currency(company):
     )
 
 
-def _accrued_for_entry(entry_name, exclude_batch=None, for_update=False):
+def _accrued_for_entry(entry_name, exclude_batch=None, for_update=False, use_company_amount=False):
     """Sum of accrual amounts already posted for an entry by submitted batches.
 
     Uses submitted Commission Accrual Batch Items as the allocation ledger,
     so an entry can be accrued across multiple batches.
+
+    If use_company_amount is True, sums company_amount (company currency)
+    instead of accrual_amount (commission currency). Used for GL reversals.
+
+    A valid posted accrual requires a submitted parent batch whose linked
+    Journal Entry is submitted and belongs to the same company. Missing,
+    cancelled or mismatched vouchers raise rather than being silently skipped.
     """
     total = 0.0
+    field_name = "company_amount" if use_company_amount else "accrual_amount"
     if for_update:
         q = frappe.qb.from_("Commission Accrual Batch Item").select(
-            "accrual_amount", "parent"
+            field_name, "parent"
         )
         q = q.where(frappe.qb.Field("commission_ledger_entry") == entry_name)
         q = q.where(frappe.qb.Field("docstatus") == 1)
@@ -35,74 +43,187 @@ def _accrued_for_entry(entry_name, exclude_batch=None, for_update=False):
         items = frappe.get_all(
             "Commission Accrual Batch Item",
             filters=filters,
-            fields=["accrual_amount", "parent"],
+            fields=[field_name, "parent"],
         )
     if not items:
         return flt(total, 6)
-    if for_update:
-        # Under locking reads, Frappe syncs parent docstatus into child rows,
-        # so the docstatus=1 filter on child rows is sufficient. Sum directly.
-        for i in items or []:
-            total += flt(i.get("accrual_amount"))
-    else:
-        # Non-locking preview path: verify parent batch is submitted.
-        parents = frappe.get_all(
-            "Commission Accrual Batch",
-            filters={"name": ["in", [i["parent"] for i in items]], "docstatus": 1},
-            pluck="name",
-        )
-        submitted_parents = set(parents or [])
-        for i in items or []:
-            if i.get("parent") in submitted_parents:
-                total += flt(i.get("accrual_amount"))
-    # If excluding a batch, we already filtered parent != exclude_batch above.
-    return flt(total, 6)
-
-
-def _reclassified_for_entry(entry_name, exclude_settlement=None):
-    """Sum of accrued liability already reclassified to payable by other settlements."""
-    total = 0.0
-    sett_filters = {"docstatus": 1}
-    if exclude_settlement:
-        sett_filters["name"] = ["!=", exclude_settlement]
-    settlements = frappe.get_all(
-        "Commission Settlement",
-        filters=sett_filters,
-        fields=["name", "settlement_journal_entry"],
+    # Validate each parent batch is a validly posted accrual.
+    parents = list({i.get("parent") for i in items if i.get("parent")})
+    batches = frappe.get_all(
+        "Commission Accrual Batch",
+        filters={"name": ["in", parents]},
+        fields=["name", "docstatus", "journal_entry", "company"],
     )
-    if not settlements:
-        return total
-    valid_names = []
-    for s in settlements:
-        je_name = getattr(s, "settlement_journal_entry", None)
-        if je_name:
-            je_status = frappe.get_cached_value(
-                "Journal Entry", je_name, "docstatus"
+    batch_map = {b.get("name"): b for b in (batches or [])}
+    valid_parents = set()
+    for pname in parents:
+        b = batch_map.get(pname)
+        if not b:
+            frappe.throw(
+                _("Commission Accrual Batch {0} not found.").format(pname)
             )
-            if je_status != 1:
-                continue
-        else:
-            continue
-        valid_names.append(s.name)
-    if not valid_names:
-        return total
-    items = frappe.get_all(
-        "Commission Settlement Item",
-        filters={
-            "commission_ledger_entry": entry_name,
-            "parent": ["in", valid_names],
-        },
-        fields=["amount_included", "reclassified_amount"],
-    )
-    for r in items or []:
-        ra = r.get("reclassified_amount")
-        if ra is None or ra == "":
-            total += flt(r.get("amount_included"))
-        else:
-            total += flt(ra)
+        if flt(b.get("docstatus")) != 1:
+            frappe.throw(
+                _("Commission Accrual Batch {0} is not submitted.").format(pname)
+            )
+        je_name = b.get("journal_entry")
+        if not je_name:
+            frappe.throw(
+                _("Submitted Commission Accrual Batch {0} has no linked Journal Entry.").format(
+                    pname
+                )
+            )
+        je_status = frappe.get_cached_value("Journal Entry", je_name, "docstatus")
+        if je_status != 1:
+            frappe.throw(
+                _("Journal Entry {0} linked to batch {1} is not submitted.").format(
+                    je_name, pname
+                )
+            )
+        je_company = frappe.get_cached_value("Journal Entry", je_name, "company")
+        b_company = b.get("company")
+        if je_company and b_company and je_company != b_company:
+            frappe.throw(
+                _("Journal Entry {0} does not belong to company {1}.").format(
+                    je_name, b_company
+                )
+            )
+        valid_parents.add(pname)
+    for i in items or []:
+        if i.get("parent") in valid_parents:
+            total += flt(i.get(field_name))
     return flt(total, 6)
 
 
+def _accrued_for_entry_by_account(entry_name, exclude_batch=None, use_company_amount=True):
+    """Return a dict mapping accrued liability account -> amount for an entry.
+
+    Uses submitted Commission Accrual Batch Items, so an entry accrued across
+    multiple batches/accounts is fully represented. Amounts are in company
+    currency when use_company_amount is True.
+
+    A valid posted accrual requires a submitted parent batch whose linked
+    Journal Entry is submitted and belongs to the same company. Missing,
+    cancelled or mismatched vouchers raise rather than being silently skipped.
+
+    Reconciliation is performed at the whole-batch level: a Journal Entry is
+    created for the entire batch and its liability lines are aggregated across
+    all Commission Entries in that batch. The helper therefore reconciles the
+    complete batch (all items) against its linked Journal Entry, aggregated by
+    liability account. Only after that succeeds are the amounts belonging to
+    the requested Commission Entry returned.
+    """
+    field_name = "company_amount" if use_company_amount else "accrual_amount"
+    filters = {"commission_ledger_entry": entry_name, "docstatus": 1}
+    if exclude_batch:
+        filters["parent"] = ["!=", exclude_batch]
+    entry_items = frappe.get_all(
+        "Commission Accrual Batch Item",
+        filters=filters,
+        fields=[field_name, "parent", "accrued_liability_account", "commission_ledger_entry"],
+    )
+    if not entry_items:
+        return {}
+    batch_names = list({i.get("parent") for i in entry_items if i.get("parent")})
+    batches = frappe.get_all(
+        "Commission Accrual Batch",
+        filters={"name": ["in", batch_names]},
+        fields=["name", "docstatus", "journal_entry", "company", "accrual_date"],
+    )
+    batch_map = {b.get("name"): b for b in (batches or [])}
+    for pname in batch_names:
+        if pname not in batch_map:
+            frappe.throw(
+                _("Commission Accrual Batch {0} not found.").format(pname)
+            )
+    # Fetch ALL items for these batches so whole-batch reconciliation works.
+    all_items_filters = {"parent": ["in", batch_names], "docstatus": 1}
+    if exclude_batch:
+        all_items_filters = {
+            "parent": ["in", [b for b in batch_names if b != exclude_batch]],
+            "docstatus": 1,
+        }
+        batch_names = [b for b in batch_names if b != exclude_batch]
+    all_items = frappe.get_all(
+        "Commission Accrual Batch Item",
+        filters=all_items_filters,
+        fields=[field_name, "parent", "accrued_liability_account", "commission_ledger_entry"],
+    )
+    submitted = set()
+    for b in batches or []:
+        if b.get("name") not in batch_names:
+            continue
+        if flt(b.get("docstatus")) != 1:
+            frappe.throw(
+                _("Commission Accrual Batch {0} is not submitted.").format(b.get("name"))
+            )
+        je_name = b.get("journal_entry")
+        if not je_name:
+            frappe.throw(
+                _("Submitted Commission Accrual Batch {0} has no linked Journal Entry.").format(
+                    b.get("name")
+                )
+            )
+        je_status = frappe.get_cached_value("Journal Entry", je_name, "docstatus")
+        if je_status != 1:
+            frappe.throw(
+                _("Journal Entry {0} linked to batch {1} is not submitted.").format(
+                    je_name, b.get("name")
+                )
+            )
+        je_company = frappe.get_cached_value("Journal Entry", je_name, "company")
+        if je_company and je_company != b.get("company"):
+            frappe.throw(
+                _("Journal Entry {0} does not belong to company {1}.").format(
+                    je_name, b.get("company")
+                )
+            )
+        # Whole-batch reconciliation: aggregate ALL batch items by liability
+        # account and compare against the linked Journal Entry. Only meaningful
+        # in company currency (JE is in company currency).
+        batch_all_items = [i for i in (all_items or []) if i.get("parent") == b.get("name")]
+        item_by_acct = {}
+        for i in batch_all_items:
+            acct = i.get("accrued_liability_account")
+            if not acct:
+                frappe.throw(
+                    _("Accrual batch item in {0} has no accrued liability account.").format(
+                        b.get("name")
+                    )
+                )
+            item_by_acct[acct] = item_by_acct.get(acct, 0.0) + flt(i.get(field_name))
+        if use_company_amount:
+            je_lines = frappe.get_all(
+                "Journal Entry Account",
+                filters={"parent": je_name},
+                fields=["account", "debit", "credit"],
+            )
+            je_net_by_acct = {}
+            for line in je_lines or []:
+                acct = line.get("account")
+                if acct in item_by_acct:
+                    je_net_by_acct[acct] = je_net_by_acct.get(acct, 0.0) + flt(
+                        line.get("credit")
+                    ) - flt(line.get("debit"))
+            for acct, amt in item_by_acct.items():
+                je_amt = je_net_by_acct.get(acct, 0.0)
+                if abs(je_amt - amt) > 0.01:
+                    frappe.throw(
+                        _(
+                            "Accrual batch {0}: Journal Entry {1} net credit to {2} "
+                            "({3}) does not match batch item amount ({4})."
+                        ).format(b.get("name"), je_name, acct, je_amt, amt)
+                    )
+        submitted.add(b.get("name"))
+    result = {}
+    for i in (entry_items or []):
+        if i.get("parent") not in submitted:
+            continue
+        acct = i.get("accrued_liability_account")
+        if not acct:
+            continue
+        result[acct] = flt(result.get(acct, 0.0)) + flt(i.get(field_name))
+    return result
 class CommissionAccrualBatch(Document):
     def validate(self):
         self._set_defaults()
@@ -118,27 +239,102 @@ class CommissionAccrualBatch(Document):
             frappe.throw(_("Total accrual amount must be non-zero."))
         self._validate_items()
 
-    def on_submit(self):
-        self._create_journal_entry()
-        update = {"status": "Submitted"}
-        if getattr(self, "journal_entry", None):
-            update["journal_entry"] = self.journal_entry
-        frappe.db.set_value(
-            "Commission Accrual Batch", self.name, update, update_modified=False
+    def _refresh_affected_entries(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            refresh_accrued_collection_eligibility,
         )
 
+        entry_names = sorted(
+            {
+                row.commission_ledger_entry
+                for row in (self.items or [])
+                if getattr(row, "commission_ledger_entry", None)
+            }
+        )
+        for entry_name in entry_names:
+            refresh_accrued_collection_eligibility(entry_name)
+
+    def on_submit(self):
+        self._create_journal_entry()
+        frappe.db.set_value(
+            "Commission Accrual Batch",
+            self.name,
+            {
+                "status": "Submitted",
+                "journal_entry": self.journal_entry,
+            },
+            update_modified=False,
+        )
+        self._refresh_affected_entries()
+
     def on_cancel(self):
+        # Guard: reject cancellation when accrued amounts have already been
+        # consumed by settlements or payouts for any affected entry.
+        self._guard_cancellation_allowed()
         self._cancel_journal_entry()
         frappe.db.set_value(
-            "Commission Accrual Batch", self.name,
-            {"status": "Cancelled"}, update_modified=False
+            "Commission Accrual Batch",
+            self.name,
+            {"status": "Cancelled"},
+            update_modified=False,
         )
+        self._refresh_affected_entries()
+
+    def _guard_cancellation_allowed(self):
+        # Intentional conservative design: the guard is evaluated at the
+        # Commission Entry level, not per accrual batch. If an entry has
+        # multiple accrual batches and any portion has already been consumed
+        # (reclassified/paid/settled), cancellation of ANY other batch for
+        # that same entry is also blocked. Batch-level consumption allocation
+        # is not yet supported. See audit note "Cancellation guard behavior".
+        from sales_commission_management.sales_commission_management.doctype.commission_settlement.commission_settlement import (
+            _reclassified_for_entry,
+        )
+
+        entry_names = sorted(
+            {
+                row.commission_ledger_entry
+                for row in (self.items or [])
+                if getattr(row, "commission_ledger_entry", None)
+            }
+        )
+        for entry_name in entry_names:
+            if not frappe.db.exists("Commission Entry", entry_name):
+                continue
+            # Check reclassified amounts (settlement reclassification).
+            reclassified = flt(_reclassified_for_entry(entry_name, use_company_amount=True))
+            if reclassified and abs(reclassified) > 0.005:
+                frappe.throw(
+                    _(
+                        "Cannot cancel Commission Accrual Batch {0}: accrued amount "
+                        "for Commission Entry {1} has already been reclassified "
+                        "by a settlement ({2})."
+                    ).format(self.name, entry_name, reclassified)
+                )
+            # Check paid amounts.
+            paid = flt(
+                frappe.get_cached_value(
+                    "Commission Entry", entry_name, "paid_amount"
+                )
+            )
+            settled = flt(
+                frappe.get_cached_value(
+                    "Commission Entry", entry_name, "settled_amount"
+                )
+            )
+            if abs(paid) > 0.005 or abs(settled) > 0.005:
+                frappe.throw(
+                    _(
+                        "Cannot cancel Commission Accrual Batch {0}: accrued amount "
+                        "for Commission Entry {1} has already been settled/paid."
+                    ).format(self.name, entry_name, entry_name)
+                )
 
     def _set_defaults(self):
         if not self.company:
             return
-        if not self.accounting_currency:
-            self.accounting_currency = _company_currency(self.company)
+        # Always derive accounting_currency from the company (server-side).
+        self.accounting_currency = _company_currency(self.company)
         if not self.accrual_date:
             self.accrual_date = self.period_to or nowdate()
         # Resolve accounts from company-specific mapping first.
@@ -148,14 +344,14 @@ class CommissionAccrualBatch(Document):
         try:
             settings = (
                 frappe.get_single("Commission Settings")
-                if frappe.db.exists("Commission Settings")
+                if frappe.db.exists("DocType", "Commission Settings")
                 else None
             )
         except Exception:
             settings = None
         if settings:
             for row in (getattr(settings, "account_mappings", None) or []):
-                if getattr(row, "company", None) == self.company and getattr(row, "enabled", 1):
+                if getattr(row, "company", None) == self.company and cint(getattr(row, "enabled", 1)):
                     accrued = getattr(row, "accrued_commission_payable_account", None) or accrued
                     expense = getattr(row, "commission_expense_account", None) or expense
                     cost_center = getattr(row, "cost_center", None) or cost_center
@@ -178,42 +374,70 @@ class CommissionAccrualBatch(Document):
         for row in self.items or []:
             if not row.commission_ledger_entry:
                 continue
-            try:
-                entry = frappe.get_doc(
-                    "Commission Entry", row.commission_ledger_entry, for_update=True
+            # Fail closed: entry must exist.
+            entry = frappe.get_doc(
+                "Commission Entry", row.commission_ledger_entry, for_update=True
+            )
+            # Validate entry belongs to this batch's company.
+            if getattr(entry, "company", None) and entry.company != self.company:
+                frappe.throw(
+                    _("Commission Entry {0} does not belong to company {1}.").format(
+                        row.commission_ledger_entry, self.company
+                    )
                 )
-            except Exception:
-                continue
-            if not getattr(row, "commission_currency", None):
-                row.commission_currency = getattr(entry, "commission_currency", None)
+            # Validate entry company currency matches batch accounting currency.
+            if getattr(entry, "company_currency", None) and entry.company_currency != self.accounting_currency:
+                frappe.throw(
+                    _("Commission Entry {0} company currency {1} does not match batch accounting currency {2}.").format(
+                        row.commission_ledger_entry, entry.company_currency, self.accounting_currency
+                    )
+                )
+            # Always derive commission_currency from the linked entry (server-side).
+            row.commission_currency = getattr(entry, "commission_currency", None)
             currencies.add(row.commission_currency)
             # Prefer the dedicated commission-to-company rate; fall back to the
             # invoice conversion rate only when commission currency matches the
             # transaction currency.
+            import math
             c2c_rate = flt(getattr(entry, "commission_to_company_rate", 0))
+            # Validate non-finite or negative stored rates.
+            if c2c_rate and (not math.isfinite(c2c_rate) or c2c_rate <= 0):
+                frappe.throw(
+                    _("Invalid commission-to-company exchange rate for {0}.").format(
+                        row.commission_ledger_entry
+                    )
+                )
             if not c2c_rate:
                 comm_curr = getattr(entry, "commission_currency", None)
                 txn_curr = getattr(entry, "transaction_currency", None)
                 comp_curr = getattr(entry, "company_currency", None)
                 if comm_curr and comp_curr and comm_curr == comp_curr:
+                    # Identical currencies: rate is legitimately 1.0.
                     c2c_rate = 1.0
                 elif comm_curr and txn_curr and comm_curr == txn_curr:
-                    c2c_rate = flt(getattr(entry, "conversion_rate_snapshot", 1)) or 1.0
-            else:
-                # No valid rate available; reject the batch rather than
-                # substituting a foreign amount as company currency.
-                frappe.throw(
-                    _("Missing commission-to-company exchange rate for {0}.").format(
-                        row.commission_ledger_entry
+                    snapshot = flt(getattr(entry, "conversion_rate_snapshot", 0))
+                    if not snapshot or not math.isfinite(snapshot) or snapshot <= 0:
+                        frappe.throw(
+                            _("Missing commission-to-company exchange rate for {0}.").format(
+                                row.commission_ledger_entry
+                            )
+                        )
+                    c2c_rate = snapshot
+                else:
+                    # No valid rate available; reject the batch rather than
+                    # substituting a foreign amount as company currency.
+                    frappe.throw(
+                        _("Missing commission-to-company exchange rate for {0}.").format(
+                            row.commission_ledger_entry
+                        )
                     )
-                )
-            if not getattr(row, "conversion_rate", None):
-                row.conversion_rate = c2c_rate
+            # Always overwrite conversion_rate with the authoritative rate used.
+            row.conversion_rate = c2c_rate
             # commission -> company conversion
             if row.commission_currency == self.accounting_currency:
                 row.company_amount = flt(row.accrual_amount, 6)
             else:
-                if not c2c_rate or c2c_rate <= 0:
+                if not c2c_rate or c2c_rate <= 0 or not math.isfinite(c2c_rate):
                     frappe.throw(
                         _("Missing commission-to-company exchange rate for {0}.").format(
                             row.commission_ledger_entry
@@ -239,7 +463,9 @@ class CommissionAccrualBatch(Document):
                     )
                 )
             total += flt(company_amount)
-        self.total_amount = flt(total, 2)
+        from sales_commission_management.sales_commission_management.utils import currency_precision
+        prec = currency_precision(self.accounting_currency)
+        self.total_amount = flt(total, prec)
 
     def _validate_items(self):
         seen = set()
@@ -365,6 +591,22 @@ class CommissionAccrualBatch(Document):
                 frappe.throw(
                     _("Commission expense and accrued liability accounts must be configured.")
                 )
+            # Aggregated accrual batches post to a consolidated liability account.
+            # A Party-control (Payable/Receivable) account cannot carry a single
+            # beneficiary for the whole batch, so require a general liability
+            # account and let ERPNext enforce party tracking otherwise.
+            try:
+                _liab_type = frappe.get_cached_value("Account", liability_account, "account_type")
+            except Exception:
+                _liab_type = None
+            if _liab_type in ("Payable", "Receivable"):
+                frappe.throw(
+                    _(
+                        "Accrued commission liability account {0} is a {1} control "
+                        "account. Use a general liability account (not Payable/"
+                        "Receivable) for aggregated accrual batches."
+                    ).format(liability_account, _liab_type)
+                )
             cc = getattr(row, "cost_center", None) or self.cost_center
             proj = getattr(row, "project", None)
             # debit expense, credit liability for positive; reverse for negative
@@ -388,10 +630,12 @@ class CommissionAccrualBatch(Document):
         accounts = []
         for (kind, acct, cc, proj), amt in agg.items():
             row = {"account": acct}
+            from sales_commission_management.sales_commission_management.utils import currency_precision
+            prec = currency_precision(self.accounting_currency)
             if kind == "debit":
-                row["debit_in_account_currency"] = flt(amt, 2)
+                row["debit_in_account_currency"] = flt(amt, prec)
             else:
-                row["credit_in_account_currency"] = flt(amt, 2)
+                row["credit_in_account_currency"] = flt(amt, prec)
             if cc:
                 row["cost_center"] = cc
             if proj:
@@ -435,8 +679,23 @@ class CommissionAccrualBatch(Document):
 @frappe.whitelist()
 def fetch_unaccrued_entries(company, period_from, period_to, exclude_batch=None):
     """Return submitted Commission Entries with unaccrued balance within period."""
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
+
+    privileged = {"System Manager", "Accounts Manager", "Sales Manager"}
+    user_roles = set(frappe.get_roles(frappe.session.user))
+    if not (privileged & user_roles):
+        frappe.throw(_("Insufficient permissions for accrual operations."), frappe.PermissionError)
+
     if not company or not period_from or not period_to:
         frappe.throw(_("Company and period are required."))
+
+    # Verify company access.
+    user_companies = frappe.get_all("User Permission", filters={"user": frappe.session.user, "allow": "Company"}, pluck="for_value")
+    if not user_companies:
+        frappe.throw(_("No company access configured for current user."), frappe.PermissionError)
+    if company not in user_companies:
+        frappe.throw(_("No access to company {0}.").format(company), frappe.PermissionError)
     from frappe.utils import getdate
 
     entries = frappe.get_all(

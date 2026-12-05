@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -25,10 +25,23 @@ def get_columns():
             "width": 100,
         },
         {
+            "fieldname": "event_type",
+            "label": _("Event Type"),
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
             "fieldname": "sales_invoice",
             "label": _("Sales Invoice"),
             "fieldtype": "Link",
             "options": "Sales Invoice",
+            "width": 140,
+        },
+        {
+            "fieldname": "original_entry",
+            "label": _("Original Entry"),
+            "fieldtype": "Link",
+            "options": "Commission Entry",
             "width": 140,
         },
         {
@@ -104,7 +117,7 @@ def get_columns():
 
 
 def get_data(filters):
-    flt_filters = {"docstatus": ["!=", 2]}
+    flt_filters = {"docstatus": 1}
     if filters.get("company"):
         flt_filters["company"] = filters["company"]
     if filters.get("from_date"):
@@ -138,13 +151,17 @@ def get_data(filters):
         flt_filters["plan"] = filters["commission_plan"]
     if filters.get("status"):
         flt_filters["status"] = filters["status"]
+    if filters.get("event_type"):
+        flt_filters["event_type"] = filters["event_type"]
 
     rows = frappe.get_list(
         "Commission Entry",
         filters=flt_filters,
         fields=[
             "posting_date",
+            "event_type",
             "sales_invoice",
+            "original_entry",
             "beneficiary_type",
             "sales_person",
             "sales_partner",
@@ -167,7 +184,9 @@ def get_data(filters):
         data.append(
             {
                 "posting_date": r.posting_date,
+                "event_type": r.event_type,
                 "sales_invoice": r.sales_invoice,
+                "original_entry": r.original_entry,
                 "beneficiary_type": r.beneficiary_type,
                 "beneficiary": r.sales_person or r.sales_partner or "(group)",
                 "item_code": r.item_code,

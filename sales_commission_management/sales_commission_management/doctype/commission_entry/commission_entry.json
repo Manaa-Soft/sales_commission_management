@@ -1,539 +1,829 @@
 {
- "actions": [],
- "allow_rename": 0,
- "creation": "2026-01-01 00:00:00.000000",
- "doctype": "DocType",
- "editable_grid": 1,
- "engine": "InnoDB",
- "field_order": [
-  "naming_series",
-  "event_key",
-  "event_type",
-  "company",
-  "posting_date",
-  "commission_period",
-  "source_doctype",
-  "source_name",
-  "source_row",
-  "source_payment_entry",
-  "source_payment_reference",
-  "original_invoice",
-  "return_invoice",
-  "plan",
-  "rule",
-  "pool_code",
-  "beneficiary_type",
-  "sales_person",
-  "sales_partner",
-  "employee",
-  "supplier",
-  "item_code",
-  "item_name",
-  "item_group",
-  "source_qty",
-  "source_uom",
-  "commission_qty",
-  "commission_uom",
-  "transaction_currency",
-  "transaction_basis_amount",
-  "company_currency",
-  "company_basis_amount",
-  "conversion_rate_snapshot",
-  "commission_to_company_rate",
-  "commission_currency",
-  "commission_rate",
-  "fixed_amount_snapshot",
-  "earned_delta",
-  "payable_eligible_delta",
-  "reserved_delta",
-  "paid_delta",
-  "reverses_entry",
-  "settlement",
-  "accrual_batch",
-  "accrued_amount",
-  "calculation_snapshot",
-  "sales_invoice",
-  "commission_basis",
-  "commission_basis_amount",
-  "exchange_rate",
-  "earned_commission",
-  "payable_amount",
-  "collection_eligible_amount",
-  "paid_amount",
-  "settled_amount",
-  "outstanding_amount",
-  "collection_events",
-  "status",
-  "accrual_status",
-  "collection_status",
-  "settlement_status",
-  "original_entry",
-  "remarks"
- ],
- "fields": [
-  {
-   "fieldname": "naming_series",
-   "fieldtype": "Select",
-   "label": "Naming Series",
-   "options": "CE-.YYYY.-.####",
-   "default": "CE-.YYYY.-.####",
-   "hidden": 1,
-   "reqd": 0
-  },
-  {
-   "fieldname": "event_key",
-   "fieldtype": "Data",
-   "label": "Event Key",
-   "unique": 1,
-   "read_only": 1
-  },
-  {
-   "fieldname": "event_type",
-   "fieldtype": "Select",
-   "label": "Event Type",
-   "options": "Invoice Earned\nCollection\nReturn Adjustment\nCancellation Reversal\nManual Adjustment\nSettlement Reservation\nSettlement Reversal",
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "company",
-   "fieldtype": "Link",
-   "label": "Company",
-   "options": "Company",
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "posting_date",
-   "fieldtype": "Date",
-   "label": "Posting Date",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_period",
-   "fieldtype": "Link",
-   "label": "Commission Period",
-   "options": "Commission Period",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_doctype",
-   "fieldtype": "Link",
-   "label": "Source DocType",
-   "options": "DocType",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_name",
-   "fieldtype": "Dynamic Link",
-   "label": "Source Document",
-   "options": "source_doctype",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_row",
-   "fieldtype": "Data",
-   "label": "Source Row",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_payment_entry",
-   "fieldtype": "Link",
-   "label": "Source Payment Entry",
-   "options": "Payment Entry",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_payment_reference",
-   "fieldtype": "Data",
-   "label": "Source Payment Reference",
-   "read_only": 1
-  },
-  {
-   "fieldname": "original_invoice",
-   "fieldtype": "Link",
-   "label": "Original Invoice",
-   "options": "Sales Invoice",
-   "read_only": 1
-  },
-  {
-   "fieldname": "return_invoice",
-   "fieldtype": "Link",
-   "label": "Return Invoice",
-   "options": "Sales Invoice",
-   "read_only": 1
-  },
-  {
-   "fieldname": "plan",
-   "fieldtype": "Link",
-   "label": "Commission Plan",
-   "options": "Commission Plan",
-   "read_only": 1
-  },
-  {
-   "fieldname": "rule",
-   "fieldtype": "Link",
-   "label": "Commission Rule",
-   "options": "Commission Rule",
-   "read_only": 1
-  },
-  {
-   "fieldname": "pool_code",
-   "fieldtype": "Data",
-   "label": "Pool Code",
-   "read_only": 1
-  },
-  {
-   "fieldname": "beneficiary_type",
-   "fieldtype": "Select",
-   "label": "Beneficiary Type",
-   "options": "Sales Person\nSales Partner",
-   "read_only": 1
-  },
-  {
-   "fieldname": "sales_person",
-   "fieldtype": "Link",
-   "label": "Sales Person",
-   "options": "Sales Person",
-   "read_only": 1
-  },
-  {
-   "fieldname": "sales_partner",
-   "fieldtype": "Link",
-   "label": "Sales Partner",
-   "options": "Sales Partner",
-   "read_only": 1
-  },
-  {
-   "fieldname": "employee",
-   "fieldtype": "Link",
-   "label": "Employee",
-   "options": "Employee",
-   "read_only": 1
-  },
-  {
-   "fieldname": "supplier",
-   "fieldtype": "Link",
-   "label": "Supplier",
-   "options": "Supplier",
-   "read_only": 1
-  },
-  {
-   "fieldname": "item_code",
-   "fieldtype": "Link",
-   "label": "Item",
-   "options": "Item",
-   "read_only": 1
-  },
-  {
-   "fieldname": "item_name",
-   "fieldtype": "Data",
-   "label": "Item Name",
-   "read_only": 1
-  },
-  {
-   "fieldname": "item_group",
-   "fieldtype": "Link",
-   "label": "Item Group",
-   "options": "Item Group",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_qty",
-   "fieldtype": "Float",
-   "label": "Source Quantity",
-   "read_only": 1
-  },
-  {
-   "fieldname": "source_uom",
-   "fieldtype": "Link",
-   "label": "Source UOM",
-   "options": "UOM",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_qty",
-   "fieldtype": "Float",
-   "label": "Commission Quantity",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_uom",
-   "fieldtype": "Link",
-   "label": "Commission UOM",
-   "options": "UOM",
-   "read_only": 1
-  },
-  {
-   "fieldname": "transaction_currency",
-   "fieldtype": "Link",
-   "label": "Transaction Currency",
-   "options": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "transaction_basis_amount",
-   "fieldtype": "Currency",
-   "label": "Transaction Basis Amount",
-   "read_only": 1,
-   "options": "transaction_currency"
-  },
-  {
-   "fieldname": "company_currency",
-   "fieldtype": "Link",
-   "label": "Company Currency",
-   "options": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "company_basis_amount",
-   "fieldtype": "Currency",
-   "label": "Company Basis Amount",
-   "read_only": 1,
-   "options": "company_currency"
-  },
-  {
-   "fieldname": "conversion_rate_snapshot",
-   "fieldtype": "Float",
-   "label": "Conversion Rate Snapshot",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_to_company_rate",
-   "fieldtype": "Float",
-   "label": "Commission to Company Rate",
-   "read_only": 1,
-   "default": 1
-  },
-  {
-   "fieldname": "commission_currency",
-   "fieldtype": "Link",
-   "label": "Commission Currency",
-   "options": "Currency",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_rate",
-   "fieldtype": "Percent",
-   "label": "Commission Rate",
-   "read_only": 1
-  },
-  {
-   "fieldname": "fixed_amount_snapshot",
-   "fieldtype": "Currency",
-   "label": "Fixed Amount Snapshot",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "earned_delta",
-   "fieldtype": "Currency",
-   "label": "Earned Delta",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "payable_eligible_delta",
-   "fieldtype": "Currency",
-   "label": "Payable Eligible Delta",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "reserved_delta",
-   "fieldtype": "Currency",
-   "label": "Reserved Delta",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "paid_delta",
-   "fieldtype": "Currency",
-   "label": "Paid Delta",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "reverses_entry",
-   "fieldtype": "Link",
-   "label": "Reverses Entry",
-   "options": "Commission Entry",
-   "read_only": 1
-  },
-  {
-   "fieldname": "settlement",
-   "fieldtype": "Link",
-   "label": "Commission Settlement",
-   "options": "Commission Settlement",
-   "read_only": 1
-  },
-  {
-   "fieldname": "accrual_batch",
-   "fieldtype": "Link",
-   "label": "Commission Accrual Batch",
-   "options": "Commission Accrual Batch",
-   "read_only": 1
-  },
-  {
-   "fieldname": "accrued_amount",
-   "fieldtype": "Currency",
-   "label": "Accrued Amount",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "calculation_snapshot",
-   "fieldtype": "Long Text",
-   "label": "Calculation Snapshot",
-   "read_only": 1
-  },
-  {
-   "fieldname": "sales_invoice",
-   "fieldtype": "Link",
-   "label": "Sales Invoice",
-   "options": "Sales Invoice",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_basis",
-   "fieldtype": "Select",
-   "label": "Commission Basis",
-   "options": "Net Total\nGross Profit\nFixed Amount",
-   "read_only": 1
-  },
-  {
-   "fieldname": "commission_basis_amount",
-   "fieldtype": "Currency",
-   "label": "Commission Basis Amount",
-   "read_only": 1,
-   "options": "company_currency"
-  },
-  {
-   "fieldname": "exchange_rate",
-   "fieldtype": "Float",
-   "label": "Exchange Rate",
-   "read_only": 1
-  },
-  {
-   "fieldname": "earned_commission",
-   "fieldtype": "Currency",
-   "label": "Earned Commission",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "payable_amount",
-   "fieldtype": "Currency",
-   "label": "Payable Amount",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "collection_eligible_amount",
-   "fieldtype": "Currency",
-   "label": "Collection Eligible Amount",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "paid_amount",
-   "fieldtype": "Currency",
-   "label": "Paid Amount",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "settled_amount",
-   "fieldtype": "Currency",
-   "label": "Settled Amount (Actual Payout)",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "outstanding_amount",
-   "fieldtype": "Currency",
-   "label": "Outstanding Amount",
-   "read_only": 1,
-   "options": "commission_currency"
-  },
-  {
-   "fieldname": "collection_events",
-   "fieldtype": "Table",
-   "label": "Collection Events",
-   "options": "Commission Collection Event",
-   "read_only": 1
-  },
-  {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Status",
-   "options": "Earned\nAccrued\nPayable\nPartially Paid\nPaid\nReserved\nReversed\nAdjusted",
-   "read_only": 1
-  },
-  {
-   "fieldname": "accrual_status",
-   "fieldtype": "Select",
-   "label": "Accrual Status",
-   "options": "Not Accrued\nPartially Accrued\nAccrued\nReversed",
-   "default": "Not Accrued",
-   "read_only": 1
-  },
-  {
-   "fieldname": "collection_status",
-   "fieldtype": "Select",
-   "label": "Collection Status",
-   "options": "Not Eligible\nPartially Eligible\nEligible",
-   "default": "Not Eligible",
-   "read_only": 1
-  },
-  {
-   "fieldname": "settlement_status",
-   "fieldtype": "Select",
-   "label": "Settlement Status",
-   "options": "Not Reserved\nPartially Reserved\nReserved\nPartially Paid\nPaid",
-   "default": "Not Reserved",
-   "read_only": 1
-  },
-  {
-   "fieldname": "original_entry",
-   "fieldtype": "Link",
-   "label": "Original Entry",
-   "options": "Commission Entry",
-   "read_only": 1
-  },
-  {
-   "fieldname": "remarks",
-   "fieldtype": "Small Text",
-   "label": "Remarks",
-   "read_only": 1
-  }
- ],
- "index_web_pages_for_search": 1,
- "is_submittable": 1,
- "links": [],
- "modified": "2026-01-01 00:00:00.000000",
- "modified_by": "Administrator",
- "module": "Sales Commission Management",
- "name": "Commission Entry",
- "owner": "Administrator",
- "permissions": [
-  {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "System Manager",
-   "share": 1,
-   "write": 1
-  }
- ],
- "sort_field": "modified",
- "sort_order": "DESC",
- "states": [],
- "title_field": "sales_invoice",
- "track_changes": 1,
- "autoname": "naming_series:"
+  "actions": [],
+  "allow_rename": 0,
+  "creation": "2026-01-01 00:00:00.000000",
+  "doctype": "DocType",
+  "editable_grid": 1,
+  "engine": "InnoDB",
+  "field_order": [
+    "naming_series",
+    "event_key",
+    "event_type",
+    "column_break_1",
+    "company",
+    "posting_date",
+    "commission_period",
+    "section_source",
+    "source_doctype",
+    "source_name",
+    "source_row",
+    "column_break_2",
+    "source_payment_entry",
+    "source_payment_reference",
+    "section_invoice",
+    "original_invoice",
+    "return_invoice",
+    "plan",
+    "rule",
+    "column_break_3",
+    "pool_code",
+    "beneficiary_type",
+    "sales_person",
+    "sales_partner",
+    "section_beneficiary_map",
+    "employee",
+    "supplier",
+    "section_item",
+    "item_code",
+    "item_name",
+    "item_group",
+    "column_break_4",
+    "source_qty",
+    "source_uom",
+    "commission_qty",
+    "commission_uom",
+    "section_currency_basis",
+    "transaction_currency",
+    "transaction_basis_amount",
+    "company_currency",
+    "company_basis_amount",
+    "column_break_5",
+    "conversion_rate_snapshot",
+    "commission_to_company_rate",
+    "section_commission",
+    "commission_currency",
+    "commission_rate",
+    "fixed_amount_snapshot",
+    "column_break_6",
+    "earned_delta",
+    "payable_eligible_delta",
+    "reserved_delta",
+    "paid_delta",
+    "section_settlement",
+    "reverses_entry",
+    "settlement",
+    "accrual_batch",
+    "accrued_amount",
+    "accrued_reversal_company_amount",
+    "reversal_journal_entry",
+    "column_break_7",
+    "sales_invoice",
+    "commission_basis",
+    "commission_basis_amount",
+    "section_target_snapshots",
+    "target_net_sales_company_amount",
+    "target_cogs_company_amount",
+    "target_gross_profit_company_amount",
+    "beneficiary_allocation_pct",
+    "exchange_rate",
+    "section_final",
+    "earned_commission",
+    "payable_amount",
+    "collection_eligible_amount",
+    "column_break_8",
+    "paid_amount",
+    "settled_amount",
+    "outstanding_amount",
+    "section_status",
+    "status",
+    "accrual_status",
+    "collection_status",
+    "settlement_status",
+    "column_break_9",
+    "original_entry",
+    "section_audit",
+    "calculation_snapshot",
+    "collection_events",
+    "section_remarks",
+    "remarks",
+    "connections_tab"
+  ],
+  "fields": [
+    {
+      "fieldname": "naming_series",
+      "fieldtype": "Select",
+      "label": "Naming Series",
+      "options": "CE-.YYYY.-.####",
+      "default": "CE-.YYYY.-.####",
+      "hidden": 1,
+      "reqd": 0
+    },
+    {
+      "fieldname": "event_key",
+      "fieldtype": "Data",
+      "label": "Event Key",
+      "unique": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "event_type",
+      "fieldtype": "Select",
+      "label": "Event Type",
+      "options": "Invoice Earned\nCollection\nReturn Adjustment\nCancellation Reversal\nManual Adjustment\nSettlement Reservation\nSettlement Reversal",
+      "read_only": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "column_break_1",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "Company",
+      "read_only": 1,
+      "reqd": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "posting_date",
+      "fieldtype": "Date",
+      "label": "Posting Date",
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "commission_period",
+      "fieldtype": "Link",
+      "label": "Commission Period",
+      "options": "Commission Period",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_source",
+      "fieldtype": "Section Break",
+      "label": "Source Reference"
+    },
+    {
+      "fieldname": "source_doctype",
+      "fieldtype": "Link",
+      "label": "Source DocType",
+      "options": "DocType",
+      "read_only": 1
+    },
+    {
+      "fieldname": "source_name",
+      "fieldtype": "Dynamic Link",
+      "label": "Source Document",
+      "options": "source_doctype",
+      "read_only": 1
+    },
+    {
+      "fieldname": "source_row",
+      "fieldtype": "Data",
+      "label": "Source Row",
+      "read_only": 1
+    },
+    {
+      "fieldname": "column_break_2",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "source_payment_entry",
+      "fieldtype": "Link",
+      "label": "Source Payment Entry",
+      "options": "Payment Entry",
+      "read_only": 1
+    },
+    {
+      "fieldname": "source_payment_reference",
+      "fieldtype": "Data",
+      "label": "Source Payment Reference",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_invoice",
+      "fieldtype": "Section Break",
+      "label": "Invoice Reference"
+    },
+    {
+      "fieldname": "original_invoice",
+      "fieldtype": "Link",
+      "label": "Original Invoice",
+      "options": "Sales Invoice",
+      "read_only": 1
+    },
+    {
+      "fieldname": "return_invoice",
+      "fieldtype": "Link",
+      "label": "Return Invoice",
+      "options": "Sales Invoice",
+      "read_only": 1
+    },
+    {
+      "fieldname": "plan",
+      "fieldtype": "Link",
+      "label": "Commission Plan",
+      "options": "Commission Plan",
+      "read_only": 1
+    },
+    {
+      "fieldname": "rule",
+      "fieldtype": "Link",
+      "label": "Commission Rule",
+      "options": "Commission Rule",
+      "read_only": 1
+    },
+    {
+      "fieldname": "column_break_3",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "pool_code",
+      "fieldtype": "Data",
+      "label": "Pool Code",
+      "read_only": 1
+    },
+    {
+      "fieldname": "beneficiary_type",
+      "fieldtype": "Select",
+      "label": "Beneficiary Type",
+      "options": "Sales Person\nSales Partner",
+      "read_only": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "sales_person",
+      "fieldtype": "Link",
+      "label": "Sales Person",
+      "options": "Sales Person",
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "sales_partner",
+      "fieldtype": "Link",
+      "label": "Sales Partner",
+      "options": "Sales Partner",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_beneficiary_map",
+      "fieldtype": "Section Break",
+      "label": "Beneficiary Mapping"
+    },
+    {
+      "fieldname": "employee",
+      "fieldtype": "Link",
+      "label": "Employee",
+      "options": "Employee",
+      "read_only": 1
+    },
+    {
+      "fieldname": "supplier",
+      "fieldtype": "Link",
+      "label": "Supplier",
+      "options": "Supplier",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_item",
+      "fieldtype": "Section Break",
+      "label": "Item Details"
+    },
+    {
+      "fieldname": "item_code",
+      "fieldtype": "Link",
+      "label": "Item",
+      "options": "Item",
+      "read_only": 1
+    },
+    {
+      "fieldname": "item_name",
+      "fieldtype": "Data",
+      "label": "Item Name",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "item_group",
+      "fieldtype": "Link",
+      "label": "Item Group",
+      "options": "Item Group",
+      "read_only": 1
+    },
+    {
+      "fieldname": "column_break_4",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "source_qty",
+      "fieldtype": "Float",
+      "label": "Source Quantity",
+      "read_only": 1
+    },
+    {
+      "fieldname": "source_uom",
+      "fieldtype": "Link",
+      "label": "Source UOM",
+      "options": "UOM",
+      "read_only": 1
+    },
+    {
+      "fieldname": "commission_qty",
+      "fieldtype": "Float",
+      "label": "Commission Quantity",
+      "read_only": 1
+    },
+    {
+      "fieldname": "commission_uom",
+      "fieldtype": "Link",
+      "label": "Commission UOM",
+      "options": "UOM",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_currency_basis",
+      "fieldtype": "Section Break",
+      "label": "Currency & Basis"
+    },
+    {
+      "fieldname": "transaction_currency",
+      "fieldtype": "Link",
+      "label": "Transaction Currency",
+      "options": "Currency",
+      "read_only": 1
+    },
+    {
+      "fieldname": "transaction_basis_amount",
+      "fieldtype": "Currency",
+      "label": "Transaction Basis Amount",
+      "read_only": 1,
+      "options": "transaction_currency"
+    },
+    {
+      "fieldname": "company_currency",
+      "fieldtype": "Link",
+      "label": "Company Currency",
+      "options": "Currency",
+      "read_only": 1
+    },
+    {
+      "fieldname": "company_basis_amount",
+      "fieldtype": "Currency",
+      "label": "Company Basis Amount",
+      "read_only": 1,
+      "options": "company_currency"
+    },
+    {
+      "fieldname": "column_break_5",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "conversion_rate_snapshot",
+      "fieldtype": "Float",
+      "label": "Conversion Rate Snapshot",
+      "read_only": 1
+    },
+    {
+      "fieldname": "commission_to_company_rate",
+      "fieldtype": "Float",
+      "label": "Commission to Company Rate",
+      "read_only": 1,
+      "default": 1
+    },
+    {
+      "fieldname": "section_commission",
+      "fieldtype": "Section Break",
+      "label": "Commission"
+    },
+    {
+      "fieldname": "commission_currency",
+      "fieldtype": "Link",
+      "label": "Commission Currency",
+      "options": "Currency",
+      "read_only": 1
+    },
+    {
+      "fieldname": "commission_rate",
+      "fieldtype": "Percent",
+      "label": "Commission Rate",
+      "read_only": 1
+    },
+    {
+      "fieldname": "fixed_amount_snapshot",
+      "fieldtype": "Currency",
+      "label": "Fixed Amount Snapshot",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "column_break_6",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "earned_delta",
+      "fieldtype": "Currency",
+      "label": "Earned Delta",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "payable_eligible_delta",
+      "fieldtype": "Currency",
+      "label": "Payable Eligible Delta",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "reserved_delta",
+      "fieldtype": "Currency",
+      "label": "Reserved Delta",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "paid_delta",
+      "fieldtype": "Currency",
+      "label": "Paid Delta",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "section_settlement",
+      "fieldtype": "Section Break",
+      "label": "Settlement"
+    },
+    {
+      "fieldname": "reverses_entry",
+      "fieldtype": "Link",
+      "label": "Reverses Entry",
+      "options": "Commission Entry",
+      "read_only": 1
+    },
+    {
+      "fieldname": "settlement",
+      "fieldtype": "Link",
+      "label": "Commission Settlement",
+      "options": "Commission Settlement",
+      "read_only": 1
+    },
+    {
+      "fieldname": "accrual_batch",
+      "fieldtype": "Link",
+      "label": "Commission Accrual Batch",
+      "options": "Commission Accrual Batch",
+      "read_only": 1
+    },
+    {
+      "fieldname": "accrued_amount",
+      "fieldtype": "Currency",
+      "label": "Accrued Amount",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "accrued_reversal_company_amount",
+      "fieldtype": "Currency",
+      "label": "Accrued Reversal Company Amount",
+      "read_only": 1,
+      "options": "company_currency"
+    },
+    {
+      "fieldname": "reversal_journal_entry",
+      "fieldtype": "Link",
+      "label": "Reversal Journal Entry",
+      "options": "Journal Entry",
+      "read_only": 1
+    },
+    {
+      "fieldname": "column_break_7",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "sales_invoice",
+      "fieldtype": "Link",
+      "label": "Sales Invoice",
+      "options": "Sales Invoice",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "commission_basis",
+      "fieldtype": "Select",
+      "label": "Commission Basis",
+      "options": "Net Total\nGross Profit\nNet Profit\nFixed Amount",
+      "read_only": 1,
+      "description": "Net Profit basis is currently a COGS baseline (Net Sales - COGS); expense allocation pending Phase B."
+    },
+    {
+      "fieldname": "commission_basis_amount",
+      "fieldtype": "Currency",
+      "label": "Commission Basis Amount",
+      "read_only": 1,
+      "options": "company_currency"
+    },
+    {
+      "fieldname": "section_target_snapshots",
+      "fieldtype": "Section Break",
+      "label": "Target Snapshots"
+    },
+    {
+      "fieldname": "target_net_sales_company_amount",
+      "fieldtype": "Currency",
+      "label": "Target Net Sales (Company Currency)",
+      "options": "company_currency",
+      "read_only": 1,
+      "description": "Target-independent net sales snapshot in company currency."
+    },
+    {
+      "fieldname": "target_cogs_company_amount",
+      "fieldtype": "Currency",
+      "label": "Target COGS (Company Currency)",
+      "options": "company_currency",
+      "read_only": 1,
+      "description": "Target-independent posted COGS snapshot in company currency."
+    },
+    {
+      "fieldname": "target_gross_profit_company_amount",
+      "fieldtype": "Currency",
+      "label": "Target Gross Profit (Company Currency)",
+      "options": "company_currency",
+      "read_only": 1,
+      "description": "Target-independent gross profit snapshot in company currency."
+    },
+    {
+      "fieldname": "beneficiary_allocation_pct",
+      "fieldtype": "Percent",
+      "label": "Beneficiary Allocation %",
+      "read_only": 1,
+      "description": "Actual beneficiary allocation percentage for target metrics."
+    },
+    {
+      "fieldname": "exchange_rate",
+      "fieldtype": "Float",
+      "label": "Exchange Rate",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_final",
+      "fieldtype": "Section Break",
+      "label": "Final Amounts"
+    },
+    {
+      "fieldname": "earned_commission",
+      "fieldtype": "Currency",
+      "label": "Earned Commission",
+      "read_only": 1,
+      "options": "commission_currency",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "payable_amount",
+      "fieldtype": "Currency",
+      "label": "Payable Amount",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "collection_eligible_amount",
+      "fieldtype": "Currency",
+      "label": "Collection Eligible Amount",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "column_break_8",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "paid_amount",
+      "fieldtype": "Currency",
+      "label": "Paid Amount",
+      "read_only": 1,
+      "options": "commission_currency",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "settled_amount",
+      "fieldtype": "Currency",
+      "label": "Settled Amount (Actual Payout)",
+      "read_only": 1,
+      "options": "commission_currency"
+    },
+    {
+      "fieldname": "outstanding_amount",
+      "fieldtype": "Currency",
+      "label": "Outstanding Amount",
+      "read_only": 1,
+      "options": "commission_currency",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "section_status",
+      "fieldtype": "Section Break",
+      "label": "Status"
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Status",
+      "options": "Earned\nAccrued\nPayable\nPartially Paid\nPaid\nReserved\nReversed\nAdjusted",
+      "read_only": 1,
+      "in_list_view": 0,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "accrual_status",
+      "fieldtype": "Select",
+      "label": "Accrual Status",
+      "options": "Not Accrued\nPartially Accrued\nAccrued\nReversed",
+      "default": "Not Accrued",
+      "read_only": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "collection_status",
+      "fieldtype": "Select",
+      "label": "Collection Status",
+      "options": "Not Eligible\nPartially Eligible\nEligible",
+      "default": "Not Eligible",
+      "read_only": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "settlement_status",
+      "fieldtype": "Select",
+      "label": "Settlement Status",
+      "options": "Not Reserved\nPartially Reserved\nReserved\nPartially Paid\nPaid",
+      "default": "Not Reserved",
+      "read_only": 1,
+      "in_standard_filter": 1
+    },
+    {
+      "fieldname": "column_break_9",
+      "fieldtype": "Column Break",
+      "label": null
+    },
+    {
+      "fieldname": "original_entry",
+      "fieldtype": "Link",
+      "label": "Original Entry",
+      "options": "Commission Entry",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_audit",
+      "fieldtype": "Section Break",
+      "label": "Audit"
+    },
+    {
+      "fieldname": "calculation_snapshot",
+      "fieldtype": "Long Text",
+      "label": "Calculation Snapshot",
+      "read_only": 1
+    },
+    {
+      "fieldname": "collection_events",
+      "fieldtype": "Table",
+      "label": "Collection Events",
+      "options": "Commission Collection Event",
+      "read_only": 1
+    },
+    {
+      "fieldname": "section_remarks",
+      "fieldtype": "Section Break",
+      "label": "Remarks"
+    },
+    {
+      "fieldname": "remarks",
+      "fieldtype": "Small Text",
+      "label": "Remarks",
+      "read_only": 1
+    },
+    {
+      "fieldname": "connections_tab",
+      "fieldtype": "Tab Break",
+      "label": "Connections",
+      "show_dashboard": 1
+    }
+  ],
+  "index_web_pages_for_search": 1,
+  "is_submittable": 1,
+  "links": [
+    {
+      "group": "Payout",
+      "link_doctype": "Commission Payout Event",
+      "link_fieldname": "commission_entry"
+    }
+  ],
+  "modified": "2026-01-01 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "Sales Commission Management",
+  "name": "Commission Entry",
+  "owner": "Administrator",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "create": 1,
+      "delete": 1,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 1,
+      "write": 1,
+      "submit": 1,
+      "cancel": 1,
+      "amend": 1
+    },
+    {
+      "role": "Commission Manager",
+      "create": 1,
+      "delete": 0,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 1,
+      "submit": 1,
+      "cancel": 1,
+      "amend": 0
+    },
+    {
+      "role": "Accounts Manager",
+      "create": 1,
+      "delete": 0,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 1,
+      "submit": 1,
+      "cancel": 1,
+      "amend": 0
+    },
+    {
+      "role": "Sales Manager",
+      "create": 0,
+      "delete": 0,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 0,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    },
+    {
+      "role": "Sales Person",
+      "create": 0,
+      "delete": 0,
+      "email": 0,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 0,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    },
+    {
+      "role": "Accounts User",
+      "create": 1,
+      "delete": 0,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 1,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "states": [],
+  "title_field": null,
+  "track_changes": 1,
+  "autoname": "naming_series:",
+  "naming_rule": "By \"Naming Series\" field",
+  "icon": "file-text",
+  "search_fields": "company, event_type, status, sales_person, sales_partner",
+  "track_seen": 1
 }

@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -74,7 +74,7 @@ def get_columns():
 
 
 def get_data(filters):
-    flt_filters = {"beneficiary_type": "Sales Partner", "docstatus": ["!=", 2]}
+    flt_filters = {"beneficiary_type": "Sales Partner", "docstatus": 1}
     if filters.get("sales_partner"):
         flt_filters["sales_partner"] = filters["sales_partner"]
     if filters.get("company"):
