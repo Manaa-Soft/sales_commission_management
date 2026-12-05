@@ -1,1 +1,1 @@
-frappe.query_reports["Commission Target Variance by Sales Partner"] = { filters: [] };
+frappe.query_reports["Commission Target Variance by Sales Partner"] = {};

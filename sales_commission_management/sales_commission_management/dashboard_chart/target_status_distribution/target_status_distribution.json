@@ -17,9 +17,9 @@
  "number_of_groups": 0,
  "owner": "Administrator",
  "roles": [],
+ "source": "Target Status Distribution",
  "timeseries": 0,
  "type": "Donut",
  "use_report_chart": 0,
- "method": "sales_commission_management.sales_commission_management.target_performance.chart_target_status_distribution",
  "y_axis": []
 }

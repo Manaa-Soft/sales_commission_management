@@ -16,3 +16,105 @@ class TestCommissionTargetAchievement(_BaseTestCase):
         self.assertTrue(field.hidden)
         self.assertIn("Summary only", field.description or "")
         self.assertIn("not generated", (field.description or "").lower())
+
+    def test_snapshot_fields_exist_on_doctype(self):
+        meta = frappe.get_meta("Commission Target Achievement")
+        expected = {
+            "company": "Link",
+            "expected_progress_pct": "Percent",
+            "pacing_variance_pct": "Percent",
+            "currency_or_uom": "Data",
+            "data_source": "Data",
+        }
+        for fieldname, fieldtype in expected.items():
+            field = meta.get_field(fieldname)
+            self.assertIsNotNone(field, f"missing field {fieldname}")
+            self.assertEqual(field.fieldtype, fieldtype, f"{fieldname} type")
+
+    def test_rebuild_payload_matches_authoritative_engine_row(self):
+        """Persisted snapshot fields must mirror the authoritative compute_rows() output."""
+        from unittest.mock import patch, MagicMock
+        from sales_commission_management.sales_commission_management import target_performance
+
+        row = {
+            "commission_plan": "CP-001",
+            "company": "Test Co",
+            "commission_target": "CT-ROW-001",
+            "beneficiary_type": "Sales Person",
+            "beneficiary": "SP-001",
+            "target_metric": "Net Sales",
+            "period": "Monthly",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+            "fiscal_year": "2026",
+            "target": 1000.0,
+            "target_currency": "USD",
+            "target_uom": None,
+            "currency_or_uom": "USD",
+            "actual": 400.0,
+            "variance": -600.0,
+            "achievement_pct": 40.0,
+            "expected_progress_pct": 50.0,
+            "pacing_variance_pct": -10.0,
+            "remaining": 600.0,
+            "status": "At Risk",
+            "credit_method": "Full Value",
+            "data_source": "Event Ledger",
+            "incomplete": 0,
+        }
+
+        captured = {}
+
+        class FakeDoc:
+            def __init__(self, payload=None):
+                self.payload = payload or {}
+                self.flags = MagicMock()
+                if payload:
+                    self.__dict__.update(payload)
+
+            def update(self, payload):
+                self.payload = payload
+                self.__dict__.update(payload)
+
+            def save(self):
+                captured["saved"] = dict(self.payload)
+
+            def insert(self):
+                captured["inserted"] = dict(self.payload)
+
+        def fake_get_doc(arg):
+            if isinstance(arg, dict):
+                return FakeDoc(arg)
+            return FakeDoc({"name": arg})
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
+             patch.object(target_performance, "compute_rows", return_value=[row]), \
+             patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: False if dt == "Commission Target Achievement" else True), \
+             patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
+             patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
+             patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-04-06 12:00:00"):
+            result = target_performance.rebuild_target_achievements(filters={"commission_plan": "CP-001"})
+
+        self.assertEqual(result["created_or_updated"], 1)
+        payload = captured.get("inserted")
+        self.assertIsNotNone(payload, "expected insert payload to be captured")
+
+        # Persisted snapshot values must match the authoritative engine row.
+        self.assertEqual(payload["company"], row["company"])
+        self.assertEqual(payload["commission_plan"], row["commission_plan"])
+        self.assertEqual(payload["commission_target"], row["commission_target"])
+        self.assertEqual(payload["target_value"], row["target"])
+        self.assertEqual(payload["actual_value"], row["actual"])
+        self.assertEqual(payload["variance"], row["variance"])
+        self.assertEqual(payload["achievement_pct"], row["achievement_pct"])
+        self.assertEqual(payload["expected_progress_pct"], row["expected_progress_pct"])
+        self.assertEqual(payload["pacing_variance_pct"], row["pacing_variance_pct"])
+        self.assertEqual(payload["currency_or_uom"], row["currency_or_uom"])
+        self.assertEqual(payload["data_source"], row["data_source"])
+        self.assertEqual(payload["target_currency"], row["target_currency"])
+        self.assertEqual(payload["target_uom"], row["target_uom"])
+        self.assertEqual(payload["status"], row["status"])
+        self.assertEqual(payload["incomplete"], row["incomplete"])

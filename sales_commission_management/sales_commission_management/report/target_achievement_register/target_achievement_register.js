@@ -1,1 +1,1 @@
-frappe.query_reports["Target Achievement Register"] = { filters: [] };
+frappe.query_reports["Target Achievement Register"] = {};
