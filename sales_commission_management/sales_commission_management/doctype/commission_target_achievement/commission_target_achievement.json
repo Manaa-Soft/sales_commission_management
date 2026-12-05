@@ -30,7 +30,7 @@
   ],
   "fields": [
     {"fieldname": "commission_plan", "fieldtype": "Link", "label": "Commission Plan", "options": "Commission Plan", "in_list_view": 1, "reqd": 1},
-    {"fieldname": "commission_target", "fieldtype": "Link", "label": "Commission Target", "options": "Commission Target", "in_list_view": 1},
+    {"fieldname": "commission_target", "fieldtype": "Data", "label": "Commission Target Row ID", "in_list_view": 1, "read_only": 1, "description": "Name of the Commission Target child row under commission_plan; not a Link because Commission Target is a child DocType."},
     {"fieldname": "beneficiary_type", "fieldtype": "Data", "label": "Beneficiary Type", "in_list_view": 1},
     {"fieldname": "beneficiary", "fieldtype": "Data", "label": "Beneficiary", "in_list_view": 1},
     {"fieldname": "target_metric", "fieldtype": "Data", "label": "Target Metric", "in_list_view": 1},

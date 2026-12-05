@@ -223,10 +223,10 @@
     },
     {
       "fieldname": "rule",
-      "fieldtype": "Link",
-      "label": "Commission Rule",
-      "options": "Commission Rule",
-      "read_only": 1
+      "fieldtype": "Data",
+      "label": "Commission Rule Row ID",
+      "read_only": 1,
+      "description": "Name of the Commission Rule child row under plan; not a Link because Commission Rule is a child DocType."
     },
     {
       "fieldname": "column_break_3",
