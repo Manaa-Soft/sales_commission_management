@@ -150,8 +150,8 @@ def get_commission_summary(
             "exchange_rate",
         ],
         order_by="posting_date desc",
-        limit_start=start,
-        limit_page_length=page_length,
+        offset=start,
+        limit=page_length,
     )
 
     # Return list for backward compatibility with existing API contract.
@@ -201,7 +201,7 @@ def get_commission_totals(
             {"SUM": "outstanding_amount", "as": "outstanding"},
             {"COUNT": "name", "as": "count"},
         ],
-        limit_page_length=1,
+        limit=1,
     )
 
     if not rows:
