@@ -271,3 +271,149 @@ class TestCommissionTargetAchievement(_BaseTestCase):
             row["actual"],
             "refreshed Actual value must be persisted on rebuild",
         )
+
+
+class TestRebuildFiscalYearSemantics(_BaseTestCase):
+    """Regression: synchronous and background rebuilds share Fiscal Year semantics."""
+
+    def test_sync_rebuild_passes_trusted_explicit_fiscal_year(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_run(*args, **kwargs):
+            captured.update(kwargs)
+            return {"created_or_updated": 0, "removed": 0, "stale_deletion": "disabled"}
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kw: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"company": "Test Co", "fiscal_year": "FY-2026"}), \
+             patch.object(target_performance, "_run_rebuild", side_effect=fake_run):
+            target_performance.rebuild_target_achievements(
+                filters={"company": "Test Co", "fiscal_year": "FY-2026"},
+                run_in_background=0,
+            )
+
+        self.assertEqual(captured.get("user_selected_fiscal_year"), 1)
+
+    def test_sync_rebuild_passes_trusted_implicit_fiscal_year(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_run(*args, **kwargs):
+            captured.update(kwargs)
+            return {"created_or_updated": 0, "removed": 0, "stale_deletion": "disabled"}
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kw: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"company": "Test Co"}), \
+             patch.object(target_performance, "_run_rebuild", side_effect=fake_run):
+            target_performance.rebuild_target_achievements(
+                filters={"company": "Test Co"},
+                run_in_background=0,
+            )
+
+        self.assertEqual(captured.get("user_selected_fiscal_year"), 0)
+
+    def test_background_rebuild_passes_trusted_flag(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_enqueue(*args, **kwargs):
+            captured.update(kwargs)
+            return "job-1"
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kw: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"company": "Test Co", "fiscal_year": "FY-2026"}), \
+             patch.object(target_performance.frappe, "enqueue", side_effect=fake_enqueue):
+            result = target_performance.rebuild_target_achievements(
+                filters={"company": "Test Co", "fiscal_year": "FY-2026"},
+                run_in_background=1,
+            )
+
+        self.assertTrue(result.get("queued"))
+        self.assertEqual(captured.get("user_selected_fiscal_year"), 1)
+
+    def test_legacy_marker_preserved_before_normalization(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_compute(scope_filters, **kwargs):
+            captured["scope"] = scope_filters
+            captured["kwargs"] = kwargs
+            return []
+
+        # Real normalizer must run (it strips the marker) so the test proves the
+        # legacy marker was captured before normalization.
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
+             patch.object(target_performance.frappe.db, "commit"), \
+             patch.object(target_performance.frappe.db, "savepoint"), \
+             patch.object(target_performance.frappe.db, "rollback"), \
+             patch.object(target_performance.frappe.db, "release_savepoint"), \
+             patch.object(target_performance.frappe.db, "has_column", return_value=False), \
+             patch.object(target_performance.frappe, "get_list", return_value=[]), \
+             patch.object(target_performance.frappe, "get_meta"), \
+             patch.object(target_performance.frappe, "log_error"), \
+             patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-01-01 00:00:00"), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"company": "Test Co", "fiscal_year": "FY-2026"}), \
+             patch.object(target_performance, "compute_rows", side_effect=fake_compute):
+            target_performance._run_rebuild(
+                filters={"fiscal_year": "FY-2026", "user_selected_fiscal_year": 0},
+                allow_delete_stale=0,
+            )
+
+        # Marker=0 means implicit (auto-resolved) FY; must not be treated as explicit.
+        self.assertIs(captured["kwargs"].get("user_selected_fiscal_year"), False)
+
+    def test_client_marker_ignored_by_normalizer(self):
+        # Normalizer must drop user_selected_fiscal_year from public surface.
+        from sales_commission_management.sales_commission_management import target_performance
+        clean = target_performance._normalize_report_filters(
+            {"company": "Test Co", "fiscal_year": "FY-2026", "user_selected_fiscal_year": 1},
+            allow_per_invoice=True,
+        )
+        self.assertNotIn("user_selected_fiscal_year", clean)
+
+    def test_client_marker_without_fiscal_year_ignored(self):
+        # Marker alone must not make an absent FY look explicitly selected.
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_run(*args, **kwargs):
+            captured.update(kwargs)
+            return {"created_or_updated": 0, "removed": 0, "stale_deletion": "disabled"}
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"company": "Test Co"}), \
+             patch.object(target_performance, "_run_rebuild", side_effect=fake_run):
+            target_performance.rebuild_target_achievements(
+                filters={"company": "Test Co", "user_selected_fiscal_year": 1},
+                run_in_background=0,
+            )
+
+        self.assertEqual(captured.get("user_selected_fiscal_year"), 0)
+
+    def test_whitespace_fiscal_year_treated_absent(self):
+        from sales_commission_management.sales_commission_management import target_performance
+        clean = target_performance._normalize_report_filters(
+            {"company": "Test Co", "fiscal_year": "   "},
+            allow_per_invoice=True,
+        )
+        self.assertNotIn("fiscal_year", clean)

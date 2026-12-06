@@ -2802,8 +2802,11 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             "user": frappe.session.user,
         }
 
-    return _run_rebuild(scope_filters, allow_delete_stale=0)
-
+    return _run_rebuild(
+        scope_filters,
+        allow_delete_stale=0,
+        user_selected_fiscal_year=1 if explicitly_selected_fiscal_year else 0,
+    )
 
 def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=None):
     """Rebuild Commission Target Achievement records deterministically.
@@ -2836,12 +2839,16 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
             filters = frappe.parse_json(filters)
         except Exception:
             frappe.throw(_("Invalid rebuild filters."))
+    # Capture the legacy marker BEFORE normalization, since the normalizer
+    # no longer exposes it on the public filter surface. Older queued jobs
+    # (029f869) carried the marker inside filters.
+    legacy_marker = filters.get("user_selected_fiscal_year") if isinstance(filters, dict) else None
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
 
     if user_selected_fiscal_year is None:
         # Legacy fallback for direct callers / older queued jobs.
-        if "user_selected_fiscal_year" in (filters or {}):
-            user_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
+        if legacy_marker is not None:
+            user_selected_fiscal_year = bool(cint(legacy_marker))
         else:
             user_selected_fiscal_year = bool(filters.get("fiscal_year"))
     else:
@@ -3253,6 +3260,7 @@ def compute_target_variance_rows(filters=None, dimension="beneficiary"):
 
 def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
     """Build deterministic, non-empty scope filters for achievement rebuild."""
+    legacy_marker = filters.get("user_selected_fiscal_year") if isinstance(filters, dict) else None
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
     scope = {}
     plan_names = None
@@ -3346,9 +3354,11 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
     if explicitly_selected_fiscal_year is None:
-        # Fall back to the server-derived marker carried in filters, then to
+        # Fall back to the legacy marker captured before normalization, then to
         # presence-based inference for legacy callers.
-        if "user_selected_fiscal_year" in filters:
+        if legacy_marker is not None:
+            explicitly_selected_fiscal_year = bool(cint(legacy_marker))
+        elif "user_selected_fiscal_year" in filters:
             explicitly_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
         else:
             explicitly_selected_fiscal_year = bool(fiscal_year_filter)
