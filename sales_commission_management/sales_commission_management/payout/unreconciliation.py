@@ -133,7 +133,7 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
     source_rate = None
 
     for (rdt, rname) in removed:
-        diag = diagnostics.get((rdt, rname)) or diagnostics.get((rdt, rname)) or {}
+        diag = diagnostics.get((rdt, rname)) or {}
         # diagnostics keys may be tuples; ensure lookup
         if not diag:
             for k, v in diagnostics.items():
@@ -855,12 +855,12 @@ def handle_payment_entry_update_after_submit(doc, method=None):
         if after_amt < before_amt - 0.000001:
             if rname not in removed_supplier:
                 removed_supplier.append(rname)
-            before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
+            before_rows_by_invoice[(rdt, rname)] = _before_rows_for(before, rdt, rname)
         elif after_amt > before_amt + 0.000001:
             if rname not in increased_supplier:
                 increased_supplier.append(rname)
-                if rname not in before_rows_by_invoice:
-                    before_rows_by_invoice[rname] = _before_rows_for(before, rdt, rname)
+                if (rdt, rname) not in before_rows_by_invoice:
+                    before_rows_by_invoice[(rdt, rname)] = _before_rows_for(before, rdt, rname)
 
     # Customer-side decreases (existing behaviour).
     increased_customer = []  # (rdt, rname)
@@ -904,7 +904,7 @@ def handle_payment_entry_update_after_submit(doc, method=None):
         pseudo.flags = type("F", (), {})()
         pseudo.flags.unreconcile_reference_snapshot = {}
         for (rdt, rname) in removed_customer:
-            pseudo.flags.unreconcile_reference_snapshot[(rdt, rname)] = before_rows_by_invoice.get(rname) or _before_rows_for(before, rdt, rname)
+            pseudo.flags.unreconcile_reference_snapshot[(rdt, rname)] = before_rows_by_invoice.get((rdt, rname)) or _before_rows_for(before, rdt, rname)
         pseudo.name = "PE-UPDATE-{}".format(pe_name)
         pseudo.operation_token = _get_attr(pe, "modified", None) or pe_name
         try:
@@ -936,7 +936,7 @@ def handle_payment_entry_update_after_submit(doc, method=None):
             pseudo.flags = type("F", (), {})()
             pseudo.flags.unreconcile_reference_snapshot = {}
             for rname in removed_supplier:
-                pseudo.flags.unreconcile_reference_snapshot[("Purchase Invoice", rname)] = before_rows_by_invoice.get(rname, [])
+                pseudo.flags.unreconcile_reference_snapshot[("Purchase Invoice", rname)] = before_rows_by_invoice.get(("Purchase Invoice", rname), [])
             pseudo.name = "PE-UPDATE-{}".format(pe_name)
             try:
                 _handle_supplier_unreconciliation(pe, pseudo)

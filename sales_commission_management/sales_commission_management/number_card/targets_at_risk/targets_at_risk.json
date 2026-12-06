@@ -1,0 +1,22 @@
+{
+    "creation":  "2026-01-01 00:00:00.000000",
+    "docstatus":  0,
+    "doctype":  "Number Card",
+    "dynamic_filters_json":  "[]",
+    "filters_json":  "[]",
+    "function":  "Count",
+    "idx":  0,
+    "is_public":  1,
+    "is_standard":  1,
+    "label":  "Targets At Risk",
+    "modified":  "2026-01-01 00:00:00.000000",
+    "modified_by":  "Administrator",
+    "module":  "Sales Commission Management",
+    "name":  "Targets At Risk",
+    "owner":  "Administrator",
+    "show_percentage_stats":  0,
+    "stats_time_interval":  "Monthly",
+    "type":  "Custom",
+    "method":  "sales_commission_management.sales_commission_management.target_performance.number_card_at_risk_targets",
+    "document_type":  "Commission Plan"
+}

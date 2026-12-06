@@ -6,6 +6,7 @@
   "engine": "InnoDB",
   "field_order": [
     "commission_plan",
+    "company",
     "commission_target",
     "beneficiary_type",
     "beneficiary",
@@ -17,40 +18,178 @@
     "target_value",
     "target_currency",
     "target_uom",
+    "currency_or_uom",
     "actual_value",
     "variance",
     "achievement_pct",
+    "expected_progress_pct",
+    "pacing_variance_pct",
     "remaining",
     "status",
     "credit_method",
+    "data_source",
     "incomplete",
     "calculated_on",
     "summary_only_notice",
     "details"
   ],
   "fields": [
-    {"fieldname": "commission_plan", "fieldtype": "Link", "label": "Commission Plan", "options": "Commission Plan", "in_list_view": 1, "reqd": 1},
-    {"fieldname": "commission_target", "fieldtype": "Data", "label": "Commission Target Row ID", "in_list_view": 1, "read_only": 1, "description": "Name of the Commission Target child row under commission_plan; not a Link because Commission Target is a child DocType."},
-    {"fieldname": "beneficiary_type", "fieldtype": "Data", "label": "Beneficiary Type", "in_list_view": 1},
-    {"fieldname": "beneficiary", "fieldtype": "Data", "label": "Beneficiary", "in_list_view": 1},
-    {"fieldname": "target_metric", "fieldtype": "Data", "label": "Target Metric", "in_list_view": 1},
-    {"fieldname": "period", "fieldtype": "Data", "label": "Period", "in_list_view": 1},
-    {"fieldname": "period_from", "fieldtype": "Date", "label": "Period From"},
-    {"fieldname": "period_to", "fieldtype": "Date", "label": "Period To"},
-    {"fieldname": "fiscal_year", "fieldtype": "Link", "label": "Fiscal Year", "options": "Fiscal Year"},
-    {"fieldname": "target_value", "fieldtype": "Float", "label": "Target"},
-    {"fieldname": "target_currency", "fieldtype": "Link", "label": "Target Currency", "options": "Currency"},
-    {"fieldname": "target_uom", "fieldtype": "Link", "label": "Target UOM", "options": "UOM"},
-    {"fieldname": "actual_value", "fieldtype": "Float", "label": "Actual"},
-    {"fieldname": "variance", "fieldtype": "Float", "label": "Variance"},
-    {"fieldname": "achievement_pct", "fieldtype": "Percent", "label": "Achievement %"},
-    {"fieldname": "remaining", "fieldtype": "Float", "label": "Remaining"},
-    {"fieldname": "status", "fieldtype": "Data", "label": "Status", "in_list_view": 1},
-    {"fieldname": "credit_method", "fieldtype": "Data", "label": "Credit Method"},
-    {"fieldname": "incomplete", "fieldtype": "Check", "label": "Incomplete"},
-    {"fieldname": "calculated_on", "fieldtype": "Datetime", "label": "Calculated On"},
-    {"fieldname": "summary_only_notice", "fieldtype": "HTML", "label": "", "options": "<p class=\"text-muted\"><strong>Summary only:</strong> Drill-down detail rows are not generated in this phase; do not rely on this record for audit traceability.</p>"},
-    {"fieldname": "details", "fieldtype": "Table", "label": "Details (Summary Only)", "options": "Commission Target Achievement Detail", "read_only": 1, "hidden": 1, "description": "Summary only. Drill-down detail rows are not generated in this phase; do not rely on this table for audit traceability."}
+    {
+      "fieldname": "commission_plan",
+      "fieldtype": "Link",
+      "label": "Commission Plan",
+      "options": "Commission Plan",
+      "in_list_view": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "commission_target",
+      "fieldtype": "Data",
+      "label": "Commission Target Row ID",
+      "in_list_view": 1,
+      "read_only": 1,
+      "description": "Name of the Commission Target child row under commission_plan; not a Link because Commission Target is a child DocType."
+    },
+    {
+      "fieldname": "beneficiary_type",
+      "fieldtype": "Data",
+      "label": "Beneficiary Type",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "beneficiary",
+      "fieldtype": "Data",
+      "label": "Beneficiary",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "target_metric",
+      "fieldtype": "Data",
+      "label": "Target Metric",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "period",
+      "fieldtype": "Data",
+      "label": "Period",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "period_from",
+      "fieldtype": "Date",
+      "label": "Period From"
+    },
+    {
+      "fieldname": "period_to",
+      "fieldtype": "Date",
+      "label": "Period To"
+    },
+    {
+      "fieldname": "fiscal_year",
+      "fieldtype": "Link",
+      "label": "Fiscal Year",
+      "options": "Fiscal Year"
+    },
+    {
+      "fieldname": "target_value",
+      "fieldtype": "Float",
+      "label": "Target"
+    },
+    {
+      "fieldname": "target_currency",
+      "fieldtype": "Link",
+      "label": "Target Currency",
+      "options": "Currency"
+    },
+    {
+      "fieldname": "target_uom",
+      "fieldtype": "Link",
+      "label": "Target UOM",
+      "options": "UOM"
+    },
+    {
+      "fieldname": "actual_value",
+      "fieldtype": "Float",
+      "label": "Actual"
+    },
+    {
+      "fieldname": "variance",
+      "fieldtype": "Float",
+      "label": "Variance"
+    },
+    {
+      "fieldname": "achievement_pct",
+      "fieldtype": "Percent",
+      "label": "Achievement %"
+    },
+    {
+      "fieldname": "remaining",
+      "fieldtype": "Float",
+      "label": "Remaining"
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Data",
+      "label": "Status",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "credit_method",
+      "fieldtype": "Data",
+      "label": "Credit Method"
+    },
+    {
+      "fieldname": "incomplete",
+      "fieldtype": "Check",
+      "label": "Incomplete"
+    },
+    {
+      "fieldname": "calculated_on",
+      "fieldtype": "Datetime",
+      "label": "Calculated On"
+    },
+    {
+      "fieldname": "summary_only_notice",
+      "fieldtype": "HTML",
+      "label": "",
+      "options": "<p class=\"text-muted\"><strong>Summary only:</strong> Drill-down detail rows are not generated in this phase; do not rely on this record for audit traceability.</p>"
+    },
+    {
+      "fieldname": "details",
+      "fieldtype": "Table",
+      "label": "Details (Summary Only)",
+      "options": "Commission Target Achievement Detail",
+      "read_only": 1,
+      "hidden": 1,
+      "description": "Summary only. Drill-down detail rows are not generated in this phase; do not rely on this table for audit traceability."
+    },
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "Company",
+      "in_list_view": 0
+    },
+    {
+      "fieldname": "expected_progress_pct",
+      "fieldtype": "Percent",
+      "label": "Expected Progress %"
+    },
+    {
+      "fieldname": "pacing_variance_pct",
+      "fieldtype": "Percent",
+      "label": "Pacing Variance %"
+    },
+    {
+      "fieldname": "currency_or_uom",
+      "fieldtype": "Data",
+      "label": "Currency / UOM"
+    },
+    {
+      "fieldname": "data_source",
+      "fieldtype": "Data",
+      "label": "Data Source"
+    }
   ],
   "links": [],
   "modified": "2026-01-01 00:00:00.000000",
@@ -59,8 +198,66 @@
   "name": "Commission Target Achievement",
   "owner": "Administrator",
   "permissions": [
-    {"role": "System Manager", "create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "share": 1, "write": 1, "submit": 0, "cancel": 0, "amend": 0},
-    {"role": "Commission Manager", "create": 1, "delete": 0, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "share": 0, "write": 1, "submit": 0, "cancel": 0, "amend": 0}
+    {
+      "role": "System Manager",
+      "create": 1,
+      "delete": 1,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 1,
+      "write": 1,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    },
+    {
+      "role": "Commission Manager",
+      "create": 1,
+      "delete": 0,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 1,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    },
+    {
+      "role": "Accounts Manager",
+      "create": 0,
+      "delete": 0,
+      "email": 0,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 0,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    },
+    {
+      "role": "Sales Manager",
+      "create": 0,
+      "delete": 0,
+      "email": 0,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "share": 0,
+      "write": 0,
+      "submit": 0,
+      "cancel": 0,
+      "amend": 0
+    }
   ],
   "sort_field": "modified",
   "sort_order": "DESC",

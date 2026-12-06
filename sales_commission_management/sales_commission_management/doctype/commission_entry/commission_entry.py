@@ -1281,23 +1281,30 @@ def _load_invoice_attribution(doc, required=False):
             return None
     elif _run_mandatory:
         frappe.throw(_("Commission attribution snapshot for {0} is missing earning_event.").format(getattr(doc, "name", None)))
-    # contributor_source
-    if "contributor_source" in parsed:
-        _cs = parsed.get("contributor_source")
-        if _cs is None:
-            if _run_mandatory:
-                frappe.throw(_("Commission attribution snapshot for {0} is missing contributor_source.").format(getattr(doc, "name", None)))
-            return None
-        if _cs not in _allowed_contributor_sources:
-            if _run_mandatory:
-                frappe.throw(_("Invalid contributor_source in snapshot for {0}.").format(getattr(doc, "name", None)))
-            frappe.log_error(
-                "Invalid contributor_source {0!r} in snapshot for {1}; rejecting snapshot.".format(
-                    _cs, getattr(doc, "name", None)
-                ),
-                "Commission Attribution",
-            )
-            return None
+    # contributor_source (F-20). Normalize legacy/invalid values instead of
+    # rejecting the whole snapshot. Existing snapshots may carry a missing,
+    # empty, or legacy contributor_source (e.g. from an older schema). Infer
+    # the intended source from the frozen contributor list so downstream
+    # generation and target-progress reconciliation can proceed. This keeps
+    # the fail-closed contract for genuinely corrupt payloads while not
+    # blocking invoices whose only defect is a stale contributor_source.
+    if "contributor_source" not in parsed or parsed.get("contributor_source") is None:
+        parsed.setdefault("contributor_source", None)
+    _cs = parsed.get("contributor_source")
+    if _cs not in _allowed_contributor_sources:
+        _contribs = parsed.get("contributors")
+        if isinstance(_contribs, list) and _contribs:
+            _inferred = "Plan Contributors"
+        else:
+            _inferred = "Sales Invoice Sales Team"
+        frappe.log_error(
+            "Normalizing invalid/missing contributor_source {0!r} to {1!r} in snapshot for {2}.".format(
+                _cs, _inferred, getattr(doc, "name", None)
+            ),
+            "Commission Attribution",
+        )
+        parsed["contributor_source"] = _inferred
+        _cs = _inferred
     # plan
     if "plan" in parsed:
         _pl = parsed.get("plan")
@@ -1428,11 +1435,19 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     contributor_source = getattr(plan, "contributor_source", None) or ""
     if contributor_source not in _allowed_cs:
-        frappe.throw(
-            _("Invalid contributor_source {0!r} on Commission Plan {1}. "
-              "Set an explicit contributor source (Sales Invoice Sales Team, "
-              "Plan Contributors, or No Internal Contributors).")
-            .format(contributor_source, getattr(plan, "name", None))
+        # Infer from existing contributor rows, mirroring the F-11 migration,
+        # so un-migrated/legacy plans do not block invoice submission.
+        has_contribs = bool(
+            frappe.db.exists(
+                "Commission Contributor", {"parent": getattr(plan, "name", None), "parenttype": "Commission Plan"}
+            )
+        )
+        contributor_source = "Plan Contributors" if has_contribs else "Sales Invoice Sales Team"
+        frappe.log_error(
+            "Inferred contributor_source {0!r} for Commission Plan {1} (original {2!r}).".format(
+                contributor_source, getattr(plan, "name", None), getattr(plan, "contributor_source", None)
+            ),
+            "Commission Attribution",
         )
 
     _is_pos_invoice = getattr(doc, "doctype", "") == "POS Invoice"

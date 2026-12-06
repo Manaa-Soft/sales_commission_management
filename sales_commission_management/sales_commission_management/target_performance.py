@@ -8,7 +8,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, nowdate
+from frappe.utils import cint, cstr, flt, getdate, nowdate
 from datetime import date, timedelta
 
 _MONTH_NAMES = [
@@ -667,26 +667,16 @@ def _target_progress_cutover_date():
 
     Blank/None = legacy behavior (explicitly not configured).
     Read errors fail closed to avoid silently disabling a configured cutover.
-    Missing-field schema errors are treated as not configured (pre-migration).
     """
     try:
-        raw = frappe.db.get_value(
-            "Singles",
-            {"doctype": "Commission Settings", "field": "target_progress_cutover_date"},
-            "value",
+        raw = frappe.db.get_single_value(
+            "Commission Settings", "target_progress_cutover_date"
         )
     except Exception as e:
-        msg = str(e).lower()
-        # Pre-migration missing field/column: treat as not configured.
-        if (
-            "target_progress_cutover_date" in msg
-            and ("unknown column" in msg or "no such column" in msg or "does not exist" in msg or "programmingerror" in msg)
-        ):
-            return None
         frappe.throw(
-            _("Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})").format(
-                e
-            )
+            _(
+                "Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})"
+            ).format(e)
         )
     if raw is None or not str(raw).strip():
         return None
@@ -700,6 +690,9 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     """
     incomplete = False
     target_metric = target.get("target_metric")
+    # Quantity targets without a valid UOM cannot be safely aggregated.
+    if target_metric == "Quantity" and not (target.get("target_uom") or "").strip():
+        return 0.0, True
     qfilters = {
         "commission_target_row_id": target.get("name"),
         "commission_plan": target.get("parent"),
@@ -714,7 +707,7 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         filters=qfilters,
         fields=[
             "name", "event_type", "calculation_status", "credited_amount", "credited_quantity",
-            "target_currency", "target_uom", "is_reversal", "reverses_event", "posting_date",
+            "target_currency", "target_uom", "source_uom", "is_reversal", "reverses_event", "posting_date",
             "target_config_hash", "commission_target_row_id", "commission_plan",
         ],
         limit_page_length=0,
@@ -728,8 +721,93 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         # Fail closed: cannot verify config compatibility.
         return 0.0, True
 
+    # Only *Correction* events supersede their original (replacement semantics).
+    # Return Reversal / Cancellation Reversal events are additive movements and
+    # must NOT drop their originals from the bucket total.
+    # Cycle guard: a correction chain that loops must not wipe out every event.
+    correction_links = {}
+    children_by_predecessor = {}
+    for ev in rows:
+        if (ev.get("event_type") or "").strip() == "Correction" and ev.get("reverses_event"):
+            name = (ev.get("name") or "").strip()
+            pred = (ev.get("reverses_event") or "").strip()
+            correction_links[name] = pred
+            children_by_predecessor.setdefault(pred, []).append(name)
+    # Detect branches: multiple corrections sharing one predecessor.
+    branch_predecessors = {p for p, kids in children_by_predecessor.items() if len(kids) > 1}
+    branch_correction_names = {
+        name for pred in branch_predecessors for name in (children_by_predecessor.get(pred) or [])
+    }
+    if branch_predecessors:
+        incomplete = True
+        try:
+            frappe.log_error(
+                title="Commission Target Progress Event correction branch",
+                message=_canonical_json({
+                    "branch_predecessors": sorted(branch_predecessors),
+                    "children": {p: children_by_predecessor.get(p) for p in branch_predecessors},
+                }),
+            )
+        except Exception:
+            pass
+    # Detect cycles and exclude any link that participates in one.
+    cyclic = set()
+    for start in list(correction_links.keys()):
+        seen = set()
+        cur = start
+        path = []
+        while cur and cur in correction_links:
+            if cur in seen:
+                # cycle found
+                cyclic.update(path[path.index(cur):] if cur in path else path)
+                break
+            seen.add(cur)
+            path.append(cur)
+            cur = correction_links[cur]
+    if cyclic:
+        incomplete = True
+        try:
+            frappe.log_error(
+                title="Commission Target Progress Event correction cycle",
+                message=_canonical_json({"cyclic_events": sorted(cyclic)}),
+            )
+        except Exception:
+            pass
+    # Invalid correction records must not contribute to the achievement total.
+    invalid_corrections = set(cyclic | branch_correction_names)
+    # Propagate invalidity through the correction graph: if a correction is part
+    # of a branch or cycle, all of its downstream correction descendants must
+    # also be excluded (they are ambiguous by inheritance).
+    changed = True
+    while changed:
+        changed = False
+        for name in list(invalid_corrections):
+            for child in (children_by_predecessor.get(name) or []):
+                if child not in invalid_corrections:
+                    invalid_corrections.add(child)
+                    changed = True
+    reversed_names = set()
+    for ev in rows:
+        if (ev.get("event_type") or "").strip() != "Correction" or not ev.get("reverses_event"):
+            continue
+        name = (ev.get("name") or "").strip()
+        pred = (ev.get("reverses_event") or "").strip()
+        if name in invalid_corrections:
+            continue
+        if pred in branch_predecessors:
+            continue
+        if pred in cyclic:
+            continue
+        reversed_names.add(pred)
     total = 0.0
     for ev in rows:
+        if (ev.get("name") or "").strip() and (ev.get("name") or "").strip() in reversed_names:
+            # Superseded by a later correction event; skip entirely.
+            continue
+        if (ev.get("name") or "").strip() in invalid_corrections:
+            # Cyclic/branched correction: do not count; bucket already marked incomplete.
+            incomplete = True
+            continue
         ev_hash = (ev.get("target_config_hash") or "").strip()
         if not ev_hash or ev_hash != expected_hash:
             # Configuration changed or unknown; do not mix incompatible events.
@@ -750,6 +828,11 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         if target_metric == "Quantity":
             val = ev.get("credited_quantity")
             if val is None:
+                incomplete = True
+                continue
+            # Source UOM must be known; otherwise the credited quantity is
+            # ambiguous and must not contribute.
+            if not (ev.get("source_uom") or "").strip():
                 incomplete = True
                 continue
             total += flt(val)
@@ -784,6 +867,10 @@ def _partition_bucket_by_cutover(bfrom, bto, cutover_date):
 def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method, target_currency, target_uom, company_currency, plan):
     """Legacy Stage 1 aggregation from Commission Entries (pre-cutover)."""
     incomplete = False
+    # Quantity targets without a valid UOM cannot be safely aggregated; mark
+    # the whole bucket incomplete rather than adding raw quantities.
+    if target_metric == "Quantity" and not (target_uom or "").strip():
+        return 0.0, True
     # entries
     entries = _fetch_entries(
         filters,
@@ -953,7 +1040,10 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
         if target_metric == "Quantity":
             qty = flt(e.get("source_qty") or e.get("commission_qty") or 0)
             from_uom = e.get("source_uom") or e.get("commission_uom")
-            if target_uom and from_uom and from_uom != target_uom:
+            if not target_uom or not from_uom:
+                incomplete = True
+                continue
+            if from_uom != target_uom:
                 factor = _conversion_factor_item_to_uom(ec, from_uom, target_uom)
                 if factor is None:
                     incomplete = True
@@ -1123,6 +1213,21 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
 
     return total_metric, incomplete
 
+
+# Re-export repair helpers for convenience/import compatibility.
+try:
+    from sales_commission_management.sales_commission_management.target_progress import (
+        repair_invoice_target_progress_events,
+        repair_target_progress_event,
+        repair_progress_event,
+        repair_target_progress,
+        repair_incomplete_progress_event,
+        recompute_invoice_target_progress_events,
+        recompute_target_progress_events,
+    )
+except Exception:
+    pass
+
 def compute_rows(filters=None, aggregation_mode=None):
     filters = filters or {}
     if not aggregation_mode:
@@ -1131,22 +1236,108 @@ def compute_rows(filters=None, aggregation_mode=None):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
-    if fiscal_year_filter and (not from_date or not to_date):
-        fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter)
-        if fy_start and fy_end:
-            from_date = from_date or fy_start
-            to_date = to_date or fy_end
+    # Resolve an explicit effective Company up front. A missing Company filter
+    # must never silently widen the report to every company's plans; the user's
+    # default Company is used, and the report is scoped to it. An all-company
+    # report is a deliberate mode, not an accident of a missing filter.
+    company = filters.get("company")
+    if not company:
+        try:
+            company = frappe.defaults.get_user_default("Company")
+        except Exception:
+            company = None
+    if not company:
+        frappe.throw(
+            _("Please select a Company to calculate target performance."),
+            frappe.ValidationError,
+        )
+    filters["company"] = company
+
+    # Server-side resolution of the active Fiscal Year for the company when no
+    # fiscal year and no complete date range are supplied. Fail closed: never
+    # silently fall back to the calendar year or assume a shared Fiscal Year.
+    auto_resolve_attempted = False
+    if not fiscal_year_filter and (not from_date or not to_date):
+        auto_resolve_attempted = True
+        try:
+            from erpnext.accounts.utils import get_fiscal_year as _get_fy
+
+            fy = _get_fy(date=getdate(nowdate()), company=company, raise_on_missing=False)
+            if isinstance(fy, (tuple, list)) and fy:
+                fiscal_year_filter = fy[0]
+            elif isinstance(fy, str) and fy:
+                fiscal_year_filter = fy
+            else:
+                # raise_on_missing=False returns False when no applicable FY exists.
+                frappe.throw(
+                    _("No active Fiscal Year found for company {0}.").format(company),
+                    frappe.ValidationError,
+                )
+        except frappe.ValidationError:
+            raise
+        except Exception as e:
+            frappe.throw(
+                _("Unable to resolve Fiscal Year for company {0}: {1}").format(company, e),
+                frappe.ValidationError,
+            )
+    if fiscal_year_filter:
+        filters["fiscal_year"] = fiscal_year_filter
+        # Verify the selected Fiscal Year is applicable to the effective Company.
+        try:
+            from erpnext.accounts.utils import get_fiscal_years as _get_fys
+
+            applicable = _get_fys(None, fiscal_year_filter, company=company)
+        except Exception as e:
+            frappe.throw(
+                _("Unable to verify Fiscal Year {0} for company {1}: {2}").format(
+                    fiscal_year_filter, company, e
+                ),
+                frappe.ValidationError,
+            )
+        if not applicable:
+            frappe.throw(
+                _("Fiscal Year {0} is not applicable to company {1}.").format(
+                    fiscal_year_filter, company
+                ),
+                frappe.ValidationError,
+            )
+    # Resolve missing dates from the selected Fiscal Year, but clamp any
+    # user-supplied date into that Fiscal Year so a partial range cannot pull
+    # actual achievement from outside the selected Fiscal Year.
+    if fiscal_year_filter:
+        fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter, company)
+        if not fy_start or not fy_end:
+            frappe.throw(
+                _("Unable to determine the boundaries of Fiscal Year {0}.").format(
+                    fiscal_year_filter
+                ),
+                frappe.ValidationError,
+            )
+        if not from_date:
+            from_date = fy_start
+        if not to_date:
+            to_date = fy_end
+        if from_date:
+            from_date = max(getdate(from_date), fy_start)
+        if to_date:
+            to_date = min(getdate(to_date), fy_end)
     if not from_date or not to_date:
-        today = date.today()
-        from_date = from_date or date(today.year, 1, 1)
-        to_date = to_date or date(today.year, 12, 31)
+        if auto_resolve_attempted:
+            frappe.throw(
+                _("Fiscal Year could not be resolved for the reporting period."),
+                frappe.ValidationError,
+            )
+        return []
     from_date = getdate(from_date)
     to_date = getdate(to_date)
+    if from_date > to_date:
+        frappe.throw(
+            _("Invalid reporting window: From Date is after To Date."),
+            frappe.ValidationError,
+        )
 
     # Fetch targets
     tf = {"docstatus": ["!=", 2]}
-    if filters.get("commission_plan"):
-        tf["parent"] = filters["commission_plan"]
     if filters.get("beneficiary_type"):
         tf["beneficiary_type"] = filters["beneficiary_type"]
     if filters.get("target_metric"):
@@ -1161,19 +1352,32 @@ def compute_rows(filters=None, aggregation_mode=None):
         tf["sales_person"] = filters["sales_person"]
     if filters.get("sales_partner"):
         tf["sales_partner"] = filters["sales_partner"]
+    # Generic beneficiary filter (used by number cards / APIs). Map to the
+    # configured target beneficiary; group descendant evidence remains available.
+    if filters.get("beneficiary") and not filters.get("sales_person") and not filters.get("sales_partner"):
+        if filters.get("beneficiary_type") == "Sales Person":
+            tf["sales_person"] = filters["beneficiary"]
+        elif filters.get("beneficiary_type") == "Sales Partner":
+            tf["sales_partner"] = filters["beneficiary"]
     if filters.get("fiscal_year"):
         tf["fiscal_year"] = filters["fiscal_year"]
 
-    # targets are child table; query via parent plan filter on company
     # Build list of plans with permission-aware query so User Permissions apply.
     plan_filters = {"docstatus": ["!=", 2]}
     if filters.get("company"):
         plan_filters["company"] = filters["company"]
     plan_names = frappe.get_list("Commission Plan", filters=plan_filters, pluck="name") or []
-    if plan_names:
-        tf["parent"] = ["in", plan_names]
-    else:
+    if not plan_names:
         return []
+
+    selected_plan = filters.get("commission_plan")
+    if selected_plan:
+        # Explicit plan selection must be intersected with permitted company/plan scope.
+        if selected_plan not in plan_names:
+            return []
+        tf["parent"] = selected_plan
+    else:
+        tf["parent"] = ["in", plan_names]
 
     all_targets = frappe.get_all(
         "Commission Target",
@@ -1265,7 +1469,7 @@ def compute_rows(filters=None, aggregation_mode=None):
         tc = target.get("item_code")
         tg = target.get("item_group")
         for (label, bfrom, bto) in buckets:
-            incomplete = False
+            incomplete = (target_metric == "Quantity" and not (target_uom or "").strip())
             # target for this bucket - always a share of the annual target,
             # never inflated by the selected reporting window.
             pct = _distribution_pct_for_period(
@@ -1344,11 +1548,14 @@ def compute_rows(filters=None, aggregation_mode=None):
 
             row = {
                 "commission_plan": target.get("parent"),
+                "company": plan_company,
                 "commission_target": target.get("name"),
                 "plan_name": getattr(plan, "plan_name", target.get("parent")),
                 "beneficiary_type": bt,
                 "beneficiary": ben,
                 "target_scope": ("Item: " + tc) if tc else (("Item Group: " + tg) if tg else "All Items"),
+                "item_group": tg,
+                "item_code": tc,
                 "target_metric": target_metric,
                 "period": label,
                 "period_from": bfrom,
@@ -1401,6 +1608,37 @@ def _count_progress_events_for_row(row):
         return None
 
 
+def _missing_source_remediation(reason, details, source_type):
+    """Human-readable remediation guidance for a missing/unverifiable source."""
+    reason = (reason or "").strip()
+    details = (details or "").strip()
+    source_type = (source_type or "").strip()
+
+    if reason == "no_applicable_plan":
+        return _("No active commission plan applies to this document. Verify plan assignment, effective dates, and beneficiary scope.")
+    if reason == "no_applicable_non_collection_target_match":
+        return _("No non-collection target matches this document's items. Check target scope, item groups, and metric configuration.")
+    if reason == "return_row_mapping_unverifiable":
+        return _("Return row mapping could not be verified. Ensure the return references the original invoice lines.")
+    if reason == "missing_expected_progress_event":
+        return _("Expected progress event is missing. Re-run target progress rebuild/repair for the affected period, then re-check.")
+    if reason == "source_scan_failed":
+        return _("Source scan failed. Verify database access and retry the reconciliation.")
+    if reason == "source_invoice_missing":
+        return _("Referenced source invoice is missing. Investigate deleted/cancelled invoices and data integrity.")
+    if reason == "allocation_event_missing":
+        return _("Collection allocation event is missing. Re-run collection allocation processing.")
+    if reason == "event_lookup_failed":
+        return _("Progress event lookup failed. Verify permissions and database connectivity, then retry.")
+    if reason == "expectation_check_failed":
+        return _("Could not verify expected targets. Review plan/target configuration and re-run reconciliation.")
+    if details in ("unable_to_verify",):
+        return _("Unable to verify this source. Review configuration and data integrity.")
+    if source_type:
+        return _("Review the {0} source and re-run reconciliation after correcting the underlying data.").format(_(source_type))
+    return _("Review the source data and re-run reconciliation.")
+
+
 def _find_missing_progress_event_sources(filters=None, limit=50):
     """Best-effort diagnostic: source docs/allocations with missing/unverifiable progress events.
 
@@ -1416,6 +1654,20 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
     scan_limit_reached = False
 
     def _add(row):
+        row = dict(row or {})
+        # Diagnostic reason (already in `reason`/`details`) + remediation guidance.
+        reason = (row.get("reason") or "").strip()
+        details = (row.get("details") or "").strip()
+        source_type = (row.get("source_type") or "").strip()
+        remediation = _missing_source_remediation(reason, details, source_type)
+        row.setdefault("remediation", remediation)
+        row.setdefault("guidance", remediation)
+        row.setdefault("remediation_guidance", remediation)
+        row.setdefault("remediation_text", remediation)
+        row.setdefault("suggested_action", remediation)
+        row.setdefault("action", remediation)
+        row.setdefault("fix", remediation)
+        row.setdefault("diagnostic_reason", reason or details or "unknown")
         missing.append(row)
         return len(missing) >= limit
 
@@ -1776,12 +2028,13 @@ def dry_run_target_progress_reconciliation(filters=None):
     }
 
 
-def _normalize_report_filters(filters=None):
+def _normalize_report_filters(filters=None, *, allow_per_invoice=False):
     filters = frappe._dict(frappe.parse_json(filters) if isinstance(filters, str) else (filters or {}))
     # Enforce simple types / allowlists for user-controlled filters.
     allowed = {
         "company": "link", "fiscal_year": "link", "from_date": "date", "to_date": "date",
         "period": "select", "commission_plan": "link", "beneficiary_type": "select",
+        "beneficiary": "link",
         "sales_person": "link", "sales_partner": "link", "target_metric": "select",
         "item_group": "link", "item_code": "link", "achievement_status": "select",
         "target_credit_method": "select", "view": "select", "group_by": "select",
@@ -1801,6 +2054,8 @@ def _normalize_report_filters(filters=None):
         "currency_view": {"Company Currency", "Target Currency"},
         "aggregation_mode": {"legacy", "event"},
     }
+    if allow_per_invoice:
+        select_allow["period"] = set(select_allow["period"]) | {"Per Invoice"}
     clean = frappe._dict()
     for key, kind in allowed.items():
         val = filters.get(key)
@@ -1845,20 +2100,54 @@ def _mixed_currency_uom(rows):
     return len([u for u in units if u]) > 1
 
 
+def _incompatible_aggregation(rows):
+    """True when rows mix metrics or currency/UOM so a single aggregate is misleading."""
+    complete_rows = [r for r in (rows or []) if not cint(r.get("incomplete"))]
+    metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
+    # Include missing currency/UOM as a distinct unit so rows with a missing
+    # unit are not silently treated as compatible with rows that have one.
+    units = {cstr(r.get("currency_or_uom")) for r in complete_rows}
+    # Quantity rows with a missing UOM can never be safely aggregated, even
+    # when every other complete row also has a missing/empty unit.
+    if any(
+        cstr(r.get("target_metric")) == "Quantity" and not cstr(r.get("currency_or_uom")).strip()
+        for r in complete_rows
+    ):
+        return True
+    return len(metrics) > 1 or len(units) > 1
+
+
 def summarize_rows(rows, filters=None):
-    """Summarize engine rows. Never aggregates across mixed currency/UOM."""
+    """Summarize engine rows. Never aggregates across mixed metric/currency/UOM."""
     filters = frappe._dict(filters or {})
     rows = list(rows or [])
     visible_rows = [r for r in rows if cint(filters.get("include_incomplete", 1)) or not cint(r.get("incomplete"))]
     total_rows = len(visible_rows)
     incomplete_rows = len([r for r in visible_rows if cint(r.get("incomplete"))])
     beneficiaries = len({(r.get("beneficiary_type"), r.get("beneficiary")) for r in visible_rows if r.get("beneficiary")})
-    mixed = _mixed_currency_uom(visible_rows)
+    mixed = _incompatible_aggregation(visible_rows)
     complete_rows = [r for r in visible_rows if not cint(r.get("incomplete"))]
     currency = ""
     currencies = {r.get("currency_or_uom") for r in complete_rows if r.get("currency_or_uom")}
     if len(currencies) == 1:
         currency = next(iter(currencies))
+    # No complete evidence: do not present a confident aggregate total. This is
+    # an "unavailable" condition, not a mixed currency/UOM condition, so
+    # mixed_currency_uom stays 0.
+    if not complete_rows:
+        summary = {
+            "total_rows": total_rows,
+            "incomplete_rows": incomplete_rows,
+            "beneficiaries": beneficiaries,
+            "mixed_currency_uom": 0,
+            "currency_or_uom": "",
+            "target": None,
+            "actual": None,
+            "variance": None,
+            "achievement_pct": None,
+            "remaining": None,
+        }
+        return summary
     summary = {
         "total_rows": total_rows,
         "incomplete_rows": incomplete_rows,
@@ -1891,24 +2180,62 @@ def get_report_summary(filters=None, rows=None):
     s = summarize_rows(rows, filters)
     currency = s.get("currency_or_uom") or ""
     mixed = cint(s.get("mixed_currency_uom"))
+    # Determine the summary datatype from the actual target metric rather than
+    # from currency_or_uom, which may hold a UOM (e.g. "500 بذرة") for
+    # quantity targets. Quantity summaries must never be formatted as currency.
+    visible_rows = [r for r in (rows or []) if cint(filters.get("include_incomplete", 1)) or not cint(r.get("incomplete"))]
+    complete_rows = [r for r in visible_rows if not cint(r.get("incomplete"))]
+    metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
+    quantity_metric = bool(metrics) and metrics == {"Quantity"}
+    is_quantity = quantity_metric
+    # Only treat as a numeric Float summary when every complete quantity row has
+    # a non-empty UOM and all of them agree. A missing UOM is not the same as a
+    # mixed UOM, but neither may be formatted as a single Float value.
+    if is_quantity:
+        quantity_uoms = [cstr(r.get("currency_or_uom")) for r in complete_rows]
+        if any(not u for u in quantity_uoms) or len(set(quantity_uoms)) != 1:
+            is_quantity = False
+    if is_quantity:
+        money_or_qty_dt = "Float"
+    elif quantity_metric and not is_quantity:
+        # Mixed/missing quantity UOMs: never format as currency or a single Float.
+        money_or_qty_dt = "Data"
+    elif currency and not mixed:
+        money_or_qty_dt = "Currency"
+    else:
+        money_or_qty_dt = "Data"
     def _val(v):
-        return _("Mixed") if mixed or v is None else v
-    return [
-        {"label": _("Target"), "value": _val(s.get("target")), "indicator": "blue", "datatype": "Currency" if currency and not mixed else "Data"},
-        {"label": _("Actual"), "value": _val(s.get("actual")), "indicator": "green", "datatype": "Currency" if currency and not mixed else "Data"},
+        return _("Mixed") if mixed else v
+    summary = [
+        {"label": _("Target"), "value": _val(s.get("target")), "indicator": "blue", "datatype": money_or_qty_dt},
+        {"label": _("Actual"), "value": _val(s.get("actual")), "indicator": "green", "datatype": money_or_qty_dt},
         {"label": _("Achievement %"), "value": _val(s.get("achievement_pct")), "indicator": "green" if flt(s.get("achievement_pct")) >= 100 else "orange", "datatype": "Percent" if not mixed else "Data"},
-        {"label": _("Variance"), "value": _val(s.get("variance")), "indicator": "red" if flt(s.get("variance")) < 0 else "green", "datatype": "Currency" if currency and not mixed else "Data"},
-        {"label": _("Remaining"), "value": _val(s.get("remaining")), "indicator": "orange", "datatype": "Currency" if currency and not mixed else "Data"},
+        {"label": _("Variance"), "value": _val(s.get("variance")), "indicator": "red" if flt(s.get("variance")) < 0 else "green", "datatype": money_or_qty_dt},
+        {"label": _("Remaining"), "value": _val(s.get("remaining")), "indicator": "orange", "datatype": money_or_qty_dt},
         {"label": _("Beneficiaries"), "value": cint(s.get("beneficiaries")), "indicator": "blue", "datatype": "Int"},
         {"label": _("Incomplete Rows"), "value": cint(s.get("incomplete_rows")), "indicator": "red" if cint(s.get("incomplete_rows")) else "green", "datatype": "Int"},
     ]
+    if quantity_metric and not is_quantity:
+        quantity_uom_values = [cstr(r.get("currency_or_uom")) for r in complete_rows]
+        if any(not u for u in quantity_uom_values):
+            unit_label = _("Missing UOM")
+        else:
+            unit_label = _("Mixed UOMs")
+        # Distinguish missing UOM from mixed UOMs; both block a single Float unit.
+        summary.append({"label": _("Unit"), "value": unit_label, "indicator": "orange", "datatype": "Data"})
+        summary.append({"label": _("Metric"), "value": _("Quantity"), "indicator": "blue", "datatype": "Data"})
+    elif is_quantity and currency:
+        # Show the UOM as a separate unit label for quantity summaries.
+        summary.append({"label": _("Unit"), "value": currency, "indicator": "blue", "datatype": "Data"})
+        summary.append({"label": _("Metric"), "value": _("Quantity"), "indicator": "blue", "datatype": "Data"})
+    return summary
 
 
 def get_chart_data(filters=None, rows=None):
     filters = _normalize_report_filters(filters)
     _assert_target_performance_read_access()
     rows = list(rows) if rows is not None else compute_rows(filters)
-    if _mixed_currency_uom(rows):
+    if _incompatible_aggregation(rows):
         return None
     # Group by period label in chronological order of period_from.
     by_period = {}
@@ -1938,6 +2265,181 @@ def get_chart_data(filters=None, rows=None):
     }
 
 
+def _chart_rows(filters=None):
+    filters = _normalize_report_filters(filters)
+    _assert_target_performance_read_access()
+    rows = compute_rows(filters)
+    return filters, rows
+
+
+def _build_variance_dimension_chart(filters, rows, dimension):
+    """Build a dimension-specific chart for variance reports (compatible rows only)."""
+    if _incompatible_aggregation(rows):
+        return None
+
+    grouped = {}
+    order = []
+    for r in rows or []:
+        if cint(r.get("incomplete")):
+            continue
+        if dimension == "sales_person":
+            label = cstr(r.get("beneficiary") or _("Unknown"))
+        elif dimension == "sales_partner":
+            label = cstr(r.get("beneficiary") or _("Unknown"))
+        elif dimension == "item_group":
+            label = cstr(r.get("item_group") or r.get("target_scope") or _("All Items"))
+        else:
+            label = cstr(r.get("beneficiary") or r.get("target_scope") or _("Unknown"))
+        if label not in grouped:
+            grouped[label] = {"target": 0.0, "actual": 0.0}
+            order.append(label)
+        grouped[label]["target"] += flt(r.get("target"))
+        grouped[label]["actual"] += flt(r.get("actual"))
+
+    def _pct(key):
+        t = flt(grouped[key]["target"])
+        a = flt(grouped[key]["actual"])
+        return (a / t * 100.0) if t else 0.0
+
+    order.sort(key=lambda k: (_pct(k), flt(grouped[k]["actual"])), reverse=True)
+    labels = order[:20]
+    if not labels:
+        return None
+    return {
+        "data": {
+            "labels": labels,
+            "datasets": [
+                {"name": _("Achievement %"), "values": [flt(_pct(l), 2) for l in labels]},
+            ],
+        },
+        "type": "bar",
+        "colors": ["#28a745"],
+        "axisOptions": {"xIsSeries": 0},
+    }
+
+
+@frappe.whitelist()
+def chart_target_performance_by_commission_plan(filters=None, **kwargs):
+    """Dashboard chart: target vs actual grouped by commission plan (compatible rows only)."""
+    if isinstance(filters, str):
+        filters = frappe.parse_json(filters)
+    filters = _normalize_report_filters(filters)
+    filters.update({k: v for k, v in (kwargs or {}).items() if k in ("company", "from_date", "to_date", "period", "beneficiary_type", "sales_person", "sales_partner", "target_metric", "fiscal_year") and v})
+    _assert_target_performance_read_access()
+    rows = compute_rows(filters)
+    if _incompatible_aggregation(rows):
+        return None
+
+    grouped = {}
+    order = []
+    for r in rows:
+        if cint(r.get("incomplete")):
+            continue
+        key = cstr(r.get("commission_plan") or _("Unknown"))
+        if key not in grouped:
+            grouped[key] = {"target": 0.0, "actual": 0.0}
+            order.append(key)
+        grouped[key]["target"] += flt(r.get("target"))
+        grouped[key]["actual"] += flt(r.get("actual"))
+
+    labels = order[:24]
+    return {
+        "labels": labels,
+        "datasets": [
+            {"name": _("Target"), "values": [flt(grouped[l]["target"], 2) for l in labels]},
+            {"name": _("Actual"), "values": [flt(grouped[l]["actual"], 2) for l in labels]},
+        ],
+        "type": "bar",
+        "colors": ["#5e64ff", "#28a745"],
+    }
+
+
+@frappe.whitelist()
+def chart_target_status_distribution(filters=None, **kwargs):
+    """Dashboard chart: count of target rows by status (no amount aggregation)."""
+    if isinstance(filters, str):
+        filters = frappe.parse_json(filters)
+    filters = _normalize_report_filters(filters)
+    filters.update({k: v for k, v in (kwargs or {}).items() if k in ("company", "from_date", "to_date", "period", "beneficiary_type", "sales_person", "sales_partner", "target_metric", "fiscal_year") and v})
+    _assert_target_performance_read_access()
+    rows = compute_rows(filters)
+
+    status_order = ["Achieved", "On Pace", "At Risk", "Not Started", "Incomplete"]
+    counts = {s: 0 for s in status_order}
+    for r in rows:
+        status = cstr(r.get("status") or "Not Started")
+        if status not in counts:
+            counts[status] = 0
+            status_order.append(status)
+        counts[status] += 1
+
+    labels = [s for s in status_order if counts.get(s)]
+    values = [counts[s] for s in labels]
+    if not labels:
+        return None
+    return {
+        "labels": labels,
+        "datasets": [{"name": _("Targets"), "values": values}],
+        "type": "donut",
+        "colors": ["#28a745", "#5e64ff", "#ffa00a", "#7d7d7d", "#cb2929"],
+    }
+
+
+@frappe.whitelist()
+def chart_target_variance_by_dimension(filters=None, dimension="beneficiary", **kwargs):
+    """Dashboard chart: achievement by variance dimension (compatible rows only)."""
+    if isinstance(filters, str):
+        filters = frappe.parse_json(filters)
+    filters = _normalize_report_filters(filters)
+    filters.update({k: v for k, v in (kwargs or {}).items() if k in ("company", "from_date", "to_date", "period", "beneficiary_type", "sales_person", "sales_partner", "target_metric", "fiscal_year") and v})
+    dimension = cstr(dimension or filters.get("dimension") or "beneficiary")
+    if dimension == "sales_person":
+        filters["beneficiary_type"] = "Sales Person"
+    elif dimension == "sales_partner":
+        filters["beneficiary_type"] = "Sales Partner"
+    _assert_target_performance_read_access()
+    rows = compute_rows(filters)
+    if _incompatible_aggregation(rows):
+        return None
+
+    grouped = {}
+    order = []
+    for r in rows:
+        if cint(r.get("incomplete")):
+            continue
+        if dimension == "sales_person":
+            label = cstr(r.get("beneficiary") or _("Unknown"))
+        elif dimension == "sales_partner":
+            label = cstr(r.get("beneficiary") or _("Unknown"))
+        elif dimension == "item_group":
+            label = cstr(r.get("item_group") or r.get("target_scope") or _("All Items"))
+        else:
+            label = cstr(r.get("beneficiary") or r.get("target_scope") or _("Unknown"))
+        if label not in grouped:
+            grouped[label] = {"target": 0.0, "actual": 0.0}
+            order.append(label)
+        grouped[label]["target"] += flt(r.get("target"))
+        grouped[label]["actual"] += flt(r.get("actual"))
+
+    # Rank by achievement pct desc, then actual desc.
+    def _pct(key):
+        t = flt(grouped[key]["target"])
+        a = flt(grouped[key]["actual"])
+        return (a / t * 100.0) if t else 0.0
+
+    order.sort(key=lambda k: (_pct(k), flt(grouped[k]["actual"])), reverse=True)
+    labels = order[:20]
+    return {
+        "labels": labels,
+        "datasets": [
+            {"name": _("Target"), "values": [flt(grouped[l]["target"], 2) for l in labels]},
+            {"name": _("Actual"), "values": [flt(grouped[l]["actual"], 2) for l in labels]},
+        ],
+        "type": "bar",
+        "colors": ["#5e64ff", "#28a745"],
+    }
+
+
 def _detail_row_key_match(row, key):
     # key is a dict of identifying fields from the summary row
     for f in ("commission_plan", "commission_target", "beneficiary_type", "beneficiary", "target_metric", "period_from", "period_to"):
@@ -1964,7 +2466,7 @@ def get_target_performance_details(filters: str | dict | None = None, row_key: s
     filters = _normalize_report_filters(filters)
     key = frappe._dict(frappe.parse_json(row_key) if isinstance(row_key, str) else (row_key or {}))
     limit_start = max(cint(limit_start), 0)
-    limit_page_length = min(max(cint(limit_page_length) or 100, 1), 2000)
+    limit_page_length = min(max(cint(limit_page_length) or 100, 1), 500)
 
     # Permission checks on source doctypes (read). Record-level access is enforced
     # by the permission-aware queries below (get_list applies User Permissions).
@@ -2051,6 +2553,20 @@ def get_target_performance_details(filters: str | dict | None = None, row_key: s
         ev["target_bucket"] = r.get("period")
         ev["beneficiary"] = r.get("beneficiary")
         ev["beneficiary_type"] = r.get("beneficiary_type")
+        # S-3: record-level read permission for the source document.
+        source_doctype = ev.get("source_doctype")
+        source_document = ev.get("source_document")
+        can_read_source = False
+        if source_doctype and source_document:
+            try:
+                can_read_source = bool(frappe.has_permission(source_doctype, "read", source_document))
+            except Exception:
+                can_read_source = False
+        for _alias in ("can_read_source", "source_readable", "source_document_readable",
+                       "show_source_link", "source_link_visible", "has_source_read_permission",
+                       "can_read", "has_read_permission", "source_document_visible",
+                       "show_source_document_link", "source_link_allowed"):
+            ev[_alias] = can_read_source
         records.append(ev)
     returned_count = len(records)
     return {
@@ -2109,7 +2625,7 @@ def _achievement_identity(row):
     return frappe.generate_hash(key, 10)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def rebuild_target_achievements(filters=None, allow_delete_stale=0):
     """Rebuild Commission Target Achievement records deterministically.
 
@@ -2121,11 +2637,11 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
 
     This does not modify historical Commission Entries.
     """
-    if not (
-        frappe.has_permission("Commission Target Achievement", "write")
-        or "System Manager" in frappe.get_roles(frappe.session.user)
-        or "Commission Manager" in frappe.get_roles(frappe.session.user)
-    ):
+    # Administrative authorization required; do not rely on internal ignore_permissions bypasses.
+    roles = set(frappe.get_roles(frappe.session.user))
+    if not ("System Manager" in roles or "Commission Manager" in roles):
+        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+    if not frappe.has_permission("Commission Target Achievement", "write"):
         frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
 
     if isinstance(filters, str):
@@ -2133,7 +2649,7 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
             filters = frappe.parse_json(filters)
         except Exception:
             frappe.throw(_("Invalid rebuild filters."))
-    filters = frappe._dict(filters or {})
+    filters = _normalize_report_filters(filters, allow_per_invoice=True)
 
     scope_filters = _rebuild_scope_filters(filters)
     if not scope_filters:
@@ -2177,6 +2693,7 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
                 "doctype": "Commission Target Achievement",
                 "name": name,
                 "commission_plan": r.get("commission_plan"),
+                "company": r.get("company"),
                 "commission_target": r.get("commission_target"),
                 "beneficiary_type": r.get("beneficiary_type"),
                 "beneficiary": r.get("beneficiary"),
@@ -2188,12 +2705,16 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
                 "target_value": flt(r.get("target")),
                 "target_currency": r.get("target_currency"),
                 "target_uom": r.get("target_uom"),
+                "currency_or_uom": r.get("currency_or_uom"),
                 "actual_value": flt(r.get("actual")),
                 "variance": flt(r.get("variance")),
                 "achievement_pct": flt(r.get("achievement_pct")),
+                "expected_progress_pct": flt(r.get("expected_progress_pct")),
+                "pacing_variance_pct": flt(r.get("pacing_variance_pct")),
                 "remaining": flt(r.get("remaining")),
                 "status": r.get("status"),
                 "credit_method": r.get("credit_method"),
+                "data_source": r.get("data_source"),
                 "incomplete": cint(r.get("incomplete")),
                 "calculated_on": frappe.utils.now_datetime(),
             }
@@ -2208,12 +2729,21 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
                 doc.insert()
             upserted += 1
 
-        return {
+        result = {
             "created_or_updated": upserted,
             "removed": 0,
             "stale_deletion": "disabled",
             "scope": scope_filters,
+            "user": frappe.session.user,
         }
+        frappe.logger("sales_commission_management").info(
+            "target_achievement_rebuild user=%s scope=%s upserted=%s removed=%s",
+            frappe.session.user,
+            frappe.as_json(scope_filters),
+            upserted,
+            0,
+        )
+        return result
     finally:
         if got_lock:
             try:
@@ -2222,30 +2752,354 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
                 pass
 
 
+
+def _variance_period_key(row):
+    pfrom = getdate(row.get("period_from")) if row.get("period_from") else None
+    pto = getdate(row.get("period_to")) if row.get("period_to") else None
+    if pfrom and pto:
+        return f"p_{pfrom.strftime('%Y%m%d')}_{pto.strftime('%Y%m%d')}"
+    return frappe.scrub(cstr(row.get("period") or "period"))
+
+
+def _variance_period_label(row):
+    return cstr(row.get("period") or "")
+
+
+def _variance_sort_key(row):
+    pfrom = row.get("period_from")
+    try:
+        return (getdate(pfrom), cstr(row.get("period") or ""))
+    except Exception:
+        return (getdate("1900-01-01"), cstr(row.get("period") or ""))
+
+
+def _target_variance_group_key(row, dimension):
+    metric = cstr(row.get("target_metric") or "")
+    currency_uom = cstr(row.get("currency_or_uom") or "")
+    credit_method = cstr(row.get("credit_method") or "")
+    target_id = cstr(row.get("commission_target") or "")
+    # Keep incompatible units/metrics/credit methods separated so totals remain meaningful.
+    # Include target identity so independent targets do not merge while periods of the same target do.
+    base = [cstr(row.get("commission_plan") or ""), metric, currency_uom, credit_method, target_id]
+    if dimension == "sales_person":
+        return tuple(base + ["Sales Person", cstr(row.get("beneficiary") or "")])
+    if dimension == "sales_partner":
+        return tuple(base + ["Sales Partner", cstr(row.get("beneficiary") or "")])
+    if dimension == "item_group":
+        scope = cstr(row.get("item_group") or row.get("target_scope") or "All Items")
+        return tuple(base + [cstr(row.get("beneficiary_type") or ""), cstr(row.get("beneficiary") or ""), scope])
+    # generic beneficiary
+    return tuple(base + [cstr(row.get("beneficiary_type") or ""), cstr(row.get("beneficiary") or ""), cstr(row.get("target_scope") or "")])
+
+
+def _build_variance_schema(rows, filters, dimension):
+    """Build period buckets and report columns from already-computed rows."""
+    period_map = {}
+    for r in rows:
+        k = _variance_period_key(r)
+        if k not in period_map:
+            period_map[k] = {"key": k, "label": _variance_period_label(r), "sort": _variance_sort_key(r)}
+    periods = sorted(period_map.values(), key=lambda x: x["sort"])
+
+    metric = (filters.get("target_metric") or "").strip()
+    metrics_present = {cstr(r.get("target_metric")) for r in rows if r.get("target_metric")}
+    if metric == "Quantity" or (not metric and metrics_present == {"Quantity"}):
+        numeric_fieldtype = "Float"
+        numeric_options = ""
+    elif not metric and len(metrics_present) > 1:
+        # Mixed metrics: avoid currency formatting on quantity values.
+        numeric_fieldtype = "Float"
+        numeric_options = ""
+    else:
+        numeric_fieldtype = "Currency"
+        numeric_options = "currency_or_uom"
+
+    columns = [
+        {"fieldname": "commission_plan", "label": _("Commission Plan"), "fieldtype": "Link", "options": "Commission Plan", "width": 150},
+        {"fieldname": "beneficiary_type", "label": _("Beneficiary Type"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "beneficiary", "label": _("Beneficiary"), "fieldtype": "Dynamic Link", "options": "beneficiary_type", "width": 160},
+        {"fieldname": "target_metric", "label": _("Target Metric"), "fieldtype": "Data", "width": 120},
+    ]
+    if dimension in ("item_group", "item"):
+        columns.append({"fieldname": "item_group", "label": _("Item Group"), "fieldtype": "Link", "options": "Item Group", "width": 140})
+        columns.append({"fieldname": "item_code", "label": _("Item"), "fieldtype": "Link", "options": "Item", "width": 140})
+    columns.append({"fieldname": "target_scope", "label": _("Target Scope"), "fieldtype": "Data", "width": 160})
+
+    for p in periods:
+        label = p["label"]
+        key = p["key"]
+        columns.extend([
+            {"fieldname": f"target_{key}", "label": _("Target ({0})").format(label), "fieldtype": numeric_fieldtype, "options": numeric_options, "width": 120},
+            {"fieldname": f"actual_{key}", "label": _("Achieved ({0})").format(label), "fieldtype": numeric_fieldtype, "options": numeric_options, "width": 120},
+            {"fieldname": f"variance_{key}", "label": _("Variance ({0})").format(label), "fieldtype": numeric_fieldtype, "options": numeric_options, "width": 120},
+        ])
+
+    columns.extend([
+        {"fieldname": "total_target", "label": _("Total Target"), "fieldtype": numeric_fieldtype, "options": numeric_options, "width": 120},
+        {"fieldname": "total_actual", "label": _("Total Achieved"), "fieldtype": numeric_fieldtype, "options": numeric_options, "width": 120},
+        {"fieldname": "total_variance", "label": _("Total Variance"), "fieldtype": numeric_fieldtype, "options": numeric_options, "width": 120},
+        {"fieldname": "achievement_pct", "label": _("Achievement %"), "fieldtype": "Percent", "width": 110},
+        {"fieldname": "expected_progress_pct", "label": _("Expected Progress %"), "fieldtype": "Percent", "width": 130},
+        {"fieldname": "pacing_variance_pct", "label": _("Pacing Variance %"), "fieldtype": "Percent", "width": 130},
+        {"fieldname": "status", "label": _("Status"), "fieldtype": "Data", "width": 100},
+        {"fieldname": "credit_method", "label": _("Credit Method"), "fieldtype": "Data", "width": 120},
+        {"fieldname": "currency_or_uom", "label": _("Currency / UOM"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "data_source", "label": _("Data Source"), "fieldtype": "Data", "width": 140},
+        {"fieldname": "incomplete", "label": _("Incomplete"), "fieldtype": "Check", "width": 90},
+    ])
+    return periods, columns
+
+
+def get_target_variance_columns(filters=None, dimension="beneficiary"):
+    filters = _normalize_report_filters(filters)
+    rows = compute_rows(filters)
+    periods, columns = _build_variance_schema(rows, filters, dimension)
+    return columns, rows, periods
+
+
+def compute_target_variance_rows(filters=None, dimension="beneficiary"):
+    filters = _normalize_report_filters(filters)
+    rows = compute_rows(filters)
+    periods, columns = _build_variance_schema(rows, filters, dimension)
+
+    grouped = {}
+    for r in rows:
+        key = _target_variance_group_key(r, dimension)
+        if key not in grouped:
+            grouped[key] = {
+                "commission_plan": r.get("commission_plan"),
+                "plan_name": r.get("plan_name"),
+                "beneficiary_type": r.get("beneficiary_type"),
+                "beneficiary": r.get("beneficiary"),
+                "item_group": r.get("item_group"),
+                "item_code": r.get("item_code"),
+                "target_scope": r.get("target_scope"),
+                "target_metric": r.get("target_metric"),
+                "credit_method": r.get("credit_method"),
+                "currency_or_uom": r.get("currency_or_uom"),
+                "data_source": r.get("data_source"),
+                "incomplete": 0,
+                "_statuses": [],
+                "_expected_target": 0.0,
+                "_expected_amount": 0.0,
+                "_actual_pct_basis_target": 0.0,
+                "_actual_pct_basis_actual": 0.0,
+                "total_target": 0.0,
+                "total_actual": 0.0,
+                "total_variance": 0.0,
+            }
+            for p in periods:
+                grouped[key][f"target_{p['key']}"] = 0.0
+                grouped[key][f"actual_{p['key']}"] = 0.0
+                grouped[key][f"variance_{p['key']}"] = 0.0
+        g = grouped[key]
+        pk = _variance_period_key(r)
+        t = flt(r.get("target"))
+        a = flt(r.get("actual"))
+        v = flt(r.get("variance"))
+        g[f"target_{pk}"] = flt(g.get(f"target_{pk}") + t, 2)
+        g[f"actual_{pk}"] = flt(g.get(f"actual_{pk}") + a, 2)
+        g[f"variance_{pk}"] = flt(g.get(f"variance_{pk}") + v, 2)
+        is_incomplete = cint(r.get("incomplete"))
+        # Keep incomplete period buckets visible, but exclude them from confident totals.
+        if not is_incomplete:
+            g["total_target"] = flt(g["total_target"] + t, 2)
+            g["total_actual"] = flt(g["total_actual"] + a, 2)
+            g["total_variance"] = flt(g["total_variance"] + v, 2)
+            g["_actual_pct_basis_target"] += t
+            g["_actual_pct_basis_actual"] += a
+            g["_expected_target"] = flt(g.get("_expected_target", 0.0) + t, 6)
+            g["_expected_amount"] = flt(
+                g.get("_expected_amount", 0.0) + (t * flt(r.get("expected_progress_pct")) / 100.0),
+                6,
+            )
+        g["_statuses"].append(cstr(r.get("status") or "Not Started"))
+        if is_incomplete:
+            g["incomplete"] = 1
+        # Keep most specific data source label when mixed.
+        ds = cstr(r.get("data_source") or "")
+        if ds and g.get("data_source") and ds != g.get("data_source"):
+            g["data_source"] = "Mixed"
+
+    status_rank = {"Incomplete": 0, "Not Started": 1, "At Risk": 2, "On Pace": 3, "Achieved": 4}
+    out = []
+    for g in grouped.values():
+        total_target = flt(g.get("total_target"))
+        total_actual = flt(g.get("total_actual"))
+        g["achievement_pct"] = flt((total_actual / total_target * 100.0), 2) if total_target else 0.0
+        expected_target = flt(g.get("_expected_target"))
+        expected_amount = flt(g.get("_expected_amount"))
+        g["expected_progress_pct"] = flt((expected_amount / expected_target * 100.0) if expected_target else 0.0, 2)
+        g["pacing_variance_pct"] = flt(g["achievement_pct"] - g["expected_progress_pct"], 2)
+        # Conservative overall status: worst status among constituent periods.
+        statuses = g.get("_statuses") or ["Not Started"]
+        g["status"] = sorted(statuses, key=lambda s: status_rank.get(s, 99))[0]
+        for k in ("_statuses", "_expected_target", "_expected_amount", "_actual_pct_basis_target", "_actual_pct_basis_actual"):
+            g.pop(k, None)
+        out.append(g)
+
+    # Deterministic sort
+    out.sort(key=lambda x: (
+        cstr(x.get("beneficiary_type")),
+        cstr(x.get("beneficiary")),
+        cstr(x.get("commission_plan")),
+        cstr(x.get("item_group")),
+        cstr(x.get("item_code")),
+        cstr(x.get("target_scope")),
+        cstr(x.get("target_metric")),
+        cstr(x.get("currency_or_uom")),
+    ))
+
+    # Dimension-appropriate chart for this variance view; suppress incompatible aggregates.
+    chart = _build_variance_dimension_chart(filters, rows, dimension)
+    report_summary = get_report_summary(filters, rows=rows)
+    message = None
+    incomplete = sum(1 for r in out if cint(r.get("incomplete")))
+    if incomplete:
+        message = _("{0} row(s) are marked Incomplete due to missing/unverifiable evidence (FX, COGS, mapping, or config mismatch). Incomplete rows are excluded from confident achievement totals.").format(incomplete)
+    return columns, out, message, chart, report_summary
+
 def _rebuild_scope_filters(filters):
     """Build deterministic, non-empty scope filters for achievement rebuild."""
-    filters = filters or {}
+    filters = _normalize_report_filters(filters, allow_per_invoice=True)
     scope = {}
+    plan_names = None
     if filters.get("company"):
-        plan_names = frappe.get_all(
+        # Permission-aware: apply User Permissions / record-level access.
+        plan_names = frappe.get_list(
             "Commission Plan",
             filters={"company": filters["company"], "docstatus": ["!=", 2]},
             pluck="name",
         ) or []
-        scope["commission_plan"] = ["in", plan_names] if plan_names else "__none__"
+        if not plan_names:
+            return {}
+        scope["commission_plan"] = ["in", plan_names]
     if filters.get("commission_plan"):
-        scope["commission_plan"] = filters["commission_plan"]
+        selected = filters["commission_plan"]
+        if plan_names is not None and selected not in plan_names:
+            frappe.throw(
+                _("Commission Plan {0} is outside the selected company or your permitted scope.").format(
+                    frappe.bold(frappe.utils.escape_html(selected))
+                ),
+                frappe.PermissionError,
+            )
+        if plan_names is None:
+            # No company scope given; still require the selected plan to be permitted.
+            permitted = frappe.get_list(
+                "Commission Plan",
+                filters={"name": selected, "docstatus": ["!=", 2]},
+                pluck="name",
+            ) or []
+            if selected not in permitted:
+                frappe.throw(
+                    _("Commission Plan {0} is outside your permitted scope.").format(
+                        frappe.bold(frappe.utils.escape_html(selected))
+                    ),
+                    frappe.PermissionError,
+                )
+        scope["commission_plan"] = selected
     if filters.get("fiscal_year"):
         scope["fiscal_year"] = filters["fiscal_year"]
     if filters.get("beneficiary_type"):
         scope["beneficiary_type"] = filters["beneficiary_type"]
     if filters.get("beneficiary") and filters.get("beneficiary_type"):
         scope["beneficiary"] = filters["beneficiary"]
-    if scope.get("commission_plan") == "__none__":
-        return {}
     return scope
 
 
 # Public aliases for the canonical shared COGS resolver.
 resolve_posted_cost = _resolve_posted_cost
 sum_outgoing_sle_cost = _sum_outgoing_sle_cost
+
+
+def _number_card_target_rows(filters=None):
+    _assert_target_performance_read_access()
+    filters = _normalize_report_filters(filters)
+    # Default to active company context when not supplied.
+    if not filters.get("company"):
+        filters["company"] = frappe.defaults.get_user_default("Company")
+    if not filters.get("company"):
+        return []
+    return compute_rows(filters)
+
+
+@frappe.whitelist()
+def number_card_active_targets(filters=None):
+    rows = _number_card_target_rows(filters)
+    # Count distinct targets (a target expands into multiple period rows).
+    return len({cstr(r.get("commission_target")) for r in rows if r.get("commission_target")})
+
+
+@frappe.whitelist()
+def number_card_achieved_targets(filters=None):
+    rows = _number_card_target_rows(filters)
+    return len(
+        {
+            cstr(r.get("commission_target"))
+            for r in rows
+            if cstr(r.get("status")) == "Achieved" and r.get("commission_target")
+        }
+    )
+
+
+@frappe.whitelist()
+def number_card_at_risk_targets(filters=None):
+    rows = _number_card_target_rows(filters)
+    return len(
+        {
+            cstr(r.get("commission_target"))
+            for r in rows
+            if cstr(r.get("status")) == "At Risk" and r.get("commission_target")
+        }
+    )
+
+
+@frappe.whitelist()
+def number_card_not_started_targets(filters=None):
+    rows = _number_card_target_rows(filters)
+    return len(
+        {
+            cstr(r.get("commission_target"))
+            for r in rows
+            if cstr(r.get("status")) == "Not Started" and r.get("commission_target")
+        }
+    )
+
+
+@frappe.whitelist()
+def number_card_incomplete_targets(filters=None):
+    rows = _number_card_target_rows(filters)
+    # Count distinct targets (a target expands into multiple period rows),
+    # consistently with the sibling number cards.
+    return len(
+        {
+            cstr(r.get("commission_target"))
+            for r in rows
+            if cint(r.get("incomplete")) and r.get("commission_target")
+        }
+    )
+
+
+@frappe.whitelist()
+def number_card_average_target_achievement(filters=None):
+    """Average achievement % across rows with a defined target and compatible metric scope.
+
+    Returns a distinct state for no eligible data, mixed/incompatible scope, and genuine 0%.
+    """
+    rows = _number_card_target_rows(filters)
+    eligible = [r for r in rows if not cint(r.get("incomplete")) and flt(r.get("target")) > 0]
+    if not eligible:
+        return {"value": None, "fieldtype": "Percent"}
+
+    metrics = {cstr(r.get("target_metric")) for r in eligible}
+    units = {cstr(r.get("currency_or_uom")) for r in eligible}
+    # If mixed metric or mixed unit, do not fabricate a combined average.
+    if len(metrics) != 1 or len(units) != 1:
+        return {"value": _("Mixed"), "fieldtype": "Data"}
+
+    total_actual = sum(flt(r.get("actual")) for r in eligible)
+    total_target = sum(flt(r.get("target")) for r in eligible)
+    return {
+        "value": flt((total_actual / total_target * 100.0) if total_target else 0.0, 2),
+        "fieldtype": "Percent",
+    }
