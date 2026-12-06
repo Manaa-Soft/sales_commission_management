@@ -721,11 +721,32 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     # Only *Correction* events supersede their original (replacement semantics).
     # Return Reversal / Cancellation Reversal events are additive movements and
     # must NOT drop their originals from the bucket total.
+    # Cycle guard: a correction chain that loops must not wipe out every event.
+    correction_links = {}
+    for ev in rows:
+        if (ev.get("event_type") or "").strip() == "Correction" and ev.get("reverses_event"):
+            correction_links[(ev.get("name") or "").strip()] = (ev.get("reverses_event") or "").strip()
+    # Detect cycles and exclude any link that participates in one.
+    cyclic = set()
+    for start in list(correction_links.keys()):
+        seen = set()
+        cur = start
+        path = []
+        while cur and cur in correction_links:
+            if cur in seen:
+                # cycle found
+                cyclic.update(path[path.index(cur):] if cur in path else path)
+                break
+            seen.add(cur)
+            path.append(cur)
+            cur = correction_links[cur]
     reversed_names = {
         (ev.get("reverses_event") or "").strip()
         for ev in rows
         if (ev.get("event_type") or "").strip() == "Correction"
         and ev.get("reverses_event")
+        and (ev.get("name") or "").strip() not in cyclic
+        and (ev.get("reverses_event") or "").strip() not in cyclic
     }
     total = 0.0
     for ev in rows:

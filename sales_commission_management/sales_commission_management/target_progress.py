@@ -1491,9 +1491,18 @@ def repair_invoice_target_progress_events(
     """Controlled repair of already-created (possibly incomplete) target progress events.
 
     Append-only: never edits or deletes the original immutable event. When a
-    recomputed payload differs from an existing event, a new "Correction" event
-    is inserted that reverses the original and carries the corrected values.
-    Aggregation ignores events superseded by a correction.
+    recomputed payload differs from the currently active event in the correction
+    chain, a new "Correction" event is inserted that supersedes that active event
+    and carries the corrected values. Aggregation ignores events superseded by a
+    correction.
+
+    Scope: when source_row is supplied (or resolved from event_name), every
+    target event generated from that invoice line is repaired, not only a single
+    target row/beneficiary. When no source_row is supplied, all target events for
+    the submitted source document are repaired.
+
+    Concurrency: repairs for the same original progress event are serialized
+    with a row-level lock (SELECT ... FOR UPDATE) on the original event.
     """
     # Authorize before any reads/probes.
     _authorized_target_progress_repair_user()
@@ -1551,101 +1560,30 @@ def repair_invoice_target_progress_events(
     results = []
     repaired = 0
     unchanged = 0
+    # Fields that are chain/identity metadata rather than business calculation
+    # values; excluded from payload comparison so a correction is compared on
+    # its credited values, not on its chain position.
+    _META_COMPARE_SKIP = {"event_key", "source_event_key", "event_type", "reverses_event", "is_reversal"}
+
+    def _cmp_diffs(active_cmp, new_cmp):
+        diffs = {}
+        for k, v in new_cmp.items():
+            if k in _META_COMPARE_SKIP:
+                continue
+            if k not in active_cmp:
+                continue
+            if active_cmp.get(k) != v:
+                diffs[k] = {"existing": active_cmp.get(k), "new": v}
+        return diffs
+
     for payload in (events or []):
         if source_row and (payload.get("source_row") or "") != source_row:
             continue
         event_key = (payload.get("event_key") or "").strip()
+        new_cmp = _immutable_payload_for_compare(frappe._dict(payload))
+
         existing_name = frappe.db.exists("Commission Target Progress Event", event_key) if event_key else None
-        if existing_name:
-            existing = frappe.get_doc("Commission Target Progress Event", existing_name)
-            existing_cmp = _immutable_payload_for_compare(existing)
-            new_cmp = _immutable_payload_for_compare(frappe._dict(payload))
-            diffs = {}
-            for k, v in new_cmp.items():
-                if k not in existing_cmp:
-                    continue
-                if existing_cmp.get(k) != v:
-                    diffs[k] = {"existing": existing_cmp.get(k), "new": v}
-            if not diffs:
-                unchanged += 1
-                results.append({"event_key": event_key, "status": "unchanged"})
-                continue
-            # Create a correction event that supersedes the incomplete original.
-            original_name = existing.name
-            # Correction-chain: walk reverses_event links so a correction that
-            # follows another correction points at the latest correction; each
-            # correction replaces the previous one (no double-count).
-            reverses_target = original_name
-            while True:
-                next_corrs = frappe.get_all(
-                    "Commission Target Progress Event",
-                    filters={"reverses_event": reverses_target, "event_type": "Correction"},
-                    fields=["name", "creation"],
-                    order_by="creation asc",
-                )
-                if not next_corrs:
-                    break
-                reverses_target = next_corrs[-1]["name"]
-            # Canonical hash of the corrected payload drives identity (reason
-            # alone must not distinguish correction versions).
-            corrected_hash = _sha256_hex(_canonical_json(new_cmp))
-            correction_identity = {
-                "company": payload.get("company") or "",
-                "plan": payload.get("commission_plan") or "",
-                "target_row_id": payload.get("commission_target_row_id") or "",
-                "target_beneficiary_type": payload.get("beneficiary_type") or "",
-                "target_beneficiary": _target_beneficiary(payload),
-                "source_doctype": payload.get("source_doctype") or "",
-                "source_document": payload.get("source_document") or "",
-                "source_row": payload.get("source_row") or "",
-                "event_type": "Correction",
-                "source_event_key": build_progress_event_key(
-                    {"prefix": "repair", "original_event_key": original_name, "corrected_payload_hash": corrected_hash}
-                ),
-            }
-            correction_key = build_progress_event_key(correction_identity)
-            correction_payload = dict(payload)
-            correction_payload["event_key"] = correction_key
-            correction_payload["event_type"] = "Correction"
-            correction_payload["source_event_key"] = correction_identity["source_event_key"]
-            correction_payload["reverses_event"] = reverses_target
-            correction_payload["is_reversal"] = 0
-            # Idempotency: if a deterministic correction already exists, compare
-            # its payload; return unchanged when it matches instead of failing
-            # on the unique key.
-            existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
-            if existing_correction_name:
-                existing_corr = frappe.get_doc("Commission Target Progress Event", existing_correction_name)
-                existing_corr_cmp = _immutable_payload_for_compare(existing_corr)
-                new_corr_cmp = _immutable_payload_for_compare(frappe._dict(correction_payload))
-                corr_diffs = {}
-                for k, v in new_corr_cmp.items():
-                    if k not in existing_corr_cmp:
-                        continue
-                    if existing_corr_cmp.get(k) != v:
-                        corr_diffs[k] = {"existing": existing_corr_cmp.get(k), "new": v}
-                if not corr_diffs:
-                    unchanged += 1
-                    results.append({"original": original_name, "correction": correction_key, "status": "unchanged"})
-                    continue
-            try:
-                doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **correction_payload})
-                doc_ev.flags.ignore_permissions = True
-                doc_ev.insert(ignore_permissions=True)
-                repaired += 1
-                results.append({"original": original_name, "correction": correction_key, "status": "repaired"})
-            except frappe.DuplicateEntryError:
-                # Concurrent insert; treat as already-repaired if payload matches.
-                existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
-                if existing_correction_name:
-                    unchanged += 1
-                    results.append({"original": original_name, "correction": correction_key, "status": "unchanged"})
-                else:
-                    raise
-            except Exception as e:
-                frappe.log_error(title="Target progress repair failed", message=str(e))
-                results.append({"original": original_name, "status": "failed", "error": str(e)})
-        else:
+        if not existing_name:
             try:
                 doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **payload})
                 doc_ev.flags.ignore_permissions = True
@@ -1655,6 +1593,128 @@ def repair_invoice_target_progress_events(
             except Exception as e:
                 frappe.log_error(title="Target progress repair failed", message=str(e))
                 results.append({"event_key": event_key, "status": "failed", "error": str(e)})
+            continue
+
+        # Serialize repairs for the same original progress event to avoid
+        # two corrections branching from the same predecessor.
+        try:
+            frappe.db.sql(
+                "SELECT name FROM `tabCommission Target Progress Event` WHERE name=%s FOR UPDATE",
+                (existing_name,),
+            )
+        except Exception:
+            pass
+
+        original = frappe.get_doc("Commission Target Progress Event", existing_name)
+
+        # Walk the correction chain to find the currently active head, with
+        # cycle detection.
+        active_name = original.name
+        visited = {active_name}
+        while True:
+            try:
+                next_corrs = frappe.get_all(
+                    "Commission Target Progress Event",
+                    filters={"reverses_event": active_name, "event_type": "Correction"},
+                    fields=["name", "creation"],
+                    order_by="creation asc",
+                )
+            except Exception:
+                next_corrs = []
+            if not next_corrs:
+                break
+            candidate = (next_corrs[-1].get("name") or "").strip()
+            if not candidate or candidate in visited:
+                # Cycle detected (or empty): stop traversal.
+                if candidate and candidate in visited:
+                    frappe.log_error(
+                        title="Commission Target Progress Event correction cycle",
+                        message=_canonical_json({"start": original.name, "cycle_at": candidate}),
+                    )
+                break
+            visited.add(candidate)
+            active_name = candidate
+
+        active_doc = frappe.get_doc("Commission Target Progress Event", active_name)
+        active_cmp = _immutable_payload_for_compare(active_doc)
+
+        # Compare recomputed payload against the active event in the chain.
+        diffs = _cmp_diffs(active_cmp, new_cmp)
+        if not diffs:
+            unchanged += 1
+            results.append({"event_key": event_key, "status": "unchanged", "active": active_name})
+            continue
+
+        # Create a correction event that supersedes the active chain head.
+        reverses_target = active_name
+        corrected_hash = _sha256_hex(_canonical_json(new_cmp))
+        correction_identity = {
+            "company": payload.get("company") or "",
+            "plan": payload.get("commission_plan") or "",
+            "target_row_id": payload.get("commission_target_row_id") or "",
+            "target_beneficiary_type": payload.get("beneficiary_type") or "",
+            "target_beneficiary": _target_beneficiary(payload),
+            "source_doctype": payload.get("source_doctype") or "",
+            "source_document": payload.get("source_document") or "",
+            "source_row": payload.get("source_row") or "",
+            "event_type": "Correction",
+            "source_event_key": build_progress_event_key(
+                {
+                    "prefix": "repair",
+                    "original_event_key": existing_name,
+                    "supersedes_event": reverses_target,
+                    "corrected_payload_hash": corrected_hash,
+                }
+            ),
+        }
+        correction_key = build_progress_event_key(correction_identity)
+        correction_payload = dict(payload)
+        correction_payload["event_key"] = correction_key
+        correction_payload["event_type"] = "Correction"
+        correction_payload["source_event_key"] = correction_identity["source_event_key"]
+        correction_payload["reverses_event"] = reverses_target
+        correction_payload["is_reversal"] = 0
+
+        # Idempotency: if a deterministic correction already exists for this
+        # (supersedes head + corrected hash), compare its payload.
+        existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
+        if existing_correction_name:
+            existing_corr = frappe.get_doc("Commission Target Progress Event", existing_correction_name)
+            existing_corr_cmp = _immutable_payload_for_compare(existing_corr)
+            new_corr_cmp = _immutable_payload_for_compare(frappe._dict(correction_payload))
+            corr_diffs = _cmp_diffs(existing_corr_cmp, new_corr_cmp)
+            if not corr_diffs:
+                unchanged += 1
+                results.append({"original": existing_name, "correction": correction_key, "status": "unchanged"})
+                continue
+
+        try:
+            doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **correction_payload})
+            doc_ev.flags.ignore_permissions = True
+            doc_ev.insert(ignore_permissions=True)
+            repaired += 1
+            results.append({"original": existing_name, "correction": correction_key, "status": "repaired"})
+        except frappe.DuplicateEntryError:
+            # Concurrent insert; re-check payload before declaring unchanged.
+            existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
+            if existing_correction_name:
+                existing_corr = frappe.get_doc("Commission Target Progress Event", existing_correction_name)
+                existing_corr_cmp = _immutable_payload_for_compare(existing_corr)
+                new_corr_cmp = _immutable_payload_for_compare(frappe._dict(correction_payload))
+                if not _cmp_diffs(existing_corr_cmp, new_corr_cmp):
+                    unchanged += 1
+                    results.append({"original": existing_name, "correction": correction_key, "status": "unchanged"})
+                else:
+                    frappe.log_error(
+                        title="Target progress repair conflict",
+                        message=_canonical_json({"correction_key": correction_key}),
+                    )
+                    results.append({"original": existing_name, "correction": correction_key, "status": "failed", "error": "conflicting correction"})
+            else:
+                raise
+        except Exception as e:
+            frappe.log_error(title="Target progress repair failed", message=str(e))
+            results.append({"original": existing_name, "status": "failed", "error": str(e)})
 
     # Audit comment on source doc (best-effort, but log failures).
     try:
