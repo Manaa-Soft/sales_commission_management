@@ -2248,31 +2248,117 @@ def get_chart_data(filters=None, rows=None):
     rows = list(rows) if rows is not None else compute_rows(filters)
     if _incompatible_aggregation(rows):
         return None
-    # Group by period label in chronological order of period_from.
+
+    period_type = (filters.get("period") or "Monthly")
+    # Resolve the reporting window. Prefer explicit filter dates; otherwise derive
+    # from the supplied rows so the full period range (including gaps) can be
+    # preserved instead of silently dropping periods that only contain incomplete rows.
+    from_date = filters.get("from_date")
+    to_date = filters.get("to_date")
+    if (not from_date or not to_date) and rows:
+        try:
+            _froms = [r.get("period_from") for r in rows if r.get("period_from")]
+            _tos = [r.get("period_to") for r in rows if r.get("period_to")]
+            if _froms:
+                from_date = min(_froms)
+            if _tos:
+                to_date = max(_tos)
+        except Exception:
+            pass
+
+    buckets = None
+    if from_date and to_date:
+        try:
+            buckets = _period_buckets(period_type, from_date, to_date)
+        except Exception:
+            buckets = None
+
+    # Decide whether bucket labels are usable (rows must share the bucket labels).
+    bucket_labels = None
+    if buckets:
+        _bl = [b[0] for b in buckets]
+        _row_labels = {cstr(r.get("period")) for r in rows if r.get("period")}
+        if not _row_labels or (_row_labels & set(_bl)):
+            bucket_labels = _bl
+
+    incomplete_periods = []
+
+    if bucket_labels is None:
+        # Fallback: unique periods from rows, including incomplete ones.
+        by_period = {}
+        order = []
+        for r in rows:
+            label = cstr(r.get("period") or "")
+            if label not in by_period:
+                by_period[label] = {"target": 0.0, "actual": 0.0, "from": r.get("period_from"), "incomplete": False}
+                order.append(label)
+            by_period[label]["target"] += flt(r.get("target"))
+            if not cint(r.get("incomplete")):
+                by_period[label]["actual"] += flt(r.get("actual"))
+            else:
+                by_period[label]["incomplete"] = True
+        order.sort(key=lambda x: (by_period[x].get("from") or "", x))
+        labels = [l for l in order if l][:24]
+        target_values = []
+        actual_values = []
+        for l in labels:
+            target_values.append(flt(by_period[l]["target"], 2))
+            if by_period[l]["incomplete"]:
+                actual_values.append(None)
+                incomplete_periods.append(l)
+            else:
+                actual_values.append(flt(by_period[l]["actual"], 2))
+        return {
+            "data": {
+                "labels": labels,
+                "datasets": [
+                    {"name": _("Target"), "values": target_values},
+                    {"name": _("Actual"), "values": actual_values},
+                ],
+            },
+            "type": "bar",
+            "colors": ["#5e64ff", "#28a745"],
+            "axisOptions": {"xIsSeries": 1},
+            "incomplete_periods": incomplete_periods,
+        }
+
+    # Bucket-based path: preserve every period in the requested range.
     by_period = {}
-    order = []
+    for b in buckets:
+        by_period[b[0]] = {"target": 0.0, "actual": 0.0, "from": b[1], "incomplete": False}
+
     for r in rows:
-        if cint(r.get("incomplete")):
-            continue
-        label = r.get("period") or ""
+        label = cstr(r.get("period") or "")
         if label not in by_period:
-            by_period[label] = {"target": 0.0, "actual": 0.0, "from": r.get("period_from")}
-            order.append(label)
+            continue
         by_period[label]["target"] += flt(r.get("target"))
-        by_period[label]["actual"] += flt(r.get("actual"))
-    order.sort(key=lambda x: (by_period[x].get("from") or "", x))
-    labels = order[:24]
+        if not cint(r.get("incomplete")):
+            by_period[label]["actual"] += flt(r.get("actual"))
+        else:
+            by_period[label]["incomplete"] = True
+
+    labels = bucket_labels[:24]
+    target_values = []
+    actual_values = []
+    for l in labels:
+        target_values.append(flt(by_period[l]["target"], 2))
+        if by_period[l]["incomplete"]:
+            actual_values.append(None)
+            incomplete_periods.append(l)
+        else:
+            actual_values.append(flt(by_period[l]["actual"], 2))
     return {
         "data": {
             "labels": labels,
             "datasets": [
-                {"name": _("Target"), "values": [flt(by_period[l]["target"], 2) for l in labels]},
-                {"name": _("Actual"), "values": [flt(by_period[l]["actual"], 2) for l in labels]},
+                {"name": _("Target"), "values": target_values},
+                {"name": _("Actual"), "values": actual_values},
             ],
         },
         "type": "bar",
         "colors": ["#5e64ff", "#28a745"],
         "axisOptions": {"xIsSeries": 1},
+        "incomplete_periods": incomplete_periods,
     }
 
 
