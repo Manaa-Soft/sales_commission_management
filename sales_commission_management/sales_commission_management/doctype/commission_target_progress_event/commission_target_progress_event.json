@@ -82,7 +82,7 @@
    "fieldname": "event_type",
    "label": "Event Type",
    "fieldtype": "Select",
-   "options": "Invoice Credit\nReturn Reversal\nCancellation Reversal\nCollection Credit\nCollection Reversal\nAdjustment",
+   "options": "Invoice Credit\nReturn Reversal\nCancellation Reversal\nCollection Credit\nCollection Reversal\nAdjustment\nCorrection",
    "reqd": 1,
    "read_only": 1,
    "in_list_view": 1

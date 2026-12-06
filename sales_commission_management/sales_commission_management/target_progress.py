@@ -1500,28 +1500,37 @@ def repair_invoice_target_progress_events(
 
     # Allow callers to identify the repair target by an existing progress event.
     resolved_event_name = event_name or event or progress_event or name
-    if resolved_event_name and not source_document:
+    if resolved_event_name:
         try:
             ev_doc = frappe.get_doc("Commission Target Progress Event", resolved_event_name)
         except Exception:
             frappe.throw(
                 _("Commission Target Progress Event {0} does not exist.").format(resolved_event_name)
             )
+        # Cross-check: whenever an event identifier is supplied, always load
+        # that event and compare its source_doctype / source_document /
+        # source_row with any supplied values. Reject any mismatch.
+        if source_doctype and ev_doc.source_doctype and source_doctype != ev_doc.source_doctype:
+            frappe.throw(_("Progress event {0} does not belong to source {1} {2}.").format(
+                resolved_event_name, source_doctype, source_document))
+        if source_document and ev_doc.source_document and source_document != ev_doc.source_document:
+            frappe.throw(_("Progress event {0} does not belong to source {1} {2}.").format(
+                resolved_event_name, source_doctype, source_document))
+        if (source_row not in (None, "")) and (ev_doc.source_row not in (None, "")) \
+                and str(source_row) != str(ev_doc.source_row):
+            frappe.throw(_("Progress event {0} does not belong to source row {1}.").format(
+                resolved_event_name, source_row))
         source_doctype = source_doctype or getattr(ev_doc, "source_doctype", None)
         source_document = source_document or getattr(ev_doc, "source_document", None)
         source_row = source_row or getattr(ev_doc, "source_row", None)
-        # Cross-check: the resolved event must belong to the resolved source.
-        if ev_doc.source_doctype and source_doctype and ev_doc.source_doctype != source_doctype:
-            frappe.throw(_("Progress event {0} does not belong to source {1} {2}.").format(
-                resolved_event_name, source_doctype, source_document))
-        if ev_doc.source_document and source_document and ev_doc.source_document != source_document:
-            frappe.throw(_("Progress event {0} does not belong to source {1} {2}.").format(
-                resolved_event_name, source_doctype, source_document))
 
     if not source_doctype:
         frappe.throw(_("Source doctype is required."))
     if not source_document:
         frappe.throw(_("Source document is required."))
+
+    if source_doctype not in ("Sales Invoice", "POS Invoice"):
+        frappe.throw(_("Unsupported source DocType {0}. Only Sales Invoice and POS Invoice are supported.").format(source_doctype))
 
     if not frappe.db.exists(source_doctype, source_document):
         frappe.throw(
@@ -1563,18 +1572,23 @@ def repair_invoice_target_progress_events(
                 continue
             # Create a correction event that supersedes the incomplete original.
             original_name = existing.name
-            # Correction-chain: if a prior correction already supersedes this
-            # original, point the new correction at the latest correction so
-            # each correction replaces the previous one (no double-count).
-            prior_corrections = frappe.get_all(
-                "Commission Target Progress Event",
-                filters={"reverses_event": original_name, "event_type": "Correction"},
-                fields=["name", "creation"],
-                order_by="creation asc",
-            )
+            # Correction-chain: walk reverses_event links so a correction that
+            # follows another correction points at the latest correction; each
+            # correction replaces the previous one (no double-count).
             reverses_target = original_name
-            if prior_corrections:
-                reverses_target = prior_corrections[-1]["name"]
+            while True:
+                next_corrs = frappe.get_all(
+                    "Commission Target Progress Event",
+                    filters={"reverses_event": reverses_target, "event_type": "Correction"},
+                    fields=["name", "creation"],
+                    order_by="creation asc",
+                )
+                if not next_corrs:
+                    break
+                reverses_target = next_corrs[-1]["name"]
+            # Canonical hash of the corrected payload drives identity (reason
+            # alone must not distinguish correction versions).
+            corrected_hash = _sha256_hex(_canonical_json(new_cmp))
             correction_identity = {
                 "company": payload.get("company") or "",
                 "plan": payload.get("commission_plan") or "",
@@ -1586,7 +1600,7 @@ def repair_invoice_target_progress_events(
                 "source_row": payload.get("source_row") or "",
                 "event_type": "Correction",
                 "source_event_key": build_progress_event_key(
-                    {"prefix": "repair", "original_event_key": original_name, "reason": reason or ""}
+                    {"prefix": "repair", "original_event_key": original_name, "corrected_payload_hash": corrected_hash}
                 ),
             }
             correction_key = build_progress_event_key(correction_identity)
@@ -1596,12 +1610,38 @@ def repair_invoice_target_progress_events(
             correction_payload["source_event_key"] = correction_identity["source_event_key"]
             correction_payload["reverses_event"] = reverses_target
             correction_payload["is_reversal"] = 0
+            # Idempotency: if a deterministic correction already exists, compare
+            # its payload; return unchanged when it matches instead of failing
+            # on the unique key.
+            existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
+            if existing_correction_name:
+                existing_corr = frappe.get_doc("Commission Target Progress Event", existing_correction_name)
+                existing_corr_cmp = _immutable_payload_for_compare(existing_corr)
+                new_corr_cmp = _immutable_payload_for_compare(frappe._dict(correction_payload))
+                corr_diffs = {}
+                for k, v in new_corr_cmp.items():
+                    if k not in existing_corr_cmp:
+                        continue
+                    if existing_corr_cmp.get(k) != v:
+                        corr_diffs[k] = {"existing": existing_corr_cmp.get(k), "new": v}
+                if not corr_diffs:
+                    unchanged += 1
+                    results.append({"original": original_name, "correction": correction_key, "status": "unchanged"})
+                    continue
             try:
                 doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **correction_payload})
                 doc_ev.flags.ignore_permissions = True
                 doc_ev.insert(ignore_permissions=True)
                 repaired += 1
                 results.append({"original": original_name, "correction": correction_key, "status": "repaired"})
+            except frappe.DuplicateEntryError:
+                # Concurrent insert; treat as already-repaired if payload matches.
+                existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
+                if existing_correction_name:
+                    unchanged += 1
+                    results.append({"original": original_name, "correction": correction_key, "status": "unchanged"})
+                else:
+                    raise
             except Exception as e:
                 frappe.log_error(title="Target progress repair failed", message=str(e))
                 results.append({"original": original_name, "status": "failed", "error": str(e)})
