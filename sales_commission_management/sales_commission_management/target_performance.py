@@ -1249,26 +1249,9 @@ def compute_rows(filters=None, aggregation_mode=None):
     # resolved reporting-period Fiscal Year does not masquerade as a target
     # definition filter. Fall back to presence-based inference for callers that
     # do not supply the marker (e.g. direct report filters).
-    _FY_EXPLICIT_MARKER_KEYS = (
-        "user_selected_fiscal_year",
-        "fiscal_year_explicit",
-        "fiscal_year_selected",
-        "fiscal_year_user_selected",
-        "explicit_fiscal_year",
-        "_user_selected_fiscal_year",
-        "_fiscal_year_explicit",
-        "_fiscal_year_selected",
-        "_fiscal_year_explicitly_selected",
-    )
-    _marker_present = False
-    _marker_value = None
-    for _mk in _FY_EXPLICIT_MARKER_KEYS:
-        if _mk in filters:
-            _marker_present = True
-            _marker_value = filters.get(_mk)
-            break
-    if _marker_present:
-        user_selected_fiscal_year = bool(cint(_marker_value))
+    # Canonical internal marker only. Client-supplied aliases are not trusted.
+    if "user_selected_fiscal_year" in filters:
+        user_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
     else:
         user_selected_fiscal_year = bool(fiscal_year_filter)
     # Resolve an explicit effective Company up front. A missing Company filter
@@ -2764,7 +2747,80 @@ def _achievement_identity(row):
 
 
 @frappe.whitelist(methods=["POST"])
+@frappe.whitelist()
 def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_background=0):
+    """Public (whitelisted) entry point.
+
+    The internal Fiscal-Year selection marker is derived server-side from the
+    original request and can never be overridden by a client-supplied value.
+    """
+    # Administrative authorization required.
+    roles = set(frappe.get_roles(frappe.session.user))
+    if not ("System Manager" in roles or "Commission Manager" in roles):
+        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+    if not frappe.has_permission("Commission Target Achievement", "write"):
+        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+
+    # Derive the explicit-selection flag from the ORIGINAL request before any
+    # automatic Fiscal Year resolution. A client-supplied marker is ignored.
+    if isinstance(filters, str):
+        try:
+            raw_filters = frappe.parse_json(filters)
+        except Exception:
+            frappe.throw(_("Invalid rebuild filters."))
+    else:
+        raw_filters = filters or {}
+    raw_filters = frappe._dict(raw_filters) if not isinstance(raw_filters, frappe._dict) else raw_filters
+    explicitly_selected_fiscal_year = bool(raw_filters.get("fiscal_year"))
+
+    if isinstance(filters, str):
+        try:
+            filters = frappe.parse_json(filters)
+        except Exception:
+            frappe.throw(_("Invalid rebuild filters."))
+    filters = _normalize_report_filters(filters, allow_per_invoice=True)
+    # Overwrite any client-supplied marker with the server-derived value.
+    filters["user_selected_fiscal_year"] = 1 if explicitly_selected_fiscal_year else 0
+
+    scope_filters = _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=explicitly_selected_fiscal_year)
+    if not scope_filters:
+        frappe.throw(
+            _(
+                "Target achievement rebuild requires an explicit scope "
+                "(company, commission_plan, fiscal_year, or beneficiary_type)."
+            )
+        )
+
+    allow_delete_stale = cint(allow_delete_stale)
+    if allow_delete_stale:
+        frappe.throw(
+            _(
+                "Stale achievement deletion is disabled. Rebuild is upsert-only "
+                "until complete scope equality and transactional deletion are "
+                "implemented and tested."
+            )
+        )
+
+    run_in_background = cint(run_in_background)
+    if run_in_background:
+        job = frappe.enqueue(
+            "sales_commission_management.sales_commission_management.target_performance._run_rebuild",
+            queue="long",
+            timeout=1800,
+            filters=scope_filters,
+            allow_delete_stale=0,
+        )
+        return {
+            "queued": True,
+            "job_id": getattr(job, "id", None) or str(job),
+            "scope": scope_filters,
+            "user": frappe.session.user,
+        }
+
+    return _run_rebuild(scope_filters, allow_delete_stale=0)
+
+
+def _run_rebuild(filters=None, allow_delete_stale=0):
     """Rebuild Commission Target Achievement records deterministically.
 
     Safety-first rebuild:
@@ -2797,7 +2853,7 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             frappe.throw(_("Invalid rebuild filters."))
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
 
-    scope_filters = _rebuild_scope_filters(filters)
+    scope_filters = _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=filters.get("user_selected_fiscal_year"))
     if not scope_filters:
         frappe.throw(
             _(
@@ -2805,6 +2861,22 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
                 "(company, commission_plan, fiscal_year, or beneficiary_type)."
             )
         )
+    # Revalidate permitted plan scope (defense in depth for queued workers).
+    _company = scope_filters.get("company")
+    if _company:
+        _permitted = frappe.get_list(
+            "Commission Plan",
+            filters={"company": _company, "docstatus": ["!=", 2]},
+            pluck="name",
+        ) or []
+        _selected = scope_filters.get("commission_plan")
+        if _selected and _permitted and _selected not in _permitted:
+            frappe.throw(
+                _("Commission Plan {0} is outside your permitted scope.").format(
+                    frappe.bold(frappe.utils.escape_html(_selected))
+                ),
+                frappe.PermissionError,
+            )
 
     allow_delete_stale = cint(allow_delete_stale)
     if allow_delete_stale:
@@ -2815,24 +2887,6 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
                 "implemented and tested."
             )
         )
-
-    run_in_background = cint(run_in_background)
-    if run_in_background:
-        # Enqueue on the long queue; return a handle instead of blocking.
-        job = frappe.enqueue(
-            "sales_commission_management.sales_commission_management.target_performance.rebuild_target_achievements",
-            queue="long",
-            timeout=1800,
-            filters=scope_filters,
-            allow_delete_stale=0,
-            run_in_background=0,
-        )
-        return {
-            "queued": True,
-            "job_id": getattr(job, "id", None) or str(job),
-            "scope": scope_filters,
-            "user": frappe.session.user,
-        }
 
     # Use a company-level lock for every rebuild in that company so overlapping
     # scopes (company-wide vs single plan) cannot run concurrently. The lock is
@@ -3203,7 +3257,7 @@ def compute_target_variance_rows(filters=None, dimension="beneficiary"):
         message = _("{0} row(s) are marked Incomplete due to missing/unverifiable evidence (FX, COGS, mapping, or config mismatch). Incomplete rows are excluded from confident achievement totals.").format(incomplete)
     return columns, out, message, chart, report_summary
 
-def _rebuild_scope_filters(filters):
+def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
     """Build deterministic, non-empty scope filters for achievement rebuild."""
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
     scope = {}
@@ -3297,14 +3351,17 @@ def _rebuild_scope_filters(filters):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
-    if "user_selected_fiscal_year" in filters:
-        explicitly_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
+    if explicitly_selected_fiscal_year is None:
+        # Fall back to the server-derived marker carried in filters, then to
+        # presence-based inference for legacy callers.
+        if "user_selected_fiscal_year" in filters:
+            explicitly_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
+        else:
+            explicitly_selected_fiscal_year = bool(fiscal_year_filter)
     else:
-        explicitly_selected_fiscal_year = bool(fiscal_year_filter)
+        explicitly_selected_fiscal_year = bool(explicitly_selected_fiscal_year)
 
-    auto_resolve_attempted = False
     if not fiscal_year_filter and (not from_date or not to_date) and effective_company:
-        auto_resolve_attempted = True
         try:
             from erpnext.accounts.utils import get_fiscal_year as _get_fy
 
