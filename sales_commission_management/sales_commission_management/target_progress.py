@@ -614,8 +614,10 @@ def insert_progress_event(payload: dict):
 
 
 def _source_revision_token(doc):
-    # Use modified timestamp as revision token for submitted docs; stable enough for idempotent submit retries.
-    return str(getattr(doc, "modified", None) or getattr(doc, "creation", None) or "")
+    # Progress event identity is deliberately independent of volatile document
+    # modification time (e.g. Sales Invoice.modified can change on payment).
+    # Returning a constant keeps this helper backward compatible for callers/tests.
+    return ""
 
 
 def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, matched_sources, sign=1, event_type="Invoice Credit", source_event_key=None, reverses_event=None):
@@ -642,7 +644,6 @@ def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, m
             "source_doctype": source_doctype,
             "source_document": source_document,
             "source_row": source_row,
-            "source_revision": _source_revision_token(doc),
             "event_family": event_type,
         })
 
@@ -706,7 +707,6 @@ def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, m
             "metric_result": {k: v for k, v in metric_result.items() if k != "_item"},
             "credit": credit,
             "sign": sign,
-            "source_revision": _source_revision_token(doc),
         }),
     }
     return payload
@@ -1015,7 +1015,6 @@ def _create_return_progress_events(doc):
                     "source_doctype": doc.doctype,
                     "source_document": return_against,
                     "source_row": orig_row_name,
-                    "source_revision": _source_revision_token(original) if original else "",
                     "event_family": "Invoice Credit",
                 })
                 original_identity = {
@@ -1463,6 +1462,51 @@ def insert_collection_allocation_event(payload: dict):
                     )
                 )
         return existing_name
+
+
+def _find_existing_progress_event_by_source_identity(payload: dict):
+    """Locate an existing progress event using its stable source identity.
+
+    Older events may have been keyed with a volatile source revision (for example
+    Sales Invoice.modified). When the recomputed stable event_key is not found,
+    fall back to the immutable source fields so repair corrects the existing
+    event instead of inserting a duplicate credit.
+    """
+    filters = {}
+    for field in (
+        "company",
+        "source_doctype",
+        "source_document",
+        "source_row",
+        "event_type",
+        "commission_plan",
+        "commission_target_row_id",
+        "beneficiary_type",
+        "sales_person",
+        "sales_partner",
+    ):
+        value = payload.get(field)
+        if value not in (None, ""):
+            filters[field] = value
+
+    if not filters.get("source_doctype") or not filters.get("source_document"):
+        return None
+
+    try:
+        rows = frappe.get_all(
+            "Commission Target Progress Event",
+            filters=filters,
+            fields=["name", "event_key"],
+            order_by="creation asc, name asc",
+            limit=1,
+        ) or []
+    except Exception:
+        return None
+    if not rows:
+        return None
+    return (rows[0].get("name") or "").strip() or None
+
+
 def _authorized_target_progress_repair_user():
     user = frappe.session.user
     if user == "Administrator":
@@ -1583,6 +1627,8 @@ def repair_invoice_target_progress_events(
         new_cmp = _immutable_payload_for_compare(frappe._dict(payload))
 
         existing_name = frappe.db.exists("Commission Target Progress Event", event_key) if event_key else None
+        if not existing_name:
+            existing_name = _find_existing_progress_event_by_source_identity(payload)
         if not existing_name:
             try:
                 doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **payload})
