@@ -156,11 +156,12 @@ def _get_company_to_target_rate(target_currency, company_currency, posting_date)
 
 def _load_plan_targets(plan_name: str, raise_on_error=False):
     try:
-        if raise_on_error and plan_name:
+        if plan_name:
             # Serialize writer/diagnostic reads with plan/target structural edits.
-            # Lock acquisition failure must propagate (fail safely) instead of
-            # being swallowed, otherwise execution continues without the intended
-            # plan-level lock.
+            # The lock is acquired on both write and read-only paths so diagnostic
+            # reads are also serialized with structural edits. Lock acquisition
+            # failure propagates on write paths (raise_on_error=True) and fails
+            # closed (None, []) on read-only paths (raise_on_error=False).
             frappe.db.sql(
                 "select name from `tabCommission Plan` where name=%s for update",
                 (plan_name,),
