@@ -2730,7 +2730,7 @@ def _achievement_identity(row):
 
 
 @frappe.whitelist(methods=["POST"])
-def rebuild_target_achievements(filters=None, allow_delete_stale=0):
+def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_background=0):
     """Rebuild Commission Target Achievement records deterministically.
 
     Safety-first rebuild:
@@ -2738,6 +2738,14 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
     - does NOT delete stale records. Stale deletion is disabled until cleanup
       scope equality (including item/metric/credit method/period filters) and
       transactional behavior are fully implemented and tested (Critical 5).
+
+    The rebuild uses a single effective scope (returned as ``scope``) for
+    calculation, upsert and (future) stale identification, so narrow report
+    filters (metric/period/item) can never silently narrow a rebuild without
+    being echoed back to the caller.
+
+    ``run_in_background`` enqueues the rebuild on the long queue and returns a
+    job handle instead of blocking the request (recommended for large scopes).
 
     This does not modify historical Commission Entries.
     """
@@ -2773,7 +2781,36 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
                 "implemented and tested."
             )
         )
-    lock_name = "commission_target_achievement_rebuild"
+
+    run_in_background = cint(run_in_background)
+    if run_in_background:
+        # Enqueue on the long queue; return a handle instead of blocking.
+        job = frappe.enqueue(
+            "sales_commission_management.sales_commission_management.target_performance.rebuild_target_achievements",
+            queue="long",
+            timeout=1800,
+            filters=filters,
+            allow_delete_stale=0,
+            run_in_background=0,
+            user=frappe.session.user,
+        )
+        return {
+            "queued": True,
+            "job_id": getattr(job, "id", None) or str(job),
+            "scope": scope_filters,
+            "user": frappe.session.user,
+        }
+
+    _lock_scope = ":".join(
+        cstr(v) for v in (
+            scope_filters.get("company"),
+            scope_filters.get("commission_plan"),
+            scope_filters.get("fiscal_year"),
+            scope_filters.get("beneficiary_type"),
+            scope_filters.get("beneficiary"),
+        ) if v not in (None, "", [])
+    )
+    lock_name = "commission_target_achievement_rebuild:" + (_lock_scope or "global")
     got_lock = False
     try:
         lock_row = frappe.db.sql("SELECT GET_LOCK(%s, 0) AS locked", (lock_name,), as_dict=True)
@@ -2787,65 +2824,106 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0):
         if not frappe.db.exists("DocType", "Commission Target Achievement"):
             return {"created_or_updated": 0, "removed": 0, "stale_deletion": "disabled"}
 
-        rows = compute_rows(filters)
+        # Single effective scope is used for calculation (not the narrow outer
+        # report filters), so metric/period/item filters can never silently
+        # narrow a rebuild without being echoed back via ``scope``.
+        rows = compute_rows(scope_filters)
 
         upserted = 0
+        row_errors = []
+        started_at = frappe.utils.now_datetime()
         for r in rows:
-            identity = _achievement_identity(r)
-            name = "CTA-" + identity
-            payload = {
-                "doctype": "Commission Target Achievement",
-                "name": name,
-                "commission_plan": r.get("commission_plan"),
-                "company": r.get("company"),
-                "commission_target": r.get("commission_target"),
-                "beneficiary_type": r.get("beneficiary_type"),
-                "beneficiary": r.get("beneficiary"),
-                "target_metric": r.get("target_metric"),
-                "period": r.get("period"),
-                "period_from": r.get("period_from"),
-                "period_to": r.get("period_to"),
-                "fiscal_year": r.get("fiscal_year"),
-                "target_value": flt(r.get("target")),
-                "target_currency": r.get("target_currency"),
-                "target_uom": r.get("target_uom"),
-                "currency_or_uom": r.get("currency_or_uom"),
-                "actual_value": flt(r.get("actual")),
-                "variance": flt(r.get("variance")),
-                "achievement_pct": flt(r.get("achievement_pct")),
-                "expected_progress_pct": flt(r.get("expected_progress_pct")),
-                "pacing_variance_pct": flt(r.get("pacing_variance_pct")),
-                "remaining": flt(r.get("remaining")),
-                "status": r.get("status"),
-                "credit_method": r.get("credit_method"),
-                "data_source": r.get("data_source"),
-                "incomplete": cint(r.get("incomplete")),
-                "calculated_on": frappe.utils.now_datetime(),
-            }
-            if frappe.db.exists("Commission Target Achievement", name):
-                doc = frappe.get_doc("Commission Target Achievement", name)
-                doc.update(payload)
-                doc.flags.ignore_permissions = True
-                doc.save()
-            else:
-                doc = frappe.get_doc(payload)
-                doc.flags.ignore_permissions = True
-                doc.insert()
-            upserted += 1
+            try:
+                identity = _achievement_identity(r)
+                name = "CTA-" + identity
+                payload = {
+                    "doctype": "Commission Target Achievement",
+                    "name": name,
+                    "commission_plan": r.get("commission_plan"),
+                    "company": r.get("company"),
+                    "commission_target": r.get("commission_target"),
+                    "beneficiary_type": r.get("beneficiary_type"),
+                    "beneficiary": r.get("beneficiary"),
+                    "target_metric": r.get("target_metric"),
+                    "period": r.get("period"),
+                    "period_from": r.get("period_from"),
+                    "period_to": r.get("period_to"),
+                    "fiscal_year": r.get("fiscal_year"),
+                    "target_value": flt(r.get("target")),
+                    "target_currency": r.get("target_currency"),
+                    "target_uom": r.get("target_uom"),
+                    "currency_or_uom": r.get("currency_or_uom"),
+                    "actual_value": flt(r.get("actual")),
+                    "variance": flt(r.get("variance")),
+                    "achievement_pct": flt(r.get("achievement_pct")),
+                    "expected_progress_pct": flt(r.get("expected_progress_pct")),
+                    "pacing_variance_pct": flt(r.get("pacing_variance_pct")),
+                    "remaining": flt(r.get("remaining")),
+                    "status": r.get("status"),
+                    "credit_method": r.get("credit_method"),
+                    "data_source": r.get("data_source"),
+                    "incomplete": cint(r.get("incomplete")),
+                    "calculated_on": frappe.utils.now_datetime(),
+                }
+                if frappe.db.exists("Commission Target Achievement", name):
+                    doc = frappe.get_doc("Commission Target Achievement", name)
+                    doc.update(payload)
+                    doc.flags.ignore_permissions = True
+                    doc.save()
+                else:
+                    doc = frappe.get_doc(payload)
+                    doc.flags.ignore_permissions = True
+                    doc.insert()
+                upserted += 1
+            except Exception as exc:
+                row_errors.append({
+                    "commission_target": r.get("commission_target"),
+                    "commission_plan": r.get("commission_plan"),
+                    "period": r.get("period"),
+                    "period_from": r.get("period_from"),
+                    "period_to": r.get("period_to"),
+                    "error": str(exc),
+                })
+                frappe.log_error(
+                    frappe.get_traceback(),
+                    "Commission Target Achievement rebuild row failure",
+                )
+
+        if row_errors:
+            frappe.throw(
+                _(
+                    "Target achievement rebuild failed for {0} row(s). "
+                    "See server error log for details. No partial state was committed."
+                ).format(len(row_errors)),
+                frappe.ValidationError,
+            )
+
+        finished_at = frappe.utils.now_datetime()
+        try:
+            duration_seconds = (finished_at - started_at).total_seconds()
+        except Exception:
+            duration_seconds = None
 
         result = {
             "created_or_updated": upserted,
             "removed": 0,
             "stale_deletion": "disabled",
             "scope": scope_filters,
+            "effective_scope": scope_filters,
             "user": frappe.session.user,
+            "duration_seconds": duration_seconds,
+            "row_errors": [],
+            "source_data_as_of": max(
+                (str(r.get("period_to") or "") for r in rows), default=None
+            ) or None,
         }
         frappe.logger("sales_commission_management").info(
-            "target_achievement_rebuild user=%s scope=%s upserted=%s removed=%s",
+            "target_achievement_rebuild user=%s scope=%s upserted=%s removed=%s duration_s=%s",
             frappe.session.user,
             frappe.as_json(scope_filters),
             upserted,
             0,
+            duration_seconds,
         )
         return result
     finally:
@@ -3077,6 +3155,7 @@ def _rebuild_scope_filters(filters):
         ) or []
         if not plan_names:
             return {}
+        scope["company"] = filters["company"]
         scope["commission_plan"] = ["in", plan_names]
     if filters.get("commission_plan"):
         selected = filters["commission_plan"]
@@ -3102,6 +3181,11 @@ def _rebuild_scope_filters(filters):
                     frappe.PermissionError,
                 )
         scope["commission_plan"] = selected
+        if not scope.get("company") and isinstance(selected, str):
+            try:
+                scope["company"] = frappe.db.get_value("Commission Plan", selected, "company")
+            except Exception:
+                pass
     if filters.get("fiscal_year"):
         scope["fiscal_year"] = filters["fiscal_year"]
     if filters.get("beneficiary_type"):
