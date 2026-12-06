@@ -1624,7 +1624,8 @@ def repair_invoice_target_progress_events(
             try:
                 next_corrs = frappe.db.sql(
                     "SELECT name, creation FROM `tabCommission Target Progress Event` "
-                    "WHERE reverses_event=%s AND event_type=%s FOR UPDATE ORDER BY creation asc",
+                    "WHERE reverses_event=%s AND event_type=%s "
+                    "ORDER BY creation ASC, name ASC FOR UPDATE",
                     (active_name, "Correction"),
                     as_dict=True,
                 ) or []

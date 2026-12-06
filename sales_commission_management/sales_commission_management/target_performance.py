@@ -771,7 +771,18 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         except Exception:
             pass
     # Invalid correction records must not contribute to the achievement total.
-    invalid_corrections = cyclic | branch_correction_names
+    invalid_corrections = set(cyclic | branch_correction_names)
+    # Propagate invalidity through the correction graph: if a correction is part
+    # of a branch or cycle, all of its downstream correction descendants must
+    # also be excluded (they are ambiguous by inheritance).
+    changed = True
+    while changed:
+        changed = False
+        for name in list(invalid_corrections):
+            for child in (children_by_predecessor.get(name) or []):
+                if child not in invalid_corrections:
+                    invalid_corrections.add(child)
+                    changed = True
     reversed_names = set()
     for ev in rows:
         if (ev.get("event_type") or "").strip() != "Correction" or not ev.get("reverses_event"):
