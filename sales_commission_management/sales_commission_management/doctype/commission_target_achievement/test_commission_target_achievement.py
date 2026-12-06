@@ -82,10 +82,15 @@ class TestCommissionTargetAchievement(_BaseTestCase):
             def insert(self):
                 captured["inserted"] = dict(self.payload)
 
-        def fake_get_doc(arg):
-            if isinstance(arg, dict):
-                return FakeDoc(arg)
-            return FakeDoc({"name": arg})
+        def fake_get_doc(doctype_or_payload, name=None):
+            if name is not None:
+                return FakeDoc({
+                    "doctype": doctype_or_payload,
+                    "name": name,
+                })
+            if isinstance(doctype_or_payload, dict):
+                return FakeDoc(doctype_or_payload)
+            return FakeDoc({"name": doctype_or_payload})
 
         with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
              patch.object(target_performance.frappe, "has_permission", return_value=True), \
@@ -206,7 +211,7 @@ class TestCommissionTargetAchievement(_BaseTestCase):
             "incomplete": 0,
         }
 
-        captured = {"inserted": [], "updated": []}
+        captured = {"inserted": [], "updated": [], "updated_payloads": []}
         existing = set()
 
         class FakeDoc:
@@ -222,15 +227,21 @@ class TestCommissionTargetAchievement(_BaseTestCase):
 
             def save(self):
                 captured["updated"].append(getattr(self, "name", None))
+                captured["updated_payloads"].append(dict(self.payload))
 
             def insert(self):
                 captured["inserted"].append(getattr(self, "name", None))
                 existing.add(getattr(self, "name", None))
 
-        def fake_get_doc(arg):
-            if isinstance(arg, dict):
-                return FakeDoc(arg)
-            return FakeDoc({"name": arg})
+        def fake_get_doc(doctype_or_payload, name=None):
+            if name is not None:
+                return FakeDoc({
+                    "doctype": doctype_or_payload,
+                    "name": name,
+                })
+            if isinstance(doctype_or_payload, dict):
+                return FakeDoc(doctype_or_payload)
+            return FakeDoc({"name": doctype_or_payload})
 
         def fake_exists(dt, name=None):
             if dt == "DocType":
@@ -254,3 +265,9 @@ class TestCommissionTargetAchievement(_BaseTestCase):
         self.assertEqual(len(captured["inserted"]), 1, "expected exactly one insert")
         self.assertEqual(len(captured["updated"]), 1, "expected exactly one update on rebuild")
         self.assertEqual(captured["inserted"][0], captured["updated"][0], "rebuild must touch the same document")
+        self.assertEqual(len(captured["updated_payloads"]), 1, "expected the updated payload to be captured")
+        self.assertEqual(
+            captured["updated_payloads"][0].get("actual_value"),
+            row["actual"],
+            "refreshed Actual value must be persisted on rebuild",
+        )
