@@ -28,7 +28,10 @@ class CommissionPlan(Document):
         Reuses CommissionTarget.validate() so beneficiary, metric/unit, and
         target-level rules cannot be bypassed by saving the parent plan.
         """
-        for idx, target in enumerate(self.get("targets") or [], start=1):
+        targets = self.get("targets") or []
+        for target in targets:
+            target._plan_targets = targets
+        for idx, target in enumerate(targets, start=1):
             try:
                 target.validate()
             except frappe.ValidationError as e:
