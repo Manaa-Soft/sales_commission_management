@@ -5,7 +5,7 @@
   "custom_options": "{}",
   "docstatus": 0,
   "doctype": "Dashboard Chart",
-  "dynamic_filters_json": "{\"company\":\"frappe.defaults.get_user_default(\\\"Company\\\")\",\"fiscal_year\":\"frappe.defaults.get_user_default(\\\"fiscal_year\\\")\"}",
+  "dynamic_filters_json": "{\"company\":\"frappe.defaults.get_user_default(\\\"Company\\\")\"}",
   "empty_state_message": "No comparable target and actual data for the selected period. Review incomplete target evidence in Commission Target Performance.",
   "filters_json": "{\"period\": \"Monthly\", \"include_incomplete\": 1}",
   "idx": 0,
