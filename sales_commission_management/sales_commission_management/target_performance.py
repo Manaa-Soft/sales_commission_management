@@ -718,8 +718,20 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         # Fail closed: cannot verify config compatibility.
         return 0.0, True
 
+    # Only *Correction* events supersede their original (replacement semantics).
+    # Return Reversal / Cancellation Reversal events are additive movements and
+    # must NOT drop their originals from the bucket total.
+    reversed_names = {
+        (ev.get("reverses_event") or "").strip()
+        for ev in rows
+        if (ev.get("event_type") or "").strip() == "Correction"
+        and ev.get("reverses_event")
+    }
     total = 0.0
     for ev in rows:
+        if (ev.get("name") or "").strip() and (ev.get("name") or "").strip() in reversed_names:
+            # Superseded by a later correction event; skip entirely.
+            continue
         ev_hash = (ev.get("target_config_hash") or "").strip()
         if not ev_hash or ev_hash != expected_hash:
             # Configuration changed or unknown; do not mix incompatible events.
@@ -1112,6 +1124,21 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
         total_metric += amount
 
     return total_metric, incomplete
+
+
+# Re-export repair helpers for convenience/import compatibility.
+try:
+    from sales_commission_management.sales_commission_management.target_progress import (
+        repair_invoice_target_progress_events,
+        repair_target_progress_event,
+        repair_progress_event,
+        repair_target_progress,
+        repair_incomplete_progress_event,
+        recompute_invoice_target_progress_events,
+        recompute_target_progress_events,
+    )
+except Exception:
+    pass
 
 def compute_rows(filters=None, aggregation_mode=None):
     filters = filters or {}
