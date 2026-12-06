@@ -1221,6 +1221,29 @@ def compute_rows(filters=None, aggregation_mode=None):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
+    # Server-side fallback to the active Fiscal Year for the company when no
+    # fiscal year and no explicit date range are supplied, so the report does
+    # not silently fall back to the calendar year.
+    if not fiscal_year_filter and (not from_date or not to_date):
+        company = filters.get("company")
+        if not company:
+            try:
+                company = frappe.defaults.get_user_default("Company")
+            except Exception:
+                company = None
+        if company:
+            try:
+                from erpnext.accounts.utils import get_fiscal_year as _get_fy
+
+                fy = _get_fy(date=date.today(), company=company, raise_on_missing=False)
+                if isinstance(fy, (tuple, list)) and fy:
+                    fiscal_year_filter = fy[0]
+                elif isinstance(fy, str) and fy:
+                    fiscal_year_filter = fy
+            except Exception:
+                fiscal_year_filter = fiscal_year_filter
+    if fiscal_year_filter:
+        filters["fiscal_year"] = fiscal_year_filter
     if fiscal_year_filter and (not from_date or not to_date):
         fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter)
         if fy_start and fy_end:
@@ -2006,17 +2029,35 @@ def get_report_summary(filters=None, rows=None):
     s = summarize_rows(rows, filters)
     currency = s.get("currency_or_uom") or ""
     mixed = cint(s.get("mixed_currency_uom"))
+    # Determine the summary datatype from the actual target metric rather than
+    # from currency_or_uom, which may hold a UOM (e.g. "500 بذرة") for
+    # quantity targets. Quantity summaries must never be formatted as currency.
+    visible_rows = [r for r in (rows or []) if cint(filters.get("include_incomplete", 1)) or not cint(r.get("incomplete"))]
+    complete_rows = [r for r in visible_rows if not cint(r.get("incomplete"))]
+    metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
+    is_quantity = bool(metrics) and metrics == {"Quantity"}
+    if is_quantity:
+        money_or_qty_dt = "Float"
+    elif currency and not mixed:
+        money_or_qty_dt = "Currency"
+    else:
+        money_or_qty_dt = "Data"
     def _val(v):
         return _("Mixed") if mixed or v is None else v
-    return [
-        {"label": _("Target"), "value": _val(s.get("target")), "indicator": "blue", "datatype": "Currency" if currency and not mixed else "Data"},
-        {"label": _("Actual"), "value": _val(s.get("actual")), "indicator": "green", "datatype": "Currency" if currency and not mixed else "Data"},
+    summary = [
+        {"label": _("Target"), "value": _val(s.get("target")), "indicator": "blue", "datatype": money_or_qty_dt},
+        {"label": _("Actual"), "value": _val(s.get("actual")), "indicator": "green", "datatype": money_or_qty_dt},
         {"label": _("Achievement %"), "value": _val(s.get("achievement_pct")), "indicator": "green" if flt(s.get("achievement_pct")) >= 100 else "orange", "datatype": "Percent" if not mixed else "Data"},
-        {"label": _("Variance"), "value": _val(s.get("variance")), "indicator": "red" if flt(s.get("variance")) < 0 else "green", "datatype": "Currency" if currency and not mixed else "Data"},
-        {"label": _("Remaining"), "value": _val(s.get("remaining")), "indicator": "orange", "datatype": "Currency" if currency and not mixed else "Data"},
+        {"label": _("Variance"), "value": _val(s.get("variance")), "indicator": "red" if flt(s.get("variance")) < 0 else "green", "datatype": money_or_qty_dt},
+        {"label": _("Remaining"), "value": _val(s.get("remaining")), "indicator": "orange", "datatype": money_or_qty_dt},
         {"label": _("Beneficiaries"), "value": cint(s.get("beneficiaries")), "indicator": "blue", "datatype": "Int"},
         {"label": _("Incomplete Rows"), "value": cint(s.get("incomplete_rows")), "indicator": "red" if cint(s.get("incomplete_rows")) else "green", "datatype": "Int"},
     ]
+    if is_quantity and currency:
+        # Show the UOM as a separate unit label for quantity summaries.
+        summary.append({"label": _("Unit"), "value": currency, "indicator": "blue", "datatype": "Data"})
+        summary.append({"label": _("Metric"), "value": _("Quantity"), "indicator": "blue", "datatype": "Data"})
+    return summary
 
 
 def get_chart_data(filters=None, rows=None):

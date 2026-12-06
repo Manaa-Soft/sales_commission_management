@@ -1,26 +1,39 @@
 {
- "chart_name": "Target vs Actual by Period",
- "chart_type": "Report",
- "creation": "2026-01-01 00:00:00.000000",
- "custom_options": "{}",
- "docstatus": 0,
- "doctype": "Dashboard Chart",
- "dynamic_filters_json": "{\"company\":\"frappe.defaults.get_user_default(\\\"Company\\\")\"}",
- "empty_state_message": "Target versus actual achievement by period.",
- "filters_json": "{\"period\": \"Monthly\", \"include_incomplete\": 1}",
- "idx": 0,
- "is_public": 1,
- "is_standard": 1,
- "modified": "2026-01-01 00:00:00.000000",
- "modified_by": "Administrator",
- "module": "Sales Commission Management",
- "name": "Target vs Actual by Period",
- "number_of_groups": 0,
- "owner": "Administrator",
- "report_name": "Commission Target Performance",
- "roles": [],
- "timeseries": 0,
- "type": "Bar",
- "use_report_chart": 1,
- "y_axis": []
+  "chart_name": "Target vs Actual by Period",
+  "chart_type": "Report",
+  "creation": "2026-01-01 00:00:00.000000",
+  "custom_options": "{}",
+  "docstatus": 0,
+  "doctype": "Dashboard Chart",
+  "dynamic_filters_json": "{\"company\":\"frappe.defaults.get_user_default(\\\"Company\\\")\",\"fiscal_year\":\"frappe.defaults.get_user_default(\\\"fiscal_year\\\")\"}",
+  "empty_state_message": "No comparable target and actual data for the selected period. Review incomplete target evidence in Commission Target Performance.",
+  "filters_json": "{\"period\": \"Monthly\", \"include_incomplete\": 1}",
+  "idx": 0,
+  "is_public": 0,
+  "is_standard": 1,
+  "modified": "2026-01-01 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "Sales Commission Management",
+  "name": "Target vs Actual by Period",
+  "number_of_groups": 0,
+  "owner": "Administrator",
+  "report_name": "Commission Target Performance",
+  "roles": [
+    {
+      "role": "System Manager"
+    },
+    {
+      "role": "Commission Manager"
+    },
+    {
+      "role": "Accounts Manager"
+    },
+    {
+      "role": "Sales Manager"
+    }
+  ],
+  "timeseries": 0,
+  "type": "Bar",
+  "use_report_chart": 1,
+  "y_axis": []
 }
