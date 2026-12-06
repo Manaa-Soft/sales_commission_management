@@ -690,6 +690,9 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     """
     incomplete = False
     target_metric = target.get("target_metric")
+    # Quantity targets without a valid UOM cannot be safely aggregated.
+    if target_metric == "Quantity" and not (target.get("target_uom") or "").strip():
+        return 0.0, True
     qfilters = {
         "commission_target_row_id": target.get("name"),
         "commission_plan": target.get("parent"),
@@ -859,6 +862,10 @@ def _partition_bucket_by_cutover(bfrom, bto, cutover_date):
 def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method, target_currency, target_uom, company_currency, plan):
     """Legacy Stage 1 aggregation from Commission Entries (pre-cutover)."""
     incomplete = False
+    # Quantity targets without a valid UOM cannot be safely aggregated; mark
+    # the whole bucket incomplete rather than adding raw quantities.
+    if target_metric == "Quantity" and not (target_uom or "").strip():
+        return 0.0, True
     # entries
     entries = _fetch_entries(
         filters,
@@ -1454,7 +1461,7 @@ def compute_rows(filters=None, aggregation_mode=None):
         tc = target.get("item_code")
         tg = target.get("item_group")
         for (label, bfrom, bto) in buckets:
-            incomplete = False
+            incomplete = (target_metric == "Quantity" and not (target_uom or "").strip())
             # target for this bucket - always a share of the annual target,
             # never inflated by the selected reporting window.
             pct = _distribution_pct_for_period(
@@ -2044,7 +2051,16 @@ def _incompatible_aggregation(rows):
     """True when rows mix metrics or currency/UOM so a single aggregate is misleading."""
     complete_rows = [r for r in (rows or []) if not cint(r.get("incomplete"))]
     metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
-    units = {cstr(r.get("currency_or_uom")) for r in complete_rows if r.get("currency_or_uom")}
+    # Include missing currency/UOM as a distinct unit so rows with a missing
+    # unit are not silently treated as compatible with rows that have one.
+    units = {cstr(r.get("currency_or_uom")) for r in complete_rows}
+    # Quantity rows with a missing UOM can never be safely aggregated, even
+    # when every other complete row also has a missing/empty unit.
+    if any(
+        cstr(r.get("target_metric")) == "Quantity" and not cstr(r.get("currency_or_uom")).strip()
+        for r in complete_rows
+    ):
+        return True
     return len(metrics) > 1 or len(units) > 1
 
 
@@ -2117,7 +2133,8 @@ def get_report_summary(filters=None, rows=None):
     visible_rows = [r for r in (rows or []) if cint(filters.get("include_incomplete", 1)) or not cint(r.get("incomplete"))]
     complete_rows = [r for r in visible_rows if not cint(r.get("incomplete"))]
     metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
-    is_quantity = bool(metrics) and metrics == {"Quantity"}
+    quantity_metric = bool(metrics) and metrics == {"Quantity"}
+    is_quantity = quantity_metric
     # Only treat as a numeric Float summary when every complete quantity row has
     # a non-empty UOM and all of them agree. A missing UOM is not the same as a
     # mixed UOM, but neither may be formatted as a single Float value.
@@ -2145,7 +2162,6 @@ def get_report_summary(filters=None, rows=None):
         {"label": _("Beneficiaries"), "value": cint(s.get("beneficiaries")), "indicator": "blue", "datatype": "Int"},
         {"label": _("Incomplete Rows"), "value": cint(s.get("incomplete_rows")), "indicator": "red" if cint(s.get("incomplete_rows")) else "green", "datatype": "Int"},
     ]
-    quantity_metric = bool(metrics) and metrics == {"Quantity"}
     if quantity_metric and not is_quantity:
         quantity_uom_values = [cstr(r.get("currency_or_uom")) for r in complete_rows]
         if any(not u for u in quantity_uom_values):
