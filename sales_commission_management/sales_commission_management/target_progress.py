@@ -1583,6 +1583,14 @@ def repair_invoice_target_progress_events(
             frappe.throw(
                 _("Commission Target Progress Event {0} does not exist.").format(resolved_event_name)
             )
+        # Guard: repairing a Return Reversal event would regenerate a positive
+        # Invoice Credit from the return document's rows, which is incorrect.
+        # Return-aware repair is not implemented yet; reject explicitly.
+        if getattr(ev_doc, "event_type", None) == "Return Reversal":
+            frappe.throw(
+                _("Repair of Return Reversal progress events is not supported. "
+                  "Return Reversal events cannot be regenerated as Invoice Credit.")
+            )
         # Cross-check: whenever an event identifier is supplied, always load
         # that event and compare its source_doctype / source_document /
         # source_row with any supplied values. Reject any mismatch.
@@ -1621,6 +1629,14 @@ def repair_invoice_target_progress_events(
     if getattr(doc, "docstatus", None) != 1:
         frappe.throw(
             _("Source document {0} is not submitted.").format(source_document)
+        )
+
+    # Guard: a return invoice produces Return Reversal events, not Invoice
+    # Credit events. Return-aware repair is not implemented yet; reject.
+    if _is_return(doc):
+        frappe.throw(
+            _("Repair of Return Reversal progress events is not supported. "
+              "Source document {0} is a return invoice.").format(source_document)
         )
 
     events = _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit")
