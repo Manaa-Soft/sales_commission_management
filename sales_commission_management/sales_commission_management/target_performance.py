@@ -667,26 +667,16 @@ def _target_progress_cutover_date():
 
     Blank/None = legacy behavior (explicitly not configured).
     Read errors fail closed to avoid silently disabling a configured cutover.
-    Missing-field schema errors are treated as not configured (pre-migration).
     """
     try:
-        raw = frappe.db.get_value(
-            "Singles",
-            {"doctype": "Commission Settings", "field": "target_progress_cutover_date"},
-            "value",
+        raw = frappe.db.get_single_value(
+            "Commission Settings", "target_progress_cutover_date"
         )
     except Exception as e:
-        msg = str(e).lower()
-        # Pre-migration missing field/column: treat as not configured.
-        if (
-            "target_progress_cutover_date" in msg
-            and ("unknown column" in msg or "no such column" in msg or "does not exist" in msg or "programmingerror" in msg)
-        ):
-            return None
         frappe.throw(
-            _("Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})").format(
-                e
-            )
+            _(
+                "Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})"
+            ).format(e)
         )
     if raw is None or not str(raw).strip():
         return None
