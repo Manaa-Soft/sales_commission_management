@@ -3358,8 +3358,6 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
         # presence-based inference for legacy callers.
         if legacy_marker is not None:
             explicitly_selected_fiscal_year = bool(cint(legacy_marker))
-        elif "user_selected_fiscal_year" in filters:
-            explicitly_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
         else:
             explicitly_selected_fiscal_year = bool(fiscal_year_filter)
     else:

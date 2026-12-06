@@ -417,3 +417,75 @@ class TestRebuildFiscalYearSemantics(_BaseTestCase):
             allow_per_invoice=True,
         )
         self.assertNotIn("fiscal_year", clean)
+
+
+class TestComputeRowsFiscalYearSemantics(_BaseTestCase):
+    def test_explicit_fiscal_year_filters_target_definitions(self):
+        from unittest.mock import patch
+        import sys, types
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_get_all(doctype, filters=None, fields=None, **kwargs):
+            if doctype == "Commission Target":
+                captured["target_filters"] = dict(filters or {})
+                return []
+            return []
+
+        fake_utils = types.ModuleType("erpnext.accounts.utils")
+        fake_utils.get_fiscal_years = lambda *a, **k: ["FY-2026"]
+        fake_pkg = types.ModuleType("erpnext.accounts")
+        fake_pkg.utils = fake_utils
+        fake_erpnext = types.ModuleType("erpnext")
+        fake_erpnext.accounts = fake_pkg
+        with patch.dict(sys.modules, {
+            "erpnext": fake_erpnext,
+            "erpnext.accounts": fake_pkg,
+            "erpnext.accounts.utils": fake_utils,
+        }):
+            with patch.object(target_performance, "_assert_target_performance_read_access"), \
+                 patch.object(target_performance, "_get_default_company", return_value="Test Co"), \
+                 patch.object(target_performance.frappe, "get_list", return_value=["PLAN-001"]), \
+                 patch.object(target_performance.frappe, "get_all", side_effect=fake_get_all), \
+                 patch.object(target_performance, "_fiscal_year_bounds", return_value=("2026-01-01", "2026-12-31")):
+                target_performance.compute_rows(
+                    filters={
+                        "company": "Test Co",
+                        "fiscal_year": "FY-2026",
+                        "from_date": "2026-01-01",
+                        "to_date": "2026-12-31",
+                    },
+                    user_selected_fiscal_year=True,
+                )
+
+        self.assertEqual(captured["target_filters"].get("fiscal_year"), "FY-2026")
+
+    def test_implicit_fiscal_year_sets_boundaries_but_does_not_filter_targets(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_get_all(doctype, filters=None, fields=None, **kwargs):
+            if doctype == "Commission Target":
+                captured["target_filters"] = dict(filters or {})
+                return []
+            return []
+
+        with patch.object(target_performance, "_assert_target_performance_read_access"), \
+             patch.object(target_performance, "_get_default_company", return_value="Test Co"), \
+             patch.object(target_performance.frappe, "get_list", return_value=["PLAN-001"]), \
+             patch.object(target_performance.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(target_performance, "_fiscal_year_bounds", return_value=("2026-01-01", "2026-12-31")):
+            target_performance.compute_rows(
+                filters={
+                    "company": "Test Co",
+                    "fiscal_year": "FY-2026",
+                    "from_date": "2026-01-01",
+                    "to_date": "2026-12-31",
+                },
+                user_selected_fiscal_year=False,
+            )
+
+        self.assertNotIn("fiscal_year", captured.get("target_filters", {}))
