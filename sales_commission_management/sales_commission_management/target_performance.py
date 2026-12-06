@@ -1243,7 +1243,34 @@ def compute_rows(filters=None, aggregation_mode=None):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
-    user_selected_fiscal_year = bool(fiscal_year_filter)
+    # An internal marker may explicitly record whether the Fiscal Year was
+    # user-selected (as opposed to automatically resolved). When present it
+    # overrides the legacy inference from the mere presence of a value, so a
+    # resolved reporting-period Fiscal Year does not masquerade as a target
+    # definition filter. Fall back to presence-based inference for callers that
+    # do not supply the marker (e.g. direct report filters).
+    _FY_EXPLICIT_MARKER_KEYS = (
+        "user_selected_fiscal_year",
+        "fiscal_year_explicit",
+        "fiscal_year_selected",
+        "fiscal_year_user_selected",
+        "explicit_fiscal_year",
+        "_user_selected_fiscal_year",
+        "_fiscal_year_explicit",
+        "_fiscal_year_selected",
+        "_fiscal_year_explicitly_selected",
+    )
+    _marker_present = False
+    _marker_value = None
+    for _mk in _FY_EXPLICIT_MARKER_KEYS:
+        if _mk in filters:
+            _marker_present = True
+            _marker_value = filters.get(_mk)
+            break
+    if _marker_present:
+        user_selected_fiscal_year = bool(cint(_marker_value))
+    else:
+        user_selected_fiscal_year = bool(fiscal_year_filter)
     # Resolve an explicit effective Company up front. A missing Company filter
     # must never silently widen the report to every company's plans; the user's
     # default Company is used, and the report is scoped to it. An all-company
@@ -1278,8 +1305,10 @@ def compute_rows(filters=None, aggregation_mode=None):
             fy = _get_fy(date=getdate(nowdate()), company=company, boolean=True)
             if isinstance(fy, (tuple, list)) and fy:
                 fiscal_year_filter = fy[0]
+                user_selected_fiscal_year = False
             elif isinstance(fy, str) and fy:
                 fiscal_year_filter = fy
+                user_selected_fiscal_year = False
             else:
                 # boolean=True makes get_fiscal_year return False when no applicable FY exists.
                 frappe.throw(
@@ -1372,7 +1401,10 @@ def compute_rows(filters=None, aggregation_mode=None):
             tf["sales_person"] = filters["beneficiary"]
         elif filters.get("beneficiary_type") == "Sales Partner":
             tf["sales_partner"] = filters["beneficiary"]
-    if filters.get("fiscal_year"):
+    # Only apply the Fiscal Year as a Commission Target definition filter when
+    # it was actually selected by the caller. An automatically resolved
+    # reporting-period Fiscal Year must set date boundaries only.
+    if user_selected_fiscal_year and filters.get("fiscal_year"):
         tf["fiscal_year"] = filters["fiscal_year"]
 
     # Build list of plans with permission-aware query so User Permissions apply.
@@ -2054,6 +2086,8 @@ def _normalize_report_filters(filters=None, *, allow_per_invoice=False):
         "compare_to": "select", "show_cumulative": "check", "currency_view": "select",
         "include_incomplete": "check", "as_of": "date", "limit_detail_rows": "int",
         "aggregation_mode": "select",
+        # Internal marker: whether fiscal_year was explicitly selected (not auto-resolved).
+        "user_selected_fiscal_year": "check",
     }
     select_allow = {
         "period": {"Monthly", "Quarterly", "Yearly"},
@@ -3263,9 +3297,14 @@ def _rebuild_scope_filters(filters):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
-    user_selected_fiscal_year = bool(fiscal_year_filter)
+    if "user_selected_fiscal_year" in filters:
+        explicitly_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
+    else:
+        explicitly_selected_fiscal_year = bool(fiscal_year_filter)
 
+    auto_resolve_attempted = False
     if not fiscal_year_filter and (not from_date or not to_date) and effective_company:
+        auto_resolve_attempted = True
         try:
             from erpnext.accounts.utils import get_fiscal_year as _get_fy
 
@@ -3274,12 +3313,32 @@ def _rebuild_scope_filters(filters):
                 fiscal_year_filter = fy[0]
             elif isinstance(fy, str) and fy:
                 fiscal_year_filter = fy
-        except Exception:
-            fiscal_year_filter = None
+            else:
+                frappe.throw(
+                    _("No active Fiscal Year found for company {0}.").format(effective_company),
+                    frappe.ValidationError,
+                )
+        except frappe.ValidationError:
+            raise
+        except Exception as e:
+            frappe.throw(
+                _("Unable to resolve Fiscal Year for company {0}: {1}").format(effective_company, e),
+                frappe.ValidationError,
+            )
 
     if fiscal_year_filter:
         fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter, effective_company)
-        if fy_start and fy_end:
+        if not fy_start or not fy_end:
+            # If the FY was explicitly supplied, fail closed (mirrors compute_rows()).
+            if explicitly_selected_fiscal_year:
+                frappe.throw(
+                    _("Unable to determine the boundaries of Fiscal Year {0}.").format(fiscal_year_filter),
+                    frappe.ValidationError,
+                )
+            # Implicit resolution produced an unusable FY: drop it rather than
+            # fabricate boundaries, but keep any user-supplied dates.
+            fiscal_year_filter = None
+        else:
             if not from_date:
                 from_date = fy_start
             if not to_date:
@@ -3288,8 +3347,17 @@ def _rebuild_scope_filters(filters):
                 from_date = max(getdate(from_date), fy_start)
             if to_date:
                 to_date = min(getdate(to_date), fy_end)
-        filters["fiscal_year"] = fiscal_year_filter
-        scope["fiscal_year"] = fiscal_year_filter
+        # Always record the resolved/selected reporting-period Fiscal Year for
+        # date boundaries and reporting, but mark whether it was user-selected so
+        # compute_rows() does not treat an implicit FY as a target-definition
+        # filter. The marker is carried in both filters and scope so it survives
+        # enqueueing of the background job.
+        if fiscal_year_filter:
+            filters["fiscal_year"] = fiscal_year_filter
+            scope["fiscal_year"] = fiscal_year_filter
+            _selected_flag = 1 if explicitly_selected_fiscal_year else 0
+            filters["user_selected_fiscal_year"] = _selected_flag
+            scope["user_selected_fiscal_year"] = _selected_flag
     if from_date:
         filters["from_date"] = from_date
         scope["from_date"] = from_date
