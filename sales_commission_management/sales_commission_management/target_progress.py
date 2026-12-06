@@ -500,7 +500,12 @@ def _compute_credited_value(target, metric_result, allocation_pct, doc):
         source_uom = metric_result.get("source_uom") or (getattr(item, "uom", None) if item else None) or (getattr(item, "stock_uom", None) if item else None)
         target_uom = target.get("target_uom")
         qty = flt(metric_result.get("source_quantity"))
-        if not source_uom or not target_uom or source_uom == target_uom:
+        if not target_uom or not source_uom:
+            result["calculation_status"] = "Incomplete"
+            result["reason"] = "missing_source_or_target_uom"
+            result["source_uom"] = source_uom
+            return result
+        if source_uom == target_uom:
             factor = 1.0
         else:
             factor = _conversion_factor_item_to_uom(getattr(item, "item_code", None) if item else None, source_uom, target_uom)

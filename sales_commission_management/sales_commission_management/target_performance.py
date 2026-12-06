@@ -707,7 +707,7 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         filters=qfilters,
         fields=[
             "name", "event_type", "calculation_status", "credited_amount", "credited_quantity",
-            "target_currency", "target_uom", "is_reversal", "reverses_event", "posting_date",
+            "target_currency", "target_uom", "source_uom", "is_reversal", "reverses_event", "posting_date",
             "target_config_hash", "commission_target_row_id", "commission_plan",
         ],
         limit_page_length=0,
@@ -828,6 +828,11 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         if target_metric == "Quantity":
             val = ev.get("credited_quantity")
             if val is None:
+                incomplete = True
+                continue
+            # Source UOM must be known; otherwise the credited quantity is
+            # ambiguous and must not contribute.
+            if not (ev.get("source_uom") or "").strip():
                 incomplete = True
                 continue
             total += flt(val)
@@ -1035,7 +1040,10 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
         if target_metric == "Quantity":
             qty = flt(e.get("source_qty") or e.get("commission_qty") or 0)
             from_uom = e.get("source_uom") or e.get("commission_uom")
-            if target_uom and from_uom and from_uom != target_uom:
+            if not target_uom or not from_uom:
+                incomplete = True
+                continue
+            if from_uom != target_uom:
                 factor = _conversion_factor_item_to_uom(ec, from_uom, target_uom)
                 if factor is None:
                     incomplete = True
