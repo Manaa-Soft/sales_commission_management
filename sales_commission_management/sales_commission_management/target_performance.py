@@ -1235,7 +1235,7 @@ try:
 except Exception:
     pass
 
-def compute_rows(filters=None, aggregation_mode=None):
+def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_year=None):
     filters = filters or {}
     if not aggregation_mode:
         aggregation_mode = (filters.get("aggregation_mode") or "").strip() or None
@@ -1243,17 +1243,14 @@ def compute_rows(filters=None, aggregation_mode=None):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
-    # An internal marker may explicitly record whether the Fiscal Year was
-    # user-selected (as opposed to automatically resolved). When present it
-    # overrides the legacy inference from the mere presence of a value, so a
-    # resolved reporting-period Fiscal Year does not masquerade as a target
-    # definition filter. Fall back to presence-based inference for callers that
-    # do not supply the marker (e.g. direct report filters).
-    # Canonical internal marker only. Client-supplied aliases are not trusted.
-    if "user_selected_fiscal_year" in filters:
-        user_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
-    else:
+    # The Fiscal Year selection marker is an internal calculation argument, not
+    # a public report filter. Derive it from the actual Fiscal Year filter when
+    # the caller does not supply a trusted value (e.g. normal report/chart
+    # calls). Rebuild/worker callers pass the server-derived value explicitly.
+    if user_selected_fiscal_year is None:
         user_selected_fiscal_year = bool(fiscal_year_filter)
+    else:
+        user_selected_fiscal_year = bool(user_selected_fiscal_year)
     # Resolve an explicit effective Company up front. A missing Company filter
     # must never silently widen the report to every company's plans; the user's
     # default Company is used, and the report is scoped to it. An all-company
@@ -2069,8 +2066,6 @@ def _normalize_report_filters(filters=None, *, allow_per_invoice=False):
         "compare_to": "select", "show_cumulative": "check", "currency_view": "select",
         "include_incomplete": "check", "as_of": "date", "limit_detail_rows": "int",
         "aggregation_mode": "select",
-        # Internal marker: whether fiscal_year was explicitly selected (not auto-resolved).
-        "user_selected_fiscal_year": "check",
     }
     select_allow = {
         "period": {"Monthly", "Quarterly", "Yearly"},
@@ -2747,7 +2742,6 @@ def _achievement_identity(row):
 
 
 @frappe.whitelist(methods=["POST"])
-@frappe.whitelist()
 def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_background=0):
     """Public (whitelisted) entry point.
 
@@ -2761,26 +2755,16 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
     if not frappe.has_permission("Commission Target Achievement", "write"):
         frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
 
-    # Derive the explicit-selection flag from the ORIGINAL request before any
-    # automatic Fiscal Year resolution. A client-supplied marker is ignored.
-    if isinstance(filters, str):
-        try:
-            raw_filters = frappe.parse_json(filters)
-        except Exception:
-            frappe.throw(_("Invalid rebuild filters."))
-    else:
-        raw_filters = filters or {}
-    raw_filters = frappe._dict(raw_filters) if not isinstance(raw_filters, frappe._dict) else raw_filters
-    explicitly_selected_fiscal_year = bool(raw_filters.get("fiscal_year"))
-
     if isinstance(filters, str):
         try:
             filters = frappe.parse_json(filters)
         except Exception:
             frappe.throw(_("Invalid rebuild filters."))
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
-    # Overwrite any client-supplied marker with the server-derived value.
-    filters["user_selected_fiscal_year"] = 1 if explicitly_selected_fiscal_year else 0
+    # Derive the explicit-selection flag from the validated, normalized Fiscal
+    # Year value (before automatic resolution). A whitespace-only value is
+    # treated as absent. A client-supplied marker is never trusted.
+    explicitly_selected_fiscal_year = bool(filters.get("fiscal_year"))
 
     scope_filters = _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=explicitly_selected_fiscal_year)
     if not scope_filters:
@@ -2809,6 +2793,7 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             timeout=1800,
             filters=scope_filters,
             allow_delete_stale=0,
+            user_selected_fiscal_year=1 if explicitly_selected_fiscal_year else 0,
         )
         return {
             "queued": True,
@@ -2820,7 +2805,7 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
     return _run_rebuild(scope_filters, allow_delete_stale=0)
 
 
-def _run_rebuild(filters=None, allow_delete_stale=0):
+def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=None):
     """Rebuild Commission Target Achievement records deterministically.
 
     Safety-first rebuild:
@@ -2853,7 +2838,16 @@ def _run_rebuild(filters=None, allow_delete_stale=0):
             frappe.throw(_("Invalid rebuild filters."))
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
 
-    scope_filters = _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=filters.get("user_selected_fiscal_year"))
+    if user_selected_fiscal_year is None:
+        # Legacy fallback for direct callers / older queued jobs.
+        if "user_selected_fiscal_year" in (filters or {}):
+            user_selected_fiscal_year = bool(cint(filters.get("user_selected_fiscal_year")))
+        else:
+            user_selected_fiscal_year = bool(filters.get("fiscal_year"))
+    else:
+        user_selected_fiscal_year = bool(user_selected_fiscal_year)
+
+    scope_filters = _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=user_selected_fiscal_year)
     if not scope_filters:
         frappe.throw(
             _(
@@ -2914,7 +2908,7 @@ def _run_rebuild(filters=None, allow_delete_stale=0):
         # report filters), so metric/period/item filters can never silently
         # narrow a rebuild without being echoed back via ``scope``.
         started_at = frappe.utils.now_datetime()
-        rows = compute_rows(scope_filters)
+        rows = compute_rows(scope_filters, user_selected_fiscal_year=user_selected_fiscal_year)
 
         upserted = 0
         row_errors = []
@@ -3412,9 +3406,6 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
         if fiscal_year_filter:
             filters["fiscal_year"] = fiscal_year_filter
             scope["fiscal_year"] = fiscal_year_filter
-            _selected_flag = 1 if explicitly_selected_fiscal_year else 0
-            filters["user_selected_fiscal_year"] = _selected_flag
-            scope["user_selected_fiscal_year"] = _selected_flag
     if from_date:
         filters["from_date"] = from_date
         scope["from_date"] = from_date
