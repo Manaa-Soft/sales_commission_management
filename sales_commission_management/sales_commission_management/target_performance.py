@@ -2421,7 +2421,7 @@ def get_target_performance_details(filters: str | dict | None = None, row_key: s
     filters = _normalize_report_filters(filters)
     key = frappe._dict(frappe.parse_json(row_key) if isinstance(row_key, str) else (row_key or {}))
     limit_start = max(cint(limit_start), 0)
-    limit_page_length = min(max(cint(limit_page_length) or 100, 1), 2000)
+    limit_page_length = min(max(cint(limit_page_length) or 100, 1), 500)
 
     # Permission checks on source doctypes (read). Record-level access is enforced
     # by the permission-aware queries below (get_list applies User Permissions).
@@ -3010,7 +3010,15 @@ def number_card_not_started_targets(filters=None):
 @frappe.whitelist()
 def number_card_incomplete_targets(filters=None):
     rows = _number_card_target_rows(filters)
-    return sum(1 for r in rows if cint(r.get("incomplete")))
+    # Count distinct targets (a target expands into multiple period rows),
+    # consistently with the sibling number cards.
+    return len(
+        {
+            cstr(r.get("commission_target"))
+            for r in rows
+            if cint(r.get("incomplete")) and r.get("commission_target")
+        }
+    )
 
 
 @frappe.whitelist()
