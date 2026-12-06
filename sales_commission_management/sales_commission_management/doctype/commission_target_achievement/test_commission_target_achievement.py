@@ -118,3 +118,139 @@ class TestCommissionTargetAchievement(_BaseTestCase):
         self.assertEqual(payload["target_uom"], row["target_uom"])
         self.assertEqual(payload["status"], row["status"])
         self.assertEqual(payload["incomplete"], row["incomplete"])
+
+    def test_achievement_identity_is_deterministic(self):
+        """Same row hashed repeatedly must yield an identical digest (NF-1)."""
+        from sales_commission_management.sales_commission_management import target_performance
+
+        row = {
+            "commission_plan": "CP-001",
+            "commission_target": "CT-ROW-001",
+            "beneficiary_type": "Sales Person",
+            "beneficiary": "SP-001",
+            "target_metric": "Net Sales",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+            "fiscal_year": "2026",
+        }
+
+        first = target_performance._achievement_identity(row)
+        for _ in range(100):
+            self.assertEqual(target_performance._achievement_identity(row), first)
+
+        # 64-character hexadecimal SHA-256 digest.
+        self.assertEqual(len(first), 64)
+        int(first, 16)
+
+    def test_achievement_identity_varies_by_logical_identity(self):
+        """Distinct logical identities must not collide (NF-1)."""
+        from sales_commission_management.sales_commission_management import target_performance
+
+        base = {
+            "commission_plan": "CP-001",
+            "commission_target": "CT-ROW-001",
+            "beneficiary_type": "Sales Person",
+            "beneficiary": "SP-001",
+            "target_metric": "Net Sales",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+            "fiscal_year": "2026",
+        }
+        base_digest = target_performance._achievement_identity(base)
+
+        variants = [
+            ("commission_target", "CT-ROW-002"),
+            ("beneficiary", "SP-002"),
+            ("target_metric", "Gross Sales"),
+            ("period_from", "2026-02-01"),
+            ("period_to", "2026-02-28"),
+        ]
+        for field, value in variants:
+            changed = dict(base)
+            changed[field] = value
+            self.assertNotEqual(
+                target_performance._achievement_identity(changed),
+                base_digest,
+                msg=f"identity did not change when {field} changed",
+            )
+
+    def test_rebuild_same_scope_twice_updates_one_record(self):
+        """Rebuilding the same scope must update, not duplicate (NF-1)."""
+        from unittest.mock import patch, MagicMock
+        from sales_commission_management.sales_commission_management import target_performance
+
+        row = {
+            "commission_plan": "CP-001",
+            "company": "Test Co",
+            "commission_target": "CT-ROW-001",
+            "beneficiary_type": "Sales Person",
+            "beneficiary": "SP-001",
+            "target_metric": "Net Sales",
+            "period": "Monthly",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+            "fiscal_year": "2026",
+            "target": 1000.0,
+            "target_currency": "USD",
+            "target_uom": None,
+            "currency_or_uom": "USD",
+            "actual": 400.0,
+            "variance": -600.0,
+            "achievement_pct": 40.0,
+            "expected_progress_pct": 50.0,
+            "pacing_variance_pct": -10.0,
+            "remaining": 600.0,
+            "status": "At Risk",
+            "credit_method": "Full Value",
+            "data_source": "Event Ledger",
+            "incomplete": 0,
+        }
+
+        captured = {"inserted": [], "updated": []}
+        existing = set()
+
+        class FakeDoc:
+            def __init__(self, payload=None):
+                self.payload = payload or {}
+                self.flags = MagicMock()
+                if payload:
+                    self.__dict__.update(payload)
+
+            def update(self, payload):
+                self.payload = payload
+                self.__dict__.update(payload)
+
+            def save(self):
+                captured["updated"].append(getattr(self, "name", None))
+
+            def insert(self):
+                captured["inserted"].append(getattr(self, "name", None))
+                existing.add(getattr(self, "name", None))
+
+        def fake_get_doc(arg):
+            if isinstance(arg, dict):
+                return FakeDoc(arg)
+            return FakeDoc({"name": arg})
+
+        def fake_exists(dt, name=None):
+            if dt == "DocType":
+                return True
+            if dt == "Commission Target Achievement":
+                return name in existing
+            return True
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kwargs: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
+             patch.object(target_performance, "compute_rows", return_value=[row]), \
+             patch.object(target_performance.frappe.db, "exists", side_effect=fake_exists), \
+             patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
+             patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
+             patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-04-06 12:00:00"):
+            target_performance.rebuild_target_achievements(filters={"commission_plan": "CP-001"})
+            target_performance.rebuild_target_achievements(filters={"commission_plan": "CP-001"})
+
+        self.assertEqual(len(captured["inserted"]), 1, "expected exactly one insert")
+        self.assertEqual(len(captured["updated"]), 1, "expected exactly one update on rebuild")
+        self.assertEqual(captured["inserted"][0], captured["updated"][0], "rebuild must touch the same document")

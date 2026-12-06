@@ -6,6 +6,8 @@
 # actual achievement from the attributed Commission Entry ledger, independently
 # of the commission basis.
 
+import hashlib
+import json
 import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, getdate, nowdate
@@ -2707,19 +2709,24 @@ def get_columns(filters=None):
 
 
 def _achievement_identity(row):
-    key = "|".join(
-        [
-            row.get("commission_plan") or "",
-            row.get("commission_target") or row.get("target_scope") or "",
-            row.get("beneficiary_type") or "",
-            row.get("beneficiary") or "",
-            row.get("target_metric") or "",
-            str(row.get("period_from") or ""),
-            str(row.get("period_to") or ""),
-            row.get("fiscal_year") or "",
-        ]
+    identity = [
+        str(row.get("commission_plan") or ""),
+        str(row.get("commission_target") or row.get("target_scope") or ""),
+        str(row.get("beneficiary_type") or ""),
+        str(row.get("beneficiary") or ""),
+        str(row.get("target_metric") or ""),
+        str(row.get("period_from") or ""),
+        str(row.get("period_to") or ""),
+        str(row.get("fiscal_year") or ""),
+    ]
+    canonical = json.dumps(
+        identity,
+        ensure_ascii=False,
+        separators=(",", ":"),
     )
-    return frappe.generate_hash(key, 10)
+    return hashlib.sha256(
+        canonical.encode("utf-8")
+    ).hexdigest()
 
 
 @frappe.whitelist(methods=["POST"])
