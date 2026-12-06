@@ -2801,9 +2801,14 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
         }
 
     # Use a company-level lock for every rebuild in that company so overlapping
-    # scopes (company-wide vs single plan) cannot run concurrently.
-    _lock_scope = cstr(scope_filters.get("company") or "")
-    lock_name = "commission_target_achievement_rebuild:" + (_lock_scope or "global")
+    # scopes (company-wide vs single plan) cannot run concurrently. The lock is
+    # keyed on the resolved effective company (see _rebuild_scope_filters), never
+    # on the raw, possibly-missing, request company. A fixed-length hash of the
+    # company identifier is used so MySQL's 64-character GET_LOCK name limit is
+    # never exceeded by a long company name.
+    _lock_scope = cstr(scope_filters.get("company") or "") or "global"
+    _lock_suffix = hashlib.sha256(_lock_scope.encode("utf-8")).hexdigest()[:16]
+    lock_name = "commission_target_achievement_rebuild:" + _lock_suffix
     got_lock = False
     try:
         lock_row = frappe.db.sql("SELECT GET_LOCK(%s, 0) AS locked", (lock_name,), as_dict=True)
@@ -2887,8 +2892,9 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
                     pass
                 try:
                     frappe.logger("sales_commission_management").error(
-                        "target_achievement_rebuild row failure: %s",
+                        "target_achievement_rebuild row failure: %s\n%s",
                         frappe.as_json(row_error),
+                        frappe.get_traceback(),
                     )
                 except Exception:
                     pass
@@ -2937,7 +2943,6 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             "user": frappe.session.user,
             "duration_seconds": duration_seconds,
             "row_errors": [],
-            "source_data_as_of": coverage_through,
             "period_coverage_through": coverage_through,
         }
         frappe.logger("sales_commission_management").info(
@@ -3169,16 +3174,36 @@ def _rebuild_scope_filters(filters):
     filters = _normalize_report_filters(filters, allow_per_invoice=True)
     scope = {}
     plan_names = None
-    if filters.get("company"):
+
+    # Resolve the effective Company up front (mirroring compute_rows()), so a
+    # missing Company filter never silently widens the scope to every company
+    # and so the rebuild lock is keyed on the same company that calculation
+    # uses. An explicit Company wins; otherwise a selected plan's company; then
+    # the user's default Company. This keeps Fiscal-Year-only or
+    # beneficiary-only rebuilds from racing against company-wide rebuilds of
+    # the same company under different lock names.
+    company = filters.get("company")
+    if not company and filters.get("commission_plan"):
+        try:
+            company = frappe.db.get_value("Commission Plan", filters["commission_plan"], "company")
+        except Exception:
+            company = None
+    if not company:
+        try:
+            company = frappe.defaults.get_user_default("Company")
+        except Exception:
+            company = None
+    if company:
+        filters["company"] = company
         # Permission-aware: apply User Permissions / record-level access.
         plan_names = frappe.get_list(
             "Commission Plan",
-            filters={"company": filters["company"], "docstatus": ["!=", 2]},
+            filters={"company": company, "docstatus": ["!=", 2]},
             pluck="name",
         ) or []
         if not plan_names:
             return {}
-        scope["company"] = filters["company"]
+        scope["company"] = company
         # Company-wide rebuild: do NOT put the permitted plan list into
         # commission_plan. compute_rows() already expands the company to all
         # permitted plans, and a ["in", ...] value is not a single plan name.
