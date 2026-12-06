@@ -1602,38 +1602,83 @@ def repair_invoice_target_progress_events(
                 "SELECT name FROM `tabCommission Target Progress Event` WHERE name=%s FOR UPDATE",
                 (existing_name,),
             )
-        except Exception:
-            pass
+        except Exception as e:
+            frappe.log_error(
+                title="Commission Target Progress Event repair lock failed",
+                message=_canonical_json({"event_key": event_key, "existing": existing_name, "error": str(e)}),
+            )
+            results.append({"event_key": event_key, "status": "failed", "error": "lock_acquisition_failed"})
+            continue
 
         original = frappe.get_doc("Commission Target Progress Event", existing_name)
 
         # Walk the correction chain to find the currently active head, with
-        # cycle detection.
+        # cycle detection and branch detection. Correction children are read
+        # with a locking read so a concurrent commit is observed.
         active_name = original.name
         visited = {active_name}
+        cycle_detected = False
+        branch_detected = False
+        chain_lookup_failed = False
         while True:
             try:
-                next_corrs = frappe.get_all(
-                    "Commission Target Progress Event",
-                    filters={"reverses_event": active_name, "event_type": "Correction"},
-                    fields=["name", "creation"],
-                    order_by="creation asc",
+                next_corrs = frappe.db.sql(
+                    "SELECT name, creation FROM `tabCommission Target Progress Event` "
+                    "WHERE reverses_event=%s AND event_type=%s FOR UPDATE ORDER BY creation asc",
+                    (active_name, "Correction"),
+                    as_dict=True,
+                ) or []
+            except Exception as e:
+                frappe.log_error(
+                    title="Commission Target Progress Event repair chain lookup failed",
+                    message=_canonical_json({"event_key": event_key, "active": active_name, "error": str(e)}),
                 )
-            except Exception:
-                next_corrs = []
+                chain_lookup_failed = True
+                next_corrs = None
+                break
             if not next_corrs:
+                break
+            if len(next_corrs) > 1:
+                branch_detected = True
+                frappe.log_error(
+                    title="Commission Target Progress Event correction branch",
+                    message=_canonical_json({
+                        "event_key": event_key,
+                        "predecessor": active_name,
+                        "correction_children": [r.get("name") for r in next_corrs],
+                    }),
+                )
                 break
             candidate = (next_corrs[-1].get("name") or "").strip()
             if not candidate or candidate in visited:
-                # Cycle detected (or empty): stop traversal.
                 if candidate and candidate in visited:
+                    cycle_detected = True
                     frappe.log_error(
                         title="Commission Target Progress Event correction cycle",
-                        message=_canonical_json({"start": original.name, "cycle_at": candidate}),
+                        message=_canonical_json({"start": original.name, "cycle_at": candidate, "visited": sorted(visited)}),
                     )
                 break
             visited.add(candidate)
             active_name = candidate
+
+        if chain_lookup_failed:
+            results.append({"event_key": event_key, "status": "failed", "error": "chain_lookup_failed"})
+            continue
+        if cycle_detected:
+            results.append({
+                "event_key": event_key,
+                "status": "failed",
+                "error": "correction_cycle",
+                "cycle_events": sorted(visited),
+            })
+            continue
+        if branch_detected:
+            results.append({
+                "event_key": event_key,
+                "status": "failed",
+                "error": "correction_branch",
+            })
+            continue
 
         active_doc = frappe.get_doc("Commission Target Progress Event", active_name)
         active_cmp = _immutable_payload_for_compare(active_doc)
@@ -1718,12 +1763,12 @@ def repair_invoice_target_progress_events(
 
     # Audit comment on source doc (best-effort, but log failures).
     try:
-        doc.add_comment(
-            "Comment",
-            _("Target progress repair by {0}: repaired={1}, unchanged={2}.").format(
-                frappe.session.user, repaired, unchanged
-            ),
+        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}.").format(
+            frappe.session.user, repaired, unchanged
         )
+        if reason:
+            comment_text += " " + _("Reason: {0}").format(reason)
+        doc.add_comment("Comment", comment_text)
     except Exception as e:
         frappe.log_error(title="Target progress repair audit comment failed", message=str(e))
 

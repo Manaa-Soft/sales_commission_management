@@ -723,9 +723,30 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     # must NOT drop their originals from the bucket total.
     # Cycle guard: a correction chain that loops must not wipe out every event.
     correction_links = {}
+    children_by_predecessor = {}
     for ev in rows:
         if (ev.get("event_type") or "").strip() == "Correction" and ev.get("reverses_event"):
-            correction_links[(ev.get("name") or "").strip()] = (ev.get("reverses_event") or "").strip()
+            name = (ev.get("name") or "").strip()
+            pred = (ev.get("reverses_event") or "").strip()
+            correction_links[name] = pred
+            children_by_predecessor.setdefault(pred, []).append(name)
+    # Detect branches: multiple corrections sharing one predecessor.
+    branch_predecessors = {p for p, kids in children_by_predecessor.items() if len(kids) > 1}
+    branch_correction_names = {
+        name for pred in branch_predecessors for name in (children_by_predecessor.get(pred) or [])
+    }
+    if branch_predecessors:
+        incomplete = True
+        try:
+            frappe.log_error(
+                title="Commission Target Progress Event correction branch",
+                message=_canonical_json({
+                    "branch_predecessors": sorted(branch_predecessors),
+                    "children": {p: children_by_predecessor.get(p) for p in branch_predecessors},
+                }),
+            )
+        except Exception:
+            pass
     # Detect cycles and exclude any link that participates in one.
     cyclic = set()
     for start in list(correction_links.keys()):
@@ -740,18 +761,38 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
             seen.add(cur)
             path.append(cur)
             cur = correction_links[cur]
-    reversed_names = {
-        (ev.get("reverses_event") or "").strip()
-        for ev in rows
-        if (ev.get("event_type") or "").strip() == "Correction"
-        and ev.get("reverses_event")
-        and (ev.get("name") or "").strip() not in cyclic
-        and (ev.get("reverses_event") or "").strip() not in cyclic
-    }
+    if cyclic:
+        incomplete = True
+        try:
+            frappe.log_error(
+                title="Commission Target Progress Event correction cycle",
+                message=_canonical_json({"cyclic_events": sorted(cyclic)}),
+            )
+        except Exception:
+            pass
+    # Invalid correction records must not contribute to the achievement total.
+    invalid_corrections = cyclic | branch_correction_names
+    reversed_names = set()
+    for ev in rows:
+        if (ev.get("event_type") or "").strip() != "Correction" or not ev.get("reverses_event"):
+            continue
+        name = (ev.get("name") or "").strip()
+        pred = (ev.get("reverses_event") or "").strip()
+        if name in invalid_corrections:
+            continue
+        if pred in branch_predecessors:
+            continue
+        if pred in cyclic:
+            continue
+        reversed_names.add(pred)
     total = 0.0
     for ev in rows:
         if (ev.get("name") or "").strip() and (ev.get("name") or "").strip() in reversed_names:
             # Superseded by a later correction event; skip entirely.
+            continue
+        if (ev.get("name") or "").strip() in invalid_corrections:
+            # Cyclic/branched correction: do not count; bucket already marked incomplete.
+            incomplete = True
             continue
         ev_hash = (ev.get("target_config_hash") or "").strip()
         if not ev_hash or ev_hash != expected_hash:
