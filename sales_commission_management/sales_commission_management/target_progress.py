@@ -158,13 +158,13 @@ def _load_plan_targets(plan_name: str, raise_on_error=False):
     try:
         if raise_on_error and plan_name:
             # Serialize writer/diagnostic reads with plan/target structural edits.
-            try:
-                frappe.db.sql("select name from 	abCommission Plan where name=%s for update", (plan_name,))
-            except Exception:
-                # Best-effort: do not block read-only diagnostics on DBs/backends
-                # that cannot honor this lock shape; fail-closed write paths still
-                # rely on history checks.
-                pass
+            # Lock acquisition failure must propagate (fail safely) instead of
+            # being swallowed, otherwise execution continues without the intended
+            # plan-level lock.
+            frappe.db.sql(
+                "select name from `tabCommission Plan` where name=%s for update",
+                (plan_name,),
+            )
         plan = frappe.get_doc("Commission Plan", plan_name)
     except Exception:
         if raise_on_error:
