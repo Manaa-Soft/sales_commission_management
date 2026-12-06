@@ -1464,13 +1464,17 @@ def insert_collection_allocation_event(payload: dict):
         return existing_name
 
 
-def _find_existing_progress_event_by_source_identity(payload: dict):
-    """Locate an existing progress event using its stable source identity.
+def _find_existing_progress_events_by_source_identity(payload: dict):
+    """Locate existing progress events sharing an immutable source identity.
 
     Older events may have been keyed with a volatile source revision (for example
     Sales Invoice.modified). When the recomputed stable event_key is not found,
-    fall back to the immutable source fields so repair corrects the existing
+    fall back to the immutable source fields so repair can detect the existing
     event instead of inserting a duplicate credit.
+
+    Returns the list of all matching event names (possibly empty). A lookup
+    failure is reported and re-raised so callers cannot mistake it for "no
+    matching event".
     """
     filters = {}
     for field in (
@@ -1490,7 +1494,7 @@ def _find_existing_progress_event_by_source_identity(payload: dict):
             filters[field] = value
 
     if not filters.get("source_doctype") or not filters.get("source_document"):
-        return None
+        return []
 
     try:
         rows = frappe.get_all(
@@ -1498,13 +1502,27 @@ def _find_existing_progress_event_by_source_identity(payload: dict):
             filters=filters,
             fields=["name", "event_key"],
             order_by="creation asc, name asc",
-            limit=1,
+            limit=100000,
         ) or []
-    except Exception:
-        return None
-    if not rows:
-        return None
-    return (rows[0].get("name") or "").strip() or None
+    except Exception as e:
+        frappe.log_error(
+            title="Commission Target Progress Event source-identity lookup failed",
+            message=_canonical_json({"filters": filters, "error": str(e)}),
+        )
+        raise
+
+    names = []
+    for row in rows:
+        name = (row.get("name") if isinstance(row, dict) else getattr(row, "name", None)) or ""
+        name = str(name).strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+# Backward-compatible alias: callers/tests may use either spelling. Both now
+# return the full list of matching events (never a single oldest match).
+_find_existing_progress_event_by_source_identity = _find_existing_progress_events_by_source_identity
 
 
 def _authorized_target_progress_repair_user():
@@ -1627,8 +1645,54 @@ def repair_invoice_target_progress_events(
         new_cmp = _immutable_payload_for_compare(frappe._dict(payload))
 
         existing_name = frappe.db.exists("Commission Target Progress Event", event_key) if event_key else None
-        if not existing_name:
-            existing_name = _find_existing_progress_event_by_source_identity(payload)
+
+        # Always consult the immutable source-identity index, even when a stable
+        # event_key already exists, so a coexisting legacy root is detected
+        # instead of being silently accepted.
+        source_identity_matches = []
+        try:
+            source_identity_matches = _find_existing_progress_events_by_source_identity(payload) or []
+        except Exception as e:
+            frappe.log_error(
+                title="Commission Target Progress Event source-identity lookup failed",
+                message=_canonical_json({"event_key": event_key, "error": str(e)}),
+            )
+            results.append({
+                "event_key": event_key,
+                "status": "failed",
+                "error": "source_identity_lookup_failed",
+                "detail": str(e),
+            })
+            continue
+
+        conflicting_matches = [n for n in source_identity_matches if n and n != existing_name]
+        ambiguous = False
+        if existing_name:
+            if conflicting_matches:
+                ambiguous = True
+        else:
+            if len(source_identity_matches) > 1:
+                ambiguous = True
+            elif len(source_identity_matches) == 1:
+                existing_name = source_identity_matches[0]
+
+        if ambiguous:
+            frappe.log_error(
+                title="Commission Target Progress Event ambiguous source identity",
+                message=_canonical_json({
+                    "event_key": event_key,
+                    "stable_existing": existing_name,
+                    "matches": source_identity_matches,
+                }),
+            )
+            results.append({
+                "event_key": event_key,
+                "status": "failed",
+                "error": "ambiguous_source_identity",
+                "matches": source_identity_matches,
+            })
+            continue
+
         if not existing_name:
             try:
                 doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **payload})
