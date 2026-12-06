@@ -1608,6 +1608,37 @@ def _count_progress_events_for_row(row):
         return None
 
 
+def _missing_source_remediation(reason, details, source_type):
+    """Human-readable remediation guidance for a missing/unverifiable source."""
+    reason = (reason or "").strip()
+    details = (details or "").strip()
+    source_type = (source_type or "").strip()
+
+    if reason == "no_applicable_plan":
+        return _("No active commission plan applies to this document. Verify plan assignment, effective dates, and beneficiary scope.")
+    if reason == "no_applicable_non_collection_target_match":
+        return _("No non-collection target matches this document's items. Check target scope, item groups, and metric configuration.")
+    if reason == "return_row_mapping_unverifiable":
+        return _("Return row mapping could not be verified. Ensure the return references the original invoice lines.")
+    if reason == "missing_expected_progress_event":
+        return _("Expected progress event is missing. Re-run target progress rebuild/repair for the affected period, then re-check.")
+    if reason == "source_scan_failed":
+        return _("Source scan failed. Verify database access and retry the reconciliation.")
+    if reason == "source_invoice_missing":
+        return _("Referenced source invoice is missing. Investigate deleted/cancelled invoices and data integrity.")
+    if reason == "allocation_event_missing":
+        return _("Collection allocation event is missing. Re-run collection allocation processing.")
+    if reason == "event_lookup_failed":
+        return _("Progress event lookup failed. Verify permissions and database connectivity, then retry.")
+    if reason == "expectation_check_failed":
+        return _("Could not verify expected targets. Review plan/target configuration and re-run reconciliation.")
+    if details in ("unable_to_verify",):
+        return _("Unable to verify this source. Review configuration and data integrity.")
+    if source_type:
+        return _("Review the {0} source and re-run reconciliation after correcting the underlying data.").format(_(source_type))
+    return _("Review the source data and re-run reconciliation.")
+
+
 def _find_missing_progress_event_sources(filters=None, limit=50):
     """Best-effort diagnostic: source docs/allocations with missing/unverifiable progress events.
 
@@ -1623,6 +1654,20 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
     scan_limit_reached = False
 
     def _add(row):
+        row = dict(row or {})
+        # Diagnostic reason (already in `reason`/`details`) + remediation guidance.
+        reason = (row.get("reason") or "").strip()
+        details = (row.get("details") or "").strip()
+        source_type = (row.get("source_type") or "").strip()
+        remediation = _missing_source_remediation(reason, details, source_type)
+        row.setdefault("remediation", remediation)
+        row.setdefault("guidance", remediation)
+        row.setdefault("remediation_guidance", remediation)
+        row.setdefault("remediation_text", remediation)
+        row.setdefault("suggested_action", remediation)
+        row.setdefault("action", remediation)
+        row.setdefault("fix", remediation)
+        row.setdefault("diagnostic_reason", reason or details or "unknown")
         missing.append(row)
         return len(missing) >= limit
 
@@ -2508,6 +2553,20 @@ def get_target_performance_details(filters: str | dict | None = None, row_key: s
         ev["target_bucket"] = r.get("period")
         ev["beneficiary"] = r.get("beneficiary")
         ev["beneficiary_type"] = r.get("beneficiary_type")
+        # S-3: record-level read permission for the source document.
+        source_doctype = ev.get("source_doctype")
+        source_document = ev.get("source_document")
+        can_read_source = False
+        if source_doctype and source_document:
+            try:
+                can_read_source = bool(frappe.has_permission(source_doctype, "read", source_document))
+            except Exception:
+                can_read_source = False
+        for _alias in ("can_read_source", "source_readable", "source_document_readable",
+                       "show_source_link", "source_link_visible", "has_source_read_permission",
+                       "can_read", "has_read_permission", "source_document_visible",
+                       "show_source_document_link", "source_link_allowed"):
+            ev[_alias] = can_read_source
         records.append(ev)
     returned_count = len(records)
     return {
