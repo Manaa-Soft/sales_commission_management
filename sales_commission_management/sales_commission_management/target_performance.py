@@ -2792,7 +2792,6 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             filters=filters,
             allow_delete_stale=0,
             run_in_background=0,
-            user=frappe.session.user,
         )
         return {
             "queued": True,
@@ -2801,15 +2800,9 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             "user": frappe.session.user,
         }
 
-    _lock_scope = ":".join(
-        cstr(v) for v in (
-            scope_filters.get("company"),
-            scope_filters.get("commission_plan"),
-            scope_filters.get("fiscal_year"),
-            scope_filters.get("beneficiary_type"),
-            scope_filters.get("beneficiary"),
-        ) if v not in (None, "", [])
-    )
+    # Use a company-level lock for every rebuild in that company so overlapping
+    # scopes (company-wide vs single plan) cannot run concurrently.
+    _lock_scope = cstr(scope_filters.get("company") or "")
     lock_name = "commission_target_achievement_rebuild:" + (_lock_scope or "global")
     got_lock = False
     try:
@@ -2827,11 +2820,11 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
         # Single effective scope is used for calculation (not the narrow outer
         # report filters), so metric/period/item filters can never silently
         # narrow a rebuild without being echoed back via ``scope``.
+        started_at = frappe.utils.now_datetime()
         rows = compute_rows(scope_filters)
 
         upserted = 0
         row_errors = []
-        started_at = frappe.utils.now_datetime()
         for r in rows:
             try:
                 identity = _achievement_identity(r)
@@ -2876,25 +2869,53 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
                     doc.insert()
                 upserted += 1
             except Exception as exc:
-                row_errors.append({
+                row_error = {
                     "commission_target": r.get("commission_target"),
                     "commission_plan": r.get("commission_plan"),
                     "period": r.get("period"),
                     "period_from": r.get("period_from"),
                     "period_to": r.get("period_to"),
                     "error": str(exc),
-                })
-                frappe.log_error(
-                    frappe.get_traceback(),
-                    "Commission Target Achievement rebuild row failure",
-                )
+                }
+                row_errors.append(row_error)
+                try:
+                    frappe.log_error(
+                        frappe.as_json(row_error) + "\n" + frappe.get_traceback(),
+                        "Commission Target Achievement rebuild row failure",
+                    )
+                except Exception:
+                    pass
+                try:
+                    frappe.logger("sales_commission_management").error(
+                        "target_achievement_rebuild row failure: %s",
+                        frappe.as_json(row_error),
+                    )
+                except Exception:
+                    pass
 
         if row_errors:
+            finished_at = frappe.utils.now_datetime()
+            try:
+                failure_duration = (finished_at - started_at).total_seconds()
+            except Exception:
+                failure_duration = None
+            detail = "; ".join(
+                "{}: {}".format(e.get("commission_target") or "?", e.get("error")) for e in row_errors
+            )
+            try:
+                frappe.logger("sales_commission_management").error(
+                    "target_achievement_rebuild failed rows=%s duration_s=%s detail=%s",
+                    len(row_errors),
+                    failure_duration,
+                    detail,
+                )
+            except Exception:
+                pass
             frappe.throw(
                 _(
-                    "Target achievement rebuild failed for {0} row(s). "
+                    "Target achievement rebuild failed for {0} row(s): {1}. "
                     "See server error log for details. No partial state was committed."
-                ).format(len(row_errors)),
+                ).format(len(row_errors), detail),
                 frappe.ValidationError,
             )
 
@@ -2904,6 +2925,9 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
         except Exception:
             duration_seconds = None
 
+        coverage_through = max(
+            (str(r.get("period_to") or "") for r in rows), default=None
+        ) or None
         result = {
             "created_or_updated": upserted,
             "removed": 0,
@@ -2913,9 +2937,8 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             "user": frappe.session.user,
             "duration_seconds": duration_seconds,
             "row_errors": [],
-            "source_data_as_of": max(
-                (str(r.get("period_to") or "") for r in rows), default=None
-            ) or None,
+            "source_data_as_of": coverage_through,
+            "period_coverage_through": coverage_through,
         }
         frappe.logger("sales_commission_management").info(
             "target_achievement_rebuild user=%s scope=%s upserted=%s removed=%s duration_s=%s",
@@ -3156,7 +3179,9 @@ def _rebuild_scope_filters(filters):
         if not plan_names:
             return {}
         scope["company"] = filters["company"]
-        scope["commission_plan"] = ["in", plan_names]
+        # Company-wide rebuild: do NOT put the permitted plan list into
+        # commission_plan. compute_rows() already expands the company to all
+        # permitted plans, and a ["in", ...] value is not a single plan name.
     if filters.get("commission_plan"):
         selected = filters["commission_plan"]
         if plan_names is not None and selected not in plan_names:
