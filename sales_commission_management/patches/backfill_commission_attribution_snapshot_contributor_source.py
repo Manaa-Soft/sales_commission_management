@@ -19,42 +19,71 @@ def execute():
     or not one of the allowed values. Infers the intended source from the
     frozen contributor list. Never changes other snapshot fields.
     """
+    failed = []
     for dt in ("Sales Invoice", "POS Invoice"):
         if not frappe.db.has_column(dt, "commission_attribution_snapshot"):
             continue
-        try:
-            names = frappe.get_all(dt, pluck="name", limit_page_length=0)
-        except Exception:
-            continue
-        for name in (names or []):
+        start = 0
+        batch_size = 500
+        while True:
             try:
-                raw = frappe.db.get_value(dt, name, "commission_attribution_snapshot")
-            except Exception:
-                continue
-            if not raw:
-                continue
-            try:
-                parsed = frappe.parse_json(raw)
-            except Exception:
-                continue
-            if not isinstance(parsed, dict):
-                continue
-            cs = parsed.get("contributor_source")
-            if cs in _ALLOWED:
-                continue
-            inferred = _infer_contributor_source(parsed)
-            parsed["contributor_source"] = inferred
-            try:
-                frappe.db.set_value(
+                rows = frappe.get_all(
                     dt,
-                    name,
-                    "commission_attribution_snapshot",
-                    frappe.as_json(parsed),
-                    update_modified=False,
+                    fields=["name", "commission_attribution_snapshot"],
+                    filters={"commission_attribution_snapshot": ["not in", ["", None]]},
+                    limit_start=start,
+                    limit_page_length=batch_size,
+                    order_by="name asc",
                 )
             except Exception:
+                failed.append((dt, None))
                 frappe.log_error(
-                    "Failed to normalize contributor_source for {0} {1}".format(dt, name),
+                    "Failed to read commission_attribution_snapshot batch for {0}".format(dt),
                     "Commission Attribution",
                 )
+                break
+            if not rows:
+                break
+            for row in rows:
+                name = row.get("name")
+                raw = row.get("commission_attribution_snapshot")
+                if not raw:
+                    continue
+                try:
+                    parsed = frappe.parse_json(raw)
+                except Exception:
+                    failed.append((dt, name))
+                    frappe.log_error(
+                        "Failed to parse commission_attribution_snapshot for {0} {1}".format(dt, name),
+                        "Commission Attribution",
+                    )
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+                cs = parsed.get("contributor_source")
+                if cs in _ALLOWED:
+                    continue
+                inferred = _infer_contributor_source(parsed)
+                parsed["contributor_source"] = inferred
+                try:
+                    frappe.db.set_value(
+                        dt,
+                        name,
+                        "commission_attribution_snapshot",
+                        frappe.as_json(parsed),
+                        update_modified=False,
+                    )
+                except Exception:
+                    failed.append((dt, name))
+                    frappe.log_error(
+                        "Failed to normalize contributor_source for {0} {1}".format(dt, name),
+                        "Commission Attribution",
+                    )
+            if len(rows) < batch_size:
+                break
+            start += batch_size
+    if failed:
+        raise Exception(
+            "backfill_commission_attribution_snapshot_contributor_source failed for {0} records".format(len(failed))
+        )
     # Do not commit here; Frappe manages the transaction for patches/migrate.

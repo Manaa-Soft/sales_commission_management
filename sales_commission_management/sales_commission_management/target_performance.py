@@ -358,7 +358,12 @@ def _period_buckets(period_type, from_date, to_date):
     if pt == "Yearly":
         y = from_date.year
         while y <= to_date.year:
-            buckets.append(("{}".format(y), date(y, 1, 1), date(y, 12, 31)))
+            qstart = date(y, 1, 1)
+            qend = date(y, 12, 31)
+            s = max(qstart, from_date)
+            e = min(qend, to_date)
+            if s <= e:
+                buckets.append(("{}".format(y), s, e))
             y += 1
         return buckets
     if pt == "Quarterly":
@@ -743,7 +748,7 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         try:
             frappe.log_error(
                 title="Commission Target Progress Event correction branch",
-                message=_canonical_json({
+                message=frappe.as_json({
                     "branch_predecessors": sorted(branch_predecessors),
                     "children": {p: children_by_predecessor.get(p) for p in branch_predecessors},
                 }),
@@ -769,7 +774,7 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         try:
             frappe.log_error(
                 title="Commission Target Progress Event correction cycle",
-                message=_canonical_json({"cyclic_events": sorted(cyclic)}),
+                message=frappe.as_json({"cyclic_events": sorted(cyclic)}),
             )
         except Exception:
             pass
@@ -1236,11 +1241,17 @@ def compute_rows(filters=None, aggregation_mode=None):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
+    user_selected_fiscal_year = bool(fiscal_year_filter)
     # Resolve an explicit effective Company up front. A missing Company filter
     # must never silently widen the report to every company's plans; the user's
     # default Company is used, and the report is scoped to it. An all-company
     # report is a deliberate mode, not an accident of a missing filter.
     company = filters.get("company")
+    if not company and filters.get("commission_plan"):
+        try:
+            company = frappe.db.get_value("Commission Plan", filters.get("commission_plan"), "company")
+        except Exception:
+            company = None
     if not company:
         try:
             company = frappe.defaults.get_user_default("Company")
@@ -1262,13 +1273,13 @@ def compute_rows(filters=None, aggregation_mode=None):
         try:
             from erpnext.accounts.utils import get_fiscal_year as _get_fy
 
-            fy = _get_fy(date=getdate(nowdate()), company=company, raise_on_missing=False)
+            fy = _get_fy(date=getdate(nowdate()), company=company, boolean=True)
             if isinstance(fy, (tuple, list)) and fy:
                 fiscal_year_filter = fy[0]
             elif isinstance(fy, str) and fy:
                 fiscal_year_filter = fy
             else:
-                # raise_on_missing=False returns False when no applicable FY exists.
+                # boolean=True makes get_fiscal_year return False when no applicable FY exists.
                 frappe.throw(
                     _("No active Fiscal Year found for company {0}.").format(company),
                     frappe.ValidationError,
@@ -1280,7 +1291,7 @@ def compute_rows(filters=None, aggregation_mode=None):
                 _("Unable to resolve Fiscal Year for company {0}: {1}").format(company, e),
                 frappe.ValidationError,
             )
-    if fiscal_year_filter:
+    if fiscal_year_filter and user_selected_fiscal_year:
         filters["fiscal_year"] = fiscal_year_filter
         # Verify the selected Fiscal Year is applicable to the effective Company.
         try:
@@ -3016,6 +3027,11 @@ def _number_card_target_rows(filters=None):
     _assert_target_performance_read_access()
     filters = _normalize_report_filters(filters)
     # Default to active company context when not supplied.
+    if not filters.get("company") and filters.get("commission_plan"):
+        try:
+            filters["company"] = frappe.db.get_value("Commission Plan", filters.get("commission_plan"), "company")
+        except Exception:
+            pass
     if not filters.get("company"):
         filters["company"] = frappe.defaults.get_user_default("Company")
     if not filters.get("company"):

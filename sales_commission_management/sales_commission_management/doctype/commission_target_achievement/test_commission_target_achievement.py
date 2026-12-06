@@ -89,7 +89,7 @@ class TestCommissionTargetAchievement(_BaseTestCase):
 
         with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
              patch.object(target_performance.frappe, "has_permission", return_value=True), \
-             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f: dict(f or {})), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kwargs: dict(f or {})), \
              patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
              patch.object(target_performance, "compute_rows", return_value=[row]), \
              patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: False if dt == "Commission Target Achievement" else True), \

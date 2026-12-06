@@ -364,6 +364,19 @@ def _resolve_source_attribution(doc, plan=None):
         return snap_attr
 
     contributor_source = ((plan.get("contributor_source") if plan else None) or "").strip()
+    _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
+    if contributor_source not in _allowed_cs and plan is not None:
+        # Mirror commission_entry inference so a blank/legacy source resolves
+        # consistently in both commission generation and target attribution.
+        try:
+            has_contribs = bool(
+                frappe.db.exists(
+                    "Commission Contributor", {"parent": getattr(plan, "name", None), "parenttype": "Commission Plan"}
+                )
+            )
+        except Exception:
+            has_contribs = False
+        contributor_source = "Plan Contributors" if has_contribs else "Sales Invoice Sales Team"
     if contributor_source == "Plan Contributors" and plan:
         sp_out, partner = _plan_contributor_allocations(plan)
         return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "plan_contributors"}
@@ -572,8 +585,22 @@ def _immutable_payload_for_compare(doc):
         "attribution_snapshot","calculation_snapshot",
     ]
     out = {}
+    try:
+        meta = frappe.get_meta("Commission Target Progress Event")
+    except Exception:
+        meta = None
     for f in fields:
         v = doc.get(f)
+        # Compare in persisted form: Frappe stores an unset Float/Currency/Percent/Int
+        # as 0 (not NULL) on insert, so normalize None to 0 for those field types.
+        if meta is not None:
+            try:
+                df = meta.get_field(f)
+            except Exception:
+                df = None
+            if df is not None and getattr(df, "fieldtype", None) in ("Float", "Currency", "Percent", "Int"):
+                if v is None:
+                    v = 0
         if isinstance(v, float):
             # normalize float noise for comparison
             out[f] = round(v, 9)
@@ -895,6 +922,28 @@ def _create_return_progress_events(doc):
             for orig_ev in original_credit_events:
                 if (orig_ev.get("target_metric") or "") == "Collected Net Sales":
                     continue
+                # Resolve the active correction head, if any, so linked returns use
+                # the corrected allocation rather than the original event's value.
+                try:
+                    _head_rows = frappe.get_all(
+                        "Commission Target Progress Event",
+                        filters={"reverses_event": orig_ev.get("name"), "event_type": "Correction"},
+                        fields=[
+                            "name", "beneficiary_allocation_pct", "attribution_snapshot",
+                            "target_config_hash", "target_credit_method", "target_metric",
+                        ],
+                        limit_page_length=1,
+                    ) or []
+                except Exception:
+                    _head_rows = []
+                if _head_rows:
+                    _h = _head_rows[0]
+                    for _f in ("beneficiary_allocation_pct", "attribution_snapshot", "target_config_hash", "target_credit_method"):
+                        if _h.get(_f) is not None:
+                            orig_ev[_f] = _h.get(_f)
+                    orig_ev["_reverses_name"] = _h.get("name") or orig_ev.get("name")
+                else:
+                    orig_ev["_reverses_name"] = orig_ev.get("name")
                 plan_name = (orig_ev.get("commission_plan") or "").strip()
                 if not plan_name:
                     frappe.throw(
@@ -964,7 +1013,7 @@ def _create_return_progress_events(doc):
                         "original_source_event_key": orig_ev.get("event_key") or orig_ev.get("name"),
                         "target_row_id": target.get("name") or "",
                     }),
-                    reverses_event=orig_ev.get("name") or orig_ev.get("event_key"),
+                    reverses_event=orig_ev.get("_reverses_name") or orig_ev.get("name") or orig_ev.get("event_key"),
                 )
                 if missing_alloc_reason:
                     payload["calculation_status"] = "Incomplete"
@@ -1085,33 +1134,54 @@ def reverse_invoice_target_progress_events(doc, method=None):
         fields=["name", "event_key"],
     )
     for row in originals or []:
+        original = frappe.get_doc("Commission Target Progress Event", row["name"])
+        # Resolve the active head of the correction chain, if any, so a
+        # cancellation reverses the corrected (latest) values rather than only
+        # the original event.
+        head = original
+        _visited = {head.name}
+        while True:
+            corrections = frappe.get_all(
+                "Commission Target Progress Event",
+                filters={"reverses_event": head.name, "event_type": "Correction"},
+                pluck="name",
+            ) or []
+            if len(corrections) != 1:
+                break
+            if corrections[0] in _visited:
+                break
+            try:
+                nxt = frappe.get_doc("Commission Target Progress Event", corrections[0])
+            except Exception:
+                break
+            _visited.add(corrections[0])
+            head = nxt
         existing_reversal = frappe.db.exists(
             "Commission Target Progress Event",
             {
-                "reverses_event": row["name"],
+                "reverses_event": head.name,
                 "event_type": "Cancellation Reversal",
                 "is_reversal": 1,
             },
         )
         if existing_reversal:
             continue
-        original = frappe.get_doc("Commission Target Progress Event", row["name"])
         payload = {}
-        for f in original.meta.get_valid_columns():
+        for f in head.meta.get_valid_columns():
             if f in ("name", "creation", "modified", "modified_by", "owner", "docstatus", "idx"):
                 continue
-            payload[f] = original.get(f)
+            payload[f] = head.get(f)
         # reverse signs
         for amt in ("source_amount", "company_currency_amount", "credited_amount", "credited_quantity"):
             if payload.get(amt) is not None:
                 payload[amt] = -flt(payload.get(amt))
         payload["event_type"] = "Cancellation Reversal"
         payload["is_reversal"] = 1
-        payload["reverses_event"] = original.name
+        payload["reverses_event"] = head.name
         payload["posting_date"] = getdate(getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None) or frappe.utils.nowdate())
         payload["source_event_key"] = build_progress_event_key({
             "prefix": "cancel",
-            "original_event_key": original.event_key,
+            "original_event_key": head.event_key,
             "source_document": getattr(doc, "name", None),
         })
         identity = {
@@ -1544,7 +1614,7 @@ def _authorized_target_progress_repair_user():
     return True
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def repair_invoice_target_progress_events(
     source_doctype=None,
     source_document=None,
@@ -1637,6 +1707,12 @@ def repair_invoice_target_progress_events(
             _("Source document {0} is not submitted.").format(source_document)
         )
 
+    if not frappe.has_permission(source_doctype, "read", doc):
+        frappe.throw(
+            _("Insufficient permissions to repair target progress events."),
+            frappe.PermissionError,
+        )
+
     # Guard: a return invoice produces Return Reversal events, not Invoice
     # Credit events. Return-aware repair is not implemented yet; reject.
     if _is_return(doc):
@@ -1721,6 +1797,34 @@ def repair_invoice_target_progress_events(
             continue
 
         if not existing_name:
+            # Serialize with cancellation: lock the source invoice row and recheck
+            # docstatus before inserting, so a cancellation that commits in between
+            # prevents a credit for a cancelled invoice.
+            try:
+                frappe.db.sql(
+                    "SELECT name FROM `tab{0}` WHERE name=%s FOR UPDATE".format(source_doctype),
+                    (source_document,),
+                )
+            except Exception as e:
+                frappe.log_error(title="Target progress repair lock failed", message=str(e))
+                results.append({"event_key": event_key, "status": "failed", "error": "lock_acquisition_failed"})
+                continue
+            try:
+                _fresh_doc = frappe.get_doc(source_doctype, source_document)
+            except Exception as e:
+                frappe.log_error(title="Target progress repair failed", message=str(e))
+                results.append({"event_key": event_key, "status": "failed", "error": str(e)})
+                continue
+            if getattr(_fresh_doc, "docstatus", None) != 1:
+                results.append({"event_key": event_key, "status": "skipped", "error": "source_cancelled"})
+                continue
+            # For event-name repairs, retain the existing event's plan context
+            # instead of inserting a credit under a newly winning plan.
+            if resolved_event_name and 'ev_doc' in locals() and ev_doc is not None:
+                _existing_plan = getattr(ev_doc, "commission_plan", None)
+                if _existing_plan and _existing_plan != payload.get("commission_plan"):
+                    results.append({"event_key": event_key, "status": "failed", "error": "plan_context_conflict"})
+                    continue
             try:
                 doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **payload})
                 doc_ev.flags.ignore_permissions = True
@@ -1818,8 +1922,13 @@ def repair_invoice_target_progress_events(
             })
             continue
 
-        active_doc = frappe.get_doc("Commission Target Progress Event", active_name)
-        active_cmp = _immutable_payload_for_compare(active_doc)
+        try:
+            active_doc = frappe.get_doc("Commission Target Progress Event", active_name)
+            active_cmp = _immutable_payload_for_compare(active_doc)
+        except Exception as e:
+            frappe.log_error(title="Target progress repair failed", message=str(e))
+            results.append({"event_key": event_key, "status": "failed", "error": str(e)})
+            continue
 
         # Compare recomputed payload against the active event in the chain.
         diffs = _cmp_diffs(active_cmp, new_cmp)
@@ -1901,8 +2010,9 @@ def repair_invoice_target_progress_events(
 
     # Audit comment on source doc (best-effort, but log failures).
     try:
-        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}.").format(
-            frappe.session.user, repaired, unchanged
+        failed_count = sum(1 for r in (results or []) if (r.get("status") or "") == "failed")
+        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}, failed={3}.").format(
+            frappe.session.user, repaired, unchanged, failed_count
         )
         if reason:
             comment_text += " " + _("Reason: {0}").format(reason)
@@ -1910,8 +2020,18 @@ def repair_invoice_target_progress_events(
     except Exception as e:
         frappe.log_error(title="Target progress repair audit comment failed", message=str(e))
 
-    status = "repaired" if repaired else ("unchanged" if unchanged else "no_events")
-    if force and repaired == 0 and unchanged == 0:
+    failed_count = sum(1 for r in (results or []) if (r.get("status") or "") == "failed")
+    if failed_count and repaired:
+        status = "partial_success"
+    elif failed_count and not repaired and unchanged == 0:
+        status = "failed"
+    elif repaired:
+        status = "repaired"
+    elif unchanged:
+        status = "unchanged"
+    else:
+        status = "no_events"
+    if force and repaired == 0 and unchanged == 0 and failed_count == 0:
         status = "no_events"
     return {
         "status": status,
@@ -1919,6 +2039,7 @@ def repair_invoice_target_progress_events(
         "source_document": source_document,
         "repaired": repaired,
         "unchanged": unchanged,
+        "failed": failed_count,
         "results": results,
     }
 
@@ -1926,7 +2047,16 @@ def repair_invoice_target_progress_events(
 # Aliases for compatibility (non-whitelisted; route through the canonical
 # whitelisted entry point so authorization is always enforced).
 def repair_target_progress_event(*args, **kwargs):
-    kwargs.setdefault("source_doctype", kwargs.pop("doctype", None))
+    # Translate the legacy ``doctype`` keyword only when the caller supplied it
+    # and did not already bind ``source_doctype``.
+    if "doctype" in kwargs and "source_doctype" not in kwargs:
+        kwargs["source_doctype"] = kwargs.pop("doctype")
+    elif "doctype" in kwargs:
+        kwargs.pop("doctype", None)
+    # Avoid passing ``source_doctype=None`` alongside a positional source_doctype,
+    # which Python rejects as a duplicate binding before repair runs.
+    if "source_doctype" in kwargs and kwargs.get("source_doctype") is None and len(args) >= 1:
+        del kwargs["source_doctype"]
     return repair_invoice_target_progress_events(*args, **kwargs)
 
 

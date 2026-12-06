@@ -9,7 +9,7 @@
   "empty_state_message": "No comparable target and actual data for the selected period. Review incomplete target evidence in Commission Target Performance.",
   "filters_json": "{\"period\": \"Monthly\", \"include_incomplete\": 1}",
   "idx": 0,
-  "is_public": 0,
+  "is_public": 1,
   "is_standard": 1,
   "modified": "2026-01-01 00:00:00.000000",
   "modified_by": "Administrator",

@@ -29,7 +29,7 @@ def _null_snapshot_percents():
 		if not frappe.db.has_column(doctype, field):
 			continue
 		# Make nullable (idempotent). Keep decimal type compatible with Frappe.
-		frappe.db.sql(f"ALTER TABLE {table} MODIFY `{field}` decimal(21,9) NULL DEFAULT NULL")
+		frappe.db.sql_ddl(f"ALTER TABLE {table} MODIFY `{field}` decimal(21,9) NULL DEFAULT NULL")
 		frappe.db.sql(
 			f"""
 			UPDATE {table}
