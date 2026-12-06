@@ -2789,7 +2789,7 @@ def rebuild_target_achievements(filters=None, allow_delete_stale=0, run_in_backg
             "sales_commission_management.sales_commission_management.target_performance.rebuild_target_achievements",
             queue="long",
             timeout=1800,
-            filters=filters,
+            filters=scope_filters,
             allow_delete_stale=0,
             run_in_background=0,
         )
@@ -3175,6 +3175,19 @@ def _rebuild_scope_filters(filters):
     scope = {}
     plan_names = None
 
+    # Require at least one permitted explicit scope key BEFORE resolving the
+    # user's default Company. Otherwise an empty or non-scope-only request
+    # (e.g. only target_metric) would silently become a company-wide rebuild
+    # of the default company, discarding the non-scope filter.
+    explicit_scope_keys = (
+        "company",
+        "commission_plan",
+        "fiscal_year",
+        "beneficiary_type",
+    )
+    if not any(filters.get(key) for key in explicit_scope_keys):
+        return {}
+
     # Resolve the effective Company up front (mirroring compute_rows()), so a
     # missing Company filter never silently widens the scope to every company
     # and so the rebuild lock is keyed on the same company that calculation
@@ -3242,6 +3255,48 @@ def _rebuild_scope_filters(filters):
         scope["beneficiary_type"] = filters["beneficiary_type"]
     if filters.get("beneficiary") and filters.get("beneficiary_type"):
         scope["beneficiary"] = filters["beneficiary"]
+
+    # Resolve and include the effective Fiscal Year and reporting boundaries,
+    # mirroring compute_rows(), so a company-only (or plan-only) rebuild reports
+    # the reporting window it actually uses rather than only the company.
+    effective_company = scope.get("company") or filters.get("company")
+    from_date = filters.get("from_date")
+    to_date = filters.get("to_date")
+    fiscal_year_filter = filters.get("fiscal_year")
+    user_selected_fiscal_year = bool(fiscal_year_filter)
+
+    if not fiscal_year_filter and (not from_date or not to_date) and effective_company:
+        try:
+            from erpnext.accounts.utils import get_fiscal_year as _get_fy
+
+            fy = _get_fy(date=getdate(nowdate()), company=effective_company, boolean=True)
+            if isinstance(fy, (tuple, list)) and fy:
+                fiscal_year_filter = fy[0]
+            elif isinstance(fy, str) and fy:
+                fiscal_year_filter = fy
+        except Exception:
+            fiscal_year_filter = None
+
+    if fiscal_year_filter:
+        fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter, effective_company)
+        if fy_start and fy_end:
+            if not from_date:
+                from_date = fy_start
+            if not to_date:
+                to_date = fy_end
+            if from_date:
+                from_date = max(getdate(from_date), fy_start)
+            if to_date:
+                to_date = min(getdate(to_date), fy_end)
+        filters["fiscal_year"] = fiscal_year_filter
+        scope["fiscal_year"] = fiscal_year_filter
+    if from_date:
+        filters["from_date"] = from_date
+        scope["from_date"] = from_date
+    if to_date:
+        filters["to_date"] = to_date
+        scope["to_date"] = to_date
+
     return scope
 
 
