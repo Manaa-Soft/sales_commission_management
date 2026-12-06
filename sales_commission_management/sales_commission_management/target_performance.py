@@ -1221,20 +1221,28 @@ def compute_rows(filters=None, aggregation_mode=None):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     fiscal_year_filter = filters.get("fiscal_year")
+    # Resolve an explicit effective Company up front. A missing Company filter
+    # must never silently widen the report to every company's plans; the user's
+    # default Company is used, and the report is scoped to it. An all-company
+    # report is a deliberate mode, not an accident of a missing filter.
+    company = filters.get("company")
+    if not company:
+        try:
+            company = frappe.defaults.get_user_default("Company")
+        except Exception:
+            company = None
+    if not company:
+        frappe.throw(
+            _("Please select a Company to calculate target performance."),
+            frappe.ValidationError,
+        )
+    filters["company"] = company
+
     # Server-side resolution of the active Fiscal Year for the company when no
     # fiscal year and no complete date range are supplied. Fail closed: never
     # silently fall back to the calendar year or assume a shared Fiscal Year.
     auto_resolve_attempted = False
     if not fiscal_year_filter and (not from_date or not to_date):
-        company = filters.get("company")
-        if not company:
-            try:
-                company = frappe.defaults.get_user_default("Company")
-            except Exception:
-                company = None
-        if not company:
-            # No unambiguous company context: do not assume a shared Fiscal Year.
-            return []
         auto_resolve_attempted = True
         try:
             from erpnext.accounts.utils import get_fiscal_year as _get_fy
@@ -1259,23 +1267,45 @@ def compute_rows(filters=None, aggregation_mode=None):
             )
     if fiscal_year_filter:
         filters["fiscal_year"] = fiscal_year_filter
+        # Verify the selected Fiscal Year is applicable to the effective Company.
+        try:
+            from erpnext.accounts.utils import get_fiscal_years as _get_fys
+
+            applicable = _get_fys(None, fiscal_year_filter, company=company)
+        except Exception as e:
+            frappe.throw(
+                _("Unable to verify Fiscal Year {0} for company {1}: {2}").format(
+                    fiscal_year_filter, company, e
+                ),
+                frappe.ValidationError,
+            )
+        if not applicable:
+            frappe.throw(
+                _("Fiscal Year {0} is not applicable to company {1}.").format(
+                    fiscal_year_filter, company
+                ),
+                frappe.ValidationError,
+            )
     # Resolve missing dates from the selected Fiscal Year, but clamp any
     # user-supplied date into that Fiscal Year so a partial range cannot pull
     # actual achievement from outside the selected Fiscal Year.
     if fiscal_year_filter:
-        fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter)
-        if fy_start and fy_end:
-            if not from_date:
-                from_date = fy_start
-            if not to_date:
-                to_date = fy_end
-            try:
-                if from_date:
-                    from_date = max(getdate(from_date), fy_start)
-                if to_date:
-                    to_date = min(getdate(to_date), fy_end)
-            except Exception:
-                pass
+        fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter, company)
+        if not fy_start or not fy_end:
+            frappe.throw(
+                _("Unable to determine the boundaries of Fiscal Year {0}.").format(
+                    fiscal_year_filter
+                ),
+                frappe.ValidationError,
+            )
+        if not from_date:
+            from_date = fy_start
+        if not to_date:
+            to_date = fy_end
+        if from_date:
+            from_date = max(getdate(from_date), fy_start)
+        if to_date:
+            to_date = min(getdate(to_date), fy_end)
     if not from_date or not to_date:
         if auto_resolve_attempted:
             frappe.throw(
@@ -2032,9 +2062,23 @@ def summarize_rows(rows, filters=None):
     currencies = {r.get("currency_or_uom") for r in complete_rows if r.get("currency_or_uom")}
     if len(currencies) == 1:
         currency = next(iter(currencies))
-    # No complete evidence: do not present a confident aggregate total.
+    # No complete evidence: do not present a confident aggregate total. This is
+    # an "unavailable" condition, not a mixed currency/UOM condition, so
+    # mixed_currency_uom stays 0.
     if not complete_rows:
-        mixed = True
+        summary = {
+            "total_rows": total_rows,
+            "incomplete_rows": incomplete_rows,
+            "beneficiaries": beneficiaries,
+            "mixed_currency_uom": 0,
+            "currency_or_uom": "",
+            "target": None,
+            "actual": None,
+            "variance": None,
+            "achievement_pct": None,
+            "remaining": None,
+        }
+        return summary
     summary = {
         "total_rows": total_rows,
         "incomplete_rows": incomplete_rows,
@@ -2074,14 +2118,18 @@ def get_report_summary(filters=None, rows=None):
     complete_rows = [r for r in visible_rows if not cint(r.get("incomplete"))]
     metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
     is_quantity = bool(metrics) and metrics == {"Quantity"}
-    # Only treat as a numeric Float summary when the quantity UOM is consistent.
-    # Mixed UOMs must not be formatted as a single Float value.
+    # Only treat as a numeric Float summary when every complete quantity row has
+    # a non-empty UOM and all of them agree. A missing UOM is not the same as a
+    # mixed UOM, but neither may be formatted as a single Float value.
     if is_quantity:
-        quantity_uoms = {cstr(r.get("currency_or_uom")) for r in complete_rows if r.get("currency_or_uom")}
-        if len(quantity_uoms) != 1:
+        quantity_uoms = [cstr(r.get("currency_or_uom")) for r in complete_rows]
+        if any(not u for u in quantity_uoms) or len(set(quantity_uoms)) != 1:
             is_quantity = False
     if is_quantity:
         money_or_qty_dt = "Float"
+    elif quantity_metric and not is_quantity:
+        # Mixed/missing quantity UOMs: never format as currency or a single Float.
+        money_or_qty_dt = "Data"
     elif currency and not mixed:
         money_or_qty_dt = "Currency"
     else:
@@ -2099,8 +2147,13 @@ def get_report_summary(filters=None, rows=None):
     ]
     quantity_metric = bool(metrics) and metrics == {"Quantity"}
     if quantity_metric and not is_quantity:
-        # Mixed UOMs: do not represent the unit as a single UOM.
-        summary.append({"label": _("Unit"), "value": _("Mixed UOMs"), "indicator": "orange", "datatype": "Data"})
+        quantity_uom_values = [cstr(r.get("currency_or_uom")) for r in complete_rows]
+        if any(not u for u in quantity_uom_values):
+            unit_label = _("Missing UOM")
+        else:
+            unit_label = _("Mixed UOMs")
+        # Distinguish missing UOM from mixed UOMs; both block a single Float unit.
+        summary.append({"label": _("Unit"), "value": unit_label, "indicator": "orange", "datatype": "Data"})
         summary.append({"label": _("Metric"), "value": _("Quantity"), "indicator": "blue", "datatype": "Data"})
     elif is_quantity and currency:
         # Show the UOM as a separate unit label for quantity summaries.
@@ -2882,6 +2935,8 @@ def _number_card_target_rows(filters=None):
     # Default to active company context when not supplied.
     if not filters.get("company"):
         filters["company"] = frappe.defaults.get_user_default("Company")
+    if not filters.get("company"):
+        return []
     return compute_rows(filters)
 
 
