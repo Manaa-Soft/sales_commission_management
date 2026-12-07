@@ -540,22 +540,19 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             }).insert(ignore_permissions=True)
         self.customer = customer_name
 
-        si_name = f"SI-TEST-{self.uid}"
-        if not frappe.db.exists("Sales Invoice", si_name):
-            si = frappe.get_doc({
-                "doctype": "Sales Invoice",
-                "name": si_name,
-                "customer": self.customer,
-                "company": self.company,
-                "posting_date": "2025-06-15",
-                "set_posting_time": 1,
-                "currency": "USD",
-                "conversion_rate": 1,
-                "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
-            })
-            si.insert(ignore_permissions=True)
-            si.submit()
-        self.sales_invoice = si_name
+        si = frappe.get_doc({
+            "doctype": "Sales Invoice",
+            "customer": self.customer,
+            "company": self.company,
+            "posting_date": "2025-06-15",
+            "set_posting_time": 1,
+            "currency": "USD",
+            "conversion_rate": 1,
+            "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
+        })
+        si.insert(ignore_permissions=True)
+        si.submit()
+        self.sales_invoice = si.name
 
         ce_name = f"CE-{self.uid}"
         if not frappe.db.exists("Commission Entry", ce_name):
