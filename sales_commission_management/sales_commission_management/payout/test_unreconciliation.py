@@ -255,25 +255,13 @@ class TestUnreconciliation(IntegrationTestCase):
         self.assertRaises(frappe.ValidationError, get_or_create_collection_event, "not-a-dict")
 
     def test_dedup_patch_registered(self):
-        """The de-dup patch is registered in patches.txt (pre_model_sync)."""
-        import os
+        """The de-dup patch is registered in this app's patches.txt (pre_model_sync)."""
+        from pathlib import Path
 
-        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__))
-        ))))
-        # Find the app's patches.txt (the one that registers this app's patches).
-        patches_txt = None
-        for dirpath, _, files in os.walk(root):
-            if "patches.txt" not in files:
-                continue
-            candidate = os.path.join(dirpath, "patches.txt")
-            with open(candidate) as f:
-                content = f.read()
-            if "dedup_commission_collection_events" in content:
-                patches_txt = candidate
-                break
-        self.assertIsNotNone(patches_txt, "patches.txt with dedup patch not found")
-        with open(patches_txt) as f:
-            content = f.read()
+        app_root = Path(__file__).resolve().parents[3]
+        patches_txt = app_root / "patches.txt"
+        self.assertTrue(patches_txt.exists(), f"patches.txt not found at {patches_txt}")
+        content = patches_txt.read_text()
         self.assertIn("dedup_commission_collection_events", content)
+        # Ensure it runs in pre_model_sync section.
         self.assertIn("pre_model_sync", content)

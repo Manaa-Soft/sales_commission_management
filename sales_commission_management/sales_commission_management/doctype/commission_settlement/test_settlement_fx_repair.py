@@ -276,8 +276,16 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
         if _pi is not None:
             _pi.insert.assert_not_called()
 
-        set_value.assert_called_once()
-        _doctype, _name, patch = set_value.call_args[0][:3]
+        # Commission Settlement FX snapshot must be persisted. The reuse path may
+        # also link the existing Purchase Invoice back to the settlement; accept
+        # that extra idempotent set_value without weakening the snapshot assertions.
+        settlement_calls = [
+            c for c in set_value.call_args_list
+            if c.args and c.args[0] == "Commission Settlement"
+        ]
+        self.assertEqual(len(settlement_calls), 1)
+        _doctype, _name, patch = settlement_calls[0].args[:3]
+        self.assertEqual(_doctype, "Commission Settlement")
         self.assertEqual(patch["settlement_fx_rate"], 1.4)
         self.assertEqual(patch["settlement_fx_source"], "Purchase Invoice conversion_rate")
         self.assertEqual(patch["settlement_fx_from_currency"], "EUR")
