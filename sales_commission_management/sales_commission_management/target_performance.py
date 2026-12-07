@@ -2828,11 +2828,7 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
     This does not modify historical Commission Entries.
     """
     # Administrative authorization required; do not rely on internal ignore_permissions bypasses.
-    roles = set(frappe.get_roles(frappe.session.user))
-    if not ("System Manager" in roles or "Commission Manager" in roles):
-        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
-    if not frappe.has_permission("Commission Target Achievement", "write"):
-        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+    _assert_target_performance_write_access()
 
     if isinstance(filters, str):
         try:
@@ -2973,13 +2969,6 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
                 }
                 row_errors.append(row_error)
                 try:
-                    frappe.log_error(
-                        frappe.as_json(row_error) + "\n" + frappe.get_traceback(),
-                        "Commission Target Achievement rebuild row failure",
-                    )
-                except Exception:
-                    pass
-                try:
                     frappe.logger("sales_commission_management").error(
                         "target_achievement_rebuild row failure: %s\n%s",
                         frappe.as_json(row_error),
@@ -2997,6 +2986,13 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
             detail = "; ".join(
                 "{}: {}".format(e.get("commission_target") or "?", e.get("error")) for e in row_errors
             )
+            try:
+                frappe.log_error(
+                    detail + "\n" + frappe.get_traceback(),
+                    "Commission Target Achievement rebuild failed",
+                )
+            except Exception:
+                pass
             try:
                 frappe.logger("sales_commission_management").error(
                     "target_achievement_rebuild failed rows=%s duration_s=%s detail=%s",
@@ -3050,6 +3046,219 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
             except Exception:
                 pass
 
+
+
+def _assert_target_performance_write_access():
+    if frappe.session.user == "Administrator":
+        return
+    roles = set(frappe.get_roles(frappe.session.user))
+    if not ("System Manager" in roles or "Commission Manager" in roles):
+        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+    if not frappe.has_permission("Commission Target Achievement", "write"):
+        frappe.throw(_("Not permitted to rebuild target achievements."), frappe.PermissionError)
+
+
+_TARGET_ACHIEVEMENT_JOB_METHODS = {
+    "sales_commission_management.sales_commission_management.target_performance._run_rebuild",
+    "sales_commission_management.sales_commission_management.target_performance.refresh_target_achievements",
+}
+_TARGET_ACHIEVEMENT_JOB_IDS = {
+    "commission_target_achievement_daily_refresh",
+}
+
+
+def _is_recognized_target_achievement_job(job_id, method=None, job_name=None):
+    if cstr(job_id).strip() in _TARGET_ACHIEVEMENT_JOB_IDS:
+        return True
+    method_name = cstr(method).strip()
+    if method_name in _TARGET_ACHIEVEMENT_JOB_METHODS:
+        return True
+    name = cstr(job_name).strip()
+    return name in _TARGET_ACHIEVEMENT_JOB_METHODS
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_target_achievement_rebuild_job_status(job_id=None):
+    """Return background rebuild job status for authorized users."""
+    _assert_target_performance_write_access()
+
+    if not isinstance(job_id, str) or not cstr(job_id).strip():
+        frappe.throw(_("A valid job_id is required."))
+    job_id = cstr(job_id).strip()
+
+    result = {"job_id": job_id, "status": "unknown"}
+
+    # Prefer RQ job state (authoritative for enqueued rebuilds).
+    try:
+        from frappe.utils.background_jobs import get_redis_conn
+        from rq.job import Job
+
+        conn = get_redis_conn()
+        job = Job.fetch(job_id, connection=conn)
+        job_kwargs = getattr(job, "kwargs", None) or {}
+        method = job_kwargs.get("method") or (job_kwargs.get("kwargs") or {}).get("method")
+        job_name = job_kwargs.get("job_name") or getattr(job, "func_name", None)
+        if not _is_recognized_target_achievement_job(job_id, method=method, job_name=job_name):
+            result["status"] = "not_found"
+            return result
+        status = cstr(job.get_status(refresh=True) or "unknown").lower()
+        result["status"] = status
+        started_at = getattr(job, "started_at", None)
+        ended_at = getattr(job, "ended_at", None)
+        result["started_at"] = started_at.isoformat() if started_at else None
+        result["ended_at"] = ended_at.isoformat() if ended_at else None
+        if status == "failed":
+            # Do not expose full tracebacks; report only that failure details exist in logs.
+            result["error"] = _("Background job failed. Check Error Log for details.")
+        return result
+    except Exception:
+        pass
+
+    # Fallback: RQ Job DocType row (desk-visible in some deployments).
+    try:
+        row = frappe.db.get_value("RQ Job", job_id, ["status", "job_name"], as_dict=True)
+        if row:
+            if not _is_recognized_target_achievement_job(job_id, job_name=row.get("job_name")):
+                result["status"] = "not_found"
+                return result
+            result["status"] = cstr(row.get("status") or "unknown").lower()
+            return result
+    except Exception:
+        pass
+
+    result["status"] = "not_found"
+    return result
+
+
+def _companies_with_target_plans():
+    """Return distinct companies with non-cancelled plans that define targets."""
+    plans = frappe.get_all(
+        "Commission Plan",
+        filters={"docstatus": ["!=", 2]},
+        fields=["name", "company"],
+        limit_page_length=0,
+    ) or []
+    companies = []
+    seen = set()
+    for plan in plans:
+        company = cstr((plan or {}).get("company")).strip()
+        plan_name = cstr((plan or {}).get("name")).strip()
+        if not company or not plan_name or company in seen:
+            continue
+        try:
+            has_target = frappe.db.exists(
+                "Commission Target",
+                {"parent": plan_name, "parenttype": "Commission Plan"},
+            )
+        except Exception:
+            has_target = False
+        if has_target:
+            companies.append(company)
+            seen.add(company)
+    return companies
+
+
+def _is_transient_target_achievement_refresh_error(exc):
+    """Return True for errors that must propagate so the worker can retry/roll back."""
+    for name in ("RetryBackgroundJobError", "QueryDeadlockError", "QueryTimeoutError"):
+        err_type = getattr(frappe, name, None)
+        if isinstance(err_type, type) and isinstance(exc, err_type):
+            return True
+
+    original = getattr(exc, "db_exception", None) or getattr(exc, "__cause__", None)
+    for candidate in (exc, original):
+        args = getattr(candidate, "args", None) or ()
+        code = args[0] if args else None
+        if code in (1205, 1213):
+            return True
+        message = cstr(candidate).lower()
+        if "deadlock found" in message or "lock wait timeout exceeded" in message:
+            return True
+    return False
+
+
+def refresh_target_achievements():
+    """Scheduled background job: rebuild target achievements per scoped company.
+
+    Runs as a long-queue job (enqueued by enqueue_scheduled_target_achievement_refresh).
+    Each company is rebuilt with an explicit scope. Per-company work is isolated by a
+    savepoint so a failed company cannot leave partially updated achievement rows when
+    the refresh job continues to other companies and returns normally.
+    """
+    if not frappe.db.exists("DocType", "Commission Target Achievement"):
+        return {"status": "skipped", "reason": "doctype_missing"}
+
+    companies = _companies_with_target_plans()
+    results = []
+    for company in companies:
+        savepoint = "cta_company_refresh"
+        frappe.db.savepoint(savepoint)
+        try:
+            result = _run_rebuild(
+                {"company": company},
+                allow_delete_stale=0,
+                user_selected_fiscal_year=0,
+            )
+        except Exception as exc:
+            traceback_text = frappe.get_traceback()
+            try:
+                frappe.db.rollback(save_point=savepoint)
+            except Exception:
+                # Transaction state is unsafe if rollback fails; abort for worker rollback/retry.
+                raise
+            if _is_transient_target_achievement_refresh_error(exc):
+                raise
+            # Log after rollback so the failure record survives the company savepoint rollback.
+            try:
+                frappe.log_error(
+                    traceback_text,
+                    _("Commission Target Achievement scheduled refresh failed"),
+                )
+            except Exception:
+                pass
+            try:
+                frappe.logger("sales_commission_management").error(
+                    "scheduled_target_achievement_refresh failed company=%s\n%s",
+                    company,
+                    traceback_text,
+                )
+            except Exception:
+                pass
+            results.append({
+                "company": company,
+                "status": "failed",
+                "error": cstr(exc)[:500],
+            })
+        else:
+            results.append({"company": company, "status": "ok", "result": result})
+
+    failed = [r for r in results if r.get("status") == "failed"]
+    status = "completed_with_failures" if failed else "completed"
+    return {"status": status, "companies": len(companies), "results": results, "failed": len(failed)}
+
+
+def enqueue_scheduled_target_achievement_refresh():
+    """Scheduler entry point: enqueue achievement refresh without blocking the scheduler tick."""
+    if not frappe.db.exists("DocType", "Commission Target Achievement"):
+        return
+
+    job_id = "commission_target_achievement_daily_refresh"
+    try:
+        from frappe.utils.background_jobs import is_job_enqueued
+
+        if is_job_enqueued(job_id):
+            return
+    except Exception:
+        # Fall through; Redis/RQ may not expose the helper in this runtime.
+        pass
+
+    frappe.enqueue(
+        "sales_commission_management.sales_commission_management.target_performance.refresh_target_achievements",
+        queue="long",
+        timeout=3600,
+        job_id=job_id,
+        deduplicate=True,
+    )
 
 
 def _variance_period_key(row):

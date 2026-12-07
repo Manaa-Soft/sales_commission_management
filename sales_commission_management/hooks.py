@@ -78,13 +78,15 @@ doc_events = {
 
 scheduler_events = {
     "daily": [
-        "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.recompute_period_slabs"
+        "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.recompute_period_slabs",
+        "sales_commission_management.sales_commission_management.target_performance.enqueue_scheduled_target_achievement_refresh",
     ]
 }
 
 doctype_list_js = {
     "Commission Entry": "public/js/commission_entry_list.js",
     "Commission Settlement": "public/js/commission_settlement_list.js",
+    "Commission Target Achievement": "public/js/commission_target_achievement_list.js",
 }
 
 after_migrate = [

@@ -489,3 +489,345 @@ class TestComputeRowsFiscalYearSemantics(_BaseTestCase):
             )
 
         self.assertNotIn("fiscal_year", captured.get("target_filters", {}))
+
+
+class TestTargetAchievementRefreshAndStatus(_BaseTestCase):
+    def test_job_status_rejects_missing_job_id(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True):
+            with self.assertRaises(Exception):
+                target_performance.get_target_achievement_rebuild_job_status(job_id="")
+
+    def test_job_status_rejects_non_string_job_id(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True):
+            with self.assertRaises(Exception):
+                target_performance.get_target_achievement_rebuild_job_status(job_id=["rq:job:1"])
+
+    def test_job_status_returns_not_found_when_rq_missing(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance.frappe.db, "get_value", side_effect=Exception("no table")), \
+             patch("frappe.utils.background_jobs.get_redis_conn", side_effect=Exception("no redis")):
+            result = target_performance.get_target_achievement_rebuild_job_status(job_id="job-123")
+
+        self.assertEqual(result["job_id"], "job-123")
+        self.assertEqual(result["status"], "not_found")
+
+    def test_enqueue_scheduled_refresh_uses_long_queue(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        captured = {}
+
+        def fake_enqueue(*args, **kwargs):
+            captured["args"] = args
+            captured["kwargs"] = kwargs
+            return "job-1"
+
+        with patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch("frappe.utils.background_jobs.is_job_enqueued", return_value=False), \
+             patch.object(target_performance.frappe, "enqueue", side_effect=fake_enqueue):
+            target_performance.enqueue_scheduled_target_achievement_refresh()
+
+        self.assertEqual(
+            captured["args"][0],
+            "sales_commission_management.sales_commission_management.target_performance.refresh_target_achievements",
+        )
+        self.assertEqual(captured["kwargs"].get("queue"), "long")
+        self.assertEqual(captured["kwargs"].get("job_id"), "commission_target_achievement_daily_refresh")
+        self.assertTrue(captured["kwargs"].get("deduplicate"))
+
+    def test_refresh_target_achievements_scopes_by_company_and_isolates_failures(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        calls = []
+
+        def fake_run(filters=None, allow_delete_stale=0, user_selected_fiscal_year=None):
+            calls.append(dict(filters or {}))
+            if filters.get("company") == "Co B":
+                raise RuntimeError("boom")
+            return {"created_or_updated": 1}
+
+        with patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch.object(target_performance, "_companies_with_target_plans", return_value=["Co A", "Co B"]), \
+             patch.object(target_performance, "_run_rebuild", side_effect=fake_run), \
+             patch.object(target_performance.frappe, "log_error"), \
+             patch.object(target_performance.frappe, "logger"), \
+             patch.object(target_performance.frappe.db, "savepoint"), \
+             patch.object(target_performance.frappe.db, "rollback"):
+            result = target_performance.refresh_target_achievements()
+
+        self.assertEqual(calls, [{"company": "Co A"}, {"company": "Co B"}])
+        self.assertEqual(result["status"], "completed_with_failures")
+        self.assertEqual(result["companies"], 2)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["results"][0]["status"], "ok")
+        self.assertEqual(result["results"][1]["status"], "failed")
+
+    def test_refresh_rolls_back_failed_company_and_keeps_other_company(self):
+        """A row failure after a successful save must not leave partial company updates."""
+        from unittest.mock import patch, MagicMock
+        from sales_commission_management.sales_commission_management import target_performance
+
+        saved = []
+        rollbacks = []
+
+        class FakeDoc:
+            def __init__(self, payload=None):
+                self.payload = payload or {}
+                self.flags = MagicMock()
+                self.name = (payload or {}).get("name")
+
+            def update(self, payload):
+                self.payload.update(payload)
+
+            def save(self):
+                saved.append(("save", dict(self.payload)))
+                if self.payload.get("commission_target") == "CT-A-2":
+                    raise RuntimeError("simulated row failure")
+
+            def insert(self):
+                saved.append(("insert", dict(self.payload)))
+                if self.payload.get("commission_target") == "CT-A-2":
+                    raise RuntimeError("simulated row failure")
+
+        rows_by_company = {
+            "Co A": [
+                {
+                    "commission_plan": "CP-A",
+                    "company": "Co A",
+                    "commission_target": "CT-A-1",
+                    "beneficiary_type": "Sales Person",
+                    "beneficiary": "SP-1",
+                    "target_metric": "Net Sales",
+                    "period": "Monthly",
+                    "period_from": "2026-01-01",
+                    "period_to": "2026-01-31",
+                    "fiscal_year": "2026",
+                    "target": 100,
+                    "actual": 50,
+                    "variance": -50,
+                    "achievement_pct": 50,
+                    "expected_progress_pct": 50,
+                    "pacing_variance_pct": 0,
+                    "remaining": 50,
+                    "status": "On Track",
+                    "credit_method": "Full Value",
+                    "data_source": "Event Ledger",
+                    "incomplete": 0,
+                },
+                {
+                    "commission_plan": "CP-A",
+                    "company": "Co A",
+                    "commission_target": "CT-A-2",
+                    "beneficiary_type": "Sales Person",
+                    "beneficiary": "SP-1",
+                    "target_metric": "Net Sales",
+                    "period": "Monthly",
+                    "period_from": "2026-02-01",
+                    "period_to": "2026-02-28",
+                    "fiscal_year": "2026",
+                    "target": 100,
+                    "actual": 10,
+                    "variance": -90,
+                    "achievement_pct": 10,
+                    "expected_progress_pct": 50,
+                    "pacing_variance_pct": -40,
+                    "remaining": 90,
+                    "status": "At Risk",
+                    "credit_method": "Full Value",
+                    "data_source": "Event Ledger",
+                    "incomplete": 0,
+                },
+            ],
+            "Co B": [
+                {
+                    "commission_plan": "CP-B",
+                    "company": "Co B",
+                    "commission_target": "CT-B-1",
+                    "beneficiary_type": "Sales Person",
+                    "beneficiary": "SP-2",
+                    "target_metric": "Net Sales",
+                    "period": "Monthly",
+                    "period_from": "2026-01-01",
+                    "period_to": "2026-01-31",
+                    "fiscal_year": "2026",
+                    "target": 200,
+                    "actual": 200,
+                    "variance": 0,
+                    "achievement_pct": 100,
+                    "expected_progress_pct": 100,
+                    "pacing_variance_pct": 0,
+                    "remaining": 0,
+                    "status": "Achieved",
+                    "credit_method": "Full Value",
+                    "data_source": "Event Ledger",
+                    "incomplete": 0,
+                }
+            ],
+        }
+
+        def fake_compute_rows(filters, user_selected_fiscal_year=None):
+            return list(rows_by_company.get(filters.get("company"), []))
+
+        def fake_get_doc(doctype_or_payload, name=None):
+            if isinstance(doctype_or_payload, dict):
+                return FakeDoc(doctype_or_payload)
+            return FakeDoc({"doctype": doctype_or_payload, "name": name})
+
+        def fake_rollback(save_point=None):
+            rollbacks.append(save_point)
+            if save_point in ("cta_rebuild_rows", "cta_company_refresh"):
+                saved[:] = [entry for entry in saved if entry[1].get("company") != "Co A"]
+
+        with patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: True), \
+             patch.object(target_performance.frappe.db, "savepoint"), \
+             patch.object(target_performance.frappe.db, "rollback", side_effect=fake_rollback), \
+             patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
+             patch.object(target_performance, "_companies_with_target_plans", return_value=["Co A", "Co B"]), \
+             patch.object(target_performance, "_assert_target_performance_write_access"), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kw: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", side_effect=lambda f, **kw: dict(f or {})), \
+             patch.object(target_performance, "compute_rows", side_effect=fake_compute_rows), \
+             patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
+             patch.object(target_performance.frappe, "log_error"), \
+             patch.object(target_performance.frappe, "logger"), \
+             patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-05-13 00:00:00"):
+            result = target_performance.refresh_target_achievements()
+
+        self.assertEqual(result["status"], "completed_with_failures")
+        self.assertEqual(result["results"][0], {"company": "Co A", "status": "failed", "error": result["results"][0].get("error")})
+        self.assertEqual(result["results"][1]["company"], "Co B")
+        self.assertEqual(result["results"][1]["status"], "ok")
+        self.assertTrue(any(sp in ("cta_rebuild_rows", "cta_company_refresh") for sp in rollbacks))
+        self.assertFalse(any(payload.get("company") == "Co A" for _, payload in saved))
+        self.assertTrue(
+            any(
+                payload.get("company") == "Co B" and payload.get("commission_target") == "CT-B-1"
+                for _, payload in saved
+            )
+        )
+
+    def test_refresh_persists_failure_log_after_rollback(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        events = []
+
+        def fake_rollback(save_point=None):
+            events.append(("rollback", save_point))
+
+        def fake_log_error(*args, **kwargs):
+            events.append(("log_error", args[0] if args else None))
+
+        with patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch.object(target_performance, "_companies_with_target_plans", return_value=["Co A"]), \
+             patch.object(target_performance, "_run_rebuild", side_effect=RuntimeError("boom")), \
+             patch.object(target_performance.frappe, "log_error", side_effect=fake_log_error), \
+             patch.object(target_performance.frappe, "logger"), \
+             patch.object(target_performance.frappe.db, "savepoint"), \
+             patch.object(target_performance.frappe.db, "rollback", side_effect=fake_rollback), \
+             patch.object(target_performance.frappe, "get_traceback", return_value="traceback-text"):
+            result = target_performance.refresh_target_achievements()
+
+        self.assertEqual(result["status"], "completed_with_failures")
+        rollback_index = next(i for i, e in enumerate(events) if e[0] == "rollback")
+        log_index = next(i for i, e in enumerate(events) if e[0] == "log_error")
+        self.assertLess(rollback_index, log_index)
+        self.assertEqual(events[log_index][1], "traceback-text")
+
+    def test_refresh_reraises_transient_db_error(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        class FakeDeadlockError(Exception):
+            pass
+
+        with patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch.object(target_performance, "_companies_with_target_plans", return_value=["Co A"]), \
+             patch.object(target_performance, "_run_rebuild", side_effect=FakeDeadlockError("deadlock found")), \
+             patch.object(target_performance.frappe, "log_error") as log_error, \
+             patch.object(target_performance.frappe, "logger"), \
+             patch.object(target_performance.frappe.db, "savepoint"), \
+             patch.object(target_performance.frappe.db, "rollback"), \
+             patch.object(target_performance.frappe, "get_traceback", return_value="traceback-text"):
+            with self.assertRaises(FakeDeadlockError):
+                target_performance.refresh_target_achievements()
+
+        log_error.assert_not_called()
+
+    def test_assert_target_performance_write_access_allows_administrator(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe, "session") as session:
+            session.user = "Administrator"
+            target_performance._assert_target_performance_write_access()
+
+    def test_job_status_denies_unauthorized_user(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe, "session") as session, \
+             patch.object(target_performance.frappe, "get_roles", return_value=[]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=False), \
+             patch.object(target_performance.frappe, "throw", side_effect=PermissionError("denied")) as throw:
+            session.user = "user@example.com"
+            with self.assertRaises(PermissionError):
+                target_performance.get_target_achievement_rebuild_job_status(job_id="job-123")
+            throw.assert_called()
+
+    def test_job_status_does_not_disclose_unrelated_rq_job(self):
+        from unittest.mock import patch, MagicMock
+        from sales_commission_management.sales_commission_management import target_performance
+
+        fake_job = MagicMock()
+        fake_job.kwargs = {"method": "some.other.app.task"}
+        fake_job.get_status.return_value = "finished"
+        fake_job.started_at = None
+        fake_job.ended_at = None
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch("frappe.utils.background_jobs.get_redis_conn", return_value=object()), \
+             patch("rq.job.Job.fetch", return_value=fake_job):
+            result = target_performance.get_target_achievement_rebuild_job_status(job_id="job-123")
+
+        self.assertEqual(result["status"], "not_found")
+        self.assertNotIn("error", result)
+
+    def test_enqueue_skips_when_job_already_enqueued(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch("frappe.utils.background_jobs.is_job_enqueued", return_value=True), \
+             patch.object(target_performance.frappe, "enqueue") as enqueue:
+            target_performance.enqueue_scheduled_target_achievement_refresh()
+
+        enqueue.assert_not_called()
+
+    def test_enqueue_enqueues_again_when_not_enqueued(self):
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        with patch.object(target_performance.frappe.db, "exists", return_value=True), \
+             patch("frappe.utils.background_jobs.is_job_enqueued", return_value=False), \
+             patch.object(target_performance.frappe, "enqueue") as enqueue:
+            target_performance.enqueue_scheduled_target_achievement_refresh()
+
+        enqueue.assert_called_once()
+        _, kwargs = enqueue.call_args
+        self.assertEqual(kwargs.get("job_id"), "commission_target_achievement_daily_refresh")
+        self.assertTrue(kwargs.get("deduplicate"))
