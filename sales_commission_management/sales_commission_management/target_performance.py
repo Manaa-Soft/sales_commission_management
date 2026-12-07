@@ -691,19 +691,46 @@ def _target_progress_cutover_date():
 
 
 def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
-    """Aggregate Commission Target Progress Events for one target/bucket window.
+    """Backward-compatible wrapper: (total_metric, incomplete)."""
+    result = _progress_bucket_evaluation(target, bfrom, bto, company=company)
+    return flt(result.get("total") or 0.0), bool(result.get("incomplete"))
 
-    Used for post-cutover windows (Stage 2.5). Returns (total_metric, incomplete).
+
+def _progress_bucket_evaluation(target, bfrom, bto, company=None):
+    """Evaluate Commission Target Progress Events for one target/bucket window.
+
+    Returns a structured contract:
+      {
+        "total": float,
+        "incomplete": bool,
+        "contributing_events": [normalized contribution dicts],
+        "excluded_events": [diagnostic dicts; never counted],
+        "source_kind": "Event Ledger",
+      }
+
+    Correction graph is resolved across the full target scope (not just the bucket
+    window) so a valid correction posted in another period can supersede its
+    predecessor without double-counting. Only contributions whose posting_date
+    falls inside the requested bucket are counted.
     """
     incomplete = False
+    contributing_events = []
+    excluded_events = []
     target_metric = target.get("target_metric")
+    source_kind = "Event Ledger"
     # Quantity targets without a valid UOM cannot be safely aggregated.
     if target_metric == "Quantity" and not (target.get("target_uom") or "").strip():
-        return 0.0, True
+        return {
+            "total": 0.0,
+            "incomplete": True,
+            "contributing_events": contributing_events,
+            "excluded_events": excluded_events,
+            "source_kind": source_kind,
+        }
+
     qfilters = {
         "commission_target_row_id": target.get("name"),
         "commission_plan": target.get("parent"),
-        "posting_date": ["between", [bfrom, bto]],
         "target_metric": target_metric,
     }
     company = company or target.get("_plan_company")
@@ -715,7 +742,8 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         fields=[
             "name", "event_type", "calculation_status", "credited_amount", "credited_quantity",
             "target_currency", "target_uom", "source_uom", "is_reversal", "reverses_event", "posting_date",
-            "target_config_hash", "commission_target_row_id", "commission_plan",
+            "target_config_hash", "commission_target_row_id", "commission_plan", "event_key",
+            "source_doctype", "source_document", "source_row", "beneficiary_allocation_pct", "company", "company_currency",
         ],
         limit_page_length=0,
     ) or []
@@ -726,7 +754,79 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         expected_hash = _target_config_hash(target)
     except Exception:
         # Fail closed: cannot verify config compatibility.
-        return 0.0, True
+        return {
+            "total": 0.0,
+            "incomplete": True,
+            "contributing_events": contributing_events,
+            "excluded_events": excluded_events,
+            "source_kind": source_kind,
+        }
+
+    bfrom_d = getdate(bfrom)
+    bto_d = getdate(bto)
+
+    def _in_bucket(ev):
+        pd = ev.get("posting_date")
+        if not pd:
+            return False
+        try:
+            pd = getdate(pd)
+        except Exception:
+            return False
+        return bfrom_d <= pd <= bto_d
+
+    def _diag(ev, reason):
+        credited_amount = ev.get("credited_amount")
+        credited_quantity = ev.get("credited_quantity")
+        if target_metric == "Quantity":
+            credited_achievement = None if credited_quantity is None else flt(credited_quantity)
+        else:
+            credited_achievement = None if credited_amount is None else flt(credited_amount)
+        return {
+            "source_kind": source_kind,
+            "progress_event": (ev.get("name") or "").strip() or None,
+            "event_key": (ev.get("event_key") or "").strip() or None,
+            "event_type": (ev.get("event_type") or "").strip() or None,
+            "source_doctype": (ev.get("source_doctype") or "").strip() or None,
+            "source_document": (ev.get("source_document") or "").strip() or None,
+            "source_row": (ev.get("source_row") or "").strip() or None,
+            "posting_date": ev.get("posting_date"),
+            "target_currency": (ev.get("target_currency") or "").strip() or None,
+            "target_uom": (ev.get("target_uom") or "").strip() or None,
+            "beneficiary_share": ev.get("beneficiary_allocation_pct") if ev.get("beneficiary_allocation_pct") is not None else ev.get("beneficiary_share"),
+            "credited_amount": credited_amount,
+            "credited_quantity": credited_quantity,
+            "credited_achievement": credited_achievement,
+            "is_excluded": 1,
+            "exclusion_reason": reason,
+        }
+
+    def _contribution(ev, signed_value):
+        amount = None
+        qty = None
+        if target_metric == "Quantity":
+            qty = flt(signed_value)
+        else:
+            amount = flt(signed_value)
+        return {
+            "source_kind": source_kind,
+            "progress_event": (ev.get("name") or "").strip() or None,
+            "event_key": (ev.get("event_key") or "").strip() or None,
+            "event_type": (ev.get("event_type") or "").strip() or None,
+            "source_doctype": (ev.get("source_doctype") or "").strip() or None,
+            "source_document": (ev.get("source_document") or "").strip() or None,
+            "source_row": (ev.get("source_row") or "").strip() or None,
+            "posting_date": ev.get("posting_date"),
+            "target_currency": (ev.get("target_currency") or "").strip() or None,
+            "target_uom": (ev.get("target_uom") or "").strip() or None,
+            "beneficiary_share": ev.get("beneficiary_allocation_pct") if ev.get("beneficiary_allocation_pct") is not None else ev.get("beneficiary_share"),
+            "credited_amount": amount,
+            "credited_quantity": qty,
+            "credited_achievement": flt(signed_value),
+            "currency": (ev.get("target_currency") or "").strip() or None,
+            "is_excluded": 0,
+            "exclusion_reason": None,
+        }
 
     # Only *Correction* events supersede their original (replacement semantics).
     # Return Reversal / Cancellation Reversal events are additive movements and
@@ -806,50 +906,90 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
         if pred in cyclic:
             continue
         reversed_names.add(pred)
+
     total = 0.0
     for ev in rows:
-        if (ev.get("name") or "").strip() and (ev.get("name") or "").strip() in reversed_names:
-            # Superseded by a later correction event; skip entirely.
+        in_bucket = _in_bucket(ev)
+        name = (ev.get("name") or "").strip()
+        if name and name in reversed_names:
+            if in_bucket:
+                excluded_events.append(_diag(ev, "superseded_by_correction"))
             continue
-        if (ev.get("name") or "").strip() in invalid_corrections:
-            # Cyclic/branched correction: do not count; bucket already marked incomplete.
+        if name and name in invalid_corrections:
             incomplete = True
+            if in_bucket:
+                excluded_events.append(_diag(ev, "invalid_correction_graph"))
             continue
         ev_hash = (ev.get("target_config_hash") or "").strip()
         if not ev_hash or ev_hash != expected_hash:
-            # Configuration changed or unknown; do not mix incompatible events.
             incomplete = True
+            if in_bucket:
+                excluded_events.append(_diag(ev, "config_hash_mismatch"))
             continue
 
         # Collected Net Sales progress must come only from allocation-event-derived rows.
         # Defensive guard for legacy/bad rows.
         if target_metric == "Collected Net Sales" and (ev.get("event_type") in ("Invoice Credit", "Return Reversal")):
             incomplete = True
+            if in_bucket:
+                excluded_events.append(_diag(ev, "invalid_collected_net_sales_source"))
             continue
 
         status = (ev.get("calculation_status") or "").strip() or "Complete"
         if status != "Complete":
-            # Missing/ambiguous evidence: mark bucket incomplete, do not guess zero.
             incomplete = True
+            if in_bucket:
+                excluded_events.append(_diag(ev, "incomplete_evidence"))
             continue
         if target_metric == "Quantity":
             val = ev.get("credited_quantity")
             if val is None:
                 incomplete = True
+                if in_bucket:
+                    excluded_events.append(_diag(ev, "missing_credited_quantity"))
                 continue
-            # Source UOM must be known; otherwise the credited quantity is
-            # ambiguous and must not contribute.
+            # Source UOM must be known; otherwise the credited quantity is ambiguous.
             if not (ev.get("source_uom") or "").strip():
                 incomplete = True
+                if in_bucket:
+                    excluded_events.append(_diag(ev, "missing_source_uom"))
                 continue
-            total += flt(val)
+            signed = flt(val)
         else:
             val = ev.get("credited_amount")
             if val is None:
                 incomplete = True
+                if in_bucket:
+                    excluded_events.append(_diag(ev, "missing_credited_amount"))
                 continue
-            total += flt(val)
-    return total, incomplete
+            signed = flt(val)
+
+        if not in_bucket:
+            # Resolved for graph correctness, but not a contribution for this bucket.
+            continue
+        total += signed
+        contributing_events.append(_contribution(ev, signed))
+
+    # Reconcile total to contributing rows (contract invariant).
+    contrib_sum = sum(flt(r.get("credited_quantity") if target_metric == "Quantity" else r.get("credited_amount")) for r in contributing_events)
+    if abs(flt(total) - flt(contrib_sum)) > 0.000001:
+        incomplete = True
+        try:
+            frappe.log_error(
+                title="Commission Target Progress contribution mismatch",
+                message=frappe.as_json({"target": target.get("name"), "total": total, "contrib_sum": contrib_sum, "bucket": [str(bfrom_d), str(bto_d)]}),
+            )
+        except Exception:
+            pass
+        total = flt(contrib_sum)
+
+    return {
+        "total": flt(total),
+        "incomplete": bool(incomplete),
+        "contributing_events": contributing_events,
+        "excluded_events": excluded_events,
+        "source_kind": source_kind,
+    }
 
 
 def _partition_bucket_by_cutover(bfrom, bto, cutover_date):
@@ -873,11 +1013,20 @@ def _partition_bucket_by_cutover(bfrom, bto, cutover_date):
 
 def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method, target_currency, target_uom, company_currency, plan):
     """Legacy Stage 1 aggregation from Commission Entries (pre-cutover)."""
+    result = _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method, target_currency, target_uom, company_currency, plan)
+    return flt(result.get("total") or 0.0), bool(result.get("incomplete")), (result.get("contributing_events") or []), (result.get("excluded_events") or [])
+
+
+def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method, target_currency, target_uom, company_currency, plan):
+    """Structured legacy evaluation (Option A projection source)."""
     incomplete = False
+    contributing_events = []
+    excluded_events = []
+    source_kind = "Legacy"
     # Quantity targets without a valid UOM cannot be safely aggregated; mark
     # the whole bucket incomplete rather than adding raw quantities.
     if target_metric == "Quantity" and not (target_uom or "").strip():
-        return 0.0, True
+        return {"total": 0.0, "incomplete": True, "contributing_events": contributing_events, "excluded_events": excluded_events, "source_kind": source_kind}
     # entries
     entries = _fetch_entries(
         filters,
@@ -1022,6 +1171,31 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
                     except Exception:
                         incomplete = True
                         continue
+                contributing_events.append({
+                    "source_kind": source_kind,
+                    "progress_event": None,
+                    "event_key": (ev.get("event_key") or ev.get("name") or "").strip() or None,
+                    "event_type": "Collected Net Sales",
+                    "commission_entry": e.get("name"),
+                    "source_doctype": (e.get("source_doctype") or "").strip() or None,
+                    "source_document": (e.get("source_name") or e.get("sales_invoice") or "").strip() or None,
+                    "source_row": (e.get("source_row") or "").strip() or None,
+                    "posting_date": ev.get("posting_date") or e.get("posting_date"),
+                    "item_code": e.get("item_code"),
+                    "item_group": e.get("item_group"),
+                    "credited_amount": flt(amount),
+                    "credited_quantity": None,
+                    "credited_achievement": flt(amount),
+                    "target_currency": target_currency,
+                    "target_uom": target_uom,
+                    "currency": target_currency,
+                    "beneficiary_share": e.get("beneficiary_allocation_pct"),
+                    "net_sales": None,
+                    "cogs": None,
+                    "gross_profit": None,
+                    "is_excluded": 0,
+                    "exclusion_reason": None,
+                })
                 total_metric += amount
             continue
 
@@ -1066,6 +1240,31 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
                     cba = flt(e.get("commission_basis_amount"))
                     alloc_pct = (cba / cb * 100.0) if cb else 100.0
                 qty = flt(qty * (flt(alloc_pct) / 100.0), 6)
+            contributing_events.append({
+                "source_kind": source_kind,
+                "progress_event": None,
+                "event_key": None,
+                "event_type": (e.get("event_type") or "").strip() or "Invoice Earned",
+                "commission_entry": e.get("name"),
+                "source_doctype": (e.get("source_doctype") or "").strip() or None,
+                "source_document": (e.get("source_name") or e.get("sales_invoice") or "").strip() or None,
+                "source_row": (e.get("source_row") or "").strip() or None,
+                "posting_date": e.get("posting_date"),
+                "item_code": e.get("item_code"),
+                "item_group": e.get("item_group"),
+                "credited_amount": None,
+                "credited_quantity": flt(qty),
+                "credited_achievement": flt(qty),
+                "target_currency": target_currency,
+                "target_uom": target_uom,
+                "currency": target_currency,
+                "beneficiary_share": e.get("beneficiary_allocation_pct"),
+                "net_sales": None,
+                "cogs": None,
+                "gross_profit": None,
+                "is_excluded": 0,
+                "exclusion_reason": None,
+            })
             total_metric += qty
             continue
 
@@ -1216,9 +1415,35 @@ def _legacy_metric_for_target_bucket(target, filters, bfrom, bto, members, bt, b
             except Exception:
                 incomplete = True
                 continue
+        _legacy_detail = {
+            "source_kind": source_kind,
+            "progress_event": None,
+            "event_key": None,
+            "event_type": (e.get("event_type") or "").strip() or None,
+            "commission_entry": e.get("name"),
+            "source_doctype": (e.get("source_doctype") or "").strip() or None,
+            "source_document": (e.get("source_name") or e.get("sales_invoice") or "").strip() or None,
+            "source_row": (e.get("source_row") or "").strip() or None,
+            "posting_date": e.get("posting_date"),
+            "item_code": e.get("item_code"),
+            "item_group": e.get("item_group"),
+            "credited_amount": flt(amount) if target_metric != "Quantity" else None,
+            "credited_quantity": None,
+            "credited_achievement": flt(amount),
+            "target_currency": target_currency,
+            "target_uom": target_uom,
+            "currency": target_currency,
+            "beneficiary_share": e.get("beneficiary_allocation_pct"),
+            "net_sales": flt(e.get("target_net_sales_company_amount")) if e.get("target_net_sales_company_amount") is not None else None,
+            "cogs": flt(e.get("target_cogs_company_amount")) if e.get("target_cogs_company_amount") is not None else None,
+            "gross_profit": flt(e.get("target_gross_profit_company_amount")) if e.get("target_gross_profit_company_amount") is not None else None,
+            "is_excluded": 0,
+            "exclusion_reason": None,
+        }
+        contributing_events.append(_legacy_detail)
         total_metric += amount
 
-    return total_metric, incomplete
+    return {"total": flt(total_metric), "incomplete": bool(incomplete), "contributing_events": contributing_events, "excluded_events": excluded_events, "source_kind": source_kind}
 
 
 # Re-export repair helpers for convenience/import compatibility.
@@ -1508,33 +1733,44 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
 
             cutover = _target_progress_cutover_date()
             mode = (aggregation_mode or "").strip().lower() or None
+            bucket_details = []
+            bucket_excluded = []
+
+            def _append_eval(eval_result):
+                nonlocal total_metric, incomplete
+                total_metric += flt((eval_result or {}).get("total") or 0.0)
+                incomplete = bool(incomplete or (eval_result or {}).get("incomplete"))
+                bucket_details.extend((eval_result or {}).get("contributing_events") or [])
+                bucket_excluded.extend((eval_result or {}).get("excluded_events") or [])
 
             if mode == "legacy":
-                total_metric, incomplete = _legacy_metric_for_target_bucket(
+                l_total, l_inc, l_details, l_excluded = _legacy_metric_for_target_bucket(
                     target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method,
                     target_currency, target_uom, company_currency, plan,
                 )
+                total_metric, incomplete = 0.0, False
+                _append_eval({"total": l_total, "incomplete": l_inc, "contributing_events": l_details, "excluded_events": l_excluded})
             elif mode == "event":
-                total_metric, incomplete = _progress_metric_for_target_bucket(target, bfrom, bto, company=plan_company)
+                total_metric, incomplete = 0.0, False
+                _append_eval(_progress_bucket_evaluation(target, bfrom, bto, company=plan_company))
             elif not cutover:
-                total_metric, incomplete = _legacy_metric_for_target_bucket(
+                l_total, l_inc, l_details, l_excluded = _legacy_metric_for_target_bucket(
                     target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method,
                     target_currency, target_uom, company_currency, plan,
                 )
+                total_metric, incomplete = 0.0, False
+                _append_eval({"total": l_total, "incomplete": l_inc, "contributing_events": l_details, "excluded_events": l_excluded})
             else:
                 legacy_window, event_window = _partition_bucket_by_cutover(bfrom, bto, cutover)
                 total_metric = 0.0
                 if legacy_window:
-                    l_total, l_inc = _legacy_metric_for_target_bucket(
+                    l_total, l_inc, l_details, l_excluded = _legacy_metric_for_target_bucket(
                         target, filters, legacy_window[0], legacy_window[1], members, bt, ben, target_metric,
                         credit_method, target_currency, target_uom, company_currency, plan,
                     )
-                    total_metric += flt(l_total)
-                    incomplete = incomplete or l_inc
+                    _append_eval({"total": l_total, "incomplete": l_inc, "contributing_events": l_details, "excluded_events": l_excluded})
                 if event_window:
-                    e_total, e_inc = _progress_metric_for_target_bucket(target, event_window[0], event_window[1], company=plan_company)
-                    total_metric += flt(e_total)
-                    incomplete = incomplete or e_inc
+                    _append_eval(_progress_bucket_evaluation(target, event_window[0], event_window[1], company=plan_company))
 
             target_num = flt(bucket_target, 2)
             actual_num = flt(total_metric, 2)
@@ -1600,6 +1836,7 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
                 "incomplete": 1 if incomplete else 0,
                 "data_source": data_source,
                 "fiscal_year": target.get("fiscal_year"),
+                "details": list(bucket_details) + list(bucket_excluded),
             }
             if not cint(filters.get("include_incomplete", 1)) and cint(row.get("incomplete")):
                 continue
@@ -2915,10 +3152,46 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
 
         upserted = 0
         row_errors = []
+        savepoint_name = "cta_rebuild_rows"
+        frappe.db.savepoint(savepoint_name)
         for r in rows:
             try:
                 identity = _achievement_identity(r)
                 name = "CTA-" + identity
+                details = list(r.get("details") or [])
+                # Normalize projection rows: keep only evidence fields and never fabricate money/qty.
+                normalized_details = []
+                for d in details:
+                    if not isinstance(d, dict):
+                        continue
+                    normalized_details.append({
+                        "source_kind": d.get("source_kind"),
+                        "progress_event": d.get("progress_event"),
+                        "event_key": d.get("event_key"),
+                        "event_type": d.get("event_type"),
+                        "commission_entry": d.get("commission_entry"),
+                        "source_doctype": d.get("source_doctype"),
+                        "source_document": d.get("source_document"),
+                        "source_row": d.get("source_row"),
+                        "posting_date": d.get("posting_date"),
+                        "item_code": d.get("item_code"),
+                        "item_group": d.get("item_group"),
+                        "source_quantity": d.get("source_quantity"),
+                        "quantity_in_target_uom": d.get("quantity_in_target_uom"),
+                        "credited_amount": d.get("credited_amount"),
+                        "credited_quantity": d.get("credited_quantity"),
+                        "target_currency": d.get("target_currency") or r.get("target_currency"),
+                        "target_uom": d.get("target_uom") or r.get("target_uom"),
+                        "currency": d.get("currency") or d.get("target_currency") or r.get("target_currency"),
+                        "net_sales": d.get("net_sales"),
+                        "cogs": d.get("cogs"),
+                        "gross_profit": d.get("gross_profit"),
+                        "beneficiary_share": d.get("beneficiary_share"),
+                        "credited_achievement": d.get("credited_achievement"),
+                        "adjustment_type": d.get("adjustment_type"),
+                        "is_excluded": cint(d.get("is_excluded")) if d.get("is_excluded") is not None else 0,
+                        "exclusion_reason": d.get("exclusion_reason"),
+                    })
                 payload = {
                     "doctype": "Commission Target Achievement",
                     "name": name,
@@ -2947,9 +3220,11 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
                     "data_source": r.get("data_source"),
                     "incomplete": cint(r.get("incomplete")),
                     "calculated_on": frappe.utils.now_datetime(),
+                    "details": normalized_details,
                 }
                 if frappe.db.exists("Commission Target Achievement", name):
                     doc = frappe.get_doc("Commission Target Achievement", name)
+                    doc.set("details", [])
                     doc.update(payload)
                     doc.flags.ignore_permissions = True
                     doc.save()
@@ -2978,6 +3253,12 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
                     pass
 
         if row_errors:
+            rollback_failed = None
+            if savepoint_name:
+                try:
+                    frappe.db.rollback(save_point=savepoint_name)
+                except Exception as rb_exc:
+                    rollback_failed = rb_exc
             finished_at = frappe.utils.now_datetime()
             try:
                 failure_duration = (finished_at - started_at).total_seconds()
@@ -2995,20 +3276,34 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
                 pass
             try:
                 frappe.logger("sales_commission_management").error(
-                    "target_achievement_rebuild failed rows=%s duration_s=%s detail=%s",
+                    "target_achievement_rebuild failed rows=%s duration_s=%s detail=%s rollback_failed=%s",
                     len(row_errors),
                     failure_duration,
                     detail,
+                    rollback_failed,
                 )
             except Exception:
                 pass
+            if rollback_failed:
+                frappe.throw(
+                    _(
+                        "Target achievement rebuild failed for {0} row(s): {1}. "
+                        "Rollback also failed; transaction state may be unsafe. "
+                        "See server error log for details."
+                    ).format(len(row_errors), detail),
+                )
             frappe.throw(
                 _(
                     "Target achievement rebuild failed for {0} row(s): {1}. "
-                    "See server error log for details. No partial state was committed."
+                    "See server error log for details. Changes were rolled back to the rebuild savepoint."
                 ).format(len(row_errors), detail),
                 frappe.ValidationError,
             )
+        if savepoint_name:
+            try:
+                frappe.db.release_savepoint(savepoint_name)
+            except Exception:
+                pass
 
         finished_at = frappe.utils.now_datetime()
         try:

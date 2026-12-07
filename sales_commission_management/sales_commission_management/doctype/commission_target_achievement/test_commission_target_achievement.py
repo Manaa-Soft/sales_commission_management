@@ -6,16 +6,18 @@ except Exception:
 
 
 class TestCommissionTargetAchievement(_BaseTestCase):
-    def test_details_field_marked_summary_only(self):
-        """Achievement details are deferred: no drill-down audit rows in this phase."""
+    def test_details_field_is_projection_not_hidden(self):
+        """Achievement details are a rebuilt projection (not hidden summary-only)."""
         field = frappe.get_meta("Commission Target Achievement").get_field("details")
         self.assertIsNotNone(field)
         self.assertEqual(field.fieldtype, "Table")
         self.assertEqual(field.options, "Commission Target Achievement Detail")
         self.assertTrue(field.read_only)
-        self.assertTrue(field.hidden)
-        self.assertIn("Summary only", field.description or "")
-        self.assertIn("not generated", (field.description or "").lower())
+        self.assertFalse(field.hidden)
+        desc = (field.description or "").lower()
+        self.assertIn("projection", desc)
+        self.assertIn("authoritative", desc)
+        self.assertNotIn("not generated", desc)
 
     def test_snapshot_fields_exist_on_doctype(self):
         meta = frappe.get_meta("Commission Target Achievement")
@@ -73,8 +75,12 @@ class TestCommissionTargetAchievement(_BaseTestCase):
                     self.__dict__.update(payload)
 
             def update(self, payload):
-                self.payload = payload
+                self.payload = dict(payload)
                 self.__dict__.update(payload)
+
+            def set(self, key, value):
+                self.payload[key] = value
+                self.__dict__[key] = value
 
             def save(self):
                 captured["saved"] = dict(self.payload)
@@ -222,8 +228,12 @@ class TestCommissionTargetAchievement(_BaseTestCase):
                     self.__dict__.update(payload)
 
             def update(self, payload):
-                self.payload = payload
+                self.payload = dict(payload)
                 self.__dict__.update(payload)
+
+            def set(self, key, value):
+                self.payload[key] = value
+                self.__dict__[key] = value
 
             def save(self):
                 captured["updated"].append(getattr(self, "name", None))
@@ -271,6 +281,111 @@ class TestCommissionTargetAchievement(_BaseTestCase):
             row["actual"],
             "refreshed Actual value must be persisted on rebuild",
         )
+
+
+    def test_rebuild_projects_details_and_replaces_atomically(self):
+        """Rebuild must project detail rows and replace them on upsert (no append)."""
+        from unittest.mock import patch, MagicMock
+        from sales_commission_management.sales_commission_management import target_performance
+
+        row = {
+            "commission_plan": "CP-001",
+            "company": "Test Co",
+            "commission_target": "CT-ROW-001",
+            "beneficiary_type": "Sales Person",
+            "beneficiary": "SP-001",
+            "target_metric": "Net Sales",
+            "period": "Monthly",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+            "fiscal_year": "2026",
+            "target": 1000.0,
+            "target_currency": "USD",
+            "target_uom": None,
+            "currency_or_uom": "USD",
+            "actual": 400.0,
+            "variance": -600.0,
+            "achievement_pct": 40.0,
+            "expected_progress_pct": 50.0,
+            "pacing_variance_pct": -10.0,
+            "remaining": 600.0,
+            "status": "At Risk",
+            "credit_method": "Full Value",
+            "data_source": "Event Ledger",
+            "incomplete": 0,
+            "details": [
+                {
+                    "source_kind": "Event Ledger",
+                    "progress_event": "CTPE-001",
+                    "event_key": "ek1",
+                    "event_type": "Invoice Credit",
+                    "source_doctype": "Sales Invoice",
+                    "source_document": "SINV-001",
+                    "source_row": "row-1",
+                    "posting_date": "2026-01-10",
+                    "credited_amount": 400.0,
+                    "credited_quantity": None,
+                    "target_currency": "USD",
+                    "currency": "USD",
+                    "is_excluded": 0,
+                }
+            ],
+        }
+
+        captured = {"saved": None, "set_calls": []}
+
+        class FakeDoc:
+            def __init__(self, payload=None):
+                self.payload = payload or {}
+                self.flags = MagicMock()
+                if payload:
+                    self.__dict__.update(payload)
+
+            def update(self, payload):
+                self.payload = dict(payload)
+                self.__dict__.update(payload)
+
+            def set(self, key, value):
+                captured["set_calls"].append((key, value))
+                self.payload[key] = value
+                self.__dict__[key] = value
+
+            def save(self):
+                captured["saved"] = dict(self.payload)
+
+            def insert(self):
+                captured["inserted"] = dict(self.payload)
+
+        def fake_get_doc(doctype_or_payload, name=None):
+            if name is not None:
+                return FakeDoc({"doctype": doctype_or_payload, "name": name, "details": [{"old": 1}]})
+            if isinstance(doctype_or_payload, dict):
+                return FakeDoc(doctype_or_payload)
+            return FakeDoc({"name": doctype_or_payload})
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kwargs: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
+             patch.object(target_performance, "compute_rows", return_value=[row]), \
+             patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: True if dt == "Commission Target Achievement" else True), \
+             patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
+             patch.object(target_performance.frappe.db, "savepoint"), \
+             patch.object(target_performance.frappe.db, "release_savepoint"), \
+             patch.object(target_performance.frappe.db, "rollback"), \
+             patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
+             patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-04-06 12:00:00"):
+            result = target_performance.rebuild_target_achievements(filters={"commission_plan": "CP-001"})
+
+        self.assertEqual(result["created_or_updated"], 1)
+        # Existing row: details cleared then replaced via payload.
+        self.assertIn(("details", []), captured["set_calls"])
+        self.assertIsNotNone(captured["saved"])
+        details = captured["saved"].get("details") or []
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0]["progress_event"], "CTPE-001")
+        self.assertEqual(details[0]["credited_amount"], 400.0)
+        self.assertEqual(details[0]["is_excluded"], 0)
 
 
 class TestRebuildFiscalYearSemantics(_BaseTestCase):
@@ -766,6 +881,66 @@ class TestTargetAchievementRefreshAndStatus(_BaseTestCase):
                 target_performance.refresh_target_achievements()
 
         log_error.assert_not_called()
+
+class TestProgressBucketEvaluation(_BaseTestCase):
+    def test_cross_period_correction_supersedes_original_without_double_count(self):
+        """A valid correction posted in a later bucket supersedes the original globally."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-CORR",
+                "event_type": "Correction",
+                "calculation_status": "Complete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-05",
+                "target_config_hash": "H1",
+                "event_key": "k2",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            feb = target_performance._progress_bucket_evaluation(target, "2026-02-01", "2026-02-28", company="Test Co")
+
+        # Original must not count in Jan because a valid correction supersedes it.
+        self.assertEqual(jan["total"], 0.0)
+        self.assertFalse(jan["incomplete"])
+        self.assertEqual(jan["contributing_events"], [])
+        self.assertTrue(any(d.get("exclusion_reason") == "superseded_by_correction" for d in jan["excluded_events"]))
+
+        # Replacement counts in correction's own bucket.
+        self.assertEqual(feb["total"], 120.0)
+        self.assertFalse(feb["incomplete"])
+        self.assertEqual(len(feb["contributing_events"]), 1)
+        self.assertEqual(feb["contributing_events"][0]["progress_event"], "EV-CORR")
 
     def test_assert_target_performance_write_access_allows_administrator(self):
         from unittest.mock import patch

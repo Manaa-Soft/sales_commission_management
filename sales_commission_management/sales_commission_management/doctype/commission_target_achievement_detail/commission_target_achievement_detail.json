@@ -5,6 +5,10 @@
   "editable_grid": 1,
   "engine": "InnoDB",
   "field_order": [
+    "source_kind",
+    "progress_event",
+    "event_key",
+    "event_type",
     "commission_entry",
     "source_doctype",
     "source_document",
@@ -14,29 +18,176 @@
     "item_group",
     "source_quantity",
     "quantity_in_target_uom",
+    "credited_amount",
+    "currency",
+    "target_currency",
+    "credited_quantity",
+    "target_uom",
     "net_sales",
     "cogs",
     "gross_profit",
     "beneficiary_share",
     "credited_achievement",
-    "adjustment_type"
+    "adjustment_type",
+    "is_excluded",
+    "exclusion_reason"
   ],
   "fields": [
-    {"fieldname": "commission_entry", "fieldtype": "Link", "label": "Commission Entry", "options": "Commission Entry", "in_list_view": 1},
-    {"fieldname": "source_doctype", "fieldtype": "Data", "label": "Source DocType", "in_list_view": 1},
-    {"fieldname": "source_document", "fieldtype": "Dynamic Link", "label": "Source Document", "options": "source_doctype", "in_list_view": 1},
-    {"fieldname": "source_row", "fieldtype": "Data", "label": "Source Row"},
-    {"fieldname": "posting_date", "fieldtype": "Date", "label": "Posting Date", "in_list_view": 1},
-    {"fieldname": "item_code", "fieldtype": "Link", "label": "Item", "options": "Item", "in_list_view": 1},
-    {"fieldname": "item_group", "fieldtype": "Link", "label": "Item Group", "options": "Item Group"},
-    {"fieldname": "source_quantity", "fieldtype": "Float", "label": "Source Quantity"},
-    {"fieldname": "quantity_in_target_uom", "fieldtype": "Float", "label": "Quantity in Target UOM"},
-    {"fieldname": "net_sales", "fieldtype": "Currency", "label": "Net Sales", "options": "currency"},
-    {"fieldname": "cogs", "fieldtype": "Currency", "label": "COGS", "options": "currency"},
-    {"fieldname": "gross_profit", "fieldtype": "Currency", "label": "Gross Profit", "options": "currency"},
-    {"fieldname": "beneficiary_share", "fieldtype": "Percent", "label": "Beneficiary Share"},
-    {"fieldname": "credited_achievement", "fieldtype": "Float", "label": "Credited Achievement", "in_list_view": 1},
-    {"fieldname": "adjustment_type", "fieldtype": "Data", "label": "Adjustment"}
+    {
+      "fieldname": "commission_entry",
+      "fieldtype": "Link",
+      "label": "Commission Entry",
+      "options": "Commission Entry",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "source_doctype",
+      "fieldtype": "Data",
+      "label": "Source DocType",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "source_document",
+      "fieldtype": "Dynamic Link",
+      "label": "Source Document",
+      "options": "source_doctype",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "source_row",
+      "fieldtype": "Data",
+      "label": "Source Row"
+    },
+    {
+      "fieldname": "posting_date",
+      "fieldtype": "Date",
+      "label": "Posting Date",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "item_code",
+      "fieldtype": "Link",
+      "label": "Item",
+      "options": "Item",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "item_group",
+      "fieldtype": "Link",
+      "label": "Item Group",
+      "options": "Item Group"
+    },
+    {
+      "fieldname": "source_quantity",
+      "fieldtype": "Float",
+      "label": "Source Quantity"
+    },
+    {
+      "fieldname": "quantity_in_target_uom",
+      "fieldtype": "Float",
+      "label": "Quantity in Target UOM"
+    },
+    {
+      "fieldname": "net_sales",
+      "fieldtype": "Currency",
+      "label": "Net Sales",
+      "options": "currency"
+    },
+    {
+      "fieldname": "cogs",
+      "fieldtype": "Currency",
+      "label": "COGS",
+      "options": "currency"
+    },
+    {
+      "fieldname": "gross_profit",
+      "fieldtype": "Currency",
+      "label": "Gross Profit",
+      "options": "currency"
+    },
+    {
+      "fieldname": "beneficiary_share",
+      "fieldtype": "Percent",
+      "label": "Beneficiary Share"
+    },
+    {
+      "fieldname": "credited_achievement",
+      "fieldtype": "Float",
+      "label": "Credited Achievement",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "adjustment_type",
+      "fieldtype": "Data",
+      "label": "Adjustment"
+    },
+    {
+      "fieldname": "source_kind",
+      "fieldtype": "Data",
+      "label": "Source Kind",
+      "in_list_view": 1,
+      "description": "Legacy or Event Ledger evidence source."
+    },
+    {
+      "fieldname": "progress_event",
+      "fieldtype": "Link",
+      "label": "Progress Event",
+      "options": "Commission Target Progress Event"
+    },
+    {
+      "fieldname": "event_key",
+      "fieldtype": "Data",
+      "label": "Event Key"
+    },
+    {
+      "fieldname": "event_type",
+      "fieldtype": "Data",
+      "label": "Event Type"
+    },
+    {
+      "fieldname": "credited_amount",
+      "fieldtype": "Currency",
+      "label": "Credited Amount",
+      "options": "currency"
+    },
+    {
+      "fieldname": "credited_quantity",
+      "fieldtype": "Float",
+      "label": "Credited Quantity"
+    },
+    {
+      "fieldname": "target_currency",
+      "fieldtype": "Link",
+      "label": "Target Currency",
+      "options": "Currency"
+    },
+    {
+      "fieldname": "target_uom",
+      "fieldtype": "Link",
+      "label": "Target UOM",
+      "options": "UOM"
+    },
+    {
+      "fieldname": "currency",
+      "fieldtype": "Link",
+      "label": "Currency",
+      "options": "Currency",
+      "read_only": 1,
+      "description": "Currency used for monetary detail fields."
+    },
+    {
+      "fieldname": "is_excluded",
+      "fieldtype": "Check",
+      "label": "Excluded From Total",
+      "read_only": 1,
+      "description": "Diagnostic row; excluded contributions never affect totals."
+    },
+    {
+      "fieldname": "exclusion_reason",
+      "fieldtype": "Data",
+      "label": "Exclusion Reason",
+      "read_only": 1
+    }
   ],
   "istable": 1,
   "links": [],

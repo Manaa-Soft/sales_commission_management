@@ -152,16 +152,16 @@
       "fieldname": "summary_only_notice",
       "fieldtype": "HTML",
       "label": "",
-      "options": "<p class=\"text-muted\"><strong>Summary only:</strong> Drill-down detail rows are not generated in this phase; do not rely on this record for audit traceability.</p>"
+      "options": "<p class=\"text-muted\"><strong>Projection:</strong> Detail rows are rebuilt from authoritative Commission Entry / Progress Event evidence. Excluded or incomplete evidence is not counted in totals.</p>"
     },
     {
       "fieldname": "details",
       "fieldtype": "Table",
-      "label": "Details (Summary Only)",
+      "label": "Achievement Details",
       "options": "Commission Target Achievement Detail",
       "read_only": 1,
-      "hidden": 1,
-      "description": "Summary only. Drill-down detail rows are not generated in this phase; do not rely on this table for audit traceability."
+      "hidden": 0,
+      "description": "Projection of contributing legacy/event evidence for this achievement bucket. Rebuilt from authoritative sources; not the source ledger."
     },
     {
       "fieldname": "company",
