@@ -1155,6 +1155,11 @@ def reverse_invoice_target_progress_events(doc, method=None):
             except Exception:
                 break
             _visited.add(corrections[0])
+            # Only eligible (Complete) corrections displace the active head.
+            # An Incomplete correction (e.g. FX lookup failure) must not prevent
+            # cancellation from reversing the last eligible credit.
+            if cstr(getattr(nxt, "calculation_status", "")) != "Complete":
+                break
             head = nxt
         existing_reversal = frappe.db.exists(
             "Commission Target Progress Event",
@@ -1697,15 +1702,24 @@ def repair_invoice_target_progress_events(
             _("Source document {0} {1} does not exist.").format(source_doctype, source_document)
         )
 
+    # Lock invoice first (before recomputation/plan locks) and validate submitted status.
+    try:
+        lock_rows = frappe.db.sql(
+            "SELECT name, docstatus FROM `tab{0}` WHERE name=%s FOR UPDATE".format(source_doctype),
+            (source_document,),
+            as_dict=True,
+        )
+    except Exception as e:
+        frappe.throw(_("Could not lock source document {0}: {1}").format(source_document, e))
+    if not lock_rows:
+        frappe.throw(_("Source document {0} {1} does not exist.").format(source_doctype, source_document))
+    if cint((lock_rows[0] or {}).get("docstatus")) != 1:
+        frappe.throw(_("Source document {0} is not submitted.").format(source_document))
+
     try:
         doc = frappe.get_doc(source_doctype, source_document)
     except Exception as e:
         frappe.throw(_("Could not load source document {0}: {1}").format(source_document, e))
-
-    if getattr(doc, "docstatus", None) != 1:
-        frappe.throw(
-            _("Source document {0} is not submitted.").format(source_document)
-        )
 
     if not frappe.has_permission(source_doctype, "read", doc):
         frappe.throw(
@@ -1801,21 +1815,16 @@ def repair_invoice_target_progress_events(
             # docstatus before inserting, so a cancellation that commits in between
             # prevents a credit for a cancelled invoice.
             try:
-                frappe.db.sql(
-                    "SELECT name FROM `tab{0}` WHERE name=%s FOR UPDATE".format(source_doctype),
+                lock_rows = frappe.db.sql(
+                    "SELECT name, docstatus FROM `tab{0}` WHERE name=%s FOR UPDATE".format(source_doctype),
                     (source_document,),
+                    as_dict=True,
                 )
             except Exception as e:
                 frappe.log_error(title="Target progress repair lock failed", message=str(e))
                 results.append({"event_key": event_key, "status": "failed", "error": "lock_acquisition_failed"})
                 continue
-            try:
-                _fresh_doc = frappe.get_doc(source_doctype, source_document)
-            except Exception as e:
-                frappe.log_error(title="Target progress repair failed", message=str(e))
-                results.append({"event_key": event_key, "status": "failed", "error": str(e)})
-                continue
-            if getattr(_fresh_doc, "docstatus", None) != 1:
+            if not lock_rows or cint((lock_rows[0] or {}).get("docstatus")) != 1:
                 results.append({"event_key": event_key, "status": "skipped", "error": "source_cancelled"})
                 continue
             # For event-name repairs, retain the existing event's plan context
@@ -2021,7 +2030,7 @@ def repair_invoice_target_progress_events(
         frappe.log_error(title="Target progress repair audit comment failed", message=str(e))
 
     failed_count = sum(1 for r in (results or []) if (r.get("status") or "") == "failed")
-    if failed_count and repaired:
+    if failed_count and (repaired or unchanged):
         status = "partial_success"
     elif failed_count and not repaired and unchanged == 0:
         status = "failed"

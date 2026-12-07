@@ -32,10 +32,17 @@ frappe.query_reports["Commission Target Performance"] = {
 					const rows = msg.rows || [];
 					const mismatches = rows.filter((x) => x.status === "mismatch" || x.status === "missing");
 					const missingSources = msg.missing_sources || {};
-					const missingList = (missingSources.missing || missingSources || []) || [];
+					const missingList = Array.isArray(missingSources.missing) ? missingSources.missing : (Array.isArray(missingSources) ? missingSources : []);
+					const scanLimitReached = Boolean(missingSources.scan_limit_reached);
+					const resultLimitReached = Boolean(missingSources.result_limit_reached);
+					const coverageLimited = scanLimitReached || resultLimitReached;
 					let missingHtml = "";
-					if (Array.isArray(missingList) && missingList.length) {
-						missingHtml = `
+					if (coverageLimited) {
+						const limitLabel = scanLimitReached ? __("scan limit") : __("result limit");
+						missingHtml += `<p class="text-warning">${__("Coverage limited by {0}; not all invoices/allocations were scanned.", [frappe.utils.escape_html(limitLabel)])}</p>`;
+					}
+					if (missingList.length) {
+						missingHtml += `
 							<h5>${__("Missing / Unverifiable Sources")}</h5>
 							<div style='overflow:auto;max-height:240px'>
 							<table class='table table-bordered table-sm'>
@@ -55,7 +62,10 @@ frappe.query_reports["Commission Target Performance"] = {
 									</tr>`).join("")}
 								</tbody></table></div>`;
 					} else {
-						missingHtml = `<p class="text-muted">${__("No missing or unverifiable sources detected.")}</p>`;
+						const emptyMsg = coverageLimited
+							? __("No missing or unverifiable sources detected in the scanned range.")
+							: __("No missing or unverifiable sources detected.");
+						missingHtml += `<p class="text-muted">${emptyMsg}</p>`;
 					}
 					const html = `
 						<div>

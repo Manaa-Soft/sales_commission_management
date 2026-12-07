@@ -1,3 +1,5 @@
+import datetime
+
 import frappe
 try:
     from frappe.tests import IntegrationTestCase as _BaseTestCase
@@ -266,6 +268,7 @@ class TestCommissionTargetAchievement(_BaseTestCase):
              patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
              patch.object(target_performance, "compute_rows", return_value=[row]), \
              patch.object(target_performance.frappe.db, "exists", side_effect=fake_exists), \
+             patch.object(target_performance.frappe.db, "get_value", return_value=None), \
              patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
              patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
              patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-04-06 12:00:00"):
@@ -281,6 +284,84 @@ class TestCommissionTargetAchievement(_BaseTestCase):
             row["actual"],
             "refreshed Actual value must be persisted on rebuild",
         )
+
+    def test_rebuild_pre_upgrade_series_record_is_reconciled(self):
+        """Pre-upgrade series-named record must be updated, not duplicated."""
+        from unittest.mock import patch, MagicMock
+        from sales_commission_management.sales_commission_management import target_performance
+
+        row = {
+            "commission_plan": "CP-001",
+            "company": "Test Co",
+            "commission_target": "CT-ROW-001",
+            "beneficiary_type": "Sales Person",
+            "beneficiary": "SP-001",
+            "target_metric": "Net Sales",
+            "period": "Monthly",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+            "fiscal_year": "2026",
+            "target": 1000.0,
+            "target_currency": "USD",
+            "target_uom": None,
+            "currency_or_uom": "USD",
+            "actual": 400.0,
+            "variance": -600.0,
+            "achievement_pct": 40.0,
+            "expected_progress_pct": 50.0,
+            "pacing_variance_pct": -10.0,
+            "remaining": 600.0,
+            "status": "At Risk",
+            "credit_method": "Full Value",
+            "data_source": "Event Ledger",
+            "incomplete": 0,
+        }
+
+        captured = {"inserted": [], "updated": []}
+        existing_name = "CTA-OLD-SERIES-0001"
+
+        class FakeDoc:
+            def __init__(self, payload=None):
+                self.payload = payload or {}
+                self.flags = MagicMock()
+                if payload:
+                    self.__dict__.update(payload)
+
+            def update(self, payload):
+                self.payload = dict(payload)
+                self.__dict__.update(payload)
+
+            def set(self, key, value):
+                self.payload[key] = value
+                self.__dict__[key] = value
+
+            def save(self):
+                captured["updated"].append(getattr(self, "name", None))
+
+            def insert(self):
+                captured["inserted"].append(getattr(self, "name", None))
+
+        def fake_get_doc(doctype_or_payload, name=None):
+            if name is not None:
+                return FakeDoc({"doctype": doctype_or_payload, "name": name})
+            if isinstance(doctype_or_payload, dict):
+                return FakeDoc(doctype_or_payload)
+            return FakeDoc({"name": doctype_or_payload})
+
+        with patch.object(target_performance.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(target_performance.frappe, "has_permission", return_value=True), \
+             patch.object(target_performance, "_normalize_report_filters", side_effect=lambda f, **kwargs: dict(f or {})), \
+             patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
+             patch.object(target_performance, "compute_rows", return_value=[row]), \
+             patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: True if dt == "DocType" else False), \
+             patch.object(target_performance.frappe.db, "get_value", return_value=existing_name), \
+             patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
+             patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
+             patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-04-06 12:00:00"):
+            target_performance.rebuild_target_achievements(filters={"commission_plan": "CP-001"})
+
+        self.assertEqual(captured["inserted"], [])
+        self.assertEqual(captured["updated"], [existing_name])
 
 
     def test_rebuild_projects_details_and_replaces_atomically(self):
@@ -560,10 +641,13 @@ class TestComputeRowsFiscalYearSemantics(_BaseTestCase):
             "erpnext.accounts.utils": fake_utils,
         }):
             with patch.object(target_performance, "_assert_target_performance_read_access"), \
-                 patch.object(target_performance, "_get_default_company", return_value="Test Co"), \
                  patch.object(target_performance.frappe, "get_list", return_value=["PLAN-001"]), \
                  patch.object(target_performance.frappe, "get_all", side_effect=fake_get_all), \
-                 patch.object(target_performance, "_fiscal_year_bounds", return_value=("2026-01-01", "2026-12-31")):
+                 patch.object(
+                     target_performance,
+                     "_fiscal_year_bounds",
+                     return_value=(datetime.date(2026, 1, 1), datetime.date(2026, 12, 31)),
+                 ):
                 target_performance.compute_rows(
                     filters={
                         "company": "Test Co",
@@ -589,10 +673,13 @@ class TestComputeRowsFiscalYearSemantics(_BaseTestCase):
             return []
 
         with patch.object(target_performance, "_assert_target_performance_read_access"), \
-             patch.object(target_performance, "_get_default_company", return_value="Test Co"), \
              patch.object(target_performance.frappe, "get_list", return_value=["PLAN-001"]), \
              patch.object(target_performance.frappe, "get_all", side_effect=fake_get_all), \
-             patch.object(target_performance, "_fiscal_year_bounds", return_value=("2026-01-01", "2026-12-31")):
+             patch.object(
+                 target_performance,
+                 "_fiscal_year_bounds",
+                 return_value=(datetime.date(2026, 1, 1), datetime.date(2026, 12, 31)),
+             ):
             target_performance.compute_rows(
                 filters={
                     "company": "Test Co",
@@ -697,6 +784,7 @@ class TestTargetAchievementRefreshAndStatus(_BaseTestCase):
 
         saved = []
         rollbacks = []
+        saw_a1_before_rollback = {"value": False}
 
         class FakeDoc:
             def __init__(self, payload=None):
@@ -802,11 +890,17 @@ class TestTargetAchievementRefreshAndStatus(_BaseTestCase):
             return FakeDoc({"doctype": doctype_or_payload, "name": name})
 
         def fake_rollback(save_point=None):
+            if any(
+                payload.get("company") == "Co A" and payload.get("commission_target") == "CT-A-1"
+                for _, payload in saved
+            ):
+                saw_a1_before_rollback["value"] = True
             rollbacks.append(save_point)
             if save_point in ("cta_rebuild_rows", "cta_company_refresh"):
                 saved[:] = [entry for entry in saved if entry[1].get("company") != "Co A"]
 
-        with patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: True), \
+        with patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: True if dt == "DocType" else False), \
+             patch.object(target_performance.frappe.db, "get_value", return_value=None), \
              patch.object(target_performance.frappe.db, "savepoint"), \
              patch.object(target_performance.frappe.db, "rollback", side_effect=fake_rollback), \
              patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
@@ -826,6 +920,7 @@ class TestTargetAchievementRefreshAndStatus(_BaseTestCase):
         self.assertEqual(result["results"][1]["company"], "Co B")
         self.assertEqual(result["results"][1]["status"], "ok")
         self.assertTrue(any(sp in ("cta_rebuild_rows", "cta_company_refresh") for sp in rollbacks))
+        self.assertTrue(saw_a1_before_rollback["value"])
         self.assertFalse(any(payload.get("company") == "Co A" for _, payload in saved))
         self.assertTrue(
             any(

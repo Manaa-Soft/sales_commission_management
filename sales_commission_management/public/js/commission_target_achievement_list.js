@@ -99,6 +99,9 @@ function show_rebuild_status_dialog() {
 				label: __("Job ID"),
 				fieldtype: "Data",
 				reqd: 1,
+				onchange() {
+					dialog.fields_dict.status_html.$wrapper.empty();
+				},
 			},
 			{
 				fieldname: "status_html",

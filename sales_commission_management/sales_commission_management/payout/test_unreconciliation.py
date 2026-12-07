@@ -258,17 +258,29 @@ class TestUnreconciliation(IntegrationTestCase):
         """The de-dup patch is registered in this app's patches.txt (pre_model_sync)."""
         from pathlib import Path
 
-        # patches.txt lives in the app package (same level as hooks.py).
-        # Walk up from this test file to tolerate bench/app package nesting.
+        # patches.txt lives at the app root, two levels above this test module's
+        # package directory.
+        from pathlib import Path
+
         here = Path(__file__).resolve()
-        patches_txt = None
-        for parent in here.parents:
-            candidate = parent / "patches.txt"
-            if candidate.exists() and (parent / "hooks.py").exists():
-                patches_txt = candidate
-                break
-        self.assertIsNotNone(patches_txt, f"patches.txt not found near {here}")
+        patches_txt = here.parents[2] / "patches.txt"
+        self.assertTrue(patches_txt.exists(), f"patches.txt not found at {patches_txt}")
         content = patches_txt.read_text()
+
+        # Parse sections so the assertion is phase-specific.
+        sections = {}
+        current = None
+        for line in content.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                current = stripped
+                sections.setdefault(current, [])
+                continue
+            if current and stripped:
+                sections[current].append(stripped)
         self.assertIn("dedup_commission_collection_events", content)
-        # Ensure it runs in pre_model_sync section.
-        self.assertIn("pre_model_sync", content)
+        pre_sync = sections.get("[pre_model_sync]", [])
+        self.assertTrue(
+            any("dedup_commission_collection_events" in entry for entry in pre_sync),
+            "dedup_commission_collection_events must be in [pre_model_sync]",
+        )

@@ -1,6 +1,11 @@
 from unittest.mock import patch
 
-from frappe.tests import IntegrationTestCase
+import frappe
+
+try:
+    from frappe.tests import IntegrationTestCase as _BaseTestCase
+except Exception:
+    from frappe.tests.utils import FrappeTestCase as _BaseTestCase
 
 from sales_commission_management.sales_commission_management.target_performance import (
     get_target_performance_details,
@@ -8,7 +13,7 @@ from sales_commission_management.sales_commission_management.target_performance 
 )
 
 
-class TestNumberCardIncompleteTargets(IntegrationTestCase):
+class TestNumberCardIncompleteTargets(_BaseTestCase):
     """Regression coverage for C-6: distinct commission_target counting."""
 
     def test_counts_distinct_commission_targets(self):
@@ -37,7 +42,7 @@ class TestNumberCardIncompleteTargets(IntegrationTestCase):
             self.assertEqual(number_card_incomplete_targets({}), 0)
 
 
-class TestGetTargetPerformanceDetailsPageSize(IntegrationTestCase):
+class TestGetTargetPerformanceDetailsPageSize(_BaseTestCase):
     """Regression coverage for P-4: max page size reduced to 500."""
 
     def _call(self, limit_page_length):
@@ -64,7 +69,7 @@ class TestGetTargetPerformanceDetailsPageSize(IntegrationTestCase):
         self.assertEqual(result["limit_page_length"], 250)
 
 
-class TestSourceDocumentPermission(IntegrationTestCase):
+class TestSourceDocumentPermission(_BaseTestCase):
     """Regression coverage for S-3: hide source-document links without read permission."""
 
     def _bucket_row(self):
@@ -93,7 +98,7 @@ class TestSourceDocumentPermission(IntegrationTestCase):
         def _get_list(doctype, filters=None, fields=None, as_list=False, limit_page_length=None, limit_start=None, order_by=None):
             if as_list:
                 return [[1]]
-            return [dict(event)]
+            return [frappe._dict(event)]
 
         with patch(
             "sales_commission_management.sales_commission_management.target_performance.compute_rows",
@@ -117,10 +122,14 @@ class TestSourceDocumentPermission(IntegrationTestCase):
     def test_source_link_hidden_without_read_permission(self):
         result = self._call(False)
         rec = (result.get("records") or [])[0]
-        self.assertFalse(rec.get("can_read_source"))
+        self.assertIn("can_read_source", rec)
+        self.assertIs(rec.get("can_read_source"), False)
+        for key in ("can_read_source", "source_readable", "can_read_source_document"):
+            if key in rec:
+                self.assertIsNot(rec.get(key), True)
 
 
-class TestMissingSourcesReconciliation(IntegrationTestCase):
+class TestMissingSourcesReconciliation(_BaseTestCase):
     """Regression coverage for S-4: missing_sources surfaced with remediation."""
 
     def test_reconciliation_returns_missing_sources(self):

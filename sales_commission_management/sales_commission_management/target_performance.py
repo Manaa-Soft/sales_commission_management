@@ -1687,26 +1687,29 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
         try:
             from erpnext.accounts.utils import get_fiscal_year as _get_fy
 
-            fy = _get_fy(date=getdate(nowdate()), company=company, boolean=True)
-            if isinstance(fy, (tuple, list)) and fy:
-                fiscal_year_filter = fy[0]
-                user_selected_fiscal_year = False
-            elif isinstance(fy, str) and fy:
-                fiscal_year_filter = fy
-                user_selected_fiscal_year = False
-            else:
-                # boolean=True makes get_fiscal_year return False when no applicable FY exists.
-                frappe.throw(
-                    _("No active Fiscal Year found for company {0}.").format(company),
-                    frappe.ValidationError,
-                )
+            fy = _get_fy(date=getdate(nowdate()), company=company)
         except frappe.ValidationError:
-            raise
+            frappe.throw(
+                _("No active Fiscal Year found for company {0}.").format(company),
+                frappe.ValidationError,
+            )
         except Exception as e:
             frappe.throw(
                 _("Unable to resolve Fiscal Year for company {0}: {1}").format(company, e),
                 frappe.ValidationError,
             )
+        else:
+            if isinstance(fy, (tuple, list)) and fy:
+                fiscal_year_filter = str(fy[0])
+                user_selected_fiscal_year = False
+            elif isinstance(fy, str) and fy:
+                fiscal_year_filter = fy
+                user_selected_fiscal_year = False
+            else:
+                frappe.throw(
+                    _("No active Fiscal Year found for company {0}.").format(company),
+                    frappe.ValidationError,
+                )
     if fiscal_year_filter and user_selected_fiscal_year:
         filters["fiscal_year"] = fiscal_year_filter
         # Verify the selected Fiscal Year is applicable to the effective Company.
@@ -1796,7 +1799,9 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
     plan_filters = {"docstatus": ["!=", 2]}
     if filters.get("company"):
         plan_filters["company"] = filters["company"]
-    plan_names = frappe.get_list("Commission Plan", filters=plan_filters, pluck="name") or []
+    plan_names = frappe.get_list(
+        "Commission Plan", filters=plan_filters, pluck="name", limit_page_length=0
+    ) or []
     if not plan_names:
         return []
 
@@ -2105,6 +2110,21 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
     scan_limit = 500
     scan_limit_reached = False
 
+    # Enforce effective permitted plan scope before returning any source diagnostics.
+    plan_filters = {"docstatus": ["!=", 2]}
+    if company:
+        plan_filters["company"] = company
+    allowed_plan_names = set(
+        frappe.get_list("Commission Plan", filters=plan_filters, pluck="name", limit_page_length=0) or []
+    )
+    selected_plan = cstr(filters.get("commission_plan") or "").strip()
+    if selected_plan:
+        if selected_plan not in allowed_plan_names:
+            return {"missing": [], "scan_limit": scan_limit, "scan_limit_reached": False, "result_limit_reached": False}
+        allowed_plan_names = {selected_plan}
+    if not allowed_plan_names:
+        return {"missing": [], "scan_limit": scan_limit, "scan_limit_reached": False, "result_limit_reached": False}
+
     def _add(row):
         row = dict(row or {})
         # Diagnostic reason (already in `reason`/`details`) + remediation guidance.
@@ -2152,6 +2172,10 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                 )
                 doc = frappe.get_doc(dt, name)
                 plans = _resolve_active_plans_for_doc(doc)
+                plans = [
+                    p for p in (plans or [])
+                    if cstr((p.get("name") if isinstance(p, dict) else p) or "").strip() in allowed_plan_names
+                ]
                 if not plans:
                     expected = False
                     expected_reason = "no_applicable_plan"
@@ -2211,7 +2235,7 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                                         continue
                                     _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                                     if matched:
-                                        key = (target.get("name"), "Return Reversal")
+                                        key = (target.get("name"), "Return Reversal", orig_row_name or "")
                                         if key not in expected_target_rows:
                                             expected_target_rows.append(key)
                                         expected = True
@@ -2227,7 +2251,11 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                                         continue
                                     _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                                     if matched:
-                                        key = (target.get("name"), "Invoice Credit")
+                                        key = (
+                                            target.get("name"),
+                                            "Invoice Credit",
+                                            getattr(item, "name", "") or "",
+                                        )
                                         if key not in expected_target_rows:
                                             expected_target_rows.append(key)
                                         expected = True
@@ -2265,13 +2293,14 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                 continue
 
             missing_expected = False
-            for target_row_id, event_type in expected_target_rows:
+            for target_row_id, event_type, source_row in expected_target_rows:
                 try:
                     exists = frappe.db.exists("Commission Target Progress Event", {
                         "source_doctype": dt,
                         "source_document": name,
                         "event_type": event_type,
                         "commission_target_row_id": target_row_id,
+                        "source_row": source_row or "",
                     })
                 except Exception:
                     if _add({"source_type": dt, "source_name": name, "reason": "unable_to_verify", "details": "event_lookup_failed"}):
@@ -2326,6 +2355,10 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                 continue
             invoice = frappe.get_doc(ref_dt, ref_name)
             plans = _resolve_active_plans_for_doc(invoice)
+            plans = [
+                p for p in (plans or [])
+                if cstr((p.get("name") if isinstance(p, dict) else p) or "").strip() in allowed_plan_names
+            ]
             if not plans:
                 continue
             alloc_ev = _load_allocation_event(alloc_name)
@@ -2353,18 +2386,19 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
                         _pct, matched = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                         if not matched:
                             continue
-                        key = (plan.name, target.get("name"))
+                        key = (plan.name, target.get("name"), getattr(item, "name", "") or "")
                         if key not in expected_targets:
                             expected_targets.append(key)
             if not expected_targets:
                 continue
 
-            for plan_name, target_row_id in expected_targets:
+            for plan_name, target_row_id, source_row in expected_targets:
                 try:
                     exists = frappe.db.exists("Commission Target Progress Event", {
                         "source_collection_allocation_event": alloc_name,
                         "commission_plan": plan_name,
                         "commission_target_row_id": target_row_id,
+                        "source_row": source_row or "",
                         "event_type": ["in", ["Collection Credit", "Collection Reversal"]],
                     })
                 except Exception:
@@ -2404,11 +2438,28 @@ def dry_run_target_progress_reconciliation(filters=None):
     if cutover:
         # Cutover parity should compare the post-cutover slice only; pre-cutover
         # legacy credits are expected to be absent from the event ledger.
-        from_dt = getdate(compare_filters.get("from_date") or cutover)
         cutover_dt = getdate(cutover)
+        requested_from = compare_filters.get("from_date")
+        requested_to = compare_filters.get("to_date")
+        from_dt = getdate(requested_from) if requested_from else cutover_dt
         if from_dt < cutover_dt:
-            compare_filters["from_date"] = str(cutover_dt)
-            comparison_scope = "post_cutover_only"
+            from_dt = cutover_dt
+        to_dt = getdate(requested_to) if requested_to else None
+        if to_dt and to_dt < from_dt:
+            return {
+                "ok": True,
+                "message": "Dry-run comparison completed (read-only). No data written.",
+                "cutover_date": str(cutover),
+                "comparison_scope": "post_cutover_only",
+                "filters": filters,
+                "rows": [],
+                "missing_sources": {"missing": [], "scan_limit": 0, "scan_limit_reached": False, "result_limit_reached": False},
+            }
+        # Use the effective post-cutover interval for both calculations and source scan.
+        compare_filters["from_date"] = str(from_dt)
+        if to_dt:
+            compare_filters["to_date"] = str(to_dt)
+        comparison_scope = "post_cutover_only"
 
     legacy_rows = compute_rows(compare_filters, aggregation_mode="legacy")
     event_rows = compute_rows(compare_filters, aggregation_mode="event")
@@ -2552,18 +2603,19 @@ def _mixed_currency_uom(rows):
     return len([u for u in units if u]) > 1
 
 
-def _incompatible_aggregation(rows):
+def _incompatible_aggregation(rows, include_incomplete=False):
     """True when rows mix metrics or currency/UOM so a single aggregate is misleading."""
-    complete_rows = [r for r in (rows or []) if not cint(r.get("incomplete"))]
-    metrics = {cstr(r.get("target_metric")) for r in complete_rows if r.get("target_metric")}
+    source_rows = list(rows or [])
+    checked_rows = source_rows if include_incomplete else [r for r in source_rows if not cint(r.get("incomplete"))]
+    metrics = {cstr(r.get("target_metric")) for r in checked_rows if r.get("target_metric")}
     # Include missing currency/UOM as a distinct unit so rows with a missing
     # unit are not silently treated as compatible with rows that have one.
-    units = {cstr(r.get("currency_or_uom")) for r in complete_rows}
+    units = {cstr(r.get("currency_or_uom")) for r in checked_rows}
     # Quantity rows with a missing UOM can never be safely aggregated, even
     # when every other complete row also has a missing/empty unit.
     if any(
         cstr(r.get("target_metric")) == "Quantity" and not cstr(r.get("currency_or_uom")).strip()
-        for r in complete_rows
+        for r in checked_rows
     ):
         return True
     return len(metrics) > 1 or len(units) > 1
@@ -2687,7 +2739,7 @@ def get_chart_data(filters=None, rows=None):
     filters = _normalize_report_filters(filters)
     _assert_target_performance_read_access()
     rows = list(rows) if rows is not None else compute_rows(filters)
-    if _incompatible_aggregation(rows):
+    if _incompatible_aggregation(rows, include_incomplete=True):
         return None
 
     period_type = (filters.get("period") or "Monthly")
@@ -3376,6 +3428,7 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
                         "target_currency": d.get("target_currency") or r.get("target_currency"),
                         "target_uom": d.get("target_uom") or r.get("target_uom"),
                         "currency": d.get("currency") or d.get("target_currency") or r.get("target_currency"),
+                        "company_currency": d.get("company_currency") or r.get("company_currency"),
                         "net_sales": d.get("net_sales"),
                         "cogs": d.get("cogs"),
                         "gross_profit": d.get("gross_profit"),
@@ -3415,18 +3468,49 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
                     "calculated_on": frappe.utils.now_datetime(),
                     "details": normalized_details,
                 }
-                if frappe.db.exists("Commission Target Achievement", name):
-                    doc = frappe.get_doc("Commission Target Achievement", name)
+                existing_name = name if frappe.db.exists("Commission Target Achievement", name) else None
+                if not existing_name:
+                    existing_name = frappe.db.get_value(
+                        "Commission Target Achievement",
+                        {
+                            "commission_plan": payload["commission_plan"],
+                            "commission_target": payload["commission_target"],
+                            "beneficiary_type": payload["beneficiary_type"],
+                            "beneficiary": payload["beneficiary"],
+                            "target_metric": payload["target_metric"],
+                            "period_from": payload["period_from"],
+                            "period_to": payload["period_to"],
+                            "fiscal_year": payload["fiscal_year"],
+                        },
+                        "name",
+                    )
+                if existing_name:
+                    doc = frappe.get_doc("Commission Target Achievement", existing_name)
                     doc.set("details", [])
                     doc.update(payload)
+                    doc.name = existing_name
                     doc.flags.ignore_permissions = True
                     doc.save()
                 else:
+                    payload["name"] = name
                     doc = frappe.get_doc(payload)
                     doc.flags.ignore_permissions = True
                     doc.insert()
                 upserted += 1
             except Exception as exc:
+                retry_exc = getattr(frappe, "RetryBackgroundJobError", None)
+                if retry_exc is None:
+                    try:
+                        from frappe.exceptions import RetryBackgroundJobError as retry_exc  # type: ignore
+                    except Exception:
+                        retry_exc = None
+                if retry_exc and isinstance(exc, retry_exc):
+                    if savepoint_name:
+                        try:
+                            frappe.db.rollback(save_point=savepoint_name)
+                        except Exception:
+                            pass
+                    raise
                 row_error = {
                     "commission_target": r.get("commission_target"),
                     "commission_plan": r.get("commission_plan"),
@@ -3526,6 +3610,7 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
             0,
             duration_seconds,
         )
+        frappe.db.commit()
         return result
     finally:
         if got_lock:
@@ -4064,9 +4149,20 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
         try:
             from erpnext.accounts.utils import get_fiscal_year as _get_fy
 
-            fy = _get_fy(date=getdate(nowdate()), company=effective_company, boolean=True)
+            fy = _get_fy(date=getdate(nowdate()), company=effective_company)
+        except frappe.ValidationError:
+            frappe.throw(
+                _("No active Fiscal Year found for company {0}.").format(effective_company),
+                frappe.ValidationError,
+            )
+        except Exception as e:
+            frappe.throw(
+                _("Unable to resolve Fiscal Year for company {0}: {1}").format(effective_company, e),
+                frappe.ValidationError,
+            )
+        else:
             if isinstance(fy, (tuple, list)) and fy:
-                fiscal_year_filter = fy[0]
+                fiscal_year_filter = str(fy[0])
             elif isinstance(fy, str) and fy:
                 fiscal_year_filter = fy
             else:
@@ -4074,13 +4170,6 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
                     _("No active Fiscal Year found for company {0}.").format(effective_company),
                     frappe.ValidationError,
                 )
-        except frappe.ValidationError:
-            raise
-        except Exception as e:
-            frappe.throw(
-                _("Unable to resolve Fiscal Year for company {0}: {1}").format(effective_company, e),
-                frappe.ValidationError,
-            )
 
     if fiscal_year_filter:
         fy_start, fy_end = _fiscal_year_bounds(fiscal_year_filter, effective_company)
@@ -4112,11 +4201,29 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
             filters["fiscal_year"] = fiscal_year_filter
             scope["fiscal_year"] = fiscal_year_filter
     if from_date:
-        filters["from_date"] = from_date
-        scope["from_date"] = from_date
+        from_date = getdate(from_date)
+        filters["from_date"] = str(from_date)
+        scope["from_date"] = str(from_date)
     if to_date:
-        filters["to_date"] = to_date
-        scope["to_date"] = to_date
+        to_date = getdate(to_date)
+        filters["to_date"] = str(to_date)
+        scope["to_date"] = str(to_date)
+
+    period = cstr(filters.get("period") or "").strip()
+    scope["period"] = period or "Monthly"
+    if filters.get("target_metric"):
+        scope["target_metric"] = filters["target_metric"]
+
+    unsupported_narrowing = [
+        k for k in ("item_group", "item_code", "sales_person", "sales_partner", "achievement_status")
+        if filters.get(k)
+    ]
+    if unsupported_narrowing:
+        frappe.throw(
+            _("Unsupported rebuild filter(s): {0}. Rebuild supports company/plan/fiscal year/date/period/target metric/beneficiary scope only.").format(
+                ", ".join(sorted(unsupported_narrowing))
+            )
+        )
 
     return scope
 
