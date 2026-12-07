@@ -1052,6 +1052,11 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
     for ev in rows:
         in_bucket = _in_bucket(ev)
         name = (ev.get("name") or "").strip()
+        # Ineligible corrections were already evaluated during graph resolution so
+        # they cannot supersede predecessors. Avoid double-reporting.
+        if name and name in invalid_correction_reason_by_name:
+            # Diagnostic (if any) was recorded during graph resolution.
+            continue
         if name and name in reversed_names:
             if in_bucket and name not in diagnosed:
                 excluded_events.append(_diag(ev, "superseded_by_correction"))
@@ -1059,11 +1064,6 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
             continue
         if name and name in invalid_corrections:
             _mark_excluded(ev, "invalid_correction_graph", affects_bucket=_graph_issue_relevant_to_bucket([name]))
-            continue
-        # Ineligible corrections were already evaluated during graph resolution so
-        # they cannot supersede predecessors. Avoid double-reporting.
-        if name and name in invalid_correction_reason_by_name:
-            # Diagnostic (if any) was recorded during graph resolution.
             continue
 
         eligible, reason = _event_eligibility(ev)

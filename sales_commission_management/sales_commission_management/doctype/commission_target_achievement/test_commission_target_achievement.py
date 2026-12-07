@@ -1254,6 +1254,156 @@ class TestProgressBucketEvaluation(_BaseTestCase):
         self.assertTrue(mar["incomplete"])
         self.assertTrue(any(d.get("progress_event") == "EV-MAR-BAD" and d.get("exclusion_reason") == "incomplete_evidence" for d in mar["excluded_events"]))
 
+    def test_out_of_period_ineligible_correction_marks_bucket_incomplete_without_superseding_original(self):
+        """An ineligible correction in a later bucket must not supersede a valid original, but must mark the
+        affected bucket incomplete and report the out-of-bucket correction relationship."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-CORR-BAD",
+                "event_type": "Correction",
+                "calculation_status": "Incomplete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-05",
+                "target_config_hash": "H1",
+                "event_key": "k2-bad",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            feb = target_performance._progress_bucket_evaluation(target, "2026-02-01", "2026-02-28", company="Test Co")
+
+        # January retains the original contribution but is incomplete because an
+        # out-of-period ineligible correction references in-bucket evidence.
+        self.assertEqual(jan["total"], 100.0)
+        self.assertTrue(jan["incomplete"])
+        self.assertEqual(len(jan["contributing_events"]), 1)
+        self.assertEqual(jan["contributing_events"][0]["progress_event"], "EV-ORIG")
+        self.assertFalse(any(d.get("exclusion_reason") == "superseded_by_correction" for d in jan["excluded_events"]))
+        self.assertTrue(any(
+            d.get("progress_event") == "EV-CORR-BAD" and d.get("exclusion_reason") == "ineligible_correction_affects_bucket"
+            for d in jan["excluded_events"]
+        ))
+
+        # February bucket: the ineligible correction itself is excluded and makes its own bucket incomplete.
+        self.assertEqual(feb["total"], 0.0)
+        self.assertTrue(feb["incomplete"])
+        self.assertEqual(feb["contributing_events"], [])
+        self.assertTrue(any(
+            d.get("progress_event") == "EV-CORR-BAD" and d.get("exclusion_reason") == "incomplete_evidence"
+            for d in feb["excluded_events"]
+        ))
+
+    def test_mixed_eligibility_cycle_does_not_invalidate_eligible_correction_chain(self):
+        """An ineligible correction that would complete a cycle if included must not create a false cycle
+        diagnostic or invalidate an eligible correction chain."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        # 2-node correction cycle: C1 (eligible) reverses C2, C2 (ineligible) reverses C1.
+        # If C2 were eligible this would be a cycle; because C2 is ineligible only C1's edge exists.
+        cycle_events = [
+            {
+                "name": "EV-C1",
+                "event_type": "Correction",
+                "calculation_status": "Complete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-C2",
+                "posting_date": "2026-01-15",
+                "target_config_hash": "H1",
+                "event_key": "k-c1",
+            },
+            {
+                "name": "EV-C2",
+                "event_type": "Correction",
+                "calculation_status": "Incomplete",
+                "credited_amount": 130.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-C1",
+                "posting_date": "2026-01-20",
+                "target_config_hash": "H1",
+                "event_key": "k-c2",
+            },
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k-orig",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=cycle_events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+
+        # Eligible correction chain remains valid (C1 contributes), original remains unaffected.
+        self.assertEqual(jan["total"], 220.0)
+        self.assertTrue(jan["incomplete"])  # ineligible correction is relevant to bucket
+        contributing_names = {e.get("progress_event") for e in jan["contributing_events"]}
+        self.assertIn("EV-C1", contributing_names)
+        self.assertIn("EV-ORIG", contributing_names)
+        self.assertNotIn("EV-C2", contributing_names)
+
+        # No false cycle diagnostic for the eligible chain.
+        self.assertFalse(any(d.get("exclusion_reason") == "invalid_correction_graph" for d in jan["excluded_events"]))
+        self.assertFalse(any(d.get("exclusion_reason") == "superseded_by_correction" and d.get("progress_event") == "EV-C1" for d in jan["excluded_events"]))
+
+        # Ineligible correction is reported as ineligible (not as cycle/branch graph corruption).
+        c2_reasons = [d.get("exclusion_reason") for d in jan["excluded_events"] if d.get("progress_event") == "EV-C2"]
+        self.assertIn("incomplete_evidence", c2_reasons)
+        self.assertNotIn("invalid_correction_graph", c2_reasons)
+        self.assertNotIn("superseded_by_correction", c2_reasons)
+
     def test_assert_target_performance_write_access_allows_administrator(self):
         from unittest.mock import patch
         from sales_commission_management.sales_commission_management import target_performance
