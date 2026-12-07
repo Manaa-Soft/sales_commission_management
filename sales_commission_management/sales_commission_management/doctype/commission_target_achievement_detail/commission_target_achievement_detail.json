@@ -21,6 +21,7 @@
     "credited_amount",
     "currency",
     "target_currency",
+    "company_currency",
     "credited_quantity",
     "target_uom",
     "net_sales",
@@ -91,19 +92,19 @@
       "fieldname": "net_sales",
       "fieldtype": "Currency",
       "label": "Net Sales",
-      "options": "currency"
+      "options": "company_currency"
     },
     {
       "fieldname": "cogs",
       "fieldtype": "Currency",
       "label": "COGS",
-      "options": "currency"
+      "options": "company_currency"
     },
     {
       "fieldname": "gross_profit",
       "fieldtype": "Currency",
       "label": "Gross Profit",
-      "options": "currency"
+      "options": "company_currency"
     },
     {
       "fieldname": "beneficiary_share",
@@ -160,6 +161,14 @@
       "fieldtype": "Link",
       "label": "Target Currency",
       "options": "Currency"
+    },
+    {
+      "fieldname": "company_currency",
+      "fieldtype": "Link",
+      "label": "Company Currency",
+      "options": "Currency",
+      "read_only": 1,
+      "description": "Currency used for company-currency source amounts (Net Sales/COGS/Gross Profit)."
     },
     {
       "fieldname": "target_uom",

@@ -908,16 +908,35 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
                 return False, "missing_credited_amount"
         return True, None
 
+    # Build correction graph from ELIGIBLE correction edges only. Ineligible
+    # corrections (incomplete evidence, config mismatch, missing amounts, etc.)
+    # must remain diagnostics and can affect bucket completeness when relevant,
+    # but they must not create branch/cycle edges or invalidate valid correction
+    # chains.
     correction_links = {}
     children_by_predecessor = {}
+    invalid_correction_reason_by_name = {}
     for ev in rows:
-        if (ev.get("event_type") or "").strip() == "Correction" and ev.get("reverses_event"):
-            name = (ev.get("name") or "").strip()
-            pred = (ev.get("reverses_event") or "").strip()
-            if not name or not pred:
-                continue
-            correction_links[name] = pred
-            children_by_predecessor.setdefault(pred, []).append(name)
+        if (ev.get("event_type") or "").strip() != "Correction" or not ev.get("reverses_event"):
+            continue
+        name = (ev.get("name") or "").strip()
+        pred = (ev.get("reverses_event") or "").strip()
+        if not name or not pred:
+            continue
+        eligible, reason = _event_eligibility(ev)
+        if not eligible:
+            invalid_correction_reason_by_name[name] = reason or "ineligible_correction"
+            # A correction that targets in-bucket evidence affects this bucket's
+            # completeness even if the correction itself is outside the bucket.
+            if in_bucket_by_name.get(name) or in_bucket_by_name.get(pred):
+                incomplete = True
+                if in_bucket_by_name.get(name):
+                    excluded_events.append(_diag(ev, reason or "ineligible_correction"))
+                else:
+                    excluded_events.append(_diag(ev, "ineligible_correction_affects_bucket"))
+            continue
+        correction_links[name] = pred
+        children_by_predecessor.setdefault(pred, []).append(name)
 
     def _event_relevance_names(name):
         # A graph issue is relevant to this bucket when it touches an in-bucket
@@ -941,7 +960,7 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
                 if in_bucket_by_name.get(related):
                     return True
         return False
-    # Detect branches: multiple corrections sharing one predecessor.
+    # Detect branches: multiple ELIGIBLE corrections sharing one predecessor.
     branch_predecessors = {p for p, kids in children_by_predecessor.items() if len(kids) > 1}
     branch_correction_names = {
         name for pred in branch_predecessors for name in (children_by_predecessor.get(pred) or [])
@@ -996,7 +1015,6 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
                     changed = True
 
     reversed_names = set()
-    invalid_correction_reason_by_name = {}
     for ev in rows:
         if (ev.get("event_type") or "").strip() != "Correction" or not ev.get("reverses_event"):
             continue
@@ -1004,25 +1022,16 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
         pred = (ev.get("reverses_event") or "").strip()
         if not name or not pred:
             continue
+        if name in invalid_correction_reason_by_name:
+            # Ineligible correction: already diagnosed, must not supersede.
+            continue
         if name in invalid_corrections:
             invalid_correction_reason_by_name[name] = "invalid_correction_graph"
             continue
         if pred in branch_predecessors or pred in cyclic:
             invalid_correction_reason_by_name[name] = "invalid_correction_graph"
             continue
-        # Only an eligible correction may supersede its predecessor.
-        eligible, reason = _event_eligibility(ev)
-        if not eligible:
-            invalid_correction_reason_by_name[name] = reason or "ineligible_correction"
-            # A correction that targets in-bucket evidence affects this bucket's
-            # completeness even if the correction itself is outside the bucket.
-            if in_bucket_by_name.get(name) or in_bucket_by_name.get(pred):
-                incomplete = True
-                if in_bucket_by_name.get(name):
-                    excluded_events.append(_diag(ev, reason or "ineligible_correction"))
-                else:
-                    excluded_events.append(_diag(ev, "ineligible_correction_affects_bucket"))
-            continue
+        # Eligible correction in a valid graph position supersedes its predecessor.
         reversed_names.add(pred)
 
     total = 0.0
@@ -1133,7 +1142,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
     excluded_events = []
     source_kind = "Legacy"
 
-    def _legacy_diag(entry=None, reason=None, event=None, *, event_type=None, credited_amount=None, credited_quantity=None, posting_date=None):
+    def _legacy_diag(entry=None, reason=None, event=None, *, event_type=None, credited_amount=None, credited_quantity=None, posting_date=None, row_company_currency=None):
         entry = entry or {}
         event = event or {}
         amount = credited_amount
@@ -1142,6 +1151,12 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
             credited_achievement = None if qty is None else flt(qty)
         else:
             credited_achievement = None if amount is None else flt(amount)
+        resolved_company_currency = row_company_currency or entry.get("company_currency")
+        if not resolved_company_currency:
+            try:
+                resolved_company_currency = company_currency_e  # closure from loop
+            except NameError:
+                resolved_company_currency = company_currency
         return {
             "source_kind": source_kind,
             "progress_event": None,
@@ -1157,6 +1172,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
             "target_currency": target_currency,
             "target_uom": target_uom,
             "currency": target_currency,
+            "company_currency": resolved_company_currency,
             "beneficiary_share": entry.get("beneficiary_allocation_pct"),
             "credited_amount": amount,
             "credited_quantity": qty,
@@ -1318,7 +1334,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                         amount = amount * flt(rate)
                     except Exception:
                         incomplete = True
-                        excluded_events.append(_legacy_diag(e, "fx_conversion_failed", ev, event_type="Collected Net Sales", credited_amount=amount, posting_date=txn_date))
+                        excluded_events.append(_legacy_diag(e, "fx_conversion_failed", ev, event_type="Collected Net Sales", posting_date=txn_date, row_company_currency=company_currency_e))
                         continue
                 contributing_events.append({
                     "source_kind": source_kind,
@@ -1338,6 +1354,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                     "target_currency": target_currency,
                     "target_uom": target_uom,
                     "currency": target_currency,
+                    "company_currency": company_currency_e,
                     "beneficiary_share": e.get("beneficiary_allocation_pct"),
                     "net_sales": None,
                     "cogs": None,
@@ -1409,6 +1426,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 "target_currency": target_currency,
                 "target_uom": target_uom,
                 "currency": target_currency,
+                "company_currency": company_currency_e,
                 "beneficiary_share": e.get("beneficiary_allocation_pct"),
                 "net_sales": None,
                 "cogs": None,
@@ -1574,7 +1592,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 amount = amount * flt(rate)
             except Exception:
                 incomplete = True
-                excluded_events.append(_legacy_diag(e, "fx_conversion_failed", event_type=ev_type, credited_amount=amount, posting_date=txn_date))
+                excluded_events.append(_legacy_diag(e, "fx_conversion_failed", event_type=ev_type, posting_date=txn_date, row_company_currency=company_currency_e))
                 continue
         _legacy_detail = {
             "source_kind": source_kind,
@@ -1594,6 +1612,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
             "target_currency": target_currency,
             "target_uom": target_uom,
             "currency": target_currency,
+            "company_currency": company_currency_e,
             "beneficiary_share": e.get("beneficiary_allocation_pct"),
             "net_sales": flt(e.get("target_net_sales_company_amount")) if e.get("target_net_sales_company_amount") is not None else None,
             "cogs": flt(e.get("target_cogs_company_amount")) if e.get("target_cogs_company_amount") is not None else None,

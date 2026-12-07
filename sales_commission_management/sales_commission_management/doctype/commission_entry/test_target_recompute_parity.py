@@ -531,3 +531,83 @@ class TestTargetRecomputeParity(IntegrationTestCase):
             with self.assertRaises(RuntimeError):
                 _recompute_one_period(self._period())
         log_error.assert_called()
+
+    def test_legacy_detail_uses_company_currency_for_source_amounts_and_target_for_credited(self):
+        """Legacy net/cogs/gp are company-currency amounts; credited amount is target currency."""
+        from sales_commission_management.sales_commission_management.target_performance import _legacy_bucket_evaluation
+
+        target = self._target(target_metric="Gross Profit", target_value=1000, target_currency="USD")
+        entry = self._entry(
+            name="CE-FX-GP",
+            company_currency="EUR",
+            target_net_sales_company_amount=1000,
+            target_cogs_company_amount=400,
+            target_gross_profit_company_amount=600,
+            company_basis_amount=600,
+            commission_basis_amount=600,
+        )
+
+        with patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="EUR"), \
+             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value=None), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", return_value=[]), \
+             patch("erpnext.setup.utils.get_exchange_rate", return_value=1.1):
+            result = _legacy_bucket_evaluation(
+                target, self._base_filters(), "2026-01-01", "2026-01-31",
+                members={"SP-1"}, bt="Sales Person", ben="SP-1",
+                target_metric="Gross Profit", credit_method="Full Value",
+                target_currency="USD", target_uom=None, company_currency="EUR", plan=None,
+            )
+
+        self.assertFalse(result.get("incomplete"))
+        self.assertEqual(len(result.get("contributing_events") or []), 1)
+        detail = result["contributing_events"][0]
+        self.assertEqual(detail.get("currency"), "USD")
+        self.assertEqual(detail.get("target_currency"), "USD")
+        self.assertEqual(detail.get("company_currency"), "EUR")
+        self.assertAlmostEqual(float(detail.get("credited_amount") or 0), 660.0, places=2)
+        self.assertAlmostEqual(float(detail.get("net_sales") or 0), 1000.0, places=2)
+        self.assertAlmostEqual(float(detail.get("cogs") or 0), 400.0, places=2)
+        self.assertAlmostEqual(float(detail.get("gross_profit") or 0), 600.0, places=2)
+
+    def test_legacy_fx_failure_does_not_label_company_amount_as_target_currency(self):
+        """FX failure diagnostics must not present unconverted company amount as target currency."""
+        from sales_commission_management.sales_commission_management.target_performance import _legacy_bucket_evaluation
+
+        target = self._target(target_metric="Net Sales", target_value=1000, target_currency="USD")
+        entry = self._entry(
+            name="CE-FX-FAIL",
+            company_currency="EUR",
+            target_net_sales_company_amount=1000,
+            target_cogs_company_amount=400,
+            target_gross_profit_company_amount=600,
+            company_basis_amount=1000,
+            commission_basis_amount=1000,
+        )
+
+        with patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="EUR"), \
+             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
+             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value=None), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", return_value=[]), \
+             patch("erpnext.setup.utils.get_exchange_rate", side_effect=Exception("no rate")):
+            result = _legacy_bucket_evaluation(
+                target, self._base_filters(), "2026-01-01", "2026-01-31",
+                members={"SP-1"}, bt="Sales Person", ben="SP-1",
+                target_metric="Net Sales", credit_method="Full Value",
+                target_currency="USD", target_uom=None, company_currency="EUR", plan=None,
+            )
+
+        self.assertTrue(result.get("incomplete"))
+        self.assertEqual(result.get("contributing_events"), [])
+        diags = result.get("excluded_events") or []
+        fx = [d for d in diags if d.get("exclusion_reason") == "fx_conversion_failed"]
+        self.assertTrue(fx)
+        self.assertIsNone(fx[0].get("credited_amount"))
+        self.assertEqual(fx[0].get("currency"), "USD")
+        self.assertEqual(fx[0].get("company_currency"), "EUR")

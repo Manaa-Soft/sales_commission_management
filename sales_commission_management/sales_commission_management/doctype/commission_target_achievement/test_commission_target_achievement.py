@@ -1055,6 +1055,149 @@ class TestProgressBucketEvaluation(_BaseTestCase):
         self.assertEqual(feb["total"], 0.0)
         self.assertEqual(feb["contributing_events"], [])
 
+    def test_valid_correction_supersedes_when_incomplete_correction_also_references_same_predecessor(self):
+        """A valid correction must still win when another correction on the same predecessor is ineligible."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-CORR-GOOD",
+                "event_type": "Correction",
+                "calculation_status": "Complete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-05",
+                "target_config_hash": "H1",
+                "event_key": "k2-good",
+            },
+            {
+                "name": "EV-CORR-BAD",
+                "event_type": "Correction",
+                "calculation_status": "Incomplete",
+                "credited_amount": 130.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-06",
+                "target_config_hash": "H1",
+                "event_key": "k2-bad",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            feb = target_performance._progress_bucket_evaluation(target, "2026-02-01", "2026-02-28", company="Test Co")
+
+        # Valid correction supersedes original; incomplete same-predecessor correction must not create a branch.
+        self.assertEqual(jan["total"], 0.0)
+        self.assertTrue(any(d.get("progress_event") == "EV-ORIG" and d.get("exclusion_reason") == "superseded_by_correction" for d in jan["excluded_events"]))
+        self.assertFalse(any(d.get("exclusion_reason") == "invalid_correction_graph" for d in jan["excluded_events"]))
+
+        self.assertEqual(feb["total"], 120.0)
+        self.assertTrue(any(e.get("progress_event") == "EV-CORR-GOOD" for e in feb["contributing_events"]))
+        self.assertFalse(any(e.get("progress_event") == "EV-CORR-BAD" for e in feb["contributing_events"]))
+        self.assertTrue(any(d.get("progress_event") == "EV-CORR-BAD" and d.get("exclusion_reason") == "incomplete_evidence" for d in feb["excluded_events"]))
+        self.assertTrue(feb["incomplete"])
+
+    def test_valid_correction_supersedes_when_config_mismatched_correction_also_references_same_predecessor(self):
+        """A valid correction must still win when another correction on the same predecessor is config-mismatched."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-CORR-GOOD",
+                "event_type": "Correction",
+                "calculation_status": "Complete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-05",
+                "target_config_hash": "H1",
+                "event_key": "k2-good",
+            },
+            {
+                "name": "EV-CORR-BAD",
+                "event_type": "Correction",
+                "calculation_status": "Complete",
+                "credited_amount": 130.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-06",
+                "target_config_hash": "H-OTHER",
+                "event_key": "k2-bad",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            feb = target_performance._progress_bucket_evaluation(target, "2026-02-01", "2026-02-28", company="Test Co")
+
+        self.assertEqual(jan["total"], 0.0)
+        self.assertTrue(any(d.get("progress_event") == "EV-ORIG" and d.get("exclusion_reason") == "superseded_by_correction" for d in jan["excluded_events"]))
+        self.assertFalse(any(d.get("exclusion_reason") == "invalid_correction_graph" for d in jan["excluded_events"]))
+
+        self.assertEqual(feb["total"], 120.0)
+        self.assertTrue(any(e.get("progress_event") == "EV-CORR-GOOD" for e in feb["contributing_events"]))
+        self.assertFalse(any(e.get("progress_event") == "EV-CORR-BAD" for e in feb["contributing_events"]))
+        self.assertTrue(any(d.get("progress_event") == "EV-CORR-BAD" and d.get("exclusion_reason") == "config_hash_mismatch" for d in feb["excluded_events"]))
+        self.assertTrue(feb["incomplete"])
+
     def test_unrelated_out_of_period_invalid_event_does_not_contaminate_bucket(self):
         """Invalid evidence in another bucket must not make an unrelated bucket incomplete."""
         from unittest.mock import patch
