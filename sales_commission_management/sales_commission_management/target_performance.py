@@ -696,36 +696,22 @@ def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     return flt(result.get("total") or 0.0), bool(result.get("incomplete"))
 
 
-def _progress_bucket_evaluation(target, bfrom, bto, company=None):
-    """Evaluate Commission Target Progress Events for one target/bucket window.
+def _progress_target_context(target, company=None):
+    """Fetch and precompute target-scope event-ledger context once per target.
 
-    Returns a structured contract:
-      {
-        "total": float,
-        "incomplete": bool,
-        "contributing_events": [normalized contribution dicts],
-        "excluded_events": [diagnostic dicts; never counted],
-        "source_kind": "Event Ledger",
-      }
-
-    Correction graph is resolved across the full target scope (not just the bucket
-    window) so a valid correction posted in another period can supersede its
-    predecessor without double-counting. Only contributions whose posting_date
-    falls inside the requested bucket are counted.
+    This preserves full-history correction graph resolution while avoiding repeated
+    full-history reads across reporting buckets.
     """
-    incomplete = False
-    contributing_events = []
-    excluded_events = []
     target_metric = target.get("target_metric")
     source_kind = "Event Ledger"
-    # Quantity targets without a valid UOM cannot be safely aggregated.
     if target_metric == "Quantity" and not (target.get("target_uom") or "").strip():
         return {
-            "total": 0.0,
-            "incomplete": True,
-            "contributing_events": contributing_events,
-            "excluded_events": excluded_events,
+            "ok": True,
+            "rows": [],
+            "expected_hash": None,
+            "target_metric": target_metric,
             "source_kind": source_kind,
+            "target_uom_missing": True,
         }
 
     qfilters = {
@@ -748,11 +734,70 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None):
         limit_page_length=0,
     ) or []
 
-    # Validate config hash compatibility (Stage 2.5 blocker fix).
     try:
         from sales_commission_management.sales_commission_management.target_progress import _target_config_hash
         expected_hash = _target_config_hash(target)
     except Exception:
+        return {
+            "ok": False,
+            "rows": rows,
+            "expected_hash": None,
+            "target_metric": target_metric,
+            "source_kind": source_kind,
+            "target_uom_missing": False,
+        }
+
+    return {
+        "ok": True,
+        "rows": rows,
+        "expected_hash": expected_hash,
+        "target_metric": target_metric,
+        "source_kind": source_kind,
+        "target_uom_missing": False,
+    }
+
+
+def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
+    """Evaluate Commission Target Progress Events for one target/bucket window.
+
+    Returns a structured contract:
+      {
+        "total": float,
+        "incomplete": bool,
+        "contributing_events": [normalized contribution dicts],
+        "excluded_events": [diagnostic dicts; never counted],
+        "source_kind": "Event Ledger",
+      }
+
+    Correction graph is resolved across the full target scope (not just the bucket
+    window) so a valid correction posted in another period can supersede its
+    predecessor without double-counting. Only contributions whose posting_date
+    falls inside the requested bucket are counted.
+    """
+    incomplete = False
+    contributing_events = []
+    excluded_events = []
+    if context is None:
+        context = _progress_target_context(target, company=company)
+
+    target_metric = context.get("target_metric") or target.get("target_metric")
+    source_kind = context.get("source_kind") or "Event Ledger"
+
+    # Quantity targets without a valid UOM cannot be safely aggregated.
+    if context.get("target_uom_missing"):
+        return {
+            "total": 0.0,
+            "incomplete": True,
+            "contributing_events": contributing_events,
+            "excluded_events": excluded_events,
+            "source_kind": source_kind,
+        }
+
+    rows = context.get("rows") or []
+    expected_hash = context.get("expected_hash")
+
+    # Validate config hash compatibility (Stage 2.5 blocker fix).
+    if not context.get("ok") or not expected_hash:
         # Fail closed: cannot verify config compatibility.
         return {
             "total": 0.0,
@@ -832,20 +877,76 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None):
     # Return Reversal / Cancellation Reversal events are additive movements and
     # must NOT drop their originals from the bucket total.
     # Cycle guard: a correction chain that loops must not wipe out every event.
+    # The correction graph is resolved across full target history, but bucket
+    # incompleteness is recorded only for evidence/relationships relevant to this
+    # bucket (see review: do not contaminate unrelated periods).
+    rows_by_name = {}
+    in_bucket_by_name = {}
+    for ev in rows:
+        ev_name = (ev.get("name") or "").strip()
+        if ev_name:
+            rows_by_name[ev_name] = ev
+            in_bucket_by_name[ev_name] = _in_bucket(ev)
+
+    def _event_eligibility(ev):
+        """Return (eligible, reason) for contribution/supersession eligibility."""
+        ev_hash = (ev.get("target_config_hash") or "").strip()
+        if not ev_hash or ev_hash != expected_hash:
+            return False, "config_hash_mismatch"
+        if target_metric == "Collected Net Sales" and (ev.get("event_type") in ("Invoice Credit", "Return Reversal")):
+            return False, "invalid_collected_net_sales_source"
+        status = (ev.get("calculation_status") or "").strip() or "Complete"
+        if status != "Complete":
+            return False, "incomplete_evidence"
+        if target_metric == "Quantity":
+            if ev.get("credited_quantity") is None:
+                return False, "missing_credited_quantity"
+            if not (ev.get("source_uom") or "").strip():
+                return False, "missing_source_uom"
+        else:
+            if ev.get("credited_amount") is None:
+                return False, "missing_credited_amount"
+        return True, None
+
     correction_links = {}
     children_by_predecessor = {}
     for ev in rows:
         if (ev.get("event_type") or "").strip() == "Correction" and ev.get("reverses_event"):
             name = (ev.get("name") or "").strip()
             pred = (ev.get("reverses_event") or "").strip()
+            if not name or not pred:
+                continue
             correction_links[name] = pred
             children_by_predecessor.setdefault(pred, []).append(name)
+
+    def _event_relevance_names(name):
+        # A graph issue is relevant to this bucket when it touches an in-bucket
+        # event or a correction edge whose either side is in this bucket.
+        names = set()
+        n = (name or "").strip()
+        if not n:
+            return names
+        names.add(n)
+        pred = (correction_links.get(n) or "").strip()
+        if pred:
+            names.add(pred)
+        for child in (children_by_predecessor.get(n) or []):
+            if child:
+                names.add(child)
+        return names
+
+    def _graph_issue_relevant_to_bucket(names):
+        for n in (names or []):
+            for related in _event_relevance_names(n):
+                if in_bucket_by_name.get(related):
+                    return True
+        return False
     # Detect branches: multiple corrections sharing one predecessor.
     branch_predecessors = {p for p, kids in children_by_predecessor.items() if len(kids) > 1}
     branch_correction_names = {
         name for pred in branch_predecessors for name in (children_by_predecessor.get(pred) or [])
     }
-    if branch_predecessors:
+    if branch_predecessors and _graph_issue_relevant_to_bucket(branch_correction_names | branch_predecessors):
         incomplete = True
         try:
             frappe.log_error(
@@ -865,13 +966,13 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None):
         path = []
         while cur and cur in correction_links:
             if cur in seen:
-                # cycle found
-                cyclic.update(path[path.index(cur):] if cur in path else path)
+                cycle_nodes = path[path.index(cur):] if cur in path else path
+                cyclic.update(cycle_nodes)
                 break
             seen.add(cur)
             path.append(cur)
             cur = correction_links[cur]
-    if cyclic:
+    if cyclic and _graph_issue_relevant_to_bucket(cyclic):
         incomplete = True
         try:
             frappe.log_error(
@@ -893,76 +994,84 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None):
                 if child not in invalid_corrections:
                     invalid_corrections.add(child)
                     changed = True
+
     reversed_names = set()
+    invalid_correction_reason_by_name = {}
     for ev in rows:
         if (ev.get("event_type") or "").strip() != "Correction" or not ev.get("reverses_event"):
             continue
         name = (ev.get("name") or "").strip()
         pred = (ev.get("reverses_event") or "").strip()
+        if not name or not pred:
+            continue
         if name in invalid_corrections:
+            invalid_correction_reason_by_name[name] = "invalid_correction_graph"
             continue
-        if pred in branch_predecessors:
+        if pred in branch_predecessors or pred in cyclic:
+            invalid_correction_reason_by_name[name] = "invalid_correction_graph"
             continue
-        if pred in cyclic:
+        # Only an eligible correction may supersede its predecessor.
+        eligible, reason = _event_eligibility(ev)
+        if not eligible:
+            invalid_correction_reason_by_name[name] = reason or "ineligible_correction"
+            # A correction that targets in-bucket evidence affects this bucket's
+            # completeness even if the correction itself is outside the bucket.
+            if in_bucket_by_name.get(name) or in_bucket_by_name.get(pred):
+                incomplete = True
+                if in_bucket_by_name.get(name):
+                    excluded_events.append(_diag(ev, reason or "ineligible_correction"))
+                else:
+                    excluded_events.append(_diag(ev, "ineligible_correction_affects_bucket"))
             continue
         reversed_names.add(pred)
 
     total = 0.0
+    diagnosed = set()
+
+    def _mark_excluded(ev, reason, *, affects_bucket=None):
+        nonlocal incomplete
+        ev_name = (ev.get("name") or "").strip()
+        in_bucket = _in_bucket(ev)
+        if affects_bucket is None:
+            affects_bucket = in_bucket
+        if affects_bucket:
+            incomplete = True
+        if in_bucket and ev_name and ev_name not in diagnosed:
+            excluded_events.append(_diag(ev, reason))
+            diagnosed.add(ev_name)
+
     for ev in rows:
         in_bucket = _in_bucket(ev)
         name = (ev.get("name") or "").strip()
         if name and name in reversed_names:
-            if in_bucket:
+            if in_bucket and name not in diagnosed:
                 excluded_events.append(_diag(ev, "superseded_by_correction"))
+                diagnosed.add(name)
             continue
         if name and name in invalid_corrections:
-            incomplete = True
-            if in_bucket:
-                excluded_events.append(_diag(ev, "invalid_correction_graph"))
+            _mark_excluded(ev, "invalid_correction_graph", affects_bucket=_graph_issue_relevant_to_bucket([name]))
             continue
-        ev_hash = (ev.get("target_config_hash") or "").strip()
-        if not ev_hash or ev_hash != expected_hash:
-            incomplete = True
-            if in_bucket:
-                excluded_events.append(_diag(ev, "config_hash_mismatch"))
+        # Ineligible corrections were already evaluated during graph resolution so
+        # they cannot supersede predecessors. Avoid double-reporting.
+        if name and name in invalid_correction_reason_by_name:
+            # Diagnostic (if any) was recorded during graph resolution.
             continue
 
-        # Collected Net Sales progress must come only from allocation-event-derived rows.
-        # Defensive guard for legacy/bad rows.
-        if target_metric == "Collected Net Sales" and (ev.get("event_type") in ("Invoice Credit", "Return Reversal")):
-            incomplete = True
-            if in_bucket:
-                excluded_events.append(_diag(ev, "invalid_collected_net_sales_source"))
+        eligible, reason = _event_eligibility(ev)
+        if not eligible:
+            # Out-of-bucket invalid evidence must not contaminate this bucket's
+            # completeness unless it is part of a relevant correction relationship.
+            affects = in_bucket
+            if not affects and (ev.get("event_type") or "").strip() == "Correction":
+                pred = (ev.get("reverses_event") or "").strip()
+                affects = bool(pred and in_bucket_by_name.get(pred))
+            _mark_excluded(ev, reason or "ineligible_event", affects_bucket=affects)
             continue
 
-        status = (ev.get("calculation_status") or "").strip() or "Complete"
-        if status != "Complete":
-            incomplete = True
-            if in_bucket:
-                excluded_events.append(_diag(ev, "incomplete_evidence"))
-            continue
         if target_metric == "Quantity":
-            val = ev.get("credited_quantity")
-            if val is None:
-                incomplete = True
-                if in_bucket:
-                    excluded_events.append(_diag(ev, "missing_credited_quantity"))
-                continue
-            # Source UOM must be known; otherwise the credited quantity is ambiguous.
-            if not (ev.get("source_uom") or "").strip():
-                incomplete = True
-                if in_bucket:
-                    excluded_events.append(_diag(ev, "missing_source_uom"))
-                continue
-            signed = flt(val)
+            signed = flt(ev.get("credited_quantity"))
         else:
-            val = ev.get("credited_amount")
-            if val is None:
-                incomplete = True
-                if in_bucket:
-                    excluded_events.append(_diag(ev, "missing_credited_amount"))
-                continue
-            signed = flt(val)
+            signed = flt(ev.get("credited_amount"))
 
         if not in_bucket:
             # Resolved for graph correctness, but not a contribution for this bucket.
@@ -1023,6 +1132,41 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
     contributing_events = []
     excluded_events = []
     source_kind = "Legacy"
+
+    def _legacy_diag(entry=None, reason=None, event=None, *, event_type=None, credited_amount=None, credited_quantity=None, posting_date=None):
+        entry = entry or {}
+        event = event or {}
+        amount = credited_amount
+        qty = credited_quantity
+        if target_metric == "Quantity":
+            credited_achievement = None if qty is None else flt(qty)
+        else:
+            credited_achievement = None if amount is None else flt(amount)
+        return {
+            "source_kind": source_kind,
+            "progress_event": None,
+            "event_key": (event.get("event_key") or event.get("name") or "").strip() or None,
+            "event_type": (event_type or event.get("event_type") or entry.get("event_type") or "").strip() or None,
+            "commission_entry": entry.get("name"),
+            "source_doctype": (entry.get("source_doctype") or "").strip() or None,
+            "source_document": (entry.get("source_name") or entry.get("sales_invoice") or "").strip() or None,
+            "source_row": (entry.get("source_row") or "").strip() or None,
+            "posting_date": posting_date or event.get("posting_date") or entry.get("posting_date"),
+            "item_code": entry.get("item_code"),
+            "item_group": entry.get("item_group"),
+            "target_currency": target_currency,
+            "target_uom": target_uom,
+            "currency": target_currency,
+            "beneficiary_share": entry.get("beneficiary_allocation_pct"),
+            "credited_amount": amount,
+            "credited_quantity": qty,
+            "credited_achievement": credited_achievement,
+            "net_sales": None,
+            "cogs": None,
+            "gross_profit": None,
+            "is_excluded": 1,
+            "exclusion_reason": reason,
+        }
     # Quantity targets without a valid UOM cannot be safely aggregated; mark
     # the whole bucket incomplete rather than adding raw quantities.
     if target_metric == "Quantity" and not (target_uom or "").strip():
@@ -1073,6 +1217,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                     # Missing posting date: mark incomplete and never count
                     # in multiple buckets.
                     incomplete = True
+                    excluded_events.append(_legacy_diag(e, "missing_collection_posting_date", ev, event_type="Collected Net Sales"))
                     continue
                 if bfrom <= ev_date <= bto:
                     in_window_events.append(ev)
@@ -1084,6 +1229,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
             inv_net, inv_grand = _invoice_net_grand(e.get("company"), invoice_name)
             if not inv_grand or not flt(inv_net):
                 incomplete = True
+                excluded_events.append(_legacy_diag(e, "missing_invoice_net_or_grand", event_type="Collected Net Sales"))
                 continue
             net_factor = flt(inv_net) / flt(inv_grand)
 
@@ -1097,6 +1243,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 item_net = _invoice_item_net_amount(invoice_name, row_name)
             if item_net is None:
                 incomplete = True
+                excluded_events.append(_legacy_diag(e, "missing_invoice_item_net", event_type="Collected Net Sales"))
                 continue
             item_share = flt(item_net) / flt(inv_net) if flt(inv_net) else 0.0
 
@@ -1141,6 +1288,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                     collected_company = flt(ev.get("company_currency_allocated"))
                     if not collected_company:
                         incomplete = True
+                        excluded_events.append(_legacy_diag(e, "missing_collection_amount", ev, event_type="Collected Net Sales"))
                         continue
                     collected_net = collected_company * net_factor * item_share
                     if cint(ev.get("is_reversal")):
@@ -1170,6 +1318,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                         amount = amount * flt(rate)
                     except Exception:
                         incomplete = True
+                        excluded_events.append(_legacy_diag(e, "fx_conversion_failed", ev, event_type="Collected Net Sales", credited_amount=amount, posting_date=txn_date))
                         continue
                 contributing_events.append({
                     "source_kind": source_kind,
@@ -1223,11 +1372,13 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
             from_uom = e.get("source_uom") or e.get("commission_uom")
             if not target_uom or not from_uom:
                 incomplete = True
+                excluded_events.append(_legacy_diag(e, "missing_quantity_uom", event_type=ev_type, credited_quantity=qty))
                 continue
             if from_uom != target_uom:
                 factor = _conversion_factor_item_to_uom(ec, from_uom, target_uom)
                 if factor is None:
                     incomplete = True
+                    excluded_events.append(_legacy_diag(e, "uom_conversion_unavailable", event_type=ev_type, credited_quantity=qty))
                     continue
                 qty = flt(qty * factor, 6)
             ev_type = e.get("event_type")
@@ -1291,16 +1442,19 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
         if is_reversal_event:
             if target_metric == "Net Profit":
                 incomplete = True
+                excluded_events.append(_legacy_diag(e, "net_profit_requires_expense_allocation", event_type=ev_type))
                 continue
             amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
             if amount == "incomplete":
                 incomplete = True
+                excluded_events.append(_legacy_diag(e, "incomplete_metric_snapshot", event_type=ev_type))
                 continue
             if amount is None:
                 # Gross Profit without a posted-COGS snapshot is incomplete.
                 # Do not infer GP by subtracting zero or using valuation-based basis.
                 if target_metric == "Gross Profit":
                     incomplete = True
+                    excluded_events.append(_legacy_diag(e, "missing_posted_cogs_snapshot", event_type=ev_type))
                     continue
                 # Legacy fallback: only safe when target metric matches commission basis.
                 basis_name_map = {
@@ -1309,6 +1463,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 bn = basis_name_map.get(target_metric)
                 if not bn or e.get("commission_basis") != bn:
                     incomplete = True
+                    excluded_events.append(_legacy_diag(e, "legacy_basis_fallback_unavailable", event_type=ev_type))
                     continue
                 amount = flt(e.get("company_basis_amount"))
                 if credit_method == "Allocated Share":
@@ -1351,6 +1506,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 if target_metric == "Net Profit":
                     # Net Profit requires documented expense allocation.
                     incomplete = True
+                    excluded_events.append(_legacy_diag(e, "net_profit_requires_expense_allocation", event_type=ev_type))
                     continue
                 if target_metric == "Gross Profit":
                     cogs_company = _resolve_posted_cost(
@@ -1358,6 +1514,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                     )
                     if cogs_company is None:
                         incomplete = True
+                        excluded_events.append(_legacy_diag(e, "missing_posted_cogs", event_type=ev_type))
                         continue
                     amount = net_company - flt(cogs_company or 0)
                 else:
@@ -1374,6 +1531,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 snap_amount = _metric_snapshot_amount(e, target_metric, company_currency_e)
                 if snap_amount == "incomplete":
                     incomplete = True
+                    excluded_events.append(_legacy_diag(e, "incomplete_metric_snapshot", event_type=ev_type))
                     continue
                 if snap_amount is not None:
                     amount = flt(snap_amount)
@@ -1387,6 +1545,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 else:
                     if target_metric == "Gross Profit":
                         incomplete = True
+                        excluded_events.append(_legacy_diag(e, "missing_posted_cogs_snapshot", event_type=ev_type))
                         continue
                     basis_name_map = {
                         "Net Sales": "Net Total",
@@ -1397,6 +1556,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                         continue
                     if target_metric == "Net Profit":
                         incomplete = True
+                        excluded_events.append(_legacy_diag(e, "net_profit_requires_expense_allocation", event_type=ev_type))
                         continue
                     amount = flt(e.get("company_basis_amount"))
                     if credit_method == "Allocated Share":
@@ -1414,6 +1574,7 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
                 amount = amount * flt(rate)
             except Exception:
                 incomplete = True
+                excluded_events.append(_legacy_diag(e, "fx_conversion_failed", event_type=ev_type, credited_amount=amount, posting_date=txn_date))
                 continue
         _legacy_detail = {
             "source_kind": source_kind,
@@ -1718,6 +1879,18 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
         company_currency = _company_currency(plan_company)
         tc = target.get("item_code")
         tg = target.get("item_group")
+        mode = (aggregation_mode or "").strip().lower() or None
+        cutover = _target_progress_cutover_date()
+        # Resolve full event-ledger history once per target when event evidence may be used.
+        event_context = None
+        needs_event_context = mode == "event"
+        if not needs_event_context and mode != "legacy":
+            if cutover:
+                # Any bucket may cross cutover; fetch once and reuse.
+                needs_event_context = True
+        if needs_event_context:
+            event_context = _progress_target_context(target, company=plan_company)
+
         for (label, bfrom, bto) in buckets:
             incomplete = (target_metric == "Quantity" and not (target_uom or "").strip())
             # target for this bucket - always a share of the annual target,
@@ -1731,8 +1904,6 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
             )
             bucket_target = target_value * (pct / 100.0)
 
-            cutover = _target_progress_cutover_date()
-            mode = (aggregation_mode or "").strip().lower() or None
             bucket_details = []
             bucket_excluded = []
 
@@ -1752,7 +1923,7 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
                 _append_eval({"total": l_total, "incomplete": l_inc, "contributing_events": l_details, "excluded_events": l_excluded})
             elif mode == "event":
                 total_metric, incomplete = 0.0, False
-                _append_eval(_progress_bucket_evaluation(target, bfrom, bto, company=plan_company))
+                _append_eval(_progress_bucket_evaluation(target, bfrom, bto, company=plan_company, context=event_context))
             elif not cutover:
                 l_total, l_inc, l_details, l_excluded = _legacy_metric_for_target_bucket(
                     target, filters, bfrom, bto, members, bt, ben, target_metric, credit_method,
@@ -1770,7 +1941,7 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
                     )
                     _append_eval({"total": l_total, "incomplete": l_inc, "contributing_events": l_details, "excluded_events": l_excluded})
                 if event_window:
-                    _append_eval(_progress_bucket_evaluation(target, event_window[0], event_window[1], company=plan_company))
+                    _append_eval(_progress_bucket_evaluation(target, event_window[0], event_window[1], company=plan_company, context=event_context))
 
             target_num = flt(bucket_target, 2)
             actual_num = flt(total_metric, 2)

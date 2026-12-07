@@ -942,6 +942,175 @@ class TestProgressBucketEvaluation(_BaseTestCase):
         self.assertEqual(len(feb["contributing_events"]), 1)
         self.assertEqual(feb["contributing_events"][0]["progress_event"], "EV-CORR")
 
+    def test_incomplete_correction_does_not_supersede_valid_original(self):
+        """An ineligible correction must not hide a valid original contribution."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-CORR",
+                "event_type": "Correction",
+                "calculation_status": "Incomplete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-05",
+                "target_config_hash": "H1",
+                "event_key": "k2",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            feb = target_performance._progress_bucket_evaluation(target, "2026-02-01", "2026-02-28", company="Test Co")
+
+        # Original remains counted; invalid correction must not supersede it.
+        self.assertEqual(jan["total"], 100.0)
+        self.assertEqual(len(jan["contributing_events"]), 1)
+        self.assertEqual(jan["contributing_events"][0]["progress_event"], "EV-ORIG")
+        self.assertFalse(any(d.get("exclusion_reason") == "superseded_by_correction" for d in jan["excluded_events"]))
+
+        # Invalid correction contributes nothing.
+        self.assertEqual(feb["total"], 0.0)
+        self.assertEqual(feb["contributing_events"], [])
+
+    def test_config_hash_mismatched_correction_does_not_supersede_valid_original(self):
+        """A config-mismatched correction must not hide a valid original contribution."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-ORIG",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-CORR",
+                "event_type": "Correction",
+                "calculation_status": "Complete",
+                "credited_amount": 120.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": "EV-ORIG",
+                "posting_date": "2026-02-05",
+                "target_config_hash": "H-OTHER",
+                "event_key": "k2",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            feb = target_performance._progress_bucket_evaluation(target, "2026-02-01", "2026-02-28", company="Test Co")
+
+        # Original remains counted; mismatched correction must not supersede it.
+        self.assertEqual(jan["total"], 100.0)
+        self.assertEqual(len(jan["contributing_events"]), 1)
+        self.assertEqual(jan["contributing_events"][0]["progress_event"], "EV-ORIG")
+        self.assertFalse(any(d.get("exclusion_reason") == "superseded_by_correction" for d in jan["excluded_events"]))
+
+        self.assertEqual(feb["total"], 0.0)
+        self.assertEqual(feb["contributing_events"], [])
+
+    def test_unrelated_out_of_period_invalid_event_does_not_contaminate_bucket(self):
+        """Invalid evidence in another bucket must not make an unrelated bucket incomplete."""
+        from unittest.mock import patch
+        from sales_commission_management.sales_commission_management import target_performance
+
+        target = {
+            "name": "CT-ROW-1",
+            "parent": "CP-1",
+            "target_metric": "Net Sales",
+            "_plan_company": "Test Co",
+        }
+        events = [
+            {
+                "name": "EV-JAN",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Complete",
+                "credited_amount": 100.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-01-10",
+                "target_config_hash": "H1",
+                "event_key": "k1",
+            },
+            {
+                "name": "EV-MAR-BAD",
+                "event_type": "Invoice Credit",
+                "calculation_status": "Incomplete",
+                "credited_amount": 50.0,
+                "credited_quantity": None,
+                "target_currency": "USD",
+                "target_uom": None,
+                "source_uom": None,
+                "reverses_event": None,
+                "posting_date": "2026-03-10",
+                "target_config_hash": "H1",
+                "event_key": "k3",
+            },
+        ]
+
+        with patch.object(target_performance.frappe, "get_all", return_value=events), \
+             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="H1"):
+            jan = target_performance._progress_bucket_evaluation(target, "2026-01-01", "2026-01-31", company="Test Co")
+            mar = target_performance._progress_bucket_evaluation(target, "2026-03-01", "2026-03-31", company="Test Co")
+
+        self.assertEqual(jan["total"], 100.0)
+        self.assertFalse(jan["incomplete"])
+        self.assertEqual(len(jan["contributing_events"]), 1)
+        self.assertFalse(any(d.get("progress_event") == "EV-MAR-BAD" for d in jan["excluded_events"]))
+
+        self.assertEqual(mar["total"], 0.0)
+        self.assertTrue(mar["incomplete"])
+        self.assertTrue(any(d.get("progress_event") == "EV-MAR-BAD" and d.get("exclusion_reason") == "incomplete_evidence" for d in mar["excluded_events"]))
+
     def test_assert_target_performance_write_access_allows_administrator(self):
         from unittest.mock import patch
         from sales_commission_management.sales_commission_management import target_performance
