@@ -2995,7 +2995,7 @@ def _detail_row_key_match(row, key):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_target_performance_details(filters: str | dict | None = None, row_key: str | dict | None = None, limit_start: int = 0, limit_page_length: int = 100):
+def get_target_performance_details(filters: str | dict | None = None, row_key: str | dict | None = None, limit_start: int | None = 0, limit_page_length: int | None = 100):
     """Read-only drill-down: underlying progress/collection events for one target bucket.
 
     Bounded and permission-checked. Returns rows; never mutates state.
@@ -3085,9 +3085,12 @@ def get_target_performance_details(filters: str | dict | None = None, row_key: s
     records = []
     seen = set()
     for ev in events:
-        if ev.name in seen:
+        ev = frappe._dict(ev)
+        event_name = ev.get("name")
+        if event_name in seen:
             continue
-        seen.add(ev.name)
+        if event_name:
+            seen.add(event_name)
         ev["target_bucket"] = r.get("period")
         ev["beneficiary"] = r.get("beneficiary")
         ev["beneficiary_type"] = r.get("beneficiary_type")

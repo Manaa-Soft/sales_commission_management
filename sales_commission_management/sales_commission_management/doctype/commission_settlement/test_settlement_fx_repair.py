@@ -181,7 +181,7 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
     def _create(self, sett, *, get_rate=1.25, pi_docstatus=0):
         created = {}
 
-        def _get_doc(values):
+        def _get_doc(values, name=None):
             if isinstance(values, dict):
                 doc = _FakePurchaseInvoice(dict(values))
                 doc.name = "PI-NEW-FX-0001"
@@ -189,7 +189,9 @@ class TestPurchaseInvoiceFxSnapshot(IntegrationTestCase):
                 return doc
             # Reuse path: get_doc("Purchase Invoice", name)
             doc = _FakePurchaseInvoice({})
-            doc.name = getattr(values, "name", None) if hasattr(values, "name") else str(values)
+            existing_name = name if name is not None else (
+                getattr(values, "name", None) if hasattr(values, "name") else str(values)
+            )
             # Preserve a stable name for reuse assertions.
             doc.name = "PI-EXISTING-0001"
             doc.docstatus = 1
