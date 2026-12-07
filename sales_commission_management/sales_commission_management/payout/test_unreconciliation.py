@@ -258,10 +258,16 @@ class TestUnreconciliation(IntegrationTestCase):
         """The de-dup patch is registered in this app's patches.txt (pre_model_sync)."""
         from pathlib import Path
 
-        # patches.txt lives in the app package (same level as hooks.py)
-        package_root = Path(__file__).resolve().parents[1]
-        patches_txt = package_root / "patches.txt"
-        self.assertTrue(patches_txt.exists(), f"patches.txt not found at {patches_txt}")
+        # patches.txt lives in the app package (same level as hooks.py).
+        # Walk up from this test file to tolerate bench/app package nesting.
+        here = Path(__file__).resolve()
+        patches_txt = None
+        for parent in here.parents:
+            candidate = parent / "patches.txt"
+            if candidate.exists() and (parent / "hooks.py").exists():
+                patches_txt = candidate
+                break
+        self.assertIsNotNone(patches_txt, f"patches.txt not found near {here}")
         content = patches_txt.read_text()
         self.assertIn("dedup_commission_collection_events", content)
         # Ensure it runs in pre_model_sync section.
