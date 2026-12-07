@@ -47,16 +47,17 @@ class TestUnreconciliation(IntegrationTestCase):
             }).insert(ignore_permissions=True)
         self.company = company_name
 
-        # Ensure a YER->USD exchange rate exists for environments where YER is
-        # the default price-list/currency; missing rate causes hard errors.
-        if not frappe.db.exists("Currency Exchange", {"from_currency": "YER", "to_currency": "USD"}):
-            frappe.get_doc({
-                "doctype": "Currency Exchange",
-                "date": "2025-06-15",
-                "from_currency": "YER",
-                "to_currency": "USD",
-                "exchange_rate": 1,
-            }).insert(ignore_permissions=True)
+        # Ensure exchange rates exist for environments where YER is the default
+        # price-list/currency; missing rate causes hard errors during SI creation.
+        for from_currency, to_currency, rate in (("YER", "USD", 1), ("USD", "YER", 1)):
+            if not frappe.db.exists("Currency Exchange", {"from_currency": from_currency, "to_currency": to_currency}):
+                frappe.get_doc({
+                    "doctype": "Currency Exchange",
+                    "date": "2025-06-15",
+                    "from_currency": from_currency,
+                    "to_currency": to_currency,
+                    "exchange_rate": rate,
+                }).insert(ignore_permissions=True)
 
         # --- Customer ---
         customer_name = "Test Customer {}".format(self.uid)
