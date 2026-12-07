@@ -249,13 +249,18 @@ class TestUnreconciliation(IntegrationTestCase):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
             os.path.dirname(os.path.abspath(__file__))
         ))))
-        # Walk up to find patches.txt
+        # Find the app's patches.txt (the one that registers this app's patches).
         patches_txt = None
         for dirpath, _, files in os.walk(root):
-            if "patches.txt" in files:
-                patches_txt = os.path.join(dirpath, "patches.txt")
+            if "patches.txt" not in files:
+                continue
+            candidate = os.path.join(dirpath, "patches.txt")
+            with open(candidate) as f:
+                content = f.read()
+            if "dedup_commission_collection_events" in content:
+                patches_txt = candidate
                 break
-        self.assertIsNotNone(patches_txt, "patches.txt not found")
+        self.assertIsNotNone(patches_txt, "patches.txt with dedup patch not found")
         with open(patches_txt) as f:
             content = f.read()
         self.assertIn("dedup_commission_collection_events", content)
