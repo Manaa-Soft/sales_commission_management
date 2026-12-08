@@ -1031,8 +1031,22 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
         if pred in branch_predecessors or pred in cyclic:
             invalid_correction_reason_by_name[name] = "invalid_correction_graph"
             continue
+        # Resolve the predecessor to the last eligible event in the chain. An
+        # ineligible correction sitting between a valid correction and its
+        # original must not prevent the valid correction from superseding that
+        # original; otherwise both the original and the correction would count.
+        _event_by_name = { (e.get("name") or "").strip(): e for e in rows if (e.get("name") or "").strip() }
+        resolved_pred = pred
+        _visited_preds = {resolved_pred}
+        while resolved_pred in invalid_correction_reason_by_name:
+            _pev = _event_by_name.get(resolved_pred)
+            _next = ( (_pev.get("reverses_event") if _pev else "") or "").strip()
+            if not _next or _next in _visited_preds:
+                break
+            _visited_preds.add(_next)
+            resolved_pred = _next
         # Eligible correction in a valid graph position supersedes its predecessor.
-        reversed_names.add(pred)
+        reversed_names.add(resolved_pred)
 
     total = 0.0
     diagnosed = set()
@@ -2864,7 +2878,7 @@ def _chart_rows(filters=None):
 
 def _build_variance_dimension_chart(filters, rows, dimension):
     """Build a dimension-specific chart for variance reports (compatible rows only)."""
-    if _incompatible_aggregation(rows):
+    if _incompatible_aggregation(rows, include_incomplete=True):
         return None
 
     grouped = {}
@@ -2917,7 +2931,7 @@ def chart_target_performance_by_commission_plan(filters=None, **kwargs):
     filters.update({k: v for k, v in (kwargs or {}).items() if k in ("company", "from_date", "to_date", "period", "beneficiary_type", "sales_person", "sales_partner", "target_metric", "fiscal_year") and v})
     _assert_target_performance_read_access()
     rows = compute_rows(filters)
-    if _incompatible_aggregation(rows):
+    if _incompatible_aggregation(rows, include_incomplete=True):
         return None
 
     grouped = {}
@@ -2989,7 +3003,7 @@ def chart_target_variance_by_dimension(filters=None, dimension="beneficiary", **
         filters["beneficiary_type"] = "Sales Partner"
     _assert_target_performance_read_access()
     rows = compute_rows(filters)
-    if _incompatible_aggregation(rows):
+    if _incompatible_aggregation(rows, include_incomplete=True):
         return None
 
     grouped = {}
