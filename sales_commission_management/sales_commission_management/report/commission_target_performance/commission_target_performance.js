@@ -31,12 +31,49 @@ frappe.query_reports["Commission Target Performance"] = {
 					const msg = r.message || {};
 					const rows = msg.rows || [];
 					const mismatches = rows.filter((x) => x.status === "mismatch" || x.status === "missing");
+					const missingSources = msg.missing_sources || {};
+					const missingList = Array.isArray(missingSources.missing) ? missingSources.missing : (Array.isArray(missingSources) ? missingSources : []);
+					const scanLimitReached = Boolean(missingSources.scan_limit_reached);
+					const resultLimitReached = Boolean(missingSources.result_limit_reached);
+					const coverageLimited = scanLimitReached || resultLimitReached;
+					let missingHtml = "";
+					if (coverageLimited) {
+						const limitLabel = scanLimitReached ? __("scan limit") : __("result limit");
+						missingHtml += `<p class="text-warning">${__("Coverage limited by {0}; not all invoices/allocations were scanned.", [frappe.utils.escape_html(limitLabel)])}</p>`;
+					}
+					if (missingList.length) {
+						missingHtml += `
+							<h5>${__("Missing / Unverifiable Sources")}</h5>
+							<div style='overflow:auto;max-height:240px'>
+							<table class='table table-bordered table-sm'>
+								<thead><tr>
+									<th>${__("Source Type")}</th>
+									<th>${__("Source")}</th>
+									<th>${__("Reason")}</th>
+									<th>${__("Details")}</th>
+									<th>${__("Remediation")}</th>
+								</tr></thead><tbody>
+									${missingList.map((m) => `<tr>
+										<td>${frappe.utils.escape_html(m.source_type || "")}</td>
+										<td>${frappe.utils.escape_html(m.source_name || "")}</td>
+										<td>${frappe.utils.escape_html(m.reason || "")}</td>
+										<td>${frappe.utils.escape_html(m.details || m.diagnostic_reason || "")}</td>
+										<td>${frappe.utils.escape_html(m.remediation || m.guidance || m.remediation_guidance || "")}</td>
+									</tr>`).join("")}
+								</tbody></table></div>`;
+					} else {
+						const emptyMsg = coverageLimited
+							? __("No missing or unverifiable sources detected in the scanned range.")
+							: __("No missing or unverifiable sources detected.");
+						missingHtml += `<p class="text-muted">${emptyMsg}</p>`;
+					}
 					const html = `
 						<div>
 							<p><b>${__("Scope")}:</b> ${frappe.utils.escape_html(msg.comparison_scope || "")}</p>
 							<p><b>${__("Cutover")}:</b> ${frappe.utils.escape_html(msg.cutover_date || __("Not configured"))}</p>
 							<p><b>${__("Compared rows")}:</b> ${rows.length} &nbsp; <b>${__("Mismatches/Missing")}:</b> ${mismatches.length}</p>
 							<p class="text-muted">${__("Read-only diagnostic. No data was written.")}</p>
+							${missingHtml}
 						</div>`;
 					const d = new frappe.ui.Dialog({
 						title: __("Target Progress Reconciliation (Dry Run)"),
@@ -146,12 +183,29 @@ $(document).on("click", ".ctp-drilldown", function (e) {
 					html += "<tr>";
 					fields.forEach((f) => {
 						let v = ev[f.fieldname];
+						const hasPermInfo = ev.can_read_source !== undefined || ev.source_readable !== undefined
+							|| ev.source_document_readable !== undefined || ev.show_source_link !== undefined
+							|| ev.source_link_visible !== undefined || ev.has_source_read_permission !== undefined
+							|| ev.can_read !== undefined || ev.has_read_permission !== undefined
+							|| ev.source_document_visible !== undefined || ev.show_source_document_link !== undefined
+							|| ev.source_link_allowed !== undefined;
+						const canReadSource = hasPermInfo
+							? (ev.can_read_source === true || ev.source_readable === true
+								|| ev.source_document_readable === true || ev.show_source_link === true
+								|| ev.source_link_visible === true || ev.has_source_read_permission === true
+								|| ev.can_read === true || ev.has_read_permission === true
+								|| ev.source_document_visible === true || ev.show_source_document_link === true
+								|| ev.source_link_allowed === true)
+							: true;
 						if (f.fieldtype === "Dynamic Link" && v && ev.source_doctype) {
-							const link = frappe.utils.get_form_link(ev.source_doctype, v);
-							v = `<a href="${link}" target="_blank">${frappe.utils.escape_html(v)}</a>`;
+							if (canReadSource) {
+								const link = frappe.utils.get_form_link(ev.source_doctype, v);
+								v = `<a href="${link}" target="_blank">${frappe.utils.escape_html(v)}</a>`;
+							} else {
+								v = frappe.utils.escape_html(v == null ? "" : String(v));
+							}
 						} else if (f.fieldtype === "Link" && v) {
-							const link = frappe.utils.get_form_link(f.options, v);
-							v = `<a href="${link}" target="_blank">${frappe.utils.escape_html(v)}</a>`;
+							v = `<a href="${frappe.utils.get_form_link(f.options, v)}" target="_blank">${frappe.utils.escape_html(v)}</a>`;
 						} else {
 							v = frappe.utils.escape_html(v == null ? "" : String(v));
 						}

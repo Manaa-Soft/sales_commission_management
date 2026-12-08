@@ -10,10 +10,12 @@ from sales_commission_management.sales_commission_management.target_performance 
     get_chart_data as _get_chart_data,
     get_report_summary as _get_report_summary,
     _normalize_report_filters,
+    _assert_target_performance_read_access,
 )
 
 
 def execute(filters=None):
+    _assert_target_performance_read_access()
     filters = _normalize_report_filters(filters)
     columns = _get_columns(filters)
     rows = compute_rows(filters)

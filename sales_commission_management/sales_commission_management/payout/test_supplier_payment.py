@@ -494,14 +494,15 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
 
         # Ensure currency exchange rate exists for company currency (USD) and
         # any price-list currency (YER) used by the test environment.
-        if not frappe.db.exists("Currency Exchange", {"from_currency": "YER", "to_currency": "USD"}):
-            frappe.get_doc({
-                "doctype": "Currency Exchange",
-                "date": "2025-06-15",
-                "from_currency": "YER",
-                "to_currency": "USD",
-                "exchange_rate": 1,
-            }).insert(ignore_permissions=True)
+        for from_currency, to_currency, rate in (("YER", "USD", 1), ("USD", "YER", 1)):
+            if not frappe.db.exists("Currency Exchange", {"from_currency": from_currency, "to_currency": to_currency}):
+                frappe.get_doc({
+                    "doctype": "Currency Exchange",
+                    "date": "2025-06-15",
+                    "from_currency": from_currency,
+                    "to_currency": to_currency,
+                    "exchange_rate": rate,
+                }).insert(ignore_permissions=True)
 
         sp_name = f"SP-{self.uid}"
         if not frappe.db.exists("Sales Person", sp_name):
@@ -539,20 +540,19 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             }).insert(ignore_permissions=True)
         self.customer = customer_name
 
-        si_name = f"SI-TEST-{self.uid}"
-        if not frappe.db.exists("Sales Invoice", si_name):
-            si = frappe.get_doc({
-                "doctype": "Sales Invoice",
-                "name": si_name,
-                "customer": self.customer,
-                "company": self.company,
-                "posting_date": "2025-06-15",
-                "set_posting_time": 1,
-                "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
-            })
-            si.insert(ignore_permissions=True)
-            si.submit()
-        self.sales_invoice = si_name
+        si = frappe.get_doc({
+            "doctype": "Sales Invoice",
+            "customer": self.customer,
+            "company": self.company,
+            "posting_date": "2025-06-15",
+            "set_posting_time": 1,
+            "currency": "USD",
+            "conversion_rate": 1,
+            "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
+        })
+        si.insert(ignore_permissions=True)
+        si.submit()
+        self.sales_invoice = si.name
 
         ce_name = f"CE-{self.uid}"
         if not frappe.db.exists("Commission Entry", ce_name):
