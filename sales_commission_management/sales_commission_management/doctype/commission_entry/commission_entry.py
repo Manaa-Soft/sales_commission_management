@@ -5549,6 +5549,7 @@ def audit_ambiguous_attribution_snapshots():
     """
     _ALLOWED_CS = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     rows = []
+    _batch = 500
     for dt in ("Sales Invoice", "POS Invoice"):
         try:
             has_col = bool(frappe.db.has_column(dt, "commission_attribution_snapshot"))
@@ -5556,51 +5557,63 @@ def audit_ambiguous_attribution_snapshots():
             raise
         if not has_col:
             continue
-        try:
-            docs = frappe.get_all(
-                dt,
-                fields=["name", "commission_attribution_snapshot"],
-                filters={"commission_attribution_snapshot": ["not in", ["", None]]},
-            )
-        except Exception:
-            raise
-        for d in (docs or []):
-            raw = d.get("commission_attribution_snapshot")
-            if not raw:
-                continue
+        start = 0
+        while True:
             try:
-                parsed = frappe.parse_json(raw)
+                docs = frappe.get_all(
+                    dt,
+                    fields=["name", "commission_attribution_snapshot"],
+                    filters={"commission_attribution_snapshot": ["not in", ["", None]]},
+                    limit_start=start,
+                    limit_page_length=_batch,
+                    order_by="name asc",
+                )
             except Exception:
+                raise
+            if not docs:
+                break
+            for d in (docs or []):
+                raw = d.get("commission_attribution_snapshot")
+                if not raw:
+                    continue
+                try:
+                    parsed = frappe.parse_json(raw)
+                except Exception:
+                    rows.append({
+                        "source_doctype": dt,
+                        "source_document": d.get("name"),
+                        "commission_plan": None,
+                        "original_source": "Unreadable",
+                        "review_status": "Unreadable",
+                    })
+                    continue
+                if not isinstance(parsed, dict):
+                    rows.append({
+                        "source_doctype": dt,
+                        "source_document": d.get("name"),
+                        "commission_plan": None,
+                        "original_source": "Unreadable",
+                        "review_status": "Unreadable",
+                    })
+                    continue
+                is_ambiguous = bool(parsed.get("_ambiguous_legacy")) or (
+                    parsed.get("contributor_source") not in _ALLOWED_CS
+                )
+                if not is_ambiguous:
+                    continue
+                original_source = parsed.get("_original_contributor_source", parsed.get("contributor_source"))
+                if original_source is None:
+                    original_source = "Unavailable"
                 rows.append({
                     "source_doctype": dt,
                     "source_document": d.get("name"),
-                    "commission_plan": None,
-                    "original_source": raw,
-                    "review_status": "Unreadable",
+                    "commission_plan": parsed.get("plan"),
+                    "original_source": original_source,
+                    "review_status": "Unresolved",
                 })
-                continue
-            if not isinstance(parsed, dict):
-                rows.append({
-                    "source_doctype": dt,
-                    "source_document": d.get("name"),
-                    "commission_plan": None,
-                    "original_source": raw,
-                    "review_status": "Unreadable",
-                })
-                continue
-            is_ambiguous = bool(parsed.get("_ambiguous_legacy")) or (
-                parsed.get("contributor_source") not in _ALLOWED_CS
-            )
-            if not is_ambiguous:
-                continue
-            original_source = parsed.get("_original_contributor_source", parsed.get("contributor_source"))
-            rows.append({
-                "source_doctype": dt,
-                "source_document": d.get("name"),
-                "commission_plan": parsed.get("plan"),
-                "original_source": original_source,
-                "review_status": "Unresolved",
-            })
+            if len(docs) < _batch:
+                break
+            start += _batch
     return rows
 
 

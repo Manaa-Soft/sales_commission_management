@@ -396,6 +396,24 @@ def _resolve_source_attribution(doc, plan=None):
     }
 
 
+def _throw_if_ambiguous_attribution(attribution, doc):
+    """Enforce the unresolved/ambiguous attribution policy for all callers.
+
+    Raises when attribution is ambiguous_unresolved or carries the
+    _ambiguous_legacy marker. Shared by invoice, collection, and return
+    fallback target-progress paths so policy is identical.
+    """
+    if isinstance(attribution, dict) and (
+        attribution.get("source") == "ambiguous_unresolved"
+        or attribution.get("_ambiguous_legacy")
+    ):
+        frappe.throw(
+            _("Commission attribution snapshot for {0} is ambiguous/unresolved. "
+              "Review and resolve the historical attribution before generating "
+              "target progress.").format(getattr(doc, "name", None))
+        )
+
+
 def _beneficiary_allocation_for_target(target, sp_allocs: dict, partner_info):
     btype = target.get("beneficiary_type")
     if btype == "Sales Partner":
@@ -762,15 +780,7 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
         if not plan or not targets:
             continue
         attribution = _resolve_source_attribution(doc, plan=plan)
-        if isinstance(attribution, dict) and (
-            attribution.get("source") == "ambiguous_unresolved"
-            or attribution.get("_ambiguous_legacy")
-        ):
-            frappe.throw(
-                _("Commission attribution snapshot for {0} is ambiguous/unresolved. "
-                  "Review and resolve the historical attribution before generating "
-                  "target progress.").format(getattr(doc, "name", None))
-            )
+        _throw_if_ambiguous_attribution(attribution, doc)
         sp_allocs = attribution.get("sales_person_allocations") or {}
         partner_info = attribution.get("partner_info")
         for item in (doc.get("items") or []):
@@ -1057,6 +1067,7 @@ def _create_return_progress_events(doc):
             if not plan or not targets:
                 continue
             attribution = _resolve_source_attribution(fallback_source, plan=plan)
+            _throw_if_ambiguous_attribution(attribution, fallback_source)
             sp_allocs = attribution.get("sales_person_allocations") or {}
             partner_info = attribution.get("partner_info")
             for target in targets:
@@ -1285,15 +1296,7 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
         if not plan or not targets:
             continue
         attribution = _resolve_source_attribution(invoice, plan=plan)
-        if isinstance(attribution, dict) and (
-            attribution.get("source") == "ambiguous_unresolved"
-            or attribution.get("_ambiguous_legacy")
-        ):
-            frappe.throw(
-                _("Commission attribution snapshot for {0} is ambiguous/unresolved. "
-                  "Review and resolve the historical attribution before generating "
-                  "target progress.").format(getattr(invoice, "name", None))
-            )
+        _throw_if_ambiguous_attribution(attribution, invoice)
         sp_allocs = attribution.get("sales_person_allocations") or {}
         partner_info = attribution.get("partner_info")
 
