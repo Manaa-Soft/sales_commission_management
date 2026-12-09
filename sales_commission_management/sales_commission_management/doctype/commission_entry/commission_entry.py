@@ -1031,6 +1031,13 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     contributors = []
     if contributor_source == "Plan Contributors":
         for pc in (plan.get("contributors") or []):
+            _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
+            # External Sales Partners are sourced exclusively from the Sales
+            # Invoice (invoice_partner), never from Plan Contributors. Skip any
+            # legacy Sales Partner contributor rows so they are not frozen as
+            # commission beneficiaries.
+            if _pc_type == "Sales Partner":
+                continue
             _sp = getattr(pc, "sales_person", None)
             _emp = None
             if _sp:
@@ -1293,15 +1300,19 @@ def _load_invoice_attribution(doc, required=False):
     _cs = parsed.get("contributor_source")
     if _cs not in _allowed_contributor_sources:
         # Default to Sales Invoice Sales Team; do not infer Plan Contributors
-        # from the mere presence of contributor rows.
+        # from the mere presence of contributor rows. Flag the record as
+        # ambiguous/legacy so downstream engines do not silently reuse its old
+        # contributor list as an authoritative invoice Sales Team allocation.
         _inferred = "Sales Invoice Sales Team"
         frappe.log_error(
-            "Normalizing invalid/missing contributor_source {0!r} to {1!r} in snapshot for {2}.".format(
+            "Normalizing invalid/missing contributor_source {0!r} to {1!r} in snapshot for {2}; "
+            "record flagged as ambiguous legacy (contributors not reused).".format(
                 _cs, _inferred, getattr(doc, "name", None)
             ),
             "Commission Attribution",
         )
         parsed["contributor_source"] = _inferred
+        parsed["_ambiguous_legacy"] = True
         _cs = _inferred
     # plan
     if "plan" in parsed:
@@ -1508,16 +1519,20 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     if contributor_source == "Plan Contributors":
         for pc in (plan.get("contributors") or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
+            # External Sales Partners are sourced exclusively from the Sales
+            # Invoice (invoice_partner), never from Plan Contributors. Skip any
+            # Sales Partner contributor rows (legacy data) so they cannot become
+            # commission beneficiaries here.
+            if _pc_type == "Sales Partner":
+                continue
             # Respect Beneficiary Type: drop contributors of excluded pools.
             if _pc_type == "Sales Person" and not _allow_internal:
-                continue
-            if _pc_type == "Sales Partner" and not _allow_external:
                 continue
             contributors.append(
                 {
                     "sales_person": getattr(pc, "sales_person", None),
-                    "sales_partner": getattr(pc, "sales_partner", None),
-                    "contributor_type": _pc_type,
+                    "sales_partner": None,
+                    "contributor_type": "Sales Person",
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "commission_rate": flt(getattr(pc, "commission_rate", 0)),
                     "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
@@ -1556,19 +1571,28 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     _snapshot_partner = None
     _snapshot_partner_supplier = None
     _snapshot_partner_supplier_present = False
+    # Legacy/ambiguous snapshot handling: if the snapshot contributor_source was
+    # normalized (missing/invalid), mark it so we do not silently reuse its
+    # frozen contributor list as if it were an authoritative invoice Sales Team
+    # allocation. Such records are flagged for review.
+    _ambiguous_legacy = bool(_snapshot and _snapshot.get("_ambiguous_legacy"))
     if _snapshot:
         contributor_source = _snapshot.get("contributor_source") or contributor_source
-        if _snapshot.get("contributors") is not None:
+        if _snapshot.get("contributors") is not None and not _ambiguous_legacy:
             contributors = list(_snapshot.get("contributors") or [])
+        # External Sales Partners are sourced exclusively from invoice_partner,
+        # never from the contributor list: drop any Sales Partner rows (legacy).
+        contributors = [
+            _rep for _rep in contributors
+            if (_rep.get("contributor_type") if isinstance(_rep, dict) else getattr(_rep, "contributor_type", "Sales Person")) != "Sales Partner"
+        ]
         # F-31/F-8: apply the frozen beneficiary-type gating to snapshot
         # contributors as well, so a frozen plan that only allows partners
         # does not generate internal entries (and vice versa).
         _filtered = []
         for _rep in contributors:
-            _ct = _rep.get("contributor_type") or "Sales Person"
+            _ct = _rep.get("contributor_type") or "Sales Person" if isinstance(_rep, dict) else (getattr(_rep, "contributor_type", "Sales Person") or "Sales Person")
             if _ct == "Sales Person" and not _allow_internal:
-                continue
-            if _ct == "Sales Partner" and not _allow_external:
                 continue
             _filtered.append(_rep)
         contributors = _filtered

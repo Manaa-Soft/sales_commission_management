@@ -64,6 +64,9 @@ def execute():
                     continue
                 inferred = _infer_contributor_source(parsed)
                 parsed["contributor_source"] = inferred
+                # Flag as ambiguous legacy so downstream engines do not silently
+                # reuse the old contributor list as an authoritative allocation.
+                parsed["_ambiguous_legacy"] = True
                 try:
                     frappe.db.set_value(
                         dt,

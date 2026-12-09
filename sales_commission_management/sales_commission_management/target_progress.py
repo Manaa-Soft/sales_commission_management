@@ -256,29 +256,26 @@ def _pct_or_none(value):
 
 
 def _plan_contributor_allocations(plan):
-    """Return sales-person and partner allocations from plan contributors."""
+    """Return sales-person allocations from plan contributors.
+
+    External Sales Partners are sourced exclusively from the Sales Invoice, so
+    any Sales Partner rows in Plan Contributors are ignored here.
+    """
     sp_out = {}
-    partner = None
     for pc in (plan.get("contributors") or []):
         ctype = (getattr(pc, "contributor_type", None) or "Sales Person").strip()
-        pct = _pct_or_none(getattr(pc, "split_percentage", None))
         if ctype == "Sales Partner":
-            spartner = (getattr(pc, "sales_partner", None) or "").strip()
-            if spartner:
-                partner = {
-                    "sales_partner": spartner,
-                    "allocated_percentage": pct,
-                    "allocation_source": "plan_contributor",
-                }
-        else:
-            sales_person = (getattr(pc, "sales_person", None) or "").strip()
-            if sales_person:
-                if pct is None:
-                    sp_out[sales_person] = None
-                else:
-                    prev = sp_out.get(sales_person)
-                    sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
-    return sp_out, partner
+            # Plan Contributors may only carry internal Sales Persons.
+            continue
+        pct = _pct_or_none(getattr(pc, "split_percentage", None))
+        sales_person = (getattr(pc, "sales_person", None) or "").strip()
+        if sales_person:
+            if pct is None:
+                sp_out[sales_person] = None
+            else:
+                prev = sp_out.get(sales_person)
+                sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
+    return sp_out, None
 
 
 def _load_invoice_attribution_snapshot(doc):
@@ -318,31 +315,30 @@ def _attribution_from_snapshot(snapshot):
     if not snapshot or not isinstance(snapshot, dict):
         return None
     sp_out = {}
-    partner = None
+    # External Sales Partners are sourced EXCLUSIVELY from the invoice-level
+    # snapshot field (invoice_partner). Any Sales Partner rows present in the
+    # contributor list (legacy data) are ignored so target progress and
+    # commission generation agree on the external beneficiary.
     for c in (snapshot.get("contributors") or []):
         if not isinstance(c, dict):
             continue
         ctype = (c.get("contributor_type") or "Sales Person").strip()
-        pct = _pct_or_none(c.get("allocated_percentage"))
         if ctype == "Sales Partner":
-            spartner = (c.get("sales_partner") or "").strip()
-            if spartner:
-                partner = {
-                    "sales_partner": spartner,
-                    "allocated_percentage": pct,
-                    "allocation_source": "snapshot_contributor",
-                }
-        else:
-            sales_person = (c.get("sales_person") or "").strip()
-            if sales_person:
-                if pct is None:
-                    sp_out[sales_person] = None
-                else:
-                    prev = sp_out.get(sales_person)
-                    sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
+            # Legacy contributor rows carrying an external partner are not
+            # authoritative; the invoice_partner field is the single source.
+            continue
+        pct = _pct_or_none(c.get("allocated_percentage"))
+        sales_person = (c.get("sales_person") or "").strip()
+        if sales_person:
+            if pct is None:
+                sp_out[sales_person] = None
+            else:
+                prev = sp_out.get(sales_person)
+                sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
 
     snap_partner = (snapshot.get("invoice_partner") or snapshot.get("sales_partner") or "").strip()
-    if not partner and snap_partner:
+    partner = None
+    if snap_partner:
         partner = {
             "sales_partner": snap_partner,
             "allocated_percentage": None,
@@ -359,6 +355,10 @@ def _resolve_source_attribution(doc, plan=None):
     rate as an allocated share percentage.
     """
     snapshot = _load_invoice_attribution_snapshot(doc)
+    # Ambiguous legacy snapshots are flagged for review and must not be
+    # silently reinterpreted as authoritative invoice Sales Team allocations.
+    if isinstance(snapshot, dict) and snapshot.get("_ambiguous_legacy"):
+        snapshot = None
     snap_attr = _attribution_from_snapshot(snapshot)
     if snap_attr:
         return snap_attr

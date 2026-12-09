@@ -39,18 +39,13 @@ def execute():
     if not frappe.db.has_column("Commission Plan", "contributor_source"):
         return
     all_plans = frappe.get_all("Commission Plan", pluck="name")
-    resolved = []
     for pname in all_plans:
         current = frappe.db.get_value("Commission Plan", pname, "contributor_source")
-        has_contribs = bool(
-            frappe.db.exists(
-                "Commission Contributor", {"parent": pname, "parenttype": "Commission Plan"}
-            )
-        )
         _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
         if current in (None, "") or current not in _allowed_cs:
             # Default to Sales Invoice Sales Team; Plan Contributors is an
-            # explicit, exceptional choice.
+            # explicit, exceptional choice. Ambiguous historical plans are
+            # preserved as-is and flagged for review via the audit report.
             inferred = "Sales Invoice Sales Team"
             frappe.db.set_value(
                 "Commission Plan",
@@ -60,6 +55,5 @@ def execute():
                 update_modified=False,
             )
             continue
-        # Do not auto-promote ambiguous plans to Plan Contributors: keep the
-        # recorded source (defaulting to Sales Invoice Sales Team).
+        # Keep the recorded source; do not auto-promote ambiguous plans.
     # Do not commit here; Frappe manages the transaction for patches/migrate.

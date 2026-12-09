@@ -72,7 +72,6 @@ class CommissionPlan(Document):
         # save lifecycle. Synchronise the Commission Rule basis fields here so
         # `basis` (authoritative) and `calculation_basis` can never disagree.
         synchronise_plan_rule_basis_fields(self)
-        self._validate_contributor_source()
         self._validate_no_removed_targets_with_progress_events()
         self._validate_target_rows()
         # Enforce a single plan-wide target configuration (metric, period, UOM).
@@ -164,14 +163,8 @@ class CommissionPlan(Document):
                 frappe.throw(_("Target row {0}: {1}").format(idx, msg))
 
     def _validate_contributor_source(self):
-        source = (getattr(self, "contributor_source", None) or "").strip()
-        _allowed = ("Sales Invoice Sales Team", "Plan Contributors", "No Internal Contributors")
-        if not source or source not in _allowed:
-            frappe.throw(_("Contributor Source is required."))
-        if source == "Plan Contributors" and not (self.get("contributors") or []):
-            frappe.throw(
-                _("Contributors table cannot be empty when Contributor Source is 'Plan Contributors'.")
-            )
+        # Backward-compatible alias; consolidated into _validate_contributor_configuration.
+        _validate_contributor_configuration(self)
 
 
 @frappe.whitelist()
