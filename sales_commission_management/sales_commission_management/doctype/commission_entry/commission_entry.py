@@ -1292,11 +1292,9 @@ def _load_invoice_attribution(doc, required=False):
         parsed.setdefault("contributor_source", None)
     _cs = parsed.get("contributor_source")
     if _cs not in _allowed_contributor_sources:
-        _contribs = parsed.get("contributors")
-        if isinstance(_contribs, list) and _contribs:
-            _inferred = "Plan Contributors"
-        else:
-            _inferred = "Sales Invoice Sales Team"
+        # Default to Sales Invoice Sales Team; do not infer Plan Contributors
+        # from the mere presence of contributor rows.
+        _inferred = "Sales Invoice Sales Team"
         frappe.log_error(
             "Normalizing invalid/missing contributor_source {0!r} to {1!r} in snapshot for {2}.".format(
                 _cs, _inferred, getattr(doc, "name", None)
@@ -1452,12 +1450,9 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     if contributor_source not in _allowed_cs:
         # Infer from existing contributor rows, mirroring the F-11 migration,
         # so un-migrated/legacy plans do not block invoice submission.
-        has_contribs = bool(
-            frappe.db.exists(
-                "Commission Contributor", {"parent": getattr(plan, "name", None), "parenttype": "Commission Plan"}
-            )
-        )
-        contributor_source = "Plan Contributors" if has_contribs else "Sales Invoice Sales Team"
+        # Default to Sales Invoice Sales Team; Plan Contributors is an explicit,
+        # exceptional choice and must not be inferred from contributor rows.
+        contributor_source = "Sales Invoice Sales Team"
         frappe.log_error(
             "Inferred contributor_source {0!r} for Commission Plan {1} (original {2!r}).".format(
                 contributor_source, getattr(plan, "name", None), getattr(plan, "contributor_source", None)

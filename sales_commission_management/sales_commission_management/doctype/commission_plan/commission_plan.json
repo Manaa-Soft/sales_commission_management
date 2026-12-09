@@ -240,8 +240,8 @@
       "label": "Contributor Source",
       "options": "Sales Invoice Sales Team\nPlan Contributors\nNo Internal Contributors",
       "default": "Sales Invoice Sales Team",
-      "description": "Select where internal contributors come from. Sales Invoice Sales Team is the default and uses the Sales Persons and allocation percentages on each invoice. Plan Contributors is an advanced fixed-beneficiary alternative and requires at least one configured row. No Internal Contributors disables the internal commission pool. Sales Partner attribution remains sourced independently from the Sales Invoice.",
-      "reqd": 1
+      "reqd": 1,
+      "description": "Determines who receives the internal commission pool. Sales Invoice Sales Team (default) uses the actual Sales Persons and percentages on each invoice. Plan Contributors uses the fixed people configured below and requires at least one configured row. No Internal Contributors generates no internal Sales Person commission. Sales Partner attribution remains sourced independently from the Sales Invoice."
     },
     {
       "fieldname": "contributors",

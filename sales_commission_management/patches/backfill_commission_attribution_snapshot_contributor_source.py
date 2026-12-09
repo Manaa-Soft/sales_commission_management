@@ -6,9 +6,8 @@ _ALLOWED = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contri
 
 
 def _infer_contributor_source(parsed):
-    contribs = parsed.get("contributors")
-    if isinstance(contribs, list) and contribs:
-        return "Plan Contributors"
+    # Default to Sales Invoice Sales Team; Plan Contributors is an explicit,
+    # exceptional choice and must not be inferred from contributor rows.
     return "Sales Invoice Sales Team"
 
 

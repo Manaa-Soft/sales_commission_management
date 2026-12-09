@@ -366,19 +366,14 @@ def _resolve_source_attribution(doc, plan=None):
     contributor_source = ((plan.get("contributor_source") if plan else None) or "").strip()
     _allowed_cs = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     if contributor_source not in _allowed_cs and plan is not None:
-        # Mirror commission_entry inference so a blank/legacy source resolves
-        # consistently in both commission generation and target attribution.
-        try:
-            has_contribs = bool(
-                frappe.db.exists(
-                    "Commission Contributor", {"parent": getattr(plan, "name", None), "parenttype": "Commission Plan"}
-                )
-            )
-        except Exception:
-            has_contribs = False
-        contributor_source = "Plan Contributors" if has_contribs else "Sales Invoice Sales Team"
+        # Default to Sales Invoice Sales Team (Plan Contributors is an
+        # explicit, exceptional choice).
+        contributor_source = "Sales Invoice Sales Team"
     if contributor_source == "Plan Contributors" and plan:
-        sp_out, partner = _plan_contributor_allocations(plan)
+        sp_out, _ = _plan_contributor_allocations(plan)
+        # Sales Partner attribution is sourced independently from the Sales
+        # Invoice, even for Plan Contributors plans.
+        partner = _source_sales_partner(doc)
         return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "plan_contributors"}
     if contributor_source == "No Internal Contributors":
         return {"sales_person_allocations": {}, "partner_info": _source_sales_partner(doc), "source": "no_internal_contributors"}
