@@ -3,6 +3,7 @@ from frappe.tests import IntegrationTestCase
 
 from sales_commission_management.sales_commission_management.doctype.commission_plan.commission_plan import (
     CommissionPlan,
+    _validate_contributor_configuration,
 )
 from sales_commission_management.sales_commission_management.doctype.commission_rule.commission_rule import (
     synchronise_plan_rule_basis_fields,
@@ -20,6 +21,78 @@ class TestCommissionPlan(IntegrationTestCase):
 
     def test_sync_helper_callable(self):
         self.assertTrue(callable(synchronise_plan_rule_basis_fields))
+
+    def test_contributor_source_defaults_to_invoice_sales_team_and_is_required(self):
+        meta = frappe.get_meta("Commission Plan")
+        source = meta.get_field("contributor_source")
+        contributors = meta.get_field("contributors")
+        self.assertIsNotNone(source)
+        self.assertEqual(source.default, "Sales Invoice Sales Team")
+        self.assertEqual(source.reqd, 1)
+        self.assertIsNotNone(contributors)
+        self.assertEqual(
+            contributors.depends_on,
+            "eval:doc.contributor_source=='Plan Contributors'",
+        )
+        self.assertEqual(
+            contributors.mandatory_depends_on,
+            "eval:doc.contributor_source=='Plan Contributors'",
+        )
+
+    def test_blank_contributor_source_is_rejected(self):
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            _validate_contributor_configuration({"contributor_source": "", "contributors": []})
+        self.assertIn("Contributor Source is required", str(ctx.exception))
+
+    def test_invoice_sales_team_source_does_not_require_plan_contributors(self):
+        _validate_contributor_configuration(
+            {"contributor_source": "Sales Invoice Sales Team", "contributors": []}
+        )
+
+    def test_no_internal_contributors_source_does_not_require_plan_contributors(self):
+        _validate_contributor_configuration(
+            {"contributor_source": "No Internal Contributors", "contributors": []}
+        )
+
+    def test_plan_contributors_rejects_empty_table(self):
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            _validate_contributor_configuration(
+                {"contributor_source": "Plan Contributors", "contributors": []}
+            )
+        self.assertIn("At least one Contributor is required", str(ctx.exception))
+
+    def test_plan_contributors_rejects_blank_beneficiary_row(self):
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            _validate_contributor_configuration(
+                {
+                    "contributor_source": "Plan Contributors",
+                    "contributors": [{"contributor_type": "Sales Person", "sales_person": ""}],
+                }
+            )
+        self.assertIn("Sales Person is required", str(ctx.exception))
+
+    def test_plan_contributors_accepts_valid_sales_person(self):
+        _validate_contributor_configuration(
+            {
+                "contributor_source": "Plan Contributors",
+                "contributors": [
+                    {"contributor_type": "Sales Person", "sales_person": "SP-TEST"}
+                ],
+            }
+        )
+
+    def test_plan_contributors_accepts_valid_sales_partner_without_changing_invoice_partner_path(self):
+        # Fixed contributors remain an advanced option; the invoice-level
+        # Sales Partner snapshot/generation path is separate and unchanged.
+        _validate_contributor_configuration(
+            {
+                "contributor_source": "Plan Contributors",
+                "contributors": [
+                    {"contributor_type": "Sales Partner", "sales_partner": "PARTNER-TEST"}
+                ],
+            }
+        )
+
 
     def test_plan_sync_net_profit(self):
         # Simulate a parent plan with a conflicting child rule and verify the

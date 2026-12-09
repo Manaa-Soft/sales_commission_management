@@ -11,8 +11,62 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 )
 
 
+_ALLOWED_CONTRIBUTOR_SOURCES = (
+    "Sales Invoice Sales Team",
+    "Plan Contributors",
+    "No Internal Contributors",
+)
+
+
+def _validate_contributor_configuration(plan):
+    """Validate how a Commission Plan resolves its transaction beneficiaries."""
+    source = (plan.get("contributor_source") or "").strip()
+    if not source:
+        frappe.throw(_("Contributor Source is required."))
+    if source not in _ALLOWED_CONTRIBUTOR_SOURCES:
+        frappe.throw(_("Invalid Contributor Source: {0}.").format(source))
+
+    if source != "Plan Contributors":
+        return
+
+    contributors = plan.get("contributors") or []
+    if not contributors:
+        frappe.throw(
+            _("At least one Contributor is required when Contributor Source is Plan Contributors.")
+        )
+
+    for index, row in enumerate(contributors, start=1):
+        contributor_type = (row.get("contributor_type") or "Sales Person").strip()
+        sales_person = row.get("sales_person")
+        sales_partner = row.get("sales_partner")
+
+        if contributor_type == "Sales Person":
+            if not sales_person:
+                frappe.throw(
+                    _("Contributor row {0}: Sales Person is required.").format(index)
+                )
+            if sales_partner:
+                frappe.throw(
+                    _("Contributor row {0}: select either a Sales Person or a Sales Partner, not both.").format(index)
+                )
+        elif contributor_type == "Sales Partner":
+            if not sales_partner:
+                frappe.throw(
+                    _("Contributor row {0}: Sales Partner is required.").format(index)
+                )
+            if sales_person:
+                frappe.throw(
+                    _("Contributor row {0}: select either a Sales Person or a Sales Partner, not both.").format(index)
+                )
+        else:
+            frappe.throw(
+                _("Contributor row {0}: invalid Contributor Type {1}.").format(index, contributor_type)
+            )
+
+
 class CommissionPlan(Document):
     def validate(self):
+        _validate_contributor_configuration(self)
         # Frappe runs validate() on the parent document only; child table rows'
         # custom validate() methods are not invoked during the normal parent
         # save lifecycle. Synchronise the Commission Rule basis fields here so
