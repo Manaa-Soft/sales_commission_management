@@ -1290,11 +1290,12 @@ def _load_invoice_attribution(doc, required=False):
         frappe.throw(_("Commission attribution snapshot for {0} is missing earning_event.").format(getattr(doc, "name", None)))
     # contributor_source (F-20). Normalize legacy/invalid values instead of
     # rejecting the whole snapshot. Existing snapshots may carry a missing,
-    # empty, or legacy contributor_source (e.g. from an older schema). Infer
-    # the intended source from the frozen contributor list so downstream
-    # generation and target-progress reconciliation can proceed. This keeps
-    # the fail-closed contract for genuinely corrupt payloads while not
-    # blocking invoices whose only defect is a stale contributor_source.
+    # empty, or legacy contributor_source (e.g. from an older schema). Default
+    # to Sales Invoice Sales Team (do not infer from the frozen contributor
+    # list) so downstream generation and target-progress reconciliation can
+    # proceed. This keeps the fail-closed contract for genuinely corrupt
+    # payloads while not blocking invoices whose only defect is a stale
+    # contributor_source.
     if "contributor_source" not in parsed or parsed.get("contributor_source") is None:
         parsed.setdefault("contributor_source", None)
     _cs = parsed.get("contributor_source")
@@ -1496,6 +1497,15 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
               "Cannot generate On Payment commission without the frozen "
               "attribution.").format(getattr(doc, "name", None))
         )
+    # Fail closed on ambiguous legacy snapshots: an ambiguous historical
+    # attribution must be reviewed and resolved before commission generation.
+    # Do not silently substitute current Sales Team / plan data.
+    if _requires_snapshot and isinstance(_snapshot, dict) and _snapshot.get("_ambiguous_legacy"):
+        frappe.throw(
+            _("Commission attribution snapshot for {0} is ambiguous. "
+              "Review and resolve the historical attribution before "
+              "generating commission entries.").format(getattr(doc, "name", None))
+        )
     _effective_plan = plan
     if _snapshot and _snapshot.get("plan"):
         try:
@@ -1681,6 +1691,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         invoice_partner_rate = flt(invoice_partner_rate)
     if invoice_partner_rate_source is None:
         invoice_partner_rate_source = "Sales Partner Master" if external_partner else "Commission Rule"
+
+
     # Respect Beneficiary Type: an external partner on the invoice does not
     # generate commission for a Sales Person-only plan, and vice versa.
     _effective_external = external_partner if _allow_external else None
@@ -5512,4 +5524,58 @@ def get_or_create_collection_event(event_data):
             else:
                 raise
 
+
+
+
+def audit_ambiguous_attribution_snapshots():
+    """Read-only audit of Sales/POS Invoices with ambiguous legacy attribution.
+
+    Returns a list of dicts (never mutates). Each row describes an invoice whose
+    frozen commission attribution snapshot was flagged ``_ambiguous_legacy``
+    during normalization (missing or invalid ``contributor_source``).
+
+    Fields: source_doctype, source_document, commission_plan, original_source,
+    review_status.
+    """
+    rows = []
+    for dt in ("Sales Invoice", "POS Invoice"):
+        try:
+            has_col = bool(frappe.db.has_column(dt, "commission_attribution_snapshot"))
+        except Exception:
+            has_col = False
+        if not has_col:
+            continue
+        try:
+            docs = frappe.get_all(
+                dt,
+                fields=["name", "commission_attribution_snapshot"],
+                filters={"commission_attribution_snapshot": ["not in", ["", None]]},
+            )
+        except Exception:
+            docs = []
+        for d in docs or []:
+            raw = d.get("commission_attribution_snapshot")
+            if not raw:
+                continue
+            try:
+                parsed = frappe.parse_json(raw)
+            except Exception:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            if not parsed.get("_ambiguous_legacy"):
+                continue
+            rows.append({
+                "source_doctype": dt,
+                "source_document": d.get("name"),
+                "commission_plan": parsed.get("plan"),
+                "original_source": "Missing or invalid",
+                "review_status": "Unresolved",
+            })
+    return rows
+
+
+get_ambiguous_attribution_audit = audit_ambiguous_attribution_snapshots
+list_ambiguous_attribution_snapshots = audit_ambiguous_attribution_snapshots
+audit_ambiguous_legacy_snapshots = audit_ambiguous_attribution_snapshots
 

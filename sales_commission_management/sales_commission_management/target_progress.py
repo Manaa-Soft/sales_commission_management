@@ -336,7 +336,11 @@ def _attribution_from_snapshot(snapshot):
                 prev = sp_out.get(sales_person)
                 sp_out[sales_person] = (None if prev is None and sales_person in sp_out else flt(prev or 0.0) + pct)
 
-    snap_partner = (snapshot.get("invoice_partner") or snapshot.get("sales_partner") or "").strip()
+    if "invoice_partner" in snapshot:
+        snap_partner = (snapshot.get("invoice_partner") or "").strip()
+    else:
+        # Compatibility with older snapshots that used the legacy key.
+        snap_partner = (snapshot.get("sales_partner") or "").strip()
     partner = None
     if snap_partner:
         partner = {
@@ -355,10 +359,17 @@ def _resolve_source_attribution(doc, plan=None):
     rate as an allocated share percentage.
     """
     snapshot = _load_invoice_attribution_snapshot(doc)
-    # Ambiguous legacy snapshots are flagged for review and must not be
-    # silently reinterpreted as authoritative invoice Sales Team allocations.
+    # Ambiguous legacy snapshots are flagged for review. Do not silently
+    # reinterpret them as authoritative invoice Sales Team allocations, and
+    # do not silently fall back to live/plan attribution. Surface an explicit
+    # unresolved/review outcome instead.
     if isinstance(snapshot, dict) and snapshot.get("_ambiguous_legacy"):
-        snapshot = None
+        return {
+            "sales_person_allocations": {},
+            "partner_info": None,
+            "source": "ambiguous_unresolved",
+            "_ambiguous_legacy": True,
+        }
     snap_attr = _attribution_from_snapshot(snapshot)
     if snap_attr:
         return snap_attr

@@ -15,8 +15,9 @@ def execute():
     """Normalize invalid/missing contributor_source in frozen attribution snapshots.
 
     Idempotent: only rewrites snapshots whose contributor_source is missing
-    or not one of the allowed values. Infers the intended source from the
-    frozen contributor list. Never changes other snapshot fields.
+    or not one of the allowed values. Defaults to Sales Invoice Sales Team;
+    does not infer the source from the frozen contributor list. Never changes
+    other snapshot fields.
     """
     failed = []
     for dt in ("Sales Invoice", "POS Invoice"):
