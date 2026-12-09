@@ -1361,10 +1361,17 @@ def _load_invoice_attribution(doc, required=False):
             _c.setdefault("supplier_mapping_frozen", 1)
     if "invoice_partner_supplier" in parsed:
         parsed.setdefault("invoice_partner_supplier_mapping_frozen", 1)
-    # Required payload fields.
+    # Required payload fields. ``invoice_partner`` is legitimately ``None``
+    # when an invoice has no external Sales Partner, so only its key presence
+    # is required; the other fields must also carry a non-null value.
     if _run_mandatory:
         for _field in ("schema_version", "earning_event", "contributor_source", "contributors", "invoice_partner", "invoice_partner_rate", "plan"):
-            if _field not in parsed or parsed.get(_field) is None:
+            if _field not in parsed:
+                frappe.throw(
+                    _("Commission attribution snapshot for {0} is incomplete "
+                      "(missing {1}).").format(getattr(doc, "name", None), _field)
+                )
+            if _field != "invoice_partner" and parsed.get(_field) is None:
                 frappe.throw(
                     _("Commission attribution snapshot for {0} is incomplete "
                       "(missing {1}).").format(getattr(doc, "name", None), _field)
@@ -1382,6 +1389,14 @@ def _load_invoice_attribution(doc, required=False):
             _rate = None
         if _rate is None or _rate < 0 or _rate > 100:
             frappe.throw(_("Invalid invoice_partner_rate in snapshot for {0}.").format(getattr(doc, "name", None)))
+        # invoice_partner, when present, must reference an existing Sales Partner.
+        _ip = parsed.get("invoice_partner")
+        if _ip not in (None, ""):
+            if not frappe.db.exists("Sales Partner", _ip):
+                frappe.throw(
+                    _("Invalid Sales Partner in commission attribution snapshot "
+                      "for {0}.").format(getattr(doc, "name", None))
+                )
         if not parsed.get("plan"):
             frappe.throw(_("Commission attribution snapshot for {0} is missing plan.").format(getattr(doc, "name", None)))
     return parsed
