@@ -64,6 +64,9 @@ def execute():
                 if cs in _ALLOWED:
                     continue
                 inferred = _infer_contributor_source(parsed)
+                # Preserve the original invalid/missing contributor_source value
+                # so audits can review what was replaced.
+                parsed["_original_contributor_source"] = cs
                 parsed["contributor_source"] = inferred
                 # Flag as ambiguous legacy so downstream engines do not silently
                 # reuse the old contributor list as an authoritative allocation.

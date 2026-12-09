@@ -762,6 +762,15 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
         if not plan or not targets:
             continue
         attribution = _resolve_source_attribution(doc, plan=plan)
+        if isinstance(attribution, dict) and (
+            attribution.get("source") == "ambiguous_unresolved"
+            or attribution.get("_ambiguous_legacy")
+        ):
+            frappe.throw(
+                _("Commission attribution snapshot for {0} is ambiguous/unresolved. "
+                  "Review and resolve the historical attribution before generating "
+                  "target progress.").format(getattr(doc, "name", None))
+            )
         sp_allocs = attribution.get("sales_person_allocations") or {}
         partner_info = attribution.get("partner_info")
         for item in (doc.get("items") or []):
@@ -1276,6 +1285,15 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
         if not plan or not targets:
             continue
         attribution = _resolve_source_attribution(invoice, plan=plan)
+        if isinstance(attribution, dict) and (
+            attribution.get("source") == "ambiguous_unresolved"
+            or attribution.get("_ambiguous_legacy")
+        ):
+            frappe.throw(
+                _("Commission attribution snapshot for {0} is ambiguous/unresolved. "
+                  "Review and resolve the historical attribution before generating "
+                  "target progress.").format(getattr(invoice, "name", None))
+            )
         sp_allocs = attribution.get("sales_person_allocations") or {}
         partner_info = attribution.get("partner_info")
 

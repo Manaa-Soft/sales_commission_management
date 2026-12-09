@@ -1305,6 +1305,9 @@ def _load_invoice_attribution(doc, required=False):
         # ambiguous/legacy so downstream engines do not silently reuse its old
         # contributor list as an authoritative invoice Sales Team allocation.
         _inferred = "Sales Invoice Sales Team"
+        # Preserve the original invalid/missing contributor_source value so
+        # audits and migration review can see what was replaced.
+        parsed["_original_contributor_source"] = _cs
         frappe.log_error(
             "Normalizing invalid/missing contributor_source {0!r} to {1!r} in snapshot for {2}; "
             "record flagged as ambiguous legacy (contributors not reused).".format(
@@ -1498,9 +1501,10 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
               "attribution.").format(getattr(doc, "name", None))
         )
     # Fail closed on ambiguous legacy snapshots: an ambiguous historical
-    # attribution must be reviewed and resolved before commission generation.
-    # Do not silently substitute current Sales Team / plan data.
-    if _requires_snapshot and isinstance(_snapshot, dict) and _snapshot.get("_ambiguous_legacy"):
+    # attribution must be reviewed and resolved before commission generation,
+    # regardless of earning event, so commission entries and target progress
+    # cannot silently use different attribution sources.
+    if isinstance(_snapshot, dict) and _snapshot.get("_ambiguous_legacy"):
         frappe.throw(
             _("Commission attribution snapshot for {0} is ambiguous. "
               "Review and resolve the historical attribution before "
@@ -5528,21 +5532,28 @@ def get_or_create_collection_event(event_data):
 
 
 def audit_ambiguous_attribution_snapshots():
-    """Read-only audit of Sales/POS Invoices with ambiguous legacy attribution.
+    """Read-only audit of Sales/POS Invoices with ambiguous/invalid attribution.
 
     Returns a list of dicts (never mutates). Each row describes an invoice whose
-    frozen commission attribution snapshot was flagged ``_ambiguous_legacy``
-    during normalization (missing or invalid ``contributor_source``).
+    frozen commission attribution snapshot is ambiguous, invalid, malformed, or
+    unreadable.
+
+    A snapshot is considered ambiguous when it carries the ``_ambiguous_legacy``
+    marker or its ``contributor_source`` is missing/invalid (not one of the
+    allowed values). Malformed/unreadable snapshots are included with an
+    ``Unreadable`` review status. Database read failures are re-raised so they
+    are not mistaken for a clean audit.
 
     Fields: source_doctype, source_document, commission_plan, original_source,
     review_status.
     """
+    _ALLOWED_CS = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
     rows = []
     for dt in ("Sales Invoice", "POS Invoice"):
         try:
             has_col = bool(frappe.db.has_column(dt, "commission_attribution_snapshot"))
         except Exception:
-            has_col = False
+            raise
         if not has_col:
             continue
         try:
@@ -5552,24 +5563,42 @@ def audit_ambiguous_attribution_snapshots():
                 filters={"commission_attribution_snapshot": ["not in", ["", None]]},
             )
         except Exception:
-            docs = []
-        for d in docs or []:
+            raise
+        for d in (docs or []):
             raw = d.get("commission_attribution_snapshot")
             if not raw:
                 continue
             try:
                 parsed = frappe.parse_json(raw)
             except Exception:
+                rows.append({
+                    "source_doctype": dt,
+                    "source_document": d.get("name"),
+                    "commission_plan": None,
+                    "original_source": raw,
+                    "review_status": "Unreadable",
+                })
                 continue
             if not isinstance(parsed, dict):
+                rows.append({
+                    "source_doctype": dt,
+                    "source_document": d.get("name"),
+                    "commission_plan": None,
+                    "original_source": raw,
+                    "review_status": "Unreadable",
+                })
                 continue
-            if not parsed.get("_ambiguous_legacy"):
+            is_ambiguous = bool(parsed.get("_ambiguous_legacy")) or (
+                parsed.get("contributor_source") not in _ALLOWED_CS
+            )
+            if not is_ambiguous:
                 continue
+            original_source = parsed.get("_original_contributor_source", parsed.get("contributor_source"))
             rows.append({
                 "source_doctype": dt,
                 "source_document": d.get("name"),
                 "commission_plan": parsed.get("plan"),
-                "original_source": "Missing or invalid",
+                "original_source": original_source,
                 "review_status": "Unresolved",
             })
     return rows
