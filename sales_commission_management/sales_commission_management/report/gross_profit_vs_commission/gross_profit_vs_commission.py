@@ -56,6 +56,18 @@ def get_columns():
             "fieldtype": "Percent",
             "width": 130,
         },
+        {
+            "fieldname": "cost_source",
+            "label": _("Cost Source"),
+            "fieldtype": "Data",
+            "width": 140,
+        },
+        {
+            "fieldname": "cost_status",
+            "label": _("Cost Status"),
+            "fieldtype": "Data",
+            "width": 110,
+        },
     ]
 
 
@@ -88,29 +100,42 @@ def get_data(filters):
             "source_name",
             "company_basis_amount",
             "earned_commission",
+            "calculation_snapshot",
         ],
         limit_page_length=0,
     )
 
-    # Derive sales (and COGS) from the source Sales Invoice item so the GP %
-    # is meaningful. company_basis_amount is GP for Gross Profit basis. Dedupe
-    # by source_row so multi-beneficiary splits do not repeat the invoice value.
-    seen_rows = set()
+    # Derive sales (and COGS) from the source invoice item so GP % is meaningful.
+    # Dedupe by source identity so multi-beneficiary splits do not repeat values.
     source_sales = {}
+    source_cost_meta = {}
     for r in rows:
         sr = r.source_row
-        if sr and sr not in seen_rows:
-            seen_rows.add(sr)
+        sdt = r.source_doctype or "Sales Invoice"
+        sn = r.source_name
+        key = (sdt, sn, sr)
+        if sr and key not in source_sales:
+            base_net = None
+            item_dt = "POS Invoice Item" if sdt == "POS Invoice" else "Sales Invoice Item"
             try:
-                base_net = frappe.get_cached_value(
-                    "Sales Invoice Item", sr, "base_net_amount"
-                )
+                base_net = frappe.get_cached_value(item_dt, sr, "base_net_amount")
             except Exception:
                 base_net = None
-            source_sales[sr] = flt(base_net) if base_net is not None else 0.0
+            source_sales[key] = flt(base_net) if base_net is not None else 0.0
+        if key not in source_cost_meta:
+            meta = {"cost_source": None, "cost_status": None}
+            snap = getattr(r, "calculation_snapshot", None)
+            if snap:
+                try:
+                    parsed = frappe.parse_json(snap)
+                    cr = (parsed or {}).get("cost_resolution") or {}
+                    meta["cost_source"] = cr.get("source")
+                    meta["cost_status"] = cr.get("resolution_status")
+                except Exception:
+                    pass
+            source_cost_meta[key] = meta
 
     agg = {}
-    seen_sales_keys = set()
     seen_gp_keys = set()
     for r in rows:
         key = r.item_group or _("(none)")
@@ -122,16 +147,14 @@ def get_data(filters):
                 "cogs": 0.0,
                 "gp": 0.0,
                 "commission": 0.0,
-                "sales_rows": set(),
+                "sales_keys": set(),
                 "gp_keys": set(),
+                "cost_sources": set(),
+                "cost_statuses": set(),
             },
         )
-        # Commission is summed across all beneficiaries (multi-beneficiary
-        # splits are legitimate separate commissions on the same invoice row).
+        # Commission is summed across all beneficiaries.
         a["commission"] += flt(r.earned_commission)
-        # Gross Profit (company_basis_amount) is a property of the underlying
-        # invoice row, not of the beneficiary. Dedupe by source identity so
-        # multiple beneficiaries on the same row do not multiply it.
         src_key = (
             getattr(r, "source_doctype", None),
             getattr(r, "source_name", None),
@@ -141,10 +164,14 @@ def get_data(filters):
             seen_gp_keys.add(src_key)
             a["gp"] += flt(r.company_basis_amount)
             a["gp_keys"].add(src_key)
-        sr = r.source_row
-        if sr and sr not in a["sales_rows"]:
-            a["sales_rows"].add(sr)
-            a["sales"] += source_sales.get(sr, 0.0)
+            meta = source_cost_meta.get(src_key) or {}
+            if meta.get("cost_source"):
+                a["cost_sources"].add(meta.get("cost_source"))
+            if meta.get("cost_status"):
+                a["cost_statuses"].add(meta.get("cost_status"))
+        if src_key not in a["sales_keys"]:
+            a["sales_keys"].add(src_key)
+            a["sales"] += source_sales.get(src_key, 0.0)
 
     data = []
     for a in agg.values():
@@ -164,6 +191,8 @@ def get_data(filters):
                 "gp_pct": flt(gp_pct, 2),
                 "commission": flt(a["commission"], 2),
                 "commission_pct_gp": flt(comm_pct, 2),
+                "cost_source": ", ".join(sorted(a.get("cost_sources") or [])) or None,
+                "cost_status": ", ".join(sorted(a.get("cost_statuses") or [])) or None,
             }
         )
     data.sort(key=lambda d: d["gp"], reverse=True)

@@ -200,6 +200,15 @@ def _resolve_posted_cost(item, company, company_currency, doc=None):
     return resolve_posted_cost(item, company, company_currency, doc=doc)
 
 
+def _resolve_posted_cost_result(item, company, company_currency, doc=None):
+    """Structured resolver wrapper (status/source/reason/inputs)."""
+    from sales_commission_management.sales_commission_management.target_performance import (
+        resolve_posted_cost_result,
+    )
+
+    return resolve_posted_cost_result(item, company, company_currency, doc=doc)
+
+
 def _normalize_cost_snapshot(cost_snapshot, expected_currency=None):
     """Normalize a frozen/live cost snapshot to a structured contract.
 
@@ -347,6 +356,22 @@ def _resolve_cost_for_item(item, doc, company_currency, cost_snapshot=None, requ
             "inputs": {"row": getattr(item, "name", None), "item_code": getattr(item, "item_code", None)},
         }
     try:
+        structured = _resolve_posted_cost_result(item, getattr(doc, "company", None), company_currency, doc=doc)
+        if isinstance(structured, dict) and structured.get("resolution_status") in ("Resolved", "Unresolved", "Error"):
+            out = {
+                "amount_company": (flt(structured.get("amount_company"), 6) if structured.get("amount_company") is not None else None),
+                "currency": structured.get("currency") or company_currency,
+                "source": structured.get("source") or "ERPNext-compatible resolver",
+                "resolution_status": structured.get("resolution_status"),
+                "reason_code": structured.get("reason_code"),
+                "posting_date": str(getattr(doc, "posting_date", None) or ""),
+                "inputs": structured.get("inputs") if isinstance(structured.get("inputs"), dict) else {"row": getattr(item, "name", None), "item_code": getattr(item, "item_code", None)},
+            }
+            # normalize missing amount on resolved
+            if out["resolution_status"] == "Resolved" and out["amount_company"] is None:
+                out["resolution_status"] = "Unresolved"
+                out["reason_code"] = out["reason_code"] or "resolved_missing_amount"
+            return out
         amount = _resolve_posted_cost(item, getattr(doc, "company", None), company_currency, doc=doc)
     except Exception:
         frappe.log_error(frappe.get_traceback(), "Commission Cost Resolution Error")

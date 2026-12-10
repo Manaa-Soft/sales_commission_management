@@ -20,6 +20,14 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 18:35 - ERPNext GP parity pass (safe resolver improvements)
+- target_performance.py: added structured `resolve_posted_cost_result()` (source/status/reason/inputs) + numeric wrapper; SLE resolver now uses ERPNext-style previous-stock-value proportional logic with valuation fallback when previous value is falsy.
+- target_performance.py: added DN SI aggregate fallback and SO-linked DN aggregate fallback; explicit fail-closed for drop-ship (`delivered_by_supplier`) and bundle rows; non-stock no `nowdate()` fallback; incoming-rate adapter classifies import/runtime errors as Error.
+- commission_entry.py: live cost resolution now consumes structured resolver result (preserves real source/reason/inputs in frozen/snapshot provenance).
+- gross_profit_vs_commission.py: source-aware SI/POS lookup, full source-identity dedupe, and cost source/status columns from `calculation_snapshot.cost_resolution`.
+- Validation: py_compile passed (target_performance.py, commission_entry.py, report). No bench differential tests run.
+- Commit: (pending)
+
 ### 18:05 - Phase 0 hotfix: pass cost_result on internal Sales Person insert
 - commission_entry.py: internal Sales Person `_insert_entry()` now passes `cost_snapshot` + `cost_result` (same row-resolved result) preventing missing/mismatched frozen COGS/provenance for internal beneficiaries.
 - Added regression guard in `test_phase0_cost_snapshot_hardening.py` (compiled; not bench-run).

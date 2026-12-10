@@ -136,27 +136,107 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
 
 
 def _sum_outgoing_sle_cost(filters):
-    """Sum outgoing SLE stock value for an exact voucher detail row."""
+    """Backward-compat numeric wrapper (exact outgoing SLE row)."""
+    res = _resolve_outgoing_sle_cost(filters)
+    if not isinstance(res, dict):
+        return None
+    if res.get("resolution_status") == "Resolved" and res.get("amount_company") is not None:
+        return flt(res.get("amount_company"), 6)
+    if res.get("resolution_status") == "Error":
+        raise RuntimeError(res.get("reason_code") or "sle_cost_error")
+    return None
+
+
+def _resolve_outgoing_sle_cost(filters, row_qty=None, company=None, voucher_no=None, source_doctype=None, row=None):
+    """ERPNext-style SLE buying amount for an exact voucher detail row.
+
+    Mirrors Gross Profit selection: descending posting_datetime, creation;
+    setdefault first match per (voucher_type, voucher_no, voucher_detail_no).
+    If previous stock value is falsy, fall back to valuation/avg-buying-rate.
+    Returns structured result.
+    """
     try:
         sle_rows = frappe.get_all(
             "Stock Ledger Entry",
             filters=filters,
-            fields=["stock_value_difference", "actual_qty"],
+            fields=["name", "stock_value", "stock_value_difference", "actual_qty", "posting_datetime", "creation", "warehouse", "voucher_type", "voucher_no", "voucher_detail_no", "item_code"],
+            order_by="posting_datetime desc, creation desc",
         )
     except Exception:
         frappe.log_error(frappe.get_traceback(), "sum_outgoing_sle_cost")
         raise
 
-    total_cost = 0.0
-    found = False
-    for r in sle_rows or []:
-        if flt(r.get("actual_qty")) >= 0:
-            continue
-        total_cost += abs(flt(r.get("stock_value_difference")))
-        found = True
-    if not found:
-        return None
-    return flt(total_cost, 6)
+    rows = [r for r in (sle_rows or []) if flt((r or {}).get("actual_qty")) < 0]
+    if not rows:
+        return {"resolution_status": "Unresolved", "reason_code": "sle_not_found", "amount_company": None, "source": "sle"}
+
+    sle = rows[0]
+    qty_basis = abs(flt(row_qty)) if row_qty is not None else abs(flt(sle.get("actual_qty")))
+    if not qty_basis:
+        qty_basis = abs(flt(sle.get("actual_qty")))
+
+    prev_stock_value = None
+    try:
+        prev_rows = frappe.get_all(
+            "Stock Ledger Entry",
+            filters={
+                "item_code": sle.get("item_code"),
+                "warehouse": sle.get("warehouse"),
+                "is_cancelled": 0,
+            },
+            fields=["name", "stock_value", "posting_datetime", "creation"],
+            order_by="posting_datetime desc, creation desc",
+            limit_page_length=200,
+        )
+        found_idx = None
+        for i, pr in enumerate(prev_rows or []):
+            if pr.get("name") == sle.get("name"):
+                found_idx = i
+                break
+        if found_idx is not None and len(prev_rows) > found_idx + 1:
+            prev_stock_value = flt((prev_rows[found_idx + 1] or {}).get("stock_value"))
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "resolve_outgoing_sle_cost previous_sle")
+        raise
+
+    if prev_stock_value:
+        sle_qty = abs(flt(sle.get("actual_qty")))
+        if not sle_qty:
+            return {"resolution_status": "Unresolved", "reason_code": "sle_zero_qty", "amount_company": None, "source": "sle"}
+        amount = abs(flt(prev_stock_value) - flt(sle.get("stock_value"))) * flt(qty_basis) / sle_qty
+        return {
+            "resolution_status": "Resolved",
+            "amount_company": flt(amount, 6),
+            "source": "sle",
+            "reason_code": None,
+            "inputs": {
+                "sle": sle.get("name"),
+                "previous_stock_value": prev_stock_value,
+                "sle_stock_value": flt(sle.get("stock_value")),
+                "sle_qty": sle_qty,
+                "row_qty": qty_basis,
+                "warehouse": sle.get("warehouse"),
+            },
+        }
+
+    # Falsy previous stock value => valuation fallback (ERPNext get_average_buying_rate).
+    if row is not None and company and voucher_no and source_doctype:
+        amount = _historical_valuation_cost(row, company, None, voucher_no, source_doctype)
+        if amount is not None:
+            return {
+                "resolution_status": "Resolved",
+                "amount_company": flt(amount, 6),
+                "source": "valuation_fallback",
+                "reason_code": "previous_stock_value_falsy",
+                "inputs": {"sle": sle.get("name"), "warehouse": sle.get("warehouse"), "row_qty": qty_basis},
+            }
+    return {
+        "resolution_status": "Unresolved",
+        "reason_code": "previous_stock_value_falsy_no_valuation",
+        "amount_company": None,
+        "source": "sle",
+        "inputs": {"sle": sle.get("name"), "warehouse": sle.get("warehouse"), "row_qty": qty_basis},
+    }
 
 
 def _posting_datetime_for_item(item, voucher_no, source_doctype):
@@ -196,6 +276,29 @@ def _stock_qty_for_item(item):
     return qty
 
 
+def _erpnext_incoming_rate(args):
+    """Adapter around ERPNext private _get_incoming_rate.
+
+    Returns (rate, error_reason). rate is numeric (including 0) on success.
+    On import/signature/runtime failure returns (None, reason) so callers can
+    classify as Error (not not-found). Missing inputs are handled by caller.
+    """
+    try:
+        from erpnext.stock.utils import _get_incoming_rate
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost incoming_rate_import")
+        return None, "incoming_rate_import_error"
+    try:
+        rate = _get_incoming_rate(args)
+        if rate is None:
+            # None means unavailable; caller decides unresolved vs error context.
+            return None, "incoming_rate_unavailable"
+        return flt(rate), None
+    except Exception:
+        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost historical_valuation")
+        return None, "incoming_rate_runtime_error"
+
+
 def _historical_valuation_cost(item, company, company_currency, voucher_no, source_doctype):
     """ERPNext-compatible historical valuation fallback for stock items.
 
@@ -214,39 +317,32 @@ def _historical_valuation_cost(item, company, company_currency, voucher_no, sour
     qty = _stock_qty_for_item(item)
     if not qty:
         return None
-    try:
-        from erpnext.stock.utils import _get_incoming_rate
-    except Exception:
+    args = frappe._dict(
+        {
+            "item_code": item_code,
+            "warehouse": warehouse,
+            "posting_date": posting_date,
+            "posting_time": posting_time,
+            "voucher_type": source_doctype or "Sales Invoice",
+            "voucher_no": voucher_no,
+            "qty": qty,
+            "company": company,
+            "allow_zero_valuation": True,
+        }
+    )
+    if getattr(item, "serial_and_batch_bundle", None):
+        args.serial_and_batch_bundle = item.serial_and_batch_bundle
+    if getattr(item, "batch_no", None):
+        args.batch_no = item.batch_no
+    if getattr(item, "serial_no", None):
+        args.serial_no = item.serial_no
+    rate, err = _erpnext_incoming_rate(args)
+    if err == "incoming_rate_unavailable":
         return None
-    try:
-        args = frappe._dict(
-            {
-                "item_code": item_code,
-                "warehouse": warehouse,
-                "posting_date": posting_date,
-                "posting_time": posting_time,
-                "voucher_type": source_doctype or "Sales Invoice",
-                "voucher_no": voucher_no,
-                "qty": qty,
-                "company": company,
-                "allow_zero_valuation": True,
-            }
-        )
-        if getattr(item, "serial_and_batch_bundle", None):
-            args.serial_and_batch_bundle = item.serial_and_batch_bundle
-        if getattr(item, "batch_no", None):
-            args.batch_no = item.batch_no
-        if getattr(item, "serial_no", None):
-            args.serial_no = item.serial_no
-        rate = flt(_get_incoming_rate(args))
-        # ERPNext's Gross Profit calls _get_incoming_rate with
-        # allow_zero_valuation=True and accepts a resolved zero rate as a
-        # valid (zero) buying cost. Only missing inputs fail closed (None);
-        # resolver failures must propagate as Error, not not_found.
-        return flt(qty * rate, 6)
-    except Exception:
-        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost historical_valuation")
-        raise
+    if err:
+        raise RuntimeError(err)
+    # Legitimate zero is accepted (allow_zero_valuation=True).
+    return flt(qty * flt(rate), 6)
 
 
 def _last_purchase_rate(item_code, project, cost_center, to_date):
@@ -293,46 +389,70 @@ def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_
     posting_date, _ = _posting_datetime_for_item(item, voucher_no, getattr(item, "source_doctype", None) or "Sales Invoice")
     to_date = posting_date
     if not to_date:
-        try:
-            to_date = frappe.utils.nowdate()
-        except Exception:
-            return None
+        # Invoice-time snapshot policy: no nowdate() fallback.
+        return None
     rate = _last_purchase_rate(item_code, project, cost_center, to_date)
     if not rate or rate <= 0:
         return None
+    # ERPNext uses stock-UOM row qty; _stock_qty_for_item prefers stock_qty.
     qty = _stock_qty_for_item(item)
     if not qty:
         return None
     return flt(qty * rate, 6)
 
 
-def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
-    """Resolve actual posted COGS for a Sales/POS Invoice Item row.
+def _cost_result(status, amount=None, source="ERPNext-compatible resolver", reason=None, inputs=None, currency=None):
+    return {
+        "resolution_status": status,
+        "amount_company": (flt(amount, 6) if amount is not None else None),
+        "source": source,
+        "reason_code": reason,
+        "inputs": inputs or {},
+        "currency": currency,
+    }
 
-    Priority: exact outgoing SLE -> linked Delivery Note SLE -> ERPNext historical
-    valuation (FIFO/Moving Average/etc. at original invoice date/time) ->
-    non-stock last purchase rate (project/cost center). Returns None (fail
-    closed) when no resolvable posted/valuation source exists.
+
+def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
+    """Structured ERPNext-compatible COGS resolver for a Sales/POS Invoice Item row.
+
+    Status: Resolved | Unresolved | Error. Amount is company-currency COGS.
+    Fail closed on ambiguity/missing cost. Private ERPNext APIs are wrapped.
     """
     item = item_obj
     item_code = getattr(item, "item_code", None)
     if not item_code:
-        return None
+        return _cost_result("Unresolved", source="validation", reason="missing_item_code", currency=company_currency)
+
+    # Drop-ship: explicit policy (stricter than ERPNext). Do not guess warehouse valuation.
+    if cint(getattr(item, "delivered_by_supplier", 0)):
+        return _cost_result(
+            "Unresolved",
+            source="dropship",
+            reason="dropship_cost_unresolved_fail_closed",
+            currency=company_currency,
+            inputs={"item_code": item_code, "so_detail": getattr(item, "so_detail", None)},
+        )
+
+    # Product bundle rows are not safely resolvable without packed-item component parity.
+    if getattr(item, "packed_items", None) or getattr(item, "product_bundle", None):
+        return _cost_result(
+            "Unresolved",
+            source="bundle",
+            reason="bundle_cost_unresolved_fail_closed",
+            currency=company_currency,
+            inputs={"item_code": item_code},
+        )
+
     try:
         is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
     except Exception:
         frappe.log_error(frappe.get_traceback(), "resolve_posted_cost is_stock_item")
-        raise
-    if not is_stock:
-        # ERPNext Gross Profit fallback for non-stock items assigned a Project
-        # or Cost Center: use the last purchase rate. Fail closed otherwise.
-        _vn = getattr(item, "_parent", None) or getattr(item, "parent", None)
-        return _resolve_non_stock_cost(item, item_code, company, company_currency, _vn, doc=doc)
+        return _cost_result("Error", source="item_lookup", reason="item_lookup_error", currency=company_currency, inputs={"item_code": item_code})
 
     voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
     item_row_name = getattr(item, "name", None)
     if not voucher_no or not item_row_name:
-        return None
+        return _cost_result("Unresolved", source="validation", reason="missing_voucher_or_row", currency=company_currency)
 
     source_doctype = getattr(item, "source_doctype", None)
     if source_doctype not in ("Sales Invoice", "POS Invoice"):
@@ -341,54 +461,41 @@ def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
             if frappe.db.exists("Sales Invoice", voucher_no):
                 source_doctype = "Sales Invoice"
         except Exception:
-            pass
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost source_doctype_lookup")
+            return _cost_result("Error", source="source_lookup", reason="source_doctype_lookup_error", currency=company_currency)
         if not source_doctype:
             try:
                 if frappe.db.exists("POS Invoice", voucher_no):
                     source_doctype = "POS Invoice"
             except Exception:
-                pass
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost source_doctype_lookup")
+                return _cost_result("Error", source="source_lookup", reason="source_doctype_lookup_error", currency=company_currency)
+
+    if not is_stock:
+        try:
+            amount = _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no, doc=doc)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost non_stock")
+            return _cost_result("Error", source="purchase_rate", reason="non_stock_cost_error", currency=company_currency)
+        if amount is None:
+            return _cost_result("Unresolved", source="purchase_rate", reason="non_stock_cost_not_found", currency=company_currency)
+        return _cost_result("Resolved", amount=amount, source="purchase_rate", reason=None, currency=company_currency, inputs={"item_code": item_code, "voucher_no": voucher_no})
+
+    row_qty = _stock_qty_for_item(item)
 
     if source_doctype == "Sales Invoice":
-        dn_cache = getattr(frappe.local, "commission_dn_cache", None)
-        if dn_cache is None:
-            dn_cache = {}
-            try:
-                frappe.local.commission_dn_cache = dn_cache
-            except Exception:
-                dn_cache = None
-
-        if dn_cache is not None and voucher_no in dn_cache:
-            header_dn = dn_cache[voucher_no]
-        else:
-            try:
-                header_dn = frappe.db.get_value("Sales Invoice", voucher_no, "delivery_note")
-            except Exception:
-                header_dn = None
-            if dn_cache is not None:
-                dn_cache[voucher_no] = header_dn
-
         dn_detail = getattr(item, "dn_detail", None)
         item_delivery_note = getattr(item, "delivery_note", None)
         if (not dn_detail or not item_delivery_note) and item_row_name:
             try:
-                row_info = frappe.db.get_value(
-                    "Sales Invoice Item",
-                    item_row_name,
-                    ["dn_detail", "delivery_note"],
-                    as_dict=True,
-                )
+                row_info = frappe.db.get_value("Sales Invoice Item", item_row_name, ["dn_detail", "delivery_note"], as_dict=True)
             except Exception:
-                row_info = None
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost si_row_lookup")
+                return _cost_result("Error", source="dn_lookup", reason="si_row_lookup_error", currency=company_currency)
             if row_info:
-                if not dn_detail:
-                    dn_detail = row_info.get("dn_detail")
-                if not item_delivery_note:
-                    item_delivery_note = row_info.get("delivery_note")
+                dn_detail = dn_detail or row_info.get("dn_detail")
+                item_delivery_note = item_delivery_note or row_info.get("delivery_note")
 
-        # Resolve the delivered warehouse from the linked Delivery Note Item row
-        # (ERPNext Gross Profit joins dn_detail -> Delivery Note Item.warehouse).
-        # Do not assume invoice warehouse == delivered warehouse.
         if dn_detail and not getattr(item, "delivered_warehouse", None):
             try:
                 _dn_wh = frappe.db.get_value("Delivery Note Item", dn_detail, "warehouse")
@@ -398,76 +505,114 @@ def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
                     except Exception:
                         pass
             except Exception:
-                pass
-        dn_name = item_delivery_note or header_dn
-        if dn_detail or dn_name:
-            if dn_detail and not dn_name:
-                try:
-                    dn_name = frappe.db.get_value("Delivery Note Item", dn_detail, "parent")
-                except Exception:
-                    dn_name = None
-            if dn_detail and dn_name:
-                posted = _sum_outgoing_sle_cost(
-                    {
-                        "voucher_type": "Delivery Note",
-                        "voucher_no": dn_name,
-                        "voucher_detail_no": dn_detail,
-                        "item_code": item_code,
-                        "is_cancelled": 0,
-                    }
-                )
-                if posted is not None:
-                    return posted
-            # No reliable DN row mapping or no outgoing SLE found: fall through
-            # to ERPNext-compatible historical valuation (and, below, the SI SLE
-            # path when no DN was linked at all).
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_warehouse_lookup")
+                return _cost_result("Error", source="dn_lookup", reason="dn_warehouse_lookup_error", currency=company_currency)
 
-        # Only attempt the Sales Invoice SLE path when no Delivery Note was
-        # linked; otherwise the DN is the authoritative voucher.
-        if not (dn_detail or dn_name):
-            posted = _sum_outgoing_sle_cost(
-                {
-                    "voucher_type": "Sales Invoice",
-                    "voucher_no": voucher_no,
-                    "voucher_detail_no": item_row_name,
-                    "item_code": item_code,
-                    "is_cancelled": 0,
-                }
+        dn_name = item_delivery_note
+        if dn_detail and not dn_name:
+            try:
+                dn_name = frappe.db.get_value("Delivery Note Item", dn_detail, "parent")
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_name_lookup")
+                return _cost_result("Error", source="dn_lookup", reason="dn_name_lookup_error", currency=company_currency)
+
+        if dn_detail and dn_name:
+            sle_res = _resolve_outgoing_sle_cost(
+                {"voucher_type": "Delivery Note", "voucher_no": dn_name, "voucher_detail_no": dn_detail, "item_code": item_code, "is_cancelled": 0},
+                row_qty=row_qty, company=company, voucher_no=dn_name, source_doctype="Delivery Note", row=item,
             )
-            if posted is not None:
-                return posted
-        # ERPNext-compatible historical valuation fallback (FIFO/Moving Average
-        # average buying rate at the original invoice date/time). Fail closed if
-        # no valuation can be resolved.
-        return _historical_valuation_cost(
-            item, company, company_currency, voucher_no, "Sales Invoice"
-        )
+            sle_res["source"] = "dn_sle" if sle_res.get("source") == "sle" else sle_res.get("source")
+            if sle_res.get("resolution_status") == "Resolved":
+                sle_res["currency"] = company_currency
+                return sle_res
+            # DN aggregate fallback (SI-linked) when mapping exists but no SLE resolved.
+            try:
+                dn_row = frappe.db.get_value("Delivery Note Item", dn_detail, ["incoming_rate", "qty", "stock_qty"], as_dict=True)
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_aggregate_lookup")
+                return _cost_result("Error", source="dn_aggregate", reason="dn_aggregate_lookup_error", currency=company_currency)
+            if dn_row:
+                incoming_rate = flt(dn_row.get("incoming_rate"))
+                dn_qty = flt(dn_row.get("stock_qty") or dn_row.get("qty"))
+                if incoming_rate and dn_qty and row_qty:
+                    return _cost_result("Resolved", amount=flt(row_qty) * incoming_rate, source="dn_si_aggregate", reason=None, currency=company_currency, inputs={"dn_detail": dn_detail, "dn": dn_name, "incoming_rate": incoming_rate, "row_qty": row_qty})
+            # ambiguous/unavailable DN aggregate => continue to valuation fallback (documented)
+
+        if not (dn_detail or dn_name):
+            sle_res = _resolve_outgoing_sle_cost(
+                {"voucher_type": "Sales Invoice", "voucher_no": voucher_no, "voucher_detail_no": item_row_name, "item_code": item_code, "is_cancelled": 0},
+                row_qty=row_qty, company=company, voucher_no=voucher_no, source_doctype="Sales Invoice", row=item,
+            )
+            if sle_res.get("source") == "sle":
+                sle_res["source"] = "invoice_sle"
+            if sle_res.get("resolution_status") == "Resolved":
+                sle_res["currency"] = company_currency
+                return sle_res
+
+        # SO-linked DN aggregate fallback (ERPNext get_buying_amount_from_so_dn).
+        so_detail = getattr(item, "so_detail", None)
+        sales_order = getattr(item, "sales_order", None)
+        if sales_order and so_detail:
+            try:
+                from frappe.query_builder.functions import Sum
+                delivery_note_item = frappe.qb.DocType("Delivery Note Item")
+                query = (
+                    frappe.qb.from_(delivery_note_item)
+                    .select(Sum(delivery_note_item.incoming_rate * delivery_note_item.stock_qty) / Sum(delivery_note_item.stock_qty))
+                    .where((delivery_note_item.docstatus == 1) & (delivery_note_item.item_code == item_code) & (delivery_note_item.against_sales_order == sales_order) & (delivery_note_item.so_detail == so_detail) & (delivery_note_item.parenttype == "Delivery Note"))
+                )
+                res = query.run()
+                incoming_amount = flt(res[0][0]) if res and res[0] and res[0][0] is not None else None
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost so_dn_aggregate")
+                return _cost_result("Error", source="dn_so_aggregate", reason="so_dn_aggregate_error", currency=company_currency)
+            if incoming_amount is not None:
+                return _cost_result("Resolved", amount=flt(row_qty) * incoming_amount, source="dn_so_aggregate", reason=None, currency=company_currency, inputs={"sales_order": sales_order, "so_detail": so_detail, "incoming_amount": incoming_amount, "row_qty": row_qty})
+
+        try:
+            amount = _historical_valuation_cost(item, company, company_currency, voucher_no, "Sales Invoice")
+        except Exception:
+            return _cost_result("Error", source="valuation", reason="historical_valuation_error", currency=company_currency)
+        if amount is None:
+            return _cost_result("Unresolved", source="valuation", reason="valuation_not_found", currency=company_currency)
+        return _cost_result("Resolved", amount=amount, source="valuation", reason=None, currency=company_currency)
 
     if source_doctype == "POS Invoice":
-        # Exact POS Invoice Item -> Stock Ledger Entry row mapping.
-        posted = _sum_outgoing_sle_cost(
-            {
-                "voucher_type": "POS Invoice",
-                "voucher_no": voucher_no,
-                "voucher_detail_no": item_row_name,
-                "item_code": item_code,
-                "is_cancelled": 0,
-            }
+        sle_res = _resolve_outgoing_sle_cost(
+            {"voucher_type": "POS Invoice", "voucher_no": voucher_no, "voucher_detail_no": item_row_name, "item_code": item_code, "is_cancelled": 0},
+            row_qty=row_qty, company=company, voucher_no=voucher_no, source_doctype="POS Invoice", row=item,
         )
-        if posted is not None:
-            return posted
-        return _historical_valuation_cost(
-            item, company, company_currency, voucher_no, "POS Invoice"
-        )
+        if sle_res.get("source") == "sle":
+            sle_res["source"] = "pos_invoice_sle"
+        if sle_res.get("resolution_status") == "Resolved":
+            sle_res["currency"] = company_currency
+            return sle_res
+        try:
+            amount = _historical_valuation_cost(item, company, company_currency, voucher_no, "POS Invoice")
+        except Exception:
+            return _cost_result("Error", source="valuation", reason="historical_valuation_error", currency=company_currency)
+        if amount is None:
+            return _cost_result("Unresolved", source="valuation", reason="valuation_not_found", currency=company_currency)
+        return _cost_result("Resolved", amount=amount, source="valuation", reason=None, currency=company_currency)
 
-    # Unsupported/unknown source: try historical valuation for stock items when
-    # a voucher is available; otherwise fail closed for GP.
-    if voucher_no:
-        fb = _historical_valuation_cost(
-            item, company, company_currency, voucher_no, source_doctype or "Sales Invoice"
-        )
-        if fb is not None:
-            return fb
+    try:
+        amount = _historical_valuation_cost(item, company, company_currency, voucher_no, source_doctype or "Sales Invoice")
+    except Exception:
+        return _cost_result("Error", source="valuation", reason="historical_valuation_error", currency=company_currency)
+    if amount is None:
+        return _cost_result("Unresolved", source="valuation", reason="unsupported_source_no_valuation", currency=company_currency)
+    return _cost_result("Resolved", amount=amount, source="valuation", reason=None, currency=company_currency)
+
+
+def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
+    """Numeric wrapper for backward compatibility."""
+    res = resolve_posted_cost_result(item_obj, company, company_currency, doc=doc)
+    if not isinstance(res, dict):
+        return None
+    if res.get("resolution_status") == "Resolved" and res.get("amount_company") is not None:
+        return flt(res.get("amount_company"), 6)
+    if res.get("resolution_status") == "Error":
+        raise RuntimeError(res.get("reason_code") or "posted_cost_error")
     return None
 
 
