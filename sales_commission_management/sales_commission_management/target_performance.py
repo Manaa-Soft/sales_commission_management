@@ -501,7 +501,9 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
         return _cost_result("Unresolved", source="validation", reason="missing_item_code", currency=company_currency)
 
     # Drop-ship: try ERPNext PI/PO buying-rate parity first; fail closed if unresolved.
-    # (Stricter than ERPNext which may fall through; commission cost must not guess.)
+    # (Stricter than ERPNext which may fall through to valuation; commission cost must not guess.
+    #  Product policy: keep fail-closed for unresolved drop-ship cost. Real bench cases required:
+    #  PI partial, PO-only not invoiced, missing so_detail, zero-stock-qty edge.)
     if cint(getattr(item, "delivered_by_supplier", 0)):
         so_detail = getattr(item, "so_detail", None)
         rate = None
@@ -575,7 +577,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 pdn = pi.get("parent_detail_docname")
             if pdn == item_row_name:
                 bundle_components.append(pi)
-    is_bundle_row = bool(bundle_components) or bool(getattr(item, "packed_items", None)) or bool(getattr(item, "product_bundle", None))
+    is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None))
     if is_bundle_row:
         if not bundle_components:
             return _cost_result(
@@ -585,21 +587,38 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 currency=company_currency,
                 inputs={"item_code": item_code, "voucher_no": voucher_no, "item_row_name": item_row_name},
             )
+        # ERPNext parity: billed share of delivered bundle qty billed by this SI row.
+        billed_share = 1.0
+        dn_detail_for_bundle = getattr(item, "dn_detail", None)
+        if dn_detail_for_bundle:
+            try:
+                delivered_qty = flt(frappe.db.get_value("Delivery Note Item", dn_detail_for_bundle, "stock_qty"))
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_billed_share")
+                return _cost_result("Error", source="bundle", reason="bundle_billed_share_lookup_error", currency=company_currency)
+            if delivered_qty:
+                billed_share = flt(getattr(item, "qty", 0) or getattr(item, "stock_qty", 0) or 0) / delivered_qty
+            else:
+                return _cost_result("Unresolved", source="bundle", reason="bundle_delivered_qty_missing", currency=company_currency, inputs={"dn_detail": dn_detail_for_bundle})
         total = 0.0
         for comp in bundle_components:
             comp_item_code = getattr(comp, "item_code", None) if not isinstance(comp, dict) else comp.get("item_code")
             comp_wh = (getattr(comp, "warehouse", None) if not isinstance(comp, dict) else comp.get("warehouse")) or getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
-            comp_qty = flt(getattr(comp, "qty", 0) if not isinstance(comp, dict) else comp.get("qty"))
+            comp_qty_raw = getattr(comp, "total_qty", None) if not isinstance(comp, dict) else comp.get("total_qty")
+            if comp_qty_raw is None:
+                comp_qty_raw = getattr(comp, "qty", 0) if not isinstance(comp, dict) else comp.get("qty")
+            comp_qty = flt(comp_qty_raw) * flt(billed_share)
             comp_name = getattr(comp, "name", None) if not isinstance(comp, dict) else comp.get("name")
             comp_dn_detail = getattr(item, "dn_detail", None)
             comp_delivery_note = getattr(item, "delivery_note", None)
             if not comp_item_code or not comp_qty:
-                return _cost_result("Unresolved", source="bundle", reason="bundle_component_missing_inputs", currency=company_currency, inputs={"item_code": item_code, "component_item_code": comp_item_code})
+                return _cost_result("Unresolved", source="bundle", reason="bundle_component_missing_inputs", currency=company_currency, inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_qty": comp_qty})
             # Resolve component using SLE/valuation on the same parent voucher context.
+            # Do not mutate original item; bundle component is a synthetic row.
             comp_obj = frappe._dict({
                 "item_code": comp_item_code,
                 "warehouse": comp_wh,
-                "delivered_warehouse": getattr(item, "delivered_warehouse", None),
+                "delivered_warehouse": None,
                 "qty": comp_qty,
                 "stock_qty": comp_qty,
                 "conversion_factor": 1,
@@ -631,7 +650,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
             source="bundle",
             reason=None,
             currency=company_currency,
-            inputs={"item_code": item_code, "component_count": len(bundle_components)},
+            inputs={"item_code": item_code, "component_count": len(bundle_components), "billed_share": billed_share},
         )
     if not voucher_no or not item_row_name:
         return _cost_result("Unresolved", source="validation", reason="missing_voucher_or_row", currency=company_currency)

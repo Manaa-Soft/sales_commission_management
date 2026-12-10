@@ -20,6 +20,11 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 20:10 - ERPNext GP parity: bundle billed-share/qty hardening (code-safe)
+- target_performance.py: bundle component resolution uses 	otal_qty fallback, applies DN billed-share when DN-linked, fails closed on missing delivered qty/components; synthetic component rows (no original-item mutation). Drop-ship unresolved remains fail-closed by policy.
+- docs/review-erpnext-gross-profit-compat.md: updated gap/status notes and schema v5 read-compat note.
+- Validation: python -m py_compile passed. No Frappe/ERPNext bench differential tests run.
+- Commit: (pending)
 ### 19:40 - ERPNext GP parity follow-up (returns/bundle/adapter hardening)
 - target_performance.py: preserve signed row qty in SLE cost calc (return/credit-note parity); DN/SI fallback ordering adjusted to avoid masking found-but-unvalued SLE rows.
 - target_performance.py: conservative bundle packed-item component resolution attempt (fail-closed on incomplete/unresolved components); drop-ship remains fail-closed when PI/PO unresolved.

@@ -1,88 +1,61 @@
-# Code Review: ERPNext-Compatible Gross Profit Cost Resolution
+﻿# Code Review: ERPNext-Compatible Gross Profit Cost Resolution
 
 ## Summary
 
-The commission app's Gross Profit basis previously required a directly
-traceable outgoing Stock Ledger Entry (SLE) tied to the exact Sales/POS
-Invoice item row (or its linked Delivery Note row). ERPNext's standard
-Gross Profit report does **not** require that: it falls back to the
-item's historical valuation rate at the invoice date (FIFO/Moving Average/
-Standard Cost), and has special cases for drop-ship and non-stock items.
+The commission app resolves Gross Profit COGS with an ERPNext-compatible,
+fail-closed chain. The resolver is row-specific and returns a structured
+result (Resolved/Unresolved/Error, amount, source, reason, inputs). It never
+invents cost: unresolved/ambiguous cases remain unresolved so commission is
+blocked rather than overstated.
 
-This review aligns the commission app's cost resolver with ERPNext's
-Gross Profit report while preserving the fail-closed safeguard (no
-invented costs) and the auditable snapshot behavior.
+## Files
 
-## Files Changed
+- sales_commission_management/sales_commission_management/target_performance.py
+  - esolve_posted_cost_result / _resolve_posted_cost (numeric wrapper)
+  - SLE parity: _resolve_outgoing_sle_cost (posting_datetime desc, creation desc, setdefault first match)
+  - helpers: _posting_datetime_for_item, _stock_qty_for_item, _erpnext_incoming_rate (adapter), _historical_valuation_cost, _last_purchase_rate, _resolve_non_stock_cost
+- sales_commission_management/sales_commission_management/doctype/commission_entry/commission_entry.py
+  - _resolve_posted_cost / _resolve_posted_cost_result wrappers
+  - _calculate_basis uses structured cost result and frozen snapshot contract
 
-- `sales_commission_management/sales_commission_management/target_performance.py`
-  - `_resolve_posted_cost`: added ERPNext-compatible fallback chain.
-  - New helpers: `_posting_datetime_for_item`, `_stock_qty_for_item`,
-    `_historical_valuation_cost`, `_last_purchase_rate`,
-    `_resolve_non_stock_cost`.
-- `sales_commission_management/sales_commission_management/doctype/commission_entry/commission_entry.py`
-  - `_resolve_posted_cost` (wrapper) docstring updated.
-  - `_calculate_basis` Gross Profit error message clarified.
+## Cost Resolution Priority
 
-## Cost Resolution Priority (new)
+1. Drop-ship (delivered_by_supplier): PI buying rate via PO->PI link (ERPNext parity), then PO rate fallback when supplier not invoiced. **Unresolved => fail closed** (commission must not guess). Product policy: keep fail-closed for unresolved drop-ship.
+2. Product bundle packed-item components: resolve each packed component cost (SLE/valuation path) and sum. Uses packed item 	otal_qty/qty and DN billed-share when DN detail exists. Any component ambiguity/missing => fail closed.
+3. Non-stock item (ERPNext parity path): last purchase rate (base_net_rate/conversion_factor, stock-UOM qty) when Project or Cost Center is set and posting_date is known. Missing rate => unresolved. **Explicit zero purchase rate => unresolved** (safer than ERPNext's zero-cost = full GP).
+4. Sales Invoice with DN detail: exact DN SLE row; if SLE not found (no row) try SI-linked DN aggregate (si_detail) using incoming_rate*row_qty; if SLE row exists but is unvalued/falsy-previous-value-without-valuation, do not guess via aggregate, continue to valuation fallback.
+5. Sales Invoice without DN link: when update_stock is set try SI SLE; when not update_stock or SLE not found, try SI-linked DN aggregate (si_detail), then SO/DN aggregate (sales_order+so_detail), then historical valuation.
+6. POS Invoice: exact POS SLE row, then historical valuation.
+7. Historical valuation fallback: erpnext.stock.utils._get_incoming_rate adapter (v15/v16 signature-tolerant, allow_zero_valuation=True). Missing valuation => unresolved; adapter/runtime error => Error (fail closed).
 
-1. Exact outgoing SLE (existing, row-specific).
-2. Linked Delivery Note SLE (existing, row-specific).
-3. Historical valuation rate via `erpnext.stock.utils._get_incoming_rate`
-   at the original invoice posting date/time (NEW - ERPNext fallback).
-4. Non-stock item last purchase rate when Project or Cost Center is set (NEW).
-5. Drop-ship / packed-bundle: not yet implemented (see follow-ups).
-6. Unresolvable: return `None` (fail closed).
+## Returns / Credit Notes
 
-## Security / Correctness Notes (per frappe-code-review)
+- Signed row quantity is preserved (ow_qty passed through; SLE previous-value delta multiplied by signed row qty). This keeps return/credit-note COGS sign-correct (negative COGS reduces/reverses gross profit).
+- Requires real bench validation for SI return, POS return, and DN-linked return cases.
 
-- No partial commits introduced; resolver remains a pure read helper.
-- No SQL string concatenation; uses `frappe.qb` query builder.
-- Fail-closed preserved: every fallback returns `None` on missing data or
-  exception, and exceptions are logged via `frappe.log_error`.
-- Historical valuation uses ERPNext's own valuation logic, so FIFO/Moving
-  Average/Standard Cost are honored rather than a hand-rolled average.
-- Cost is resolved against the original invoice posting date/time, not the
-  later Payment Entry date, satisfying the auditability requirement.
+## Schema v5 Migration Note (read-compat)
 
-## Known Limitations / Follow-ups
+- Commission attribution snapshot schema_version 5 is written for new frozen snapshots and includes cost_snapshots.
+- Read compatibility: loader accepts schema versions 2-5. Missing/legacy cost_snapshots are normalized to {} (not faked as resolved). Malformed/invalid frozen cost snapshots fail closed when required.
+- No DB migration is required for existing snapshot rows; old snapshots remain readable. New fields are only inside JSON snapshot payload.
+- Operational note: rows frozen before v5 do not contain per-row cost_snapshots; On Payment / frozen-cost-required flows must treat missing frozen cost as unresolved/missing snapshot per existing fail-closed rules.
 
-- Drop-ship buying amount (supplier Purchase Invoice via Purchase Order)
-  and packed/bundle item cost rollups are not yet implemented; these
-  remain fail-closed (None) and should be added in a follow-up using
-  ERPNext's `load_drop_ship_buying_rates` logic.
-- On Payment plans still resolve COGS at Payment Entry submission time
-  rather than freezing the cost at invoice submission. A snapshot field on
-  the Commission Entry (or invoice) should be added so a later valuation
-  repost cannot silently rewrite an accrued/paid commission.
-- Net Profit basis is intentionally blocked for invoice-item commission
-  rules. Net Profit is an accounting (P&L) measure calculated by ERPNext
-  from the General Ledger over a period/segment, not a per-item value.
-  Commission on Net Profit must be computed at the period (or Cost Center /
-  Project) level by reusing ERPNext's Profit and Loss Statement engine
-  (Total Income - Total Expenses), then allocated to beneficiaries per the
-  approved distribution policy. It must not be derived by subtracting an
-  arbitrary overhead share from a single invoice item.
+## Security / Correctness Notes (frappe-code-review)
 
-## Compatibility fixes applied (ERPNext v16 Gross Profit alignment)
+- No SQL string concatenation; uses rappe.qb / parameterized rappe.db.* APIs.
+- No commits/rollbacks in resolver.
+- External ERPNext private API (_get_incoming_rate) is wrapped and classified (import/signature/runtime/unavailable).
+- Exceptions are logged with rappe.log_error; resolver returns Error/Unresolved (fail closed).
+- Zero buying/valuation rates: legitimate zero valuation is accepted for valuation fallback (llow_zero_valuation=True) matching ERPNext; explicit zero non-stock purchase rate is treated as unresolved to avoid overstating GP for commission.
 
-1. Delivery Note fallback now continues to ERPNext-compatible historical
-   valuation when the DN SLE lookup returns no row, instead of returning
-   immediately.
-2. Historical valuation warehouse selection now prefers
-   `delivered_warehouse` over `warehouse`, matching ERPNext v16.
-3. Non-stock cost resolution now uses stock quantity (via
-   `_stock_qty_for_item`) together with the purchase rate normalized by
-   the conversion factor.
-4. Historical valuation now accepts a resolved zero valuation rate (matching
-   ERPNext's `allow_zero_valuation=True`) instead of rejecting rates <= 0;
-   only an unresolvable valuation fails closed (None).
+## Remaining Bench-Only Validation (required)
 
-## Test Impact
-
-Existing tests mock `frappe.get_cached_value`, `frappe.db.get_value`, and
-`frappe.get_all`. The new fallbacks only trigger when the SLE path returns
-`None` and require data (warehouse, posting date) that the mocked
-`SimpleNamespace` items do not carry, so they return `None` and preserve
-existing expectations. In a real bench, the fallbacks activate for stock
-items lacking a direct SLE.
+These are not provable from static code in this workspace:
+1. Differential parity vs erpnext-develop GrossProfitGenerator for SLE selection (multi-SLE same voucher detail, same datetime/different creation, multi-warehouse, split rows, falsy previous stock value/no previous SLE).
+2. DN aggregate parity edge cases (partial DN, multiple DNs, si_detail mapping, update_stock SI, no-DN-link SI).
+3. Drop-ship real cases (PI partial, PO-only not invoiced, missing so_detail, zero stock_qty). Policy remains fail-closed on unresolved.
+4. Bundle packed-item parity (DN-delivered bundle billed share, component warehouse/serial-batch, return bundle).
+5. Non-stock stock-UOM/qty and zero-rate business confirmation against ERPNext bench behavior.
+6. _get_incoming_rate v15/v16 signature/runtime probe on real bench.
+7. Returns/credit-note-specific differential cases (SI return, POS return, DN-linked return).
+8. On Payment frozen-cost-after-valuation-change runtime proof (v15/v16).
