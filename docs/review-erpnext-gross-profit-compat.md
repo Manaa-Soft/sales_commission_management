@@ -55,7 +55,28 @@ invented costs) and the auditable snapshot behavior.
   rather than freezing the cost at invoice submission. A snapshot field on
   the Commission Entry (or invoice) should be added so a later valuation
   repost cannot silently rewrite an accrued/paid commission.
-- Net Profit basis remains blocked until an expense-allocation model exists.
+- Net Profit basis is intentionally blocked for invoice-item commission
+  rules. Net Profit is an accounting (P&L) measure calculated by ERPNext
+  from the General Ledger over a period/segment, not a per-item value.
+  Commission on Net Profit must be computed at the period (or Cost Center /
+  Project) level by reusing ERPNext's Profit and Loss Statement engine
+  (Total Income - Total Expenses), then allocated to beneficiaries per the
+  approved distribution policy. It must not be derived by subtracting an
+  arbitrary overhead share from a single invoice item.
+
+## Compatibility fixes applied (ERPNext v16 Gross Profit alignment)
+
+1. Delivery Note fallback now continues to ERPNext-compatible historical
+   valuation when the DN SLE lookup returns no row, instead of returning
+   immediately.
+2. Historical valuation warehouse selection now prefers
+   `delivered_warehouse` over `warehouse`, matching ERPNext v16.
+3. Non-stock cost resolution now uses stock quantity (via
+   `_stock_qty_for_item`) together with the purchase rate normalized by
+   the conversion factor.
+4. Historical valuation now accepts a resolved zero valuation rate (matching
+   ERPNext's `allow_zero_valuation=True`) instead of rejecting rates <= 0;
+   only an unresolvable valuation fails closed (None).
 
 ## Test Impact
 

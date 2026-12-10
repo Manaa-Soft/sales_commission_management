@@ -207,7 +207,7 @@ def _historical_valuation_cost(item, company, company_currency, voucher_no, sour
     item_code = getattr(item, "item_code", None)
     if not item_code:
         return None
-    warehouse = getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
+    warehouse = getattr(item, "delivered_warehouse", None) or getattr(item, "warehouse", None)
     posting_date, posting_time = _posting_datetime_for_item(item, voucher_no, source_doctype)
     if not warehouse or not posting_date:
         return None
@@ -239,8 +239,10 @@ def _historical_valuation_cost(item, company, company_currency, voucher_no, sour
         if getattr(item, "serial_no", None):
             args.serial_no = item.serial_no
         rate = flt(_get_incoming_rate(args))
-        if rate <= 0:
-            return None
+        # ERPNext's Gross Profit calls _get_incoming_rate with
+        # allow_zero_valuation=True and accepts a resolved zero rate as a
+        # valid (zero) buying cost. Only an unresolvable valuation (exception
+        # or missing inputs) fails closed (None).
         return flt(qty * rate, 6)
     except Exception:
         try:
@@ -299,7 +301,7 @@ def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_
     rate = _last_purchase_rate(item_code, project, cost_center, to_date)
     if not rate or rate <= 0:
         return None
-    qty = flt(getattr(item, "qty", 0) or 0)
+    qty = _stock_qty_for_item(item)
     if not qty:
         return None
     return flt(qty * rate, 6)
@@ -392,29 +394,36 @@ def _resolve_posted_cost(item_obj, company, company_currency):
                     dn_name = frappe.db.get_value("Delivery Note Item", dn_detail, "parent")
                 except Exception:
                     dn_name = None
-            if not dn_detail or not dn_name:
-                return None
-            return _sum_outgoing_sle_cost(
+            if dn_detail and dn_name:
+                posted = _sum_outgoing_sle_cost(
+                    {
+                        "voucher_type": "Delivery Note",
+                        "voucher_no": dn_name,
+                        "voucher_detail_no": dn_detail,
+                        "item_code": item_code,
+                        "is_cancelled": 0,
+                    }
+                )
+                if posted is not None:
+                    return posted
+            # No reliable DN row mapping or no outgoing SLE found: fall through
+            # to ERPNext-compatible historical valuation (and, below, the SI SLE
+            # path when no DN was linked at all).
+
+        # Only attempt the Sales Invoice SLE path when no Delivery Note was
+        # linked; otherwise the DN is the authoritative voucher.
+        if not (dn_detail or dn_name):
+            posted = _sum_outgoing_sle_cost(
                 {
-                    "voucher_type": "Delivery Note",
-                    "voucher_no": dn_name,
-                    "voucher_detail_no": dn_detail,
+                    "voucher_type": "Sales Invoice",
+                    "voucher_no": voucher_no,
+                    "voucher_detail_no": item_row_name,
                     "item_code": item_code,
                     "is_cancelled": 0,
                 }
             )
-
-        posted = _sum_outgoing_sle_cost(
-            {
-                "voucher_type": "Sales Invoice",
-                "voucher_no": voucher_no,
-                "voucher_detail_no": item_row_name,
-                "item_code": item_code,
-                "is_cancelled": 0,
-            }
-        )
-        if posted is not None:
-            return posted
+            if posted is not None:
+                return posted
         # ERPNext-compatible historical valuation fallback (FIFO/Moving Average
         # average buying rate at the original invoice date/time). Fail closed if
         # no valuation can be resolved.

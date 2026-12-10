@@ -57,31 +57,28 @@ When `block_native_hrms_overlap` is enabled, native ERPNext commission fields on
 
 Commission is always stored in company currency (`commission_basis_amount`, `earned_commission`). Transaction currency, company currency and exchange rate are persisted for audit. Plan `commission_currency_policy` (Company / Transaction / Fixed) selects the entry's `commission_currency`.
 
-## Net Profit commission basis (Phase A / A.1 status)
+## Net Profit commission basis (architectural status)
 
-The `Net Profit` basis option currently computes **Net Sales - COGS** (a Gross Profit
-baseline). Full Commissionable Net Profit requires subtracting allocated direct
-expenses and overhead, which is **not yet implemented** (Phase B). Until Phase B:
+`Net Profit` is **not** an invoice-item basis. ERPNext calculates Net Profit
+from the General Ledger over a period (or reporting segment such as a Cost
+Center or Project) as `Total Income - Total Expenses`. It cannot be derived
+per invoice item, because overhead (rent, salaries, administration, etc.)
+is not attributable to a single item.
 
-- Do not enable `Net Profit` commissions in live financial operations.
-- The `Net Profit` option is presented with a field description warning that it is
-  a COGS baseline.
+Consequently:
+
+- Invoice-item commission rules using `Net Profit` basis are intentionally
+  blocked (`_calculate_basis` throws). Use `Gross Profit` or `Net Total`
+  for invoice-item commissions.
+- Commission on Net Profit must be computed at the period (or segment)
+  level by reusing ERPNext's Profit and Loss Statement engine with matching
+  filters, then allocated to beneficiaries per the approved distribution
+  policy. It must not be derived by subtracting an arbitrary overhead share
+  from a single invoice item.
 - `basis` and `calculation_basis` on `Commission Rule` are synchronised in
-  `CommissionPlan.validate()` (the parent controller), because Frappe does not
-  invoke child-table controllers' custom `validate()` during the normal parent
-  save lifecycle; `basis` is authoritative. (Legacy `Quantity`
-  `calculation_basis` values are preserved as an explicit compatibility policy;
-  `basis` defaults to `Net Total` for such rows.)
-- Slab-based rules must use the same monetary basis as the plan's `target_metric`;
-  mixing (e.g. historical Net Profit with current Gross Profit) is rejected.
-- Quantity target attainment is tracked in quantity units (historical Commission
-  Entries aggregate `commission_qty`/`source_qty`; the current invoice adds the
-  item quantity delta), while the commission amount still uses the rule's
-  monetary basis and the applicable slab rate. Units are never mixed.
-- Return handling groups `Net Profit` with `Gross Profit` and is correct only while
-  Net Profit equals Net Sales - COGS. Phase B must introduce component-level
-  return allocation (original net sales, COGS, direct expense allocation, overhead
-  allocation, returned quantity/expense) instead of treating overhead as COGS.
+  `CommissionPlan.validate()` (the parent controller). `Net Profit` maps to
+  `Net Profit` and is kept distinct from `Gross Profit` so historical
+  aggregation cannot silently mix them.
 
 Submitted `Commission Entry` records are immutable except for payment-tracking fields (`paid_amount`, `outstanding_amount`, `status`, `payable_amount`, `paid_delta`), which are written via `frappe.db.set_value`.
 
