@@ -353,15 +353,13 @@ def _erpnext_incoming_rate(args):
     try:
         import inspect
 
-        sig = None
         try:
             sig = inspect.signature(_get_incoming_rate)
         except Exception:
-            sig = None
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost incoming_rate_signature_uninspectable")
+            return None, "incoming_rate_signature_uninspectable"
 
         def _can_bind(**kwargs):
-            if sig is None:
-                return True
             try:
                 sig.bind(args, **kwargs)
                 return True
@@ -508,7 +506,7 @@ def _cost_result(status, amount=None, source="ERPNext-compatible resolver", reas
     }
 
 
-def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
+def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _skip_bundle_expansion=False):
     """Structured ERPNext-compatible COGS resolver for a Sales/POS Invoice Item row.
 
     Status: Resolved | Unresolved | Error. Amount is company-currency COGS.
@@ -612,15 +610,17 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
     # Product bundle rows: attempt packed-item component cost resolution (ERPNext parity).
     # Fail closed when components cannot be fully resolved.
     bundle_components = []
-    if doc is not None and item_row_name:
-        for pi in (getattr(doc, "packed_items", None) or []):
-            pdn = getattr(pi, "parent_detail_docname", None)
-            if pdn is None and isinstance(pi, dict):
-                pdn = pi.get("parent_detail_docname")
-            if pdn == item_row_name:
-                bundle_components.append(pi)
-    is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None)) or cint(getattr(item, "is_product_bundle", 0)) == 1
-    if is_bundle_row:
+    is_bundle_row = False
+    if not _skip_bundle_expansion:
+        if doc is not None and item_row_name:
+            for pi in (getattr(doc, "packed_items", None) or []):
+                pdn = getattr(pi, "parent_detail_docname", None)
+                if pdn is None and isinstance(pi, dict):
+                    pdn = pi.get("parent_detail_docname")
+                if pdn == item_row_name:
+                    bundle_components.append(pi)
+        is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None)) or cint(getattr(item, "is_product_bundle", 0)) == 1
+    if not _skip_bundle_expansion and is_bundle_row:
         # DN-delivered bundle parity: if SI row has no packed_items but was delivered by DN,
         # resolve packed items from the Delivery Note's packed_items for the bundle item.
         if not bundle_components:
@@ -698,10 +698,20 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
             comp_name = getattr(comp, "name", None) if not isinstance(comp, dict) else comp.get("name")
             comp_dn_detail = getattr(item, "dn_detail", None)
             comp_delivery_note = getattr(item, "delivery_note", None)
+            if not comp_name:
+                return _cost_result(
+                    "Unresolved",
+                    source="bundle",
+                    reason="bundle_component_missing_identity",
+                    currency=company_currency,
+                    inputs={"item_code": item_code, "component_item_code": comp_item_code},
+                )
             if not comp_item_code or not comp_qty:
                 return _cost_result("Unresolved", source="bundle", reason="bundle_component_missing_inputs", currency=company_currency, inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_qty": comp_qty})
             # Resolve component using SLE/valuation on the same parent voucher context.
             # Do not mutate original item; bundle component is a synthetic row.
+            # For direct SI (update_stock) packed items, SLE detail identity is the Packed Item row name.
+            # For DN-delivered components, dn_detail remains the DN SLE lookup key.
             comp_obj = frappe._dict({
                 "item_code": comp_item_code,
                 "warehouse": comp_wh,
@@ -709,7 +719,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 "qty": comp_qty,
                 "stock_qty": comp_qty,
                 "conversion_factor": 1,
-                "name": comp_name or item_row_name,
+                "name": comp_name,
                 "_parent": voucher_no,
                 "parent": voucher_no,
                 "dn_detail": comp_dn_detail,
@@ -721,7 +731,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 "source_doctype": getattr(item, "source_doctype", None),
                 "serial_and_batch_bundle": getattr(comp, "serial_and_batch_bundle", None) if not isinstance(comp, dict) else comp.get("serial_and_batch_bundle"),
             })
-            comp_res = resolve_posted_cost_result(comp_obj, company, company_currency, doc=doc)
+            comp_res = resolve_posted_cost_result(comp_obj, company, company_currency, doc=doc, _skip_bundle_expansion=True)
             if not isinstance(comp_res, dict) or comp_res.get("resolution_status") != "Resolved" or comp_res.get("amount_company") is None:
                 return _cost_result(
                     "Unresolved",

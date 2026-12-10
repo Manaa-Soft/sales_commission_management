@@ -345,3 +345,105 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
         self.assertEqual(comp_row.get("qty"), 3.0)
         self.assertEqual(comp_row.get("stock_qty"), 3.0)
         self.assertEqual(comp_row.get("serial_and_batch_bundle"), "SBB-1")
+
+    def test_dn_packed_item_lookup_error_fails_closed(self):
+        from sales_commission_management.sales_commission_management.target_performance import (
+            resolve_posted_cost_result,
+        )
+
+        item = SimpleNamespace(
+            name="SI-ROW-1",
+            item_code="BUNDLE-ITEM",
+            qty=2,
+            stock_qty=2,
+            dn_detail="DN-ROW-1",
+            delivery_note="DN-1",
+            parent="SINV-1",
+            warehouse="WH-MAIN",
+            is_product_bundle=1,
+        )
+        doc = SimpleNamespace(doctype="Sales Invoice", name="SINV-1", packed_items=[])
+
+        def _boom(*args, **kwargs):
+            raise Exception("db down")
+
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=_boom), patch(
+            "sales_commission_management.sales_commission_management.target_performance._historical_valuation_cost"
+        ) as _hist, patch(
+            "sales_commission_management.sales_commission_management.target_performance._resolve_outgoing_sle_cost"
+        ) as _sle:
+            res = resolve_posted_cost_result(item, "C", "USD", doc=doc)
+
+        self.assertEqual(res.get("resolution_status"), "Error")
+        self.assertEqual(res.get("source"), "bundle")
+        self.assertEqual(res.get("reason_code"), "bundle_dn_packed_items_error")
+        _hist.assert_not_called()
+        _sle.assert_not_called()
+
+
+class TestBundleComponentIdentity(unittest.TestCase):
+    def test_missing_component_identity_fails_closed_no_recursion(self):
+        from sales_commission_management.sales_commission_management.target_performance import (
+            resolve_posted_cost_result,
+        )
+
+        item = SimpleNamespace(
+            name="SI-ROW-1",
+            item_code="BUNDLE-ITEM",
+            qty=1,
+            stock_qty=1,
+            parent="SINV-1",
+            warehouse="WH-MAIN",
+            is_product_bundle=1,
+        )
+        # Missing packed-item row name (identity) must fail closed; must not fallback to parent row.
+        doc = SimpleNamespace(
+            doctype="Sales Invoice",
+            name="SINV-1",
+            packed_items=[{"parent_detail_docname": "SI-ROW-1", "item_code": "COMP-1", "qty": 1, "warehouse": "WH-COMP"}],
+        )
+
+        res = resolve_posted_cost_result(item, "C", "USD", doc=doc)
+
+        self.assertEqual(res.get("resolution_status"), "Unresolved")
+        self.assertEqual(res.get("reason_code"), "bundle_component_missing_identity")
+
+    def test_direct_si_component_uses_packed_item_row_identity(self):
+        import sales_commission_management.sales_commission_management.target_performance as tp
+
+        item = SimpleNamespace(
+            name="SI-ROW-1",
+            item_code="BUNDLE-ITEM",
+            qty=1,
+            stock_qty=1,
+            parent="SINV-1",
+            warehouse="WH-MAIN",
+            update_stock=1,
+            source_doctype="Sales Invoice",
+            is_product_bundle=1,
+        )
+        doc = SimpleNamespace(
+            doctype="Sales Invoice",
+            name="SINV-1",
+            packed_items=[{"name": "PI-ROW-1", "parent_detail_docname": "SI-ROW-1", "item_code": "COMP-1", "qty": 2, "warehouse": "WH-COMP"}],
+        )
+
+        seen = {}
+        real = tp.resolve_posted_cost_result
+
+        def _spy(comp, company, company_currency, doc=None, _skip_bundle_expansion=False):
+            # Capture the synthetic component call, then return resolved without touching DB.
+            if _skip_bundle_expansion:
+                seen["name"] = comp.get("name")
+                seen["skip"] = _skip_bundle_expansion
+                seen["parent"] = comp.get("parent") or comp.get("_parent")
+                return {"resolution_status": "Resolved", "amount_company": 5.0, "source": "test", "reason_code": None, "inputs": {}}
+            return real(comp, company, company_currency, doc=doc, _skip_bundle_expansion=_skip_bundle_expansion)
+
+        with patch.object(tp, "resolve_posted_cost_result", side_effect=_spy):
+            res = tp.resolve_posted_cost_result(item, "C", "USD", doc=doc)
+
+        self.assertEqual(res.get("resolution_status"), "Resolved")
+        self.assertEqual(seen.get("name"), "PI-ROW-1")
+        self.assertTrue(seen.get("skip"))
+        self.assertEqual(seen.get("parent"), "SINV-1")
