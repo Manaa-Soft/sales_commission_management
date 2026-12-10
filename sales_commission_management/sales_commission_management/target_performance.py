@@ -363,7 +363,7 @@ def _erpnext_incoming_rate(args):
             if sig is None:
                 return True
             try:
-                sig.bind_partial(args, **kwargs)
+                sig.bind(args, **kwargs)
                 return True
             except TypeError:
                 return False
@@ -642,26 +642,25 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                             "parent_item": item_code,
                             "docstatus": 1,
                         },
-                        fields=["name", "item_code", "warehouse", "qty", "total_qty", "rate", "parent_detail_docname", "serial_and_batch_bundle"],
+                        fields=[
+                            "name",
+                            "item_code",
+                            "warehouse",
+                            "qty",
+                            "rate",
+                            "parent_detail_docname",
+                            "serial_and_batch_bundle",
+                        ],
                     )
                 except Exception:
-                    # Some deployments may not expose docstatus on child table reads; retry without it.
-                    try:
-                        dn_packed = frappe.get_all(
-                            "Packed Item",
-                            filters={"parenttype": "Delivery Note", "parent": dn_name_for_bundle, "parent_item": item_code},
-                            fields=["name", "item_code", "warehouse", "qty", "total_qty", "rate", "parent_detail_docname", "serial_and_batch_bundle"],
-                        )
-                    except Exception:
-                        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_packed_items")
-                        return _cost_result("Error", source="bundle", reason="bundle_dn_packed_items_error", currency=company_currency)
+                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_packed_items")
+                    return _cost_result("Error", source="bundle", reason="bundle_dn_packed_items_error", currency=company_currency)
                 # ERPNext matches by parent_detail_docname == row.item_row (dn_detail)
                 for pi in (dn_packed or []):
                     if (pi.get("parent_detail_docname") or None) == dn_detail_for_bundle:
                         pi = dict(pi)
                         # Keep raw packed qty; billed_share applied below (ERPNext: pki.qty * billed_share).
                         pi["qty"] = flt(pi.get("qty"))
-                        # preserve total_qty if present for downstream selection
                         bundle_components.append(pi)
         if not bundle_components:
             return _cost_result(
@@ -694,9 +693,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
         for comp in bundle_components:
             comp_item_code = getattr(comp, "item_code", None) if not isinstance(comp, dict) else comp.get("item_code")
             comp_wh = (getattr(comp, "warehouse", None) if not isinstance(comp, dict) else comp.get("warehouse")) or getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
-            comp_qty_raw = getattr(comp, "total_qty", None) if not isinstance(comp, dict) else comp.get("total_qty")
-            if comp_qty_raw is None:
-                comp_qty_raw = getattr(comp, "qty", 0) if not isinstance(comp, dict) else comp.get("qty")
+            comp_qty_raw = comp.get("qty") if isinstance(comp, dict) else getattr(comp, "qty", 0)
             comp_qty = flt(comp_qty_raw) * flt(billed_share)
             comp_name = getattr(comp, "name", None) if not isinstance(comp, dict) else comp.get("name")
             comp_dn_detail = getattr(item, "dn_detail", None)

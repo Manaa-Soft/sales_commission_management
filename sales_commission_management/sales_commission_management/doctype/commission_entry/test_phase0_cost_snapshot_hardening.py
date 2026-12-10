@@ -110,6 +110,9 @@ class TestPhase0CostSnapshotHardening(unittest.TestCase):
             }
 
         with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_plan",
+            return_value=plan,
+        ), patch(
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._match_rule",
             return_value=rule,
         ), patch(
@@ -128,17 +131,9 @@ class TestPhase0CostSnapshotHardening(unittest.TestCase):
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.exists",
             return_value=False,
         ):
-            # Should not raise; may generate entries via both passes but resolve once.
-            try:
-                generate_commission_entries(doc, on_payment_generation=False)
-            except Exception as e:
-                # Missing frappe runtime in stripped unit context; static/partial assertion only.
-                self.skipTest(f"frappe runtime unavailable for generate_commission_entries: {e}")
+            generate_commission_entries(doc, on_payment_generation=False)
 
-        # In a full frappe unit context this must resolve exactly once.
-        # In stripped environments generate_commission_entries may abort before resolution.
-        if calls:
-            self.assertEqual(calls.count("ROW-1"), 1, f"same row resolved more than once or not at all: {calls}")
+        self.assertEqual(calls, ["ROW-1"], "Expected exactly one cost resolution for the invoice row")
 
 
 class TestPlanCumulativeMetricDedup(unittest.TestCase):
@@ -227,6 +222,9 @@ class TestInternalSalesPersonCostResultPropagation(unittest.TestCase):
             captured.append(kwargs)
 
         with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_plan",
+            return_value=plan,
+        ), patch(
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._match_rule",
             return_value=rule,
         ), patch(
@@ -245,10 +243,7 @@ class TestInternalSalesPersonCostResultPropagation(unittest.TestCase):
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.exists",
             return_value=False,
         ):
-            try:
-                generate_commission_entries(doc, on_payment_generation=False)
-            except Exception as e:
-                self.skipTest(f"frappe runtime unavailable for generate_commission_entries: {e}")
+            generate_commission_entries(doc, on_payment_generation=False)
 
         self.assertTrue(captured, "expected at least one _insert_entry call")
         for kw in captured:
@@ -266,3 +261,87 @@ class TestInternalSalesPersonCostResultPropagation(unittest.TestCase):
         src = inspect.getsource(commission_entry.generate_commission_entries)
         # The Sales Person insert call should include cost_result=_cost_result.
         self.assertIn("employee_override_present=isinstance(rep, dict) and \"employee\" in rep,\n                cost_snapshot=_row_cost_snapshot,\n                cost_result=_cost_result,", src)
+
+
+class TestDnBundlePackedItemLookup(unittest.TestCase):
+    def test_dn_packed_item_lookup_uses_qty_warehouse_and_serial_batch_bundle(self):
+        from sales_commission_management.sales_commission_management.target_performance import (
+            resolve_posted_cost_result,
+        )
+
+        item = SimpleNamespace(
+            name="SI-ROW-1",
+            item_code="BUNDLE-ITEM",
+            qty=2,
+            stock_qty=2,
+            dn_detail="DN-ROW-1",
+            delivery_note="DN-1",
+            parent="SINV-1",
+            warehouse="WH-MAIN",
+            is_product_bundle=1,
+        )
+        doc = SimpleNamespace(doctype="Sales Invoice", name="SINV-1", packed_items=[])
+
+        captured_get_all = {}
+        captured_comp = {}
+
+        def _fake_get_all(doctype, filters=None, fields=None):
+            captured_get_all["doctype"] = doctype
+            captured_get_all["filters"] = dict(filters or {})
+            captured_get_all["fields"] = list(fields or [])
+            return [
+                {
+                    "name": "PI-1",
+                    "item_code": "COMP-1",
+                    "warehouse": "WH-COMP",
+                    "qty": 3,
+                    "rate": 10,
+                    "parent_detail_docname": "DN-ROW-1",
+                    "serial_and_batch_bundle": "SBB-1",
+                }
+            ]
+
+        def _fake_get_value(doctype, name, fieldname=None, as_dict=False):
+            if doctype == "Delivery Note Item" and name == "DN-ROW-1" and fieldname == "stock_qty":
+                return 2
+            if doctype == "Delivery Note Item" and name == "DN-ROW-1" and fieldname == "parent":
+                return "DN-1"
+            return None
+
+        def _fake_get_cached_value(doctype, name, fieldname=None):
+            if doctype == "Item" and fieldname == "is_stock_item":
+                return 1
+            return None
+
+        def _fake_resolve_outgoing_sle_cost(**kwargs):
+            captured_comp.update(kwargs)
+            return {
+                "resolution_status": "Resolved",
+                "amount_company": 30.0,
+                "source": "sle",
+                "reason_code": None,
+                "inputs": {},
+            }
+
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=_fake_get_all), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", side_effect=_fake_get_value), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", side_effect=_fake_get_cached_value), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True), \
+             patch("sales_commission_management.sales_commission_management.target_performance._resolve_outgoing_sle_cost", side_effect=_fake_resolve_outgoing_sle_cost), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.log_error", return_value=None):
+            res = resolve_posted_cost_result(item, "COMPANY", "USD", doc=doc)
+
+        self.assertEqual(captured_get_all.get("doctype"), "Packed Item")
+        self.assertEqual(captured_get_all.get("filters", {}).get("docstatus"), 1)
+        self.assertNotIn("total_qty", captured_get_all.get("fields", []))
+        self.assertIn("qty", captured_get_all.get("fields", []))
+
+        self.assertEqual(res.get("resolution_status"), "Resolved")
+        # billed_share = stock_qty(2) / delivered_qty(2) = 1; comp qty = 3 * 1 = 3; cost = 30
+        self.assertEqual(res.get("amount_company"), 30.0)
+        comp_row = captured_comp.get("row")
+        self.assertIsNotNone(comp_row)
+        self.assertEqual(comp_row.get("warehouse"), "WH-COMP")
+        self.assertEqual(comp_row.get("qty"), 3.0)
+        self.assertEqual(comp_row.get("stock_qty"), 3.0)
+        self.assertEqual(comp_row.get("serial_and_batch_bundle"), "SBB-1")
