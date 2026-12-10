@@ -1662,20 +1662,33 @@ def _load_invoice_attribution(doc, required=False):
         _norm = {}
         for _k, _v in _csn.items():
             if not isinstance(_v, dict):
+                if _run_mandatory:
+                    frappe.throw(
+                        _("Cost snapshot for row {0} on {1} is malformed.").format(
+                            _k, getattr(doc, "name", None)
+                        )
+                    )
                 continue
             _n = _normalize_cost_snapshot(_v)
             if _n:
                 _norm[_k] = _n
             else:
-                # keep unresolved/legacy marker without inventing resolved amount
+                # Never coerce malformed financial data into a resolved zero.
+                # Preserve as invalid so frozen-cost resolution fails closed.
+                if _run_mandatory:
+                    frappe.throw(
+                        _("Cost snapshot for row {0} on {1} is invalid or malformed.").format(
+                            _k, getattr(doc, "name", None)
+                        )
+                    )
                 _norm[_k] = {
-                    "amount_company": (flt(_v.get("amount_company"), 6) if _v.get("amount_company") is not None else None),
-                    "currency": _v.get("currency"),
-                    "source": _v.get("source") or "legacy_unknown",
-                    "resolution_status": _v.get("resolution_status") or ("Resolved" if _v.get("amount_company") is not None else "Unresolved"),
-                    "reason_code": _v.get("reason_code"),
-                    "posting_date": _v.get("posting_date"),
-                    "inputs": _v.get("inputs") if isinstance(_v.get("inputs"), dict) else None,
+                    "amount_company": None,
+                    "currency": _v.get("currency") if isinstance(_v.get("currency"), str) else None,
+                    "source": _v.get("source") if isinstance(_v.get("source"), str) else "frozen_snapshot",
+                    "resolution_status": "Error",
+                    "reason_code": "invalid_frozen_cost_snapshot",
+                    "posting_date": str(_v.get("posting_date")) if _v.get("posting_date") is not None else None,
+                    "inputs": _v.get("inputs") if isinstance(_v.get("inputs"), dict) else {"row": _k},
                 }
         parsed["cost_snapshots"] = _norm
     # Required payload fields. ``invoice_partner`` is legitimately ``None``
@@ -2072,6 +2085,9 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
             if _ctype == "Sales Partner" and _partner:
                 plan_partner_beneficiaries.add(_partner)
 
+    # Cache one structured cost result per invoice row for the full generation run.
+    _row_cost_cache = {}
+
     for item in doc.items or []:
         _selected_slab_rate_val = 0.0
         _prev_att_item = 0.0
@@ -2102,17 +2118,22 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
             or getattr(rule, "calculation_basis", None)
             or "Net Total"
         )
+        _row_cache_key = getattr(item, "name", None) or f"row-{id(item)}"
         _needs_gp_cost = (_basis_name == "Gross Profit") or (getattr(plan, "target_metric", None) == "Gross Profit")
         _row_cost_result = None
         if _needs_gp_cost:
-            _row_cost_result = _resolve_cost_for_item(
-                item,
-                doc,
-                company_currency,
-                cost_snapshot=_row_cost_snapshot,
-                require_frozen=_require_frozen_cost,
-                allow_live=not _require_frozen_cost,
-            )
+            if _row_cache_key in _row_cost_cache:
+                _row_cost_result = _row_cost_cache[_row_cache_key]
+            else:
+                _row_cost_result = _resolve_cost_for_item(
+                    item,
+                    doc,
+                    company_currency,
+                    cost_snapshot=_row_cost_snapshot,
+                    require_frozen=_require_frozen_cost,
+                    allow_live=not _require_frozen_cost,
+                )
+                _row_cost_cache[_row_cache_key] = _row_cost_result
         basis_name, basis_company, basis_txn, source_qty, source_uom, _cost_result = _calculate_basis(
             item,
             rule,
@@ -2365,17 +2386,22 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                     or getattr(_partner_rule, "calculation_basis", None)
                     or "Net Total"
                 )
+                _row_cache_key = getattr(item, "name", None) or f"row-{id(item)}"
                 _needs_gp_cost = (_basis_name == "Gross Profit") or (getattr(plan, "target_metric", None) == "Gross Profit")
                 _row_cost_result = None
                 if _needs_gp_cost:
-                    _row_cost_result = _resolve_cost_for_item(
-                        item,
-                        doc,
-                        company_currency,
-                        cost_snapshot=_row_cost_snapshot,
-                        require_frozen=_require_frozen_cost,
-                        allow_live=not _require_frozen_cost,
-                    )
+                    if _row_cache_key in _row_cost_cache:
+                        _row_cost_result = _row_cost_cache[_row_cache_key]
+                    else:
+                        _row_cost_result = _resolve_cost_for_item(
+                            item,
+                            doc,
+                            company_currency,
+                            cost_snapshot=_row_cost_snapshot,
+                            require_frozen=_require_frozen_cost,
+                            allow_live=not _require_frozen_cost,
+                        )
+                        _row_cost_cache[_row_cache_key] = _row_cost_result
                 basis_name, basis_company, basis_txn, source_qty, source_uom, _cost_result = _calculate_basis(
                     item,
                     _partner_rule,

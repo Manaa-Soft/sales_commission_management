@@ -241,15 +241,12 @@ def _historical_valuation_cost(item, company, company_currency, voucher_no, sour
         rate = flt(_get_incoming_rate(args))
         # ERPNext's Gross Profit calls _get_incoming_rate with
         # allow_zero_valuation=True and accepts a resolved zero rate as a
-        # valid (zero) buying cost. Only an unresolvable valuation (exception
-        # or missing inputs) fails closed (None).
+        # valid (zero) buying cost. Only missing inputs fail closed (None);
+        # resolver failures must propagate as Error, not not_found.
         return flt(qty * rate, 6)
     except Exception:
-        try:
-            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost historical_valuation")
-        except Exception:
-            pass
-        return None
+        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost historical_valuation")
+        raise
 
 
 def _last_purchase_rate(item_code, project, cost_center, to_date):
@@ -1577,13 +1574,15 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
 
         # Non-collected metrics: dedup by immutable event identity so
         # return/cancellation reversals remain separate signed events (Critical 4).
+        # Pool is intentionally excluded: the same invoice row can appear in
+        # multiple commission pools (e.g. internal + external partner) but target
+        # attainment must count the row's metric only once.
         ev_type = e.get("event_type") or "Invoice Earned"
         canonical_event = (
             e.get("source_name") or invoice_name,
             row_name,
             ev_type,
             e.get("plan"),
-            e.get("pool_code"),
         )
         dedup_key = (
             (eben, canonical_event)
