@@ -1,0 +1,71 @@
+# Update Log
+
+This file records every change to the Sales Commission Management for ERPNext app
+by **date and time**, so coders and AI agents can quickly see the latest updates.
+
+Format:
+
+```
+## YYYY-MM-DD
+
+### HH:MM — <short title>
+- <change 1>
+- <change 2>
+- Commit: <hash> (branch)
+```
+
+Entries are appended at the top (newest first).
+
+---
+
+## 2026-12-10
+
+### 11:45 — Documentation sync with branch changes
+- Synced README.md: Script Reports count 23+ → 29; added 4 missing DocTypes; synced hooks.
+- Updated docs/hooks.md (second scheduler daily job), docs/doctypes.md (2 new DocTypes), docs/api.md (get_payout_status_for_settlement), docs/architecture.md (report count + new DocTypes + data-flow point).
+- Commit: eb27ed5 (feature/improvment_commission)
+
+### 11:30 — UI: remove duplicate target shortcuts from main workspace
+- Removed 6 target shortcuts from the main workspace (already on the target dashboard).
+- Commit: ad700e7 (feature/improvment_commission)
+
+### 11:15 — UI: declutter workspace, unify shortcut colors, normalize number-card formatting
+- Removed 6 target number cards and 6 target charts from the main workspace.
+- Unified all 35 shortcut colors to #2980b9; set indicator_color.
+- Normalized 6 target number cards to compact 1-space formatting.
+- Commit: e825a23 (feature/improvment_commission)
+
+### 11:00 — UI: enhance DocType list/form UX (global search, search_fields, icon)
+- Added in_global_search and search_fields to 5 DocTypes.
+- Commit: baecf0a (feature/improvment_commission)
+
+### 10:45 — UI: improve DocType list/form UX (icons, filters, collapsible sections, bold key fields)
+- commission_payout_event: title_field, icon, in_list_view, in_standard_filter, collapsible sections.
+- commission_target, commission_target_achievement, commission_target_achievement_detail, commission_target_progress_event: filters/bold/icon/title_field.
+- Commit: e2fc8a7 (feature/improvment_commission)
+
+### 10:30 — Version bump to 0.1.1 for security patch release
+- Bumped setup.py and pyproject.toml to 0.1.1 (matches security advisories patched version).
+- Commit: eca51de (feature/improvment_commission)
+
+### 10:15 — Security hardening + critical cstr import + code-style cleanup
+- target_progress.py: added missing `cstr` import (CRITICAL — cancellation reversal would crash); deterministic correction-head ordering.
+- commission_plan.py: permission gate on contributor_source_migration_audit.
+- commission_settlement.py: Guest rejection on hrms_available; read + company-scope on make_commission_payment_entry.
+- commission_entry.py: removed unreachable dead branch.
+- commission_target_achievement.json: status field Data → Select.
+- Code-style pass: removed dead _source_revision_token stub and redundant self-alias block; tightened comment.
+- Commit: a879fba (feature/improvment_commission)
+
+### 10:00 — Security advisories published (GitHub)
+- Created 5 draft GHSA advisories for the deep audit findings (GHSA-4523-3w6r-xg2w, GHSA-5gxf-pwqc-rp83, GHSA-g392-7fcf-vxqq, GHSA-jc45-x37r-72q8, GHSA-pj6m-hvc3-c3mj).
+- Pending: publish drafts, request CVE IDs, delete stray draft GHSA-59f9-p2vx-q87p (web UI only).
+
+---
+
+## Notes for AI agents
+
+- Always append new entries at the top under the current date, with the time of the change.
+- Include the commit hash and branch when available.
+- Keep entries factual and concise; reference files/paths when useful.
+- Do not rewrite historical entries; only append.
