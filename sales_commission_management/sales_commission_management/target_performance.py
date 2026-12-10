@@ -500,6 +500,18 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
     if not item_code:
         return _cost_result("Unresolved", source="validation", reason="missing_item_code", currency=company_currency)
 
+    # ERPNext Gross Profit parity: debit notes (including rate-adjustment debit notes with no
+    # stock movement) use buying_amount 0. Do not guess COGS for debit notes.
+    if doc is not None and cint(getattr(doc, "is_debit_note", 0)):
+        return _cost_result(
+            "Resolved",
+            amount=0.0,
+            source="debit_note",
+            reason="debit_note_buying_amount_zero",
+            currency=company_currency,
+            inputs={"item_code": item_code, "voucher_no": getattr(item, "parent", None) or getattr(item, "_parent", None)},
+        )
+
     # Drop-ship: try ERPNext PI/PO buying-rate parity first; fail closed if unresolved.
     # (Stricter than ERPNext which may fall through to valuation; commission cost must not guess.
     #  Product policy: keep fail-closed for unresolved drop-ship cost. Real bench cases required:
@@ -521,25 +533,36 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                     .on((pii.po_detail == poi.name) & (pii.docstatus == 1))
                     .select(
                         (Sum(pii.qty * pii.base_net_rate) / NullIf(Sum(pii.stock_qty), 0)).as_("buying_rate"),
+                        Sum(pii.stock_qty).as_("stock_qty"),
                     )
                     .where((poi.sales_order_item == so_detail) & (poi.docstatus == 1))
                 ).run(as_dict=True)
-                rate = flt((rows or [{}])[0].get("buying_rate")) if rows and (rows[0] or {}).get("buying_rate") is not None else None
-                if rate is not None:
+                row0 = (rows or [{}])[0] if rows else {}
+                if row0.get("buying_rate") is not None:
+                    rate = flt(row0.get("buying_rate"))
                     source = "dropship_pi"
                 else:
                     # PO fallback when supplier not invoiced yet (ERPNext parity)
                     po_rows = (
                         frappe.qb.from_(poi)
-                        .select((Sum(poi.base_net_amount) / NullIf(Sum(poi.stock_qty), 0)).as_("buying_rate"))
+                        .select(
+                            (Sum(poi.base_net_amount) / NullIf(Sum(poi.stock_qty), 0)).as_("buying_rate"),
+                            Sum(poi.stock_qty).as_("stock_qty"),
+                        )
                         .where((poi.sales_order_item == so_detail) & (poi.docstatus == 1))
                     ).run(as_dict=True)
-                    rate = flt((po_rows or [{}])[0].get("buying_rate")) if po_rows and (po_rows[0] or {}).get("buying_rate") is not None else None
-                    if rate is not None:
+                    po0 = (po_rows or [{}])[0] if po_rows else {}
+                    if po0.get("buying_rate") is not None:
+                        rate = flt(po0.get("buying_rate"))
                         source = "dropship_po"
+                    elif flt((po0 or {}).get("stock_qty")) == 0 and (po_rows or row0.get("stock_qty") is not None):
+                        # Explicit fail-closed policy: zero/ambiguous qty means we cannot trust rate.
+                        reason = "dropship_zero_stock_qty_fail_closed"
             except Exception:
                 frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dropship")
                 return _cost_result("Error", source="dropship", reason="dropship_lookup_error", currency=company_currency, inputs={"item_code": item_code, "so_detail": so_detail})
+        else:
+            reason = "dropship_missing_so_detail_fail_closed"
         if rate is not None:
             qty = _stock_qty_for_item(item)
             return _cost_result(
@@ -579,6 +602,35 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 bundle_components.append(pi)
     is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None))
     if is_bundle_row:
+        # DN-delivered bundle parity: if SI row has no packed_items but was delivered by DN,
+        # resolve packed items from the Delivery Note's packed_items for the bundle item.
+        if not bundle_components:
+            dn_detail_for_bundle = getattr(item, "dn_detail", None)
+            dn_name_for_bundle = getattr(item, "delivery_note", None)
+            if dn_detail_for_bundle and not dn_name_for_bundle:
+                try:
+                    dn_name_for_bundle = frappe.db.get_value("Delivery Note Item", dn_detail_for_bundle, "parent")
+                except Exception:
+                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_lookup")
+                    return _cost_result("Error", source="bundle", reason="bundle_dn_lookup_error", currency=company_currency)
+            if dn_name_for_bundle:
+                try:
+                    dn_packed = frappe.get_all(
+                        "Packed Item",
+                        filters={"parenttype": "Delivery Note", "parent": dn_name_for_bundle, "parent_item": item_code},
+                        fields=["name", "item_code", "warehouse", "qty", "rate", "parent_detail_docname", "serial_and_batch_bundle"],
+                    )
+                except Exception:
+                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_packed_items")
+                    return _cost_result("Error", source="bundle", reason="bundle_dn_packed_items_error", currency=company_currency)
+                # ERPNext matches by parent_detail_docname == row.item_row (dn_detail)
+                for pi in (dn_packed or []):
+                    if (pi.get("parent_detail_docname") or None) == dn_detail_for_bundle:
+                        pi = dict(pi)
+                        # Keep raw packed qty; billed_share applied below (ERPNext: pki.qty * billed_share).
+                        pi["qty"] = flt(pi.get("qty"))
+                        pi.pop("total_qty", None)
+                        bundle_components.append(pi)
         if not bundle_components:
             return _cost_result(
                 "Unresolved",
@@ -588,6 +640,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 inputs={"item_code": item_code, "voucher_no": voucher_no, "item_row_name": item_row_name},
             )
         # ERPNext parity: billed share of delivered bundle qty billed by this SI row.
+        # ERPNext: flt(row.qty) / delivered_qty if delivered_qty else 1
         billed_share = 1.0
         dn_detail_for_bundle = getattr(item, "dn_detail", None)
         if dn_detail_for_bundle:
@@ -597,9 +650,14 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_billed_share")
                 return _cost_result("Error", source="bundle", reason="bundle_billed_share_lookup_error", currency=company_currency)
             if delivered_qty:
-                billed_share = flt(getattr(item, "qty", 0) or getattr(item, "stock_qty", 0) or 0) / delivered_qty
+                # Prefer stock_qty (ERPNext row.qty is stock_qty in Gross Profit context).
+                bundle_row_qty = getattr(item, "stock_qty", None)
+                if bundle_row_qty is None:
+                    bundle_row_qty = getattr(item, "qty", 0)
+                billed_share = flt(bundle_row_qty) / delivered_qty
             else:
-                return _cost_result("Unresolved", source="bundle", reason="bundle_delivered_qty_missing", currency=company_currency, inputs={"dn_detail": dn_detail_for_bundle})
+                # ERPNext returns share 1 when delivered qty is falsy.
+                billed_share = 1.0
         total = 0.0
         for comp in bundle_components:
             comp_item_code = getattr(comp, "item_code", None) if not isinstance(comp, dict) else comp.get("item_code")
