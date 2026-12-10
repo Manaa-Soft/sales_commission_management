@@ -279,10 +279,8 @@ def _last_purchase_rate(item_code, project, cost_center, to_date):
         if res:
             return flt(res[0][0])
     except Exception:
-        try:
-            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost last_purchase_rate")
-        except Exception:
-            pass
+        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost last_purchase_rate")
+        raise
     return 0.0
 
 

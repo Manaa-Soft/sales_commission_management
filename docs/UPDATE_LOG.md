@@ -20,6 +20,15 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 17:45 - Phase 0 hardening: fix on_payment flag + single-row cost resolution
+- commission_entry.py: made `on_payment_generation` explicit (prevents NameError), passed from payment-entry generation path.
+- commission_entry.py: resolve GP cost once per row when needed (GP basis or GP target metric) and pass same `cost_result` to basis/target/insert; no duplicate resolution.
+- commission_entry.py: hardened `_normalize_cost_snapshot` (reject malformed/unknown status/currency mismatch/non-finite amounts; fail closed as `invalid_frozen_cost_snapshot`).
+- commission_entry.py: live resolver exceptions return structured `Error` (`resolver_error`) with traceback logged.
+- target_performance.py: `_last_purchase_rate` logs and re-raises DB/query exceptions (no silent 0.0 on error) so callers can classify as error vs not-found.
+- Validation: `python -m py_compile` passed (commission_entry.py, target_performance.py).
+- Commit: (pending)
+
 ### 17:32 - Phase 0: frozen GP cost single source of truth (no live recompute drift)
 - commission_entry.py: added structured cost contract (`_normalize_cost_snapshot`, `_resolve_cost_for_item`) with resolution status/reason/source/inputs; `_calculate_basis`/`_target_metric_current_delta` consume frozen/structured cost and fail closed on required-frozen GP paths (no live fallback).
 - commission_entry.py: `_insert_entry` no longer recomputes COGS live; persists resolved/frozen COGS + cost_resolution provenance in `calculation_snapshot`.
