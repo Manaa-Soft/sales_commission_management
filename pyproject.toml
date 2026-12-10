@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sales_commission_management"
-version = "0.1.0"
+version = "0.1.1"
 description = "Advanced multi-tier commission engine for ERPNext v15/v16"
 readme = "README.md"
 license = { text = "MIT" }

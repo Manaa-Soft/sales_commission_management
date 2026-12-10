@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="sales_commission_management",
-    version="0.1.0",
+    version="0.1.1",
     description="Advanced multi-tier commission engine for ERPNext v15/v16",
     author="Manaa-Soft",
     author_email="manaamnaa2018@gmail.com",
