@@ -20,6 +20,14 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 19:10 - ERPNext GP parity resolver refinement (SLE/DN/drop-ship/non-stock)
+- target_performance.py: SLE resolver uses ERPNext-style stream selection (company+item+warehouse, posting_datetime/creation desc, first-match position, previous-row stock_value) with falsy-previous valuation fallback; returns structured inputs.
+- target_performance.py: SI-linked DN aggregate uses si_detail grouped aggregate (stock_qty*incoming_rate / stock_qty); SO-linked DN aggregate uses NullIf/groupby parity; drop-ship attempts PI/PO buying-rate parity (PI via PO/PI join, PO fallback) and fails closed when unresolved; bundle remains fail-closed.
+- target_performance.py: non-stock resolver returns structured unresolved reasons (missing posting date/project/cost center/qty, not found, explicit zero-rate policy); no 
+owdate() fallback.
+- commission_entry.py/report: snapshot schema_version bumped to v5 (loader accepts v2-v5); Gross Profit vs Commission report adds Cost Reason column and frozen cost_resolution provenance.
+- Validation: python -m py_compile passed (changed files). No Frappe/ERPNext bench differential tests run.
+- Commit: (pending)
 ### 18:35 - ERPNext GP parity pass (safe resolver improvements)
 - target_performance.py: added structured `resolve_posted_cost_result()` (source/status/reason/inputs) + numeric wrapper; SLE resolver now uses ERPNext-style previous-stock-value proportional logic with valuation fallback when previous value is falsy.
 - target_performance.py: added DN SI aggregate fallback and SO-linked DN aggregate fallback; explicit fail-closed for drop-ship (`delivered_by_supplier`) and bundle rows; non-stock no `nowdate()` fallback; incoming-rate adapter classifies import/runtime errors as Error.

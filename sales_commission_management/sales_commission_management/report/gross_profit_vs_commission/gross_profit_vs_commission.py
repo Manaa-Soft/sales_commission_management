@@ -68,6 +68,12 @@ def get_columns():
             "fieldtype": "Data",
             "width": 110,
         },
+        {
+            "fieldname": "cost_reason",
+            "label": _("Cost Reason"),
+            "fieldtype": "Data",
+            "width": 180,
+        },
     ]
 
 
@@ -123,7 +129,7 @@ def get_data(filters):
                 base_net = None
             source_sales[key] = flt(base_net) if base_net is not None else 0.0
         if key not in source_cost_meta:
-            meta = {"cost_source": None, "cost_status": None}
+            meta = {"cost_source": None, "cost_status": None, "cost_reason": None}
             snap = getattr(r, "calculation_snapshot", None)
             if snap:
                 try:
@@ -131,6 +137,7 @@ def get_data(filters):
                     cr = (parsed or {}).get("cost_resolution") or {}
                     meta["cost_source"] = cr.get("source")
                     meta["cost_status"] = cr.get("resolution_status")
+                    meta["cost_reason"] = cr.get("reason_code")
                 except Exception:
                     pass
             source_cost_meta[key] = meta
@@ -151,6 +158,7 @@ def get_data(filters):
                 "gp_keys": set(),
                 "cost_sources": set(),
                 "cost_statuses": set(),
+                "cost_reasons": set(),
             },
         )
         # Commission is summed across all beneficiaries.
@@ -169,6 +177,8 @@ def get_data(filters):
                 a["cost_sources"].add(meta.get("cost_source"))
             if meta.get("cost_status"):
                 a["cost_statuses"].add(meta.get("cost_status"))
+            if meta.get("cost_reason"):
+                a["cost_reasons"].add(meta.get("cost_reason"))
         if src_key not in a["sales_keys"]:
             a["sales_keys"].add(src_key)
             a["sales"] += source_sales.get(src_key, 0.0)
@@ -193,6 +203,7 @@ def get_data(filters):
                 "commission_pct_gp": flt(comm_pct, 2),
                 "cost_source": ", ".join(sorted(a.get("cost_sources") or [])) or None,
                 "cost_status": ", ".join(sorted(a.get("cost_statuses") or [])) or None,
+                "cost_reason": ", ".join(sorted(a.get("cost_reasons") or [])) or None,
             }
         )
     data.sort(key=lambda d: d["gp"], reverse=True)

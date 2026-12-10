@@ -1473,7 +1473,7 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
         )
     snapshot = frappe.as_json(
         {
-            "schema_version": 4,
+            "schema_version": 5,
             "contributor_source": contributor_source,
             "contributors": contributors,
             "invoice_partner": invoice_partner,
@@ -1578,7 +1578,7 @@ def _load_invoice_attribution(doc, required=False):
     if _sv is None:
         if _run_mandatory:
             frappe.throw(_("Commission attribution snapshot for {0} is missing schema_version.").format(getattr(doc, "name", None)))
-    elif _sv not in (2, 3, 4):
+    elif _sv not in (2, 3, 4, 5):
         if _run_mandatory:
             frappe.throw(_("Unsupported commission attribution snapshot schema_version {0} for {1}.").format(_sv, getattr(doc, "name", None)))
     # earning_event
