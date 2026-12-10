@@ -39,7 +39,8 @@
       "fieldtype": "Link",
       "label": "Commission Entry",
       "options": "Commission Entry",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_global_search": 1
     },
     {
       "fieldname": "source_doctype",
@@ -212,5 +213,7 @@
   "sort_order": "ASC",
   "states": [],
   "track_changes": 1,
-  "autoname": "hash"
+  "autoname": "hash",
+  "icon": "list",
+  "search_fields": "commission_entry, source_doctype, source_document, item_code, item_group, posting_date"
 }

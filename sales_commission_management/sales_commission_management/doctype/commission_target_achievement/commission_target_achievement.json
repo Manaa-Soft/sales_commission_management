@@ -63,7 +63,8 @@
       "fieldtype": "Data",
       "label": "Beneficiary",
       "in_list_view": 1,
-      "in_standard_filter": 1
+      "in_standard_filter": 1,
+      "in_global_search": 1
     },
     {
       "fieldname": "target_metric",
@@ -275,5 +276,6 @@
   "track_changes": 1,
   "autoname": "CTA-.YYYY.-.####",
   "naming_rule": "By \"Naming Series\" field",
-  "title_field": "period"
+  "title_field": "period",
+  "search_fields": "commission_plan, beneficiary_type, beneficiary, target_metric, period, status"
 }

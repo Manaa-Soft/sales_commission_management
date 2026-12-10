@@ -71,7 +71,8 @@
    "unique": 1,
    "read_only": 1,
    "in_list_view": 1,
-   "bold": 1
+   "bold": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "source_event_key",
@@ -476,5 +477,6 @@
  "links": [],
  "sort_field": "posting_date",
  "sort_order": "DESC",
- "index_web_pages_for_search": 0
+ "index_web_pages_for_search": 0,
+ "search_fields": "event_key, event_type, posting_date, company, commission_plan, calculation_status"
 }
