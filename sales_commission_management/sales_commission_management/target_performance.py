@@ -238,9 +238,13 @@ def _resolve_outgoing_sle_cost(
 
     sle = sle_rows[idx]
     sle_qty = abs(flt(sle.get("actual_qty")))
-    qty_basis = abs(flt(row_qty)) if row_qty is not None else sle_qty
+    # Preserve sign for returns/credit notes (ERPNext uses signed row.qty).
+    if row_qty is not None:
+        qty_basis = flt(row_qty)
+    else:
+        qty_basis = flt(sle.get("actual_qty"))
     if not qty_basis:
-        qty_basis = sle_qty
+        qty_basis = flt(sle.get("actual_qty"))
 
     previous_stock_value = flt((sle_rows[idx + 1] or {}).get("stock_value")) if len(sle_rows) > idx + 1 else 0.0
 
@@ -336,6 +340,10 @@ def _erpnext_incoming_rate(args):
     Returns (rate, error_reason). rate is numeric (including 0) on success.
     On import/signature/runtime failure returns (None, reason) so callers can
     classify as Error (not not-found). Missing inputs are handled by caller.
+
+    Compatibility: v15/v16 signatures differ; prefer no-raise form so missing
+    valuation is classified as unavailable (not runtime error). Real bench probe
+    is still required for full version parity proof.
     """
     try:
         from erpnext.stock.utils import _get_incoming_rate
@@ -343,7 +351,14 @@ def _erpnext_incoming_rate(args):
         frappe.log_error(frappe.get_traceback(), "resolve_posted_cost incoming_rate_import")
         return None, "incoming_rate_import_error"
     try:
-        rate = _get_incoming_rate(args)
+        try:
+            rate = _get_incoming_rate(args, raise_error_if_no_rate=False)
+        except TypeError:
+            # Older/newer signature fallback
+            try:
+                rate = _get_incoming_rate(args, False)
+            except TypeError:
+                rate = _get_incoming_rate(args)
         if rate is None:
             # None means unavailable; caller decides unresolved vs error context.
             return None, "incoming_rate_unavailable"
@@ -541,16 +556,6 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
             inputs={"item_code": item_code, "so_detail": so_detail},
         )
 
-    # Product bundle rows are not safely resolvable without packed-item component parity.
-    if getattr(item, "packed_items", None) or getattr(item, "product_bundle", None):
-        return _cost_result(
-            "Unresolved",
-            source="bundle",
-            reason="bundle_cost_unresolved_fail_closed",
-            currency=company_currency,
-            inputs={"item_code": item_code},
-        )
-
     try:
         is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
     except Exception:
@@ -559,6 +564,75 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
 
     voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
     item_row_name = getattr(item, "name", None)
+
+    # Product bundle rows: attempt packed-item component cost resolution (ERPNext parity).
+    # Fail closed when components cannot be fully resolved.
+    bundle_components = []
+    if doc is not None and item_row_name:
+        for pi in (getattr(doc, "packed_items", None) or []):
+            pdn = getattr(pi, "parent_detail_docname", None)
+            if pdn is None and isinstance(pi, dict):
+                pdn = pi.get("parent_detail_docname")
+            if pdn == item_row_name:
+                bundle_components.append(pi)
+    is_bundle_row = bool(bundle_components) or bool(getattr(item, "packed_items", None)) or bool(getattr(item, "product_bundle", None))
+    if is_bundle_row:
+        if not bundle_components:
+            return _cost_result(
+                "Unresolved",
+                source="bundle",
+                reason="bundle_components_not_found_fail_closed",
+                currency=company_currency,
+                inputs={"item_code": item_code, "voucher_no": voucher_no, "item_row_name": item_row_name},
+            )
+        total = 0.0
+        for comp in bundle_components:
+            comp_item_code = getattr(comp, "item_code", None) if not isinstance(comp, dict) else comp.get("item_code")
+            comp_wh = (getattr(comp, "warehouse", None) if not isinstance(comp, dict) else comp.get("warehouse")) or getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
+            comp_qty = flt(getattr(comp, "qty", 0) if not isinstance(comp, dict) else comp.get("qty"))
+            comp_name = getattr(comp, "name", None) if not isinstance(comp, dict) else comp.get("name")
+            comp_dn_detail = getattr(item, "dn_detail", None)
+            comp_delivery_note = getattr(item, "delivery_note", None)
+            if not comp_item_code or not comp_qty:
+                return _cost_result("Unresolved", source="bundle", reason="bundle_component_missing_inputs", currency=company_currency, inputs={"item_code": item_code, "component_item_code": comp_item_code})
+            # Resolve component using SLE/valuation on the same parent voucher context.
+            comp_obj = frappe._dict({
+                "item_code": comp_item_code,
+                "warehouse": comp_wh,
+                "delivered_warehouse": getattr(item, "delivered_warehouse", None),
+                "qty": comp_qty,
+                "stock_qty": comp_qty,
+                "conversion_factor": 1,
+                "name": comp_name or item_row_name,
+                "_parent": voucher_no,
+                "parent": voucher_no,
+                "dn_detail": comp_dn_detail,
+                "delivery_note": comp_delivery_note,
+                "so_detail": getattr(item, "so_detail", None),
+                "sales_order": getattr(item, "sales_order", None),
+                "posting_date": getattr(item, "posting_date", None),
+                "posting_time": getattr(item, "posting_time", None),
+                "source_doctype": getattr(item, "source_doctype", None),
+                "serial_and_batch_bundle": getattr(comp, "serial_and_batch_bundle", None) if not isinstance(comp, dict) else comp.get("serial_and_batch_bundle"),
+            })
+            comp_res = resolve_posted_cost_result(comp_obj, company, company_currency, doc=doc)
+            if not isinstance(comp_res, dict) or comp_res.get("resolution_status") != "Resolved" or comp_res.get("amount_company") is None:
+                return _cost_result(
+                    "Unresolved",
+                    source="bundle",
+                    reason="bundle_component_unresolved_fail_closed",
+                    currency=company_currency,
+                    inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_reason": (comp_res or {}).get("reason_code") if isinstance(comp_res, dict) else "invalid_result"},
+                )
+            total += flt(comp_res.get("amount_company"), 6)
+        return _cost_result(
+            "Resolved",
+            amount=flt(total, 6),
+            source="bundle",
+            reason=None,
+            currency=company_currency,
+            inputs={"item_code": item_code, "component_count": len(bundle_components)},
+        )
     if not voucher_no or not item_row_name:
         return _cost_result("Unresolved", source="validation", reason="missing_voucher_or_row", currency=company_currency)
 
@@ -644,61 +718,122 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
             if sle_res.get("resolution_status") == "Resolved":
                 sle_res["currency"] = company_currency
                 return sle_res
-            # DN aggregate fallback (SI-linked) when mapping exists but no SLE resolved.
-            # ERPNext parity: aggregate DN Items by si_detail (SI item row) across DNs.
-            try:
-                from frappe.query_builder.functions import NullIf, Sum
+            # ERPNext parity: DN aggregate fallback is used when SLE row is not found
+            # (no SLE path result), not when an SLE row was found but could not be valued.
+            sle_found_but_unvalued = (
+                sle_res.get("resolution_status") == "Unresolved"
+                and sle_res.get("reason_code") in ("sle_zero_qty", "previous_stock_value_falsy_no_valuation")
+            )
+            if not sle_found_but_unvalued:
+                # DN aggregate fallback (SI-linked) when mapping exists but no SLE resolved.
+                # ERPNext parity: aggregate DN Items by si_detail (SI item row) across DNs.
+                try:
+                    from frappe.query_builder.functions import NullIf, Sum
 
-                dni = frappe.qb.DocType("Delivery Note Item")
-                dn_rows = (
-                    frappe.qb.from_(dni)
-                    .select(
-                        (Sum(dni.stock_qty * dni.incoming_rate) / NullIf(Sum(dni.stock_qty), 0)).as_("incoming_rate"),
-                        Sum(dni.stock_qty).as_("total_qty"),
+                    dni = frappe.qb.DocType("Delivery Note Item")
+                    dn_rows = (
+                        frappe.qb.from_(dni)
+                        .select(
+                            (Sum(dni.stock_qty * dni.incoming_rate) / NullIf(Sum(dni.stock_qty), 0)).as_("incoming_rate"),
+                            Sum(dni.stock_qty).as_("total_qty"),
+                        )
+                        .where(
+                            (dni.docstatus == 1)
+                            & (dni.si_detail == item_row_name)
+                            & (dni.si_detail.isnotnull())
+                            & (dni.si_detail != "")
+                        )
+                        .groupby(dni.si_detail)
+                    ).run(as_dict=True)
+                except Exception:
+                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_aggregate_lookup")
+                    return _cost_result("Error", source="dn_si_aggregate", reason="dn_aggregate_lookup_error", currency=company_currency)
+                dn_agg = (dn_rows or [None])[0] or {}
+                incoming_rate = flt(dn_agg.get("incoming_rate")) if dn_agg.get("incoming_rate") is not None else None
+                dn_qty = flt(dn_agg.get("total_qty")) if dn_agg.get("total_qty") is not None else None
+                if incoming_rate is not None and dn_qty:
+                    return _cost_result(
+                        "Resolved",
+                        amount=flt(row_qty) * incoming_rate,
+                        source="dn_si_aggregate",
+                        reason=None,
+                        currency=company_currency,
+                        inputs={"si_detail": item_row_name, "dn_detail": dn_detail, "dn": dn_name, "incoming_rate": incoming_rate, "total_qty": dn_qty, "row_qty": row_qty},
                     )
-                    .where(
-                        (dni.docstatus == 1)
-                        & (dni.si_detail == item_row_name)
-                        & (dni.si_detail.isnotnull())
-                        & (dni.si_detail != "")
-                    )
-                    .groupby(dni.si_detail)
-                ).run(as_dict=True)
-            except Exception:
-                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_aggregate_lookup")
-                return _cost_result("Error", source="dn_si_aggregate", reason="dn_aggregate_lookup_error", currency=company_currency)
-            dn_agg = (dn_rows or [None])[0] or {}
-            incoming_rate = flt(dn_agg.get("incoming_rate")) if dn_agg.get("incoming_rate") is not None else None
-            dn_qty = flt(dn_agg.get("total_qty")) if dn_agg.get("total_qty") is not None else None
-            if incoming_rate is not None and dn_qty:
-                return _cost_result(
-                    "Resolved",
-                    amount=flt(row_qty) * incoming_rate,
-                    source="dn_si_aggregate",
-                    reason=None,
-                    currency=company_currency,
-                    inputs={"si_detail": item_row_name, "dn_detail": dn_detail, "dn": dn_name, "incoming_rate": incoming_rate, "total_qty": dn_qty, "row_qty": row_qty},
-                )
-            # ambiguous/unavailable DN aggregate => continue to valuation fallback (documented)
+            # ambiguous/unavailable DN aggregate or SLE-found-but-unvalued => continue to valuation fallback (documented)
 
         if not (dn_detail or dn_name):
-            warehouse = getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
-            sle_res = _resolve_outgoing_sle_cost(
-                item_code=item_code,
-                warehouse=warehouse,
-                company=company,
-                voucher_type="Sales Invoice",
-                voucher_no=voucher_no,
-                voucher_detail_no=item_row_name,
-                row_qty=row_qty,
-                row=item,
-                source_doctype="Sales Invoice",
-            )
-            if sle_res.get("source") == "sle":
-                sle_res["source"] = "invoice_sle"
-            if sle_res.get("resolution_status") == "Resolved":
-                sle_res["currency"] = company_currency
-                return sle_res
+            # ERPNext parity: for SI rows with no DN link, try SI SLE only when
+            # update_stock is set (SI itself posts stock). Otherwise prefer
+            # si_detail-based DN aggregate, then SO/DN aggregate, then valuation.
+            update_stock = cint(getattr(item, "update_stock", 0))
+            if not update_stock and doc is not None:
+                try:
+                    update_stock = cint(getattr(doc, "update_stock", 0))
+                except Exception:
+                    update_stock = 0
+
+            if update_stock:
+                warehouse = getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
+                sle_res = _resolve_outgoing_sle_cost(
+                    item_code=item_code,
+                    warehouse=warehouse,
+                    company=company,
+                    voucher_type="Sales Invoice",
+                    voucher_no=voucher_no,
+                    voucher_detail_no=item_row_name,
+                    row_qty=row_qty,
+                    row=item,
+                    source_doctype="Sales Invoice",
+                )
+                if sle_res.get("source") == "sle":
+                    sle_res["source"] = "invoice_sle"
+                if sle_res.get("resolution_status") == "Resolved":
+                    sle_res["currency"] = company_currency
+                    return sle_res
+                sle_found_but_unvalued = (
+                    sle_res.get("resolution_status") == "Unresolved"
+                    and sle_res.get("reason_code") in ("sle_zero_qty", "previous_stock_value_falsy_no_valuation")
+                )
+            else:
+                sle_found_but_unvalued = False
+
+            # DN aggregate fallback by si_detail (ERPNext delivery_notes map parity)
+            # when no direct dn_detail link is present on the SI row.
+            if not sle_found_but_unvalued:
+                try:
+                    from frappe.query_builder.functions import NullIf, Sum
+
+                    dni = frappe.qb.DocType("Delivery Note Item")
+                    dn_rows = (
+                        frappe.qb.from_(dni)
+                        .select(
+                            (Sum(dni.stock_qty * dni.incoming_rate) / NullIf(Sum(dni.stock_qty), 0)).as_("incoming_rate"),
+                            Sum(dni.stock_qty).as_("total_qty"),
+                        )
+                        .where(
+                            (dni.docstatus == 1)
+                            & (dni.si_detail == item_row_name)
+                            & (dni.si_detail.isnotnull())
+                            & (dni.si_detail != "")
+                        )
+                        .groupby(dni.si_detail)
+                    ).run(as_dict=True)
+                except Exception:
+                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_si_aggregate_lookup")
+                    return _cost_result("Error", source="dn_si_aggregate", reason="dn_aggregate_lookup_error", currency=company_currency)
+                dn_agg = (dn_rows or [None])[0] or {}
+                incoming_rate = flt(dn_agg.get("incoming_rate")) if dn_agg.get("incoming_rate") is not None else None
+                dn_qty = flt(dn_agg.get("total_qty")) if dn_agg.get("total_qty") is not None else None
+                if incoming_rate is not None and dn_qty:
+                    return _cost_result(
+                        "Resolved",
+                        amount=flt(row_qty) * incoming_rate,
+                        source="dn_si_aggregate",
+                        reason=None,
+                        currency=company_currency,
+                        inputs={"si_detail": item_row_name, "incoming_rate": incoming_rate, "total_qty": dn_qty, "row_qty": row_qty},
+                    )
 
         # SO-linked DN aggregate fallback (ERPNext get_buying_amount_from_so_dn).
         so_detail = getattr(item, "so_detail", None)

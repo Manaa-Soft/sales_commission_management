@@ -20,12 +20,19 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 19:40 - ERPNext GP parity follow-up (returns/bundle/adapter hardening)
+- target_performance.py: preserve signed row qty in SLE cost calc (return/credit-note parity); DN/SI fallback ordering adjusted to avoid masking found-but-unvalued SLE rows.
+- target_performance.py: conservative bundle packed-item component resolution attempt (fail-closed on incomplete/unresolved components); drop-ship remains fail-closed when PI/PO unresolved.
+- target_performance.py: _get_incoming_rate adapter tries aise_error_if_no_rate=False with TypeError signature fallback.
+- Validation: python -m py_compile passed. No Frappe/ERPNext bench differential tests run (bench unavailable).
+- Commit: (pending)
 ### 19:10 - ERPNext GP parity resolver refinement (SLE/DN/drop-ship/non-stock)
 - target_performance.py: SLE resolver uses ERPNext-style stream selection (company+item+warehouse, posting_datetime/creation desc, first-match position, previous-row stock_value) with falsy-previous valuation fallback; returns structured inputs.
 - target_performance.py: SI-linked DN aggregate uses si_detail grouped aggregate (stock_qty*incoming_rate / stock_qty); SO-linked DN aggregate uses NullIf/groupby parity; drop-ship attempts PI/PO buying-rate parity (PI via PO/PI join, PO fallback) and fails closed when unresolved; bundle remains fail-closed.
 - target_performance.py: non-stock resolver returns structured unresolved reasons (missing posting date/project/cost center/qty, not found, explicit zero-rate policy); no 
 owdate() fallback.
 - commission_entry.py/report: snapshot schema_version bumped to v5 (loader accepts v2-v5); Gross Profit vs Commission report adds Cost Reason column and frozen cost_resolution provenance.
+- Migration note (schema v5): additive/read-compat only. No DB patch required; existing v2-v4 snapshots remain loadable. v5 stores structured `cost_resolution`/`cost_snapshots` and must not be rewritten in place for historical entries (corrections remain reversal/adjustment based).
 - Validation: python -m py_compile passed (changed files). No Frappe/ERPNext bench differential tests run.
 - Commit: (pending)
 ### 18:35 - ERPNext GP parity pass (safe resolver improvements)
