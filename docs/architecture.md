@@ -29,7 +29,13 @@ sales_commission_management/
 │           ├── commission_settlement_item/
 │           ├── commission_accrual_batch/
 │           ├── commission_accrual_batch_item/
-│       ├── report/                     # 20 Script Reports (one folder per report)
+          ├── commission_collection_allocation_event/
+          ├── commission_gl_idempotency/
+          ├── commission_payout_event/
+          ├── commission_target_achievement/
+          ├── commission_target_achievement_detail/
+          ├── commission_target_progress_event/
+│       ├── report/                     # 29 Script Reports (one folder per report)
 │       │   ├── commission_register/
 │       │   ├── sales_person_commission_statement/
 │       │   ├── sales_partner_commission_statement/
@@ -77,6 +83,7 @@ sales_commission_management/
 7. **Commission Settlement** documents fetch eligible entries (via `get_eligible_commission_entries`), reserve balances, and create Additional Salary (internal) or Purchase Invoice (external) documents. Cancellation reverses reservations and the accrued-liability Journal Entry.
 8. **Commission Accrual Batch** documents create a balanced Journal Entry (Dr Commission Expense / Cr Accrued Liability) for the selected entries.
 9. **Commission Period** documents support open/close/reopen with audit fields and mandatory reopen reason.
+10. **Commission Target Progress Event** (Stage 2) records append-only per-target KPI progress movements; **Commission Payout Event** tracks actual beneficiary payouts, reversals, recoveries, and recovery reversals; **Commission GL Idempotency** enforces DB-level uniqueness for recovery GL postings.
 
 ## Key design decisions
 

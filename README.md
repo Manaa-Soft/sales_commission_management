@@ -21,7 +21,7 @@ Commission engine for ERPNext v15/v16. Calculates sales commission when a Sales 
 - **Multi-currency** — company, transaction, commission, settlement, and payment currencies with explicit FX snapshots and conversion rates
 - **Scheduled recalculation** — daily slab attainment recomputation hook
 - **Whitelisted API** — `get_commission_summary`, `get_commission_totals`, `get_payout_status_for_settlement`, batch helpers
-- **Script Reports** — 23+ built-in reports (Commission Register, Commission by Item/Plan, Payable Aging, GL Reconciliation, Settlement Register, Target/Slab Achievement, Settlement vs Actual Payments, Recoverable Commission, Payout Event History, etc.)
+- **Script Reports** — 29 built-in reports (Commission Register, Commission by Item/Plan, Payable Aging, GL Reconciliation, Settlement Register, Target/Slab Achievement, Settlement vs Actual Payments, Recoverable Commission, Payout Event History, etc.)
 - **Workspace** — "Sales Commission Management" desk workspace with sidebar navigation
 
 ## DocTypes
@@ -44,6 +44,10 @@ Commission engine for ERPNext v15/v16. Calculates sales commission when a Sales 
 | Commission Accrual Batch Item | Child Table | Ledger entries included in an accrual batch |
 | Commission Payout Event | Submittable Document | Immutable audit record of actual beneficiary payout, reversal, recovery, and recovery reversal |
 | Commission GL Idempotency | Document | DB-level unique idempotency keys for recovery GL postings |
+| Commission Collection Allocation Event | Child Table | Immutable audit record of each collection allocation event affecting target progress |
+| Commission Target Achievement | Document | Aggregated target achievement snapshot per beneficiary/period |
+| Commission Target Achievement Detail | Child Table | Per-target detail rows within a target achievement record |
+| Commission Target Progress Event | Document | Append-only ledger of target progress events (invoice credit, collection allocation, reversals) |
 
 ## Installation
 
@@ -80,19 +84,22 @@ bench --site <site> migrate
 Defined in `sales_commission_management/hooks.py`:
 
 - `doc_events["Sales Invoice"]["before_submit"]` → `neutralize_native_commission`
-- `doc_events["Sales Invoice"]["on_submit"]` → `generate_commission_entries`
-- `doc_events["Sales Invoice"]["on_cancel"]` → `reverse_commission_entries`, `reconcile_return_cancellation`
+- `doc_events["Sales Invoice"]["on_submit"]` → `generate_commission_entries`, `create_invoice_target_progress_events`
+- `doc_events["Sales Invoice"]["on_cancel"]` → `reverse_commission_entries`, `reconcile_return_cancellation`, `reverse_invoice_target_progress_events`
 - `doc_events["Sales Invoice"]["before_update_after_submit"]` → `neutralize_native_commission_on_update`
-- `doc_events["POS Invoice"]["on_submit"]` → `generate_commission_entries`
-- `doc_events["POS Invoice"]["on_cancel"]` → `reverse_commission_entries`
+- `doc_events["POS Invoice"]["on_submit"]` → `generate_commission_entries`, `create_invoice_target_progress_events`
+- `doc_events["POS Invoice"]["on_cancel"]` → `reverse_commission_entries`, `reverse_invoice_target_progress_events`
 - `doc_events["Payment Entry"]["before_submit"]` → `lock_referenced_invoices`
 - `doc_events["Payment Entry"]["on_submit"]` → `generate_commission_on_payment`, `update_commission_payment_status`, `process_payment_entry_for_commission`, `process_supplier_payment_entry`
 - `doc_events["Payment Entry"]["on_cancel"]` → `update_commission_payment_status`
 - `doc_events["Payment Entry"]["before_cancel"]` → `lock_referenced_invoices`, `reverse_payment_entry_payouts`
+- `doc_events["Payment Entry"]["on_update_after_submit"]` → `handle_payment_entry_update_after_submit`
+- `doc_events["Unreconcile Payment"]["before_submit"]` → `snapshot_unreconcile_allocations`
+- `doc_events["Unreconcile Payment"]["on_submit"]` → `handle_unreconcile_payment`
 - `doc_events["Journal Entry"]["on_submit"]` → `generate_commission_on_payment`, `update_commission_payment_status`
 - `doc_events["Journal Entry"]["on_cancel"]` → `update_commission_payment_status`
 - `doc_events["Journal Entry"]["before_cancel"]` → `reverse_journal_entry_payouts`
-- `scheduler_events["daily"]` → `recompute_period_slabs`
+- `scheduler_events["daily"]` → `recompute_period_slabs`, `enqueue_scheduled_target_achievement_refresh`
 
 ## API
 

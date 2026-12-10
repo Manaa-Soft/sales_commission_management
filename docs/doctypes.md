@@ -361,6 +361,18 @@ Rules:
 
 - `target_progress_cutover_date` (Date, optional): when set, target performance/achievement partitions buckets by this date (legacy before cutover, progress-event aggregation on/after cutover). Blank = legacy behavior. Read errors fail closed (missing schema field treated as pre-migration).
 
+## Commission Target Achievement (Stage 2, WIP)
+
+Aggregated target achievement snapshot per beneficiary/period. Child details link source documents.
+
+Key fields: `commission_plan`, `commission_target`, `beneficiary_type`, `beneficiary`, `target_metric`, `period`, `period_from`, `period_to`, `fiscal_year`, `target_value`, `target_currency`, `target_uom`, `actual_value`, `variance`, `achievement_pct`, `remaining`, `status`, `credit_method`, `incomplete`, `calculated_on`, `company`, `expected_progress_pct`, `pacing_variance_pct`, `data_source`, `details` (child table → Commission Target Achievement Detail).
+
+## Commission Target Achievement Detail (Stage 2, WIP)
+
+Per-target source-line detail rows within a target achievement record.
+
+Key fields: `commission_entry`, `source_doctype`, `source_document`, `source_row`, `posting_date`, `item_code`, `item_group`, `source_quantity`, `quantity_in_target_uom`, `net_sales`, `cogs`, `gross_profit`, `beneficiary_share`, `credited_achievement`, `adjustment_type`, `source_kind`, `progress_event`, `event_key`, `event_type`, `credited_amount`, `credited_quantity`, `target_currency`, `company_currency`, `target_uom`, `currency`, `is_excluded`, `exclusion_reason`.
+
 ## Native-overlap hook
 
 `Commission Settings.block_native_hrms_overlap` gates the `before_submit` hook `neutralize_native_commission` on `Sales Invoice` (and `before_update_after_submit` -> `neutralize_native_commission_on_update`), which zeroes native ERPNext commission fields on the Sales Team to prevent double counting. See `docs/hooks.md`.

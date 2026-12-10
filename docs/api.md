@@ -63,6 +63,30 @@ frappe.call({
 });
 ```
 
+## `get_payout_status_for_settlement`
+
+Whitelisted GET endpoint returning payout status for a Commission Settlement.
+
+**Path:** `sales_commission_management.sales_commission_management.payout.status.get_payout_status_for_settlement`
+
+**Parameters:**
+
+| Param | Type | Description |
+|---|---|---|
+| settlement | string | Commission Settlement name |
+
+**Returns:** payout status details for the settlement.
+
+**Example (client):**
+
+```js
+frappe.call({
+  method: "sales_commission_management.sales_commission_management.payout.status.get_payout_status_for_settlement",
+  args: { settlement: "CS-2026-0001" },
+  callback: (r) => console.log(r.message),
+});
+```
+
 ## Extending the API
 
 Add new whitelisted functions in `api.py` with `@frappe.whitelist()`. Use `frappe.get_all` / `frappe.db` for reads; wrap writes in permission checks.
@@ -70,4 +94,4 @@ Add new whitelisted functions in `api.py` with `@frappe.whitelist()`. Use `frapp
 
 ## Stage 2 (WIP)
 
-No new public whitelisted API was added for Stage 2 target progress ledger in this slice. Dry-run reconciliation is currently an internal Python function (target_performance.dry_run_target_progress_reconciliation) and should be exposed only with explicit permission controls if needed.
+Target progress ledger (Stage 2) exposes additional whitelisted functions for target performance reporting, achievement rebuild, and repair under `target_performance` and `target_progress` modules (e.g. `get_target_performance_details`, `rebuild_target_achievements`, `repair_invoice_target_progress_events`). These are intended for the desk reports/dashboard and should be invoked with appropriate role permissions. Dry-run reconciliation is available internally as `target_performance.dry_run_target_progress_reconciliation`.
