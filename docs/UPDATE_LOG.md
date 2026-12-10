@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 12:30 — Feat: ERPNext-compatible Gross Profit cost resolution fallback chain
+- target_performance.py: resolve_posted_cost now follows ERPNext-compatible fallback chain: exact outgoing SLE → linked DN SLE → historical valuation rate (_get_incoming_rate) at invoice posting date/time → non-stock last purchase rate → None (fail-closed).
+- Added helpers: _posting_datetime_for_item, _stock_qty_for_item, _historical_valuation_cost, _last_purchase_rate, _resolve_non_stock_cost.
+- commission_entry.py: clearer fail-closed error message.
+- Review report: docs/review-erpnext-gross-profit-compat.md.
+- Commit: 3c256c6 (feature/improvment_commission)
+
 ### 12:00 — Fix: re-raise on DB/schema errors in posted-cost resolver
 - target_performance.py: _sum_outgoing_sle_cost and _resolve_posted_cost now log + re-raise on exceptions instead of returning None, so DB/schema/runtime failures can no longer masquerade as "no posted COGS found". Fail-closed Gross Profit control preserved.
 - Commit: 032fdc1 (feature/improvment_commission)
