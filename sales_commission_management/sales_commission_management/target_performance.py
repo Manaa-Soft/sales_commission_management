@@ -351,14 +351,33 @@ def _erpnext_incoming_rate(args):
         frappe.log_error(frappe.get_traceback(), "resolve_posted_cost incoming_rate_import")
         return None, "incoming_rate_import_error"
     try:
+        import inspect
+
+        sig = None
         try:
-            rate = _get_incoming_rate(args, raise_error_if_no_rate=False)
-        except TypeError:
-            # Older/newer signature fallback
+            sig = inspect.signature(_get_incoming_rate)
+        except Exception:
+            sig = None
+
+        def _can_bind(**kwargs):
+            if sig is None:
+                return True
             try:
-                rate = _get_incoming_rate(args, False)
+                sig.bind_partial(args, **kwargs)
+                return True
             except TypeError:
-                rate = _get_incoming_rate(args)
+                return False
+
+        # Prefer explicit "no throw on missing rate" form when supported.
+        if _can_bind(raise_error_if_no_rate=False, fallbacks=True):
+            rate = _get_incoming_rate(args, raise_error_if_no_rate=False, fallbacks=True)
+        elif _can_bind(raise_error_if_no_rate=False):
+            rate = _get_incoming_rate(args, raise_error_if_no_rate=False)
+        elif _can_bind():
+            rate = _get_incoming_rate(args)
+        else:
+            return None, "incoming_rate_signature_unsupported"
+
         if rate is None:
             # None means unavailable; caller decides unresolved vs error context.
             return None, "incoming_rate_unavailable"
@@ -600,7 +619,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 pdn = pi.get("parent_detail_docname")
             if pdn == item_row_name:
                 bundle_components.append(pi)
-    is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None))
+    is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None)) or cint(getattr(item, "is_product_bundle", 0)) == 1
     if is_bundle_row:
         # DN-delivered bundle parity: if SI row has no packed_items but was delivered by DN,
         # resolve packed items from the Delivery Note's packed_items for the bundle item.
@@ -617,19 +636,32 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 try:
                     dn_packed = frappe.get_all(
                         "Packed Item",
-                        filters={"parenttype": "Delivery Note", "parent": dn_name_for_bundle, "parent_item": item_code},
-                        fields=["name", "item_code", "warehouse", "qty", "rate", "parent_detail_docname", "serial_and_batch_bundle"],
+                        filters={
+                            "parenttype": "Delivery Note",
+                            "parent": dn_name_for_bundle,
+                            "parent_item": item_code,
+                            "docstatus": 1,
+                        },
+                        fields=["name", "item_code", "warehouse", "qty", "total_qty", "rate", "parent_detail_docname", "serial_and_batch_bundle"],
                     )
                 except Exception:
-                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_packed_items")
-                    return _cost_result("Error", source="bundle", reason="bundle_dn_packed_items_error", currency=company_currency)
+                    # Some deployments may not expose docstatus on child table reads; retry without it.
+                    try:
+                        dn_packed = frappe.get_all(
+                            "Packed Item",
+                            filters={"parenttype": "Delivery Note", "parent": dn_name_for_bundle, "parent_item": item_code},
+                            fields=["name", "item_code", "warehouse", "qty", "total_qty", "rate", "parent_detail_docname", "serial_and_batch_bundle"],
+                        )
+                    except Exception:
+                        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_packed_items")
+                        return _cost_result("Error", source="bundle", reason="bundle_dn_packed_items_error", currency=company_currency)
                 # ERPNext matches by parent_detail_docname == row.item_row (dn_detail)
                 for pi in (dn_packed or []):
                     if (pi.get("parent_detail_docname") or None) == dn_detail_for_bundle:
                         pi = dict(pi)
                         # Keep raw packed qty; billed_share applied below (ERPNext: pki.qty * billed_share).
                         pi["qty"] = flt(pi.get("qty"))
-                        pi.pop("total_qty", None)
+                        # preserve total_qty if present for downstream selection
                         bundle_components.append(pi)
         if not bundle_components:
             return _cost_result(
@@ -809,18 +841,22 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                     from frappe.query_builder.functions import NullIf, Sum
 
                     dni = frappe.qb.DocType("Delivery Note Item")
+                    conditions = (
+                        (dni.docstatus == 1)
+                        & (dni.si_detail == item_row_name)
+                        & (dni.si_detail.isnotnull())
+                        & (dni.si_detail != "")
+                    )
+                    # Tighten row identity when voucher is known (ERPNext delivery_notes map is SI-scoped).
+                    if voucher_no:
+                        conditions = conditions & (dni.against_sales_invoice == voucher_no)
                     dn_rows = (
                         frappe.qb.from_(dni)
                         .select(
                             (Sum(dni.stock_qty * dni.incoming_rate) / NullIf(Sum(dni.stock_qty), 0)).as_("incoming_rate"),
                             Sum(dni.stock_qty).as_("total_qty"),
                         )
-                        .where(
-                            (dni.docstatus == 1)
-                            & (dni.si_detail == item_row_name)
-                            & (dni.si_detail.isnotnull())
-                            & (dni.si_detail != "")
-                        )
+                        .where(conditions)
                         .groupby(dni.si_detail)
                     ).run(as_dict=True)
                 except Exception:
@@ -883,18 +919,22 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                     from frappe.query_builder.functions import NullIf, Sum
 
                     dni = frappe.qb.DocType("Delivery Note Item")
+                    conditions = (
+                        (dni.docstatus == 1)
+                        & (dni.si_detail == item_row_name)
+                        & (dni.si_detail.isnotnull())
+                        & (dni.si_detail != "")
+                    )
+                    # Tighten row identity when voucher is known (ERPNext delivery_notes map is SI-scoped).
+                    if voucher_no:
+                        conditions = conditions & (dni.against_sales_invoice == voucher_no)
                     dn_rows = (
                         frappe.qb.from_(dni)
                         .select(
                             (Sum(dni.stock_qty * dni.incoming_rate) / NullIf(Sum(dni.stock_qty), 0)).as_("incoming_rate"),
                             Sum(dni.stock_qty).as_("total_qty"),
                         )
-                        .where(
-                            (dni.docstatus == 1)
-                            & (dni.si_detail == item_row_name)
-                            & (dni.si_detail.isnotnull())
-                            & (dni.si_detail != "")
-                        )
+                        .where(conditions)
                         .groupby(dni.si_detail)
                     ).run(as_dict=True)
                 except Exception:
