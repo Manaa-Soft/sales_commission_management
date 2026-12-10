@@ -20,7 +20,7 @@
    - Skip if no rule.
    - **Basis amount** (company currency):
      - `Net Total` → `item.base_net_amount` (fallback `item.net_amount`)
-     - `Gross Profit` → `base_net_amount - posted_cost`, where posted cost is resolved from the Stock Ledger Entry for the invoice/Delivery Note (fallback `valuation_rate * qty`, logged as `Commission Gross Profit Cost Source` when no traceable source exists)
+     - `Gross Profit` → `base_net_amount - posted_cost`, where posted cost is resolved from the Stock Ledger Entry for the invoice/Delivery Note; on miss it falls through to ERPNext-compatible historical valuation (`_get_incoming_rate`, FIFO/Moving Average/Standard Cost at the original invoice date/time) and, for non-stock items, the last purchase rate by Project/Cost Center. Unresolvable cost fails closed (no commission accrued) rather than inventing a cost.
      - `Fixed Amount` → `item.qty * rule.fixed_amount`
    - Skip if `basis_amount <= 0` (unless `allow_negative_basis`).
    - **Commission amount** (company currency):

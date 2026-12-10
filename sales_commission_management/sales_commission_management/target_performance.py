@@ -286,9 +286,13 @@ def _last_purchase_rate(item_code, project, cost_center, to_date):
     return 0.0
 
 
-def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no):
+def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no, doc=None):
     project = getattr(item, "project", None)
+    if not project and doc is not None:
+        project = getattr(doc, "project", None)
     cost_center = getattr(item, "cost_center", None)
+    if not cost_center and doc is not None:
+        cost_center = getattr(doc, "cost_center", None)
     if not (project or cost_center):
         return None
     posting_date, _ = _posting_datetime_for_item(item, voucher_no, getattr(item, "source_doctype", None) or "Sales Invoice")
@@ -307,7 +311,7 @@ def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_
     return flt(qty * rate, 6)
 
 
-def _resolve_posted_cost(item_obj, company, company_currency):
+def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
     """Resolve actual posted COGS for a Sales/POS Invoice Item row.
 
     Priority: exact outgoing SLE -> linked Delivery Note SLE -> ERPNext historical
@@ -328,7 +332,7 @@ def _resolve_posted_cost(item_obj, company, company_currency):
         # ERPNext Gross Profit fallback for non-stock items assigned a Project
         # or Cost Center: use the last purchase rate. Fail closed otherwise.
         _vn = getattr(item, "_parent", None) or getattr(item, "parent", None)
-        return _resolve_non_stock_cost(item, item_code, company, company_currency, _vn)
+        return _resolve_non_stock_cost(item, item_code, company, company_currency, _vn, doc=doc)
 
     voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
     item_row_name = getattr(item, "name", None)
@@ -387,6 +391,19 @@ def _resolve_posted_cost(item_obj, company, company_currency):
                 if not item_delivery_note:
                     item_delivery_note = row_info.get("delivery_note")
 
+        # Resolve the delivered warehouse from the linked Delivery Note Item row
+        # (ERPNext Gross Profit joins dn_detail -> Delivery Note Item.warehouse).
+        # Do not assume invoice warehouse == delivered warehouse.
+        if dn_detail and not getattr(item, "delivered_warehouse", None):
+            try:
+                _dn_wh = frappe.db.get_value("Delivery Note Item", dn_detail, "warehouse")
+                if _dn_wh:
+                    try:
+                        item.delivered_warehouse = _dn_wh
+                    except Exception:
+                        pass
+            except Exception:
+                pass
         dn_name = item_delivery_note or header_dn
         if dn_detail or dn_name:
             if dn_detail and not dn_name:

@@ -465,7 +465,7 @@ def _metric_source_amount(doc, item, target_metric):
     if target_metric in ("Gross Profit", "Net Profit"):
         company = getattr(doc, "company", None)
         company_currency = _company_currency(company)
-        posted_cost = _resolve_posted_cost(item, company, company_currency)
+        posted_cost = _resolve_posted_cost(item, company, company_currency, doc=doc)
         if posted_cost is None:
             return {"status": "Incomplete", "source_amount": None, "source_quantity": qty, "reason": "missing_posted_cogs"}
         src_currency = _get_source_currency(doc) or company_currency

@@ -84,6 +84,8 @@ def get_data(filters):
         fields=[
             "item_group",
             "source_row",
+            "source_doctype",
+            "source_name",
             "company_basis_amount",
             "earned_commission",
         ],
@@ -109,6 +111,7 @@ def get_data(filters):
 
     agg = {}
     seen_sales_keys = set()
+    seen_gp_keys = set()
     for r in rows:
         key = r.item_group or _("(none)")
         a = agg.setdefault(
@@ -120,10 +123,24 @@ def get_data(filters):
                 "gp": 0.0,
                 "commission": 0.0,
                 "sales_rows": set(),
+                "gp_keys": set(),
             },
         )
-        a["gp"] += flt(r.company_basis_amount)
+        # Commission is summed across all beneficiaries (multi-beneficiary
+        # splits are legitimate separate commissions on the same invoice row).
         a["commission"] += flt(r.earned_commission)
+        # Gross Profit (company_basis_amount) is a property of the underlying
+        # invoice row, not of the beneficiary. Dedupe by source identity so
+        # multiple beneficiaries on the same row do not multiply it.
+        src_key = (
+            getattr(r, "source_doctype", None),
+            getattr(r, "source_name", None),
+            r.source_row,
+        )
+        if src_key not in seen_gp_keys:
+            seen_gp_keys.add(src_key)
+            a["gp"] += flt(r.company_basis_amount)
+            a["gp_keys"].add(src_key)
         sr = r.source_row
         if sr and sr not in a["sales_rows"]:
             a["sales_rows"].add(sr)
@@ -134,8 +151,8 @@ def get_data(filters):
         sales = flt(a["sales"])
         gp = flt(a["gp"])
         cogs = sales - gp
-        if cogs < 0:
-            cogs = 0.0
+        # Do not auto-clamp negative COGS to zero: returns/credits and
+        # negative-cost cases must be visible and handled by reporting policy.
         gp_pct = (gp / sales * 100.0) if sales else 0.0
         comm_pct = (a["commission"] / gp * 100.0) if gp else 0.0
         data.append(

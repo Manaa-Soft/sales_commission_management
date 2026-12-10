@@ -184,7 +184,7 @@ def _is_sales_person_group(name):
         return False
 
 
-def _resolve_posted_cost(item, company, company_currency):
+def _resolve_posted_cost(item, company, company_currency, doc=None):
     """Resolve actual posted COGS using the canonical shared resolver.
 
     Returns positive outgoing cost in company currency, or None when no
@@ -195,7 +195,7 @@ def _resolve_posted_cost(item, company, company_currency):
         resolve_posted_cost,
     )
 
-    return resolve_posted_cost(item, company, company_currency)
+    return resolve_posted_cost(item, company, company_currency, doc=doc)
 
 
 def _sum_outgoing_sle_cost(filters):
@@ -522,7 +522,7 @@ def _validate_plan_target_consistency(plan):
         _plan_quantity_target_uom(plan)
 
 
-def _calculate_basis(item, rule, doc, target_uom=None):
+def _calculate_basis(item, rule, doc, target_uom=None, cost_snapshot=None):
     """Return (basis_name, basis_company, basis_txn, source_qty, source_uom).
 
     When ``target_uom`` is given, ``source_qty``/``source_uom`` are normalised
@@ -552,7 +552,11 @@ def _calculate_basis(item, rule, doc, target_uom=None):
             ).format(getattr(rule, "name", "") or getattr(rule, "commission_rule", ""))
         )
     if basis == "Gross Profit":
-        cogs_company = _resolve_posted_cost(item, doc.company, company_currency)
+        cogs_company = None
+        if isinstance(cost_snapshot, dict) and cost_snapshot.get("amount_company") is not None:
+            cogs_company = flt(cost_snapshot.get("amount_company"))
+        if cogs_company is None:
+            cogs_company = _resolve_posted_cost(item, doc.company, company_currency, doc=doc)
         if cogs_company is None:
             frappe.throw(
                 _(
@@ -671,6 +675,7 @@ def _insert_entry(
     supplier_override=None,
     employee_override_present=False,
     supplier_override_present=False,
+    cost_snapshot=None,
 ):
     """Persist a Commission Entry with idempotency key."""
     item_code = getattr(item, "item_code", None)
@@ -783,7 +788,7 @@ def _insert_entry(
     net_sales_company = flt(getattr(item, "base_net_amount", None))
     if not net_sales_company:
         net_sales_company = flt(getattr(item, "net_amount", 0))
-    posted_cogs_company = _resolve_posted_cost(item, doc.company, company_currency)
+    posted_cogs_company = _resolve_posted_cost(item, doc.company, company_currency, doc=doc)
     target_cogs_company_amount = (
         flt(posted_cogs_company, 6) if posted_cogs_company is not None else None
     )
@@ -1170,9 +1175,40 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     invoice_partner_rate = flt(invoice_partner_rate)
     if invoice_partner and invoice_partner_rate_source is None:
         invoice_partner_rate_source = "Sales Partner Master"
+    # Resolve and freeze row-level COGS snapshots so On Payment generation
+    # reuses invoice-time cost instead of re-resolving historical valuation
+    # later (which could change after a stock repost).
+    cost_snapshots = {}
+    try:
+        company_currency = _company_currency(getattr(doc, "company", None))
+        for _item in (getattr(doc, "items", None) or []):
+            _row_name = getattr(_item, "name", None)
+            if not _row_name:
+                continue
+            _cost = None
+            try:
+                _cost = _resolve_posted_cost(_item, getattr(doc, "company", None), company_currency, doc=doc)
+            except Exception as _ex:
+                frappe.log_error(
+                    "Failed to resolve frozen COGS for {0}: {1}".format(_row_name, str(_ex)),
+                    "Commission Attribution",
+                )
+                _cost = None
+            cost_snapshots[_row_name] = {
+                "amount_company": (flt(_cost, 6) if _cost is not None else None),
+                "currency": company_currency,
+                "source": "ERPNext-compatible resolver",
+                "resolution_status": ("Resolved" if _cost is not None else "Unresolved"),
+                "posting_date": str(getattr(doc, "posting_date", None) or ""),
+            }
+    except Exception as _ex:
+        frappe.log_error(
+            "Failed to build frozen COGS snapshots for {0}: {1}".format(getattr(doc, "name", ""), str(_ex)),
+            "Commission Attribution",
+        )
     snapshot = frappe.as_json(
         {
-            "schema_version": 2,
+            "schema_version": 3,
             "contributor_source": contributor_source,
             "contributors": contributors,
             "invoice_partner": invoice_partner,
@@ -1182,6 +1218,7 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
             "invoice_partner_supplier_mapping_frozen": 1 if invoice_partner else 0,
             "plan": getattr(plan, "name", None),
             "earning_event": getattr(plan, "earning_event", None) or "On Invoice Submit",
+            "cost_snapshots": cost_snapshots,
         }
     )
     try:
@@ -1276,7 +1313,7 @@ def _load_invoice_attribution(doc, required=False):
     if _sv is None:
         if _run_mandatory:
             frappe.throw(_("Commission attribution snapshot for {0} is missing schema_version.").format(getattr(doc, "name", None)))
-    elif _sv != 2:
+    elif _sv not in (2, 3):
         if _run_mandatory:
             frappe.throw(_("Unsupported commission attribution snapshot schema_version {0} for {1}.").format(_sv, getattr(doc, "name", None)))
     # earning_event
@@ -1790,7 +1827,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 continue
 
         basis_name, basis_company, basis_txn, source_qty, source_uom = _calculate_basis(
-            item, rule, doc, target_uom=_quantity_target_uom
+            item, rule, doc, target_uom=_quantity_target_uom,
+            cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
         )
         if basis_company <= 0:
             continue
@@ -1802,6 +1840,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
             source_qty,
             target_uom=_quantity_target_uom,
             payment_entry=payment_entry,
+            cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
         )
 
         calc_method = getattr(rule, "calculation_method", None) or "Percentage"
@@ -1960,6 +1999,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                     commission_rate_source="Commission Rule",
                     supplier_override=rep.get("supplier") if isinstance(rep, dict) else None,
                     supplier_override_present=isinstance(rep, dict) and "supplier" in rep,
+                    cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
                 )
                 continue
 
@@ -2000,6 +2040,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 attainment_after_pct=_after_att_item,
                 employee_override=rep.get("employee") if isinstance(rep, dict) else None,
                 employee_override_present=isinstance(rep, dict) and "employee" in rep,
+                cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
             )
 
     # (External partner handled in separate pass below.)
@@ -2021,7 +2062,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 # Respect the matched rule's calculation basis (Gross Profit /
                 # Net Total / etc.) instead of always using Net Total.
                 basis_name, basis_company, basis_txn, source_qty, source_uom = _calculate_basis(
-                    item, _partner_rule, doc, target_uom=_quantity_target_uom
+                    item, _partner_rule, doc, target_uom=_quantity_target_uom,
+                    cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
                 )
                 if basis_company <= 0:
                     continue
@@ -2058,6 +2100,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                     commission_rate_source=invoice_partner_rate_source,
                     supplier_override=_snapshot_partner_supplier if _snapshot_partner_supplier_present else None,
                     supplier_override_present=_snapshot_partner_supplier_present,
+                    cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
                 )
 
         else:
@@ -4700,7 +4743,7 @@ _METRIC_TO_BASIS = {
 
 
 def _target_metric_current_delta(
-    plan, item, doc, source_qty, target_uom=None, payment_entry=None
+    plan, item, doc, source_qty, target_uom=None, payment_entry=None, cost_snapshot=None
 ):
     """Current transaction contribution to the plan's target metric.
 
@@ -4724,7 +4767,11 @@ def _target_metric_current_delta(
         return flt(net_company, 6)
 
     if target_metric == "Gross Profit":
-        posted_cogs = _resolve_posted_cost(item, doc.company, company_currency)
+        posted_cogs = None
+        if isinstance(cost_snapshot, dict) and cost_snapshot.get("amount_company") is not None:
+            posted_cogs = flt(cost_snapshot.get("amount_company"))
+        if posted_cogs is None:
+            posted_cogs = _resolve_posted_cost(item, doc.company, company_currency, doc=doc)
         if posted_cogs is None:
             frappe.throw(
                 _(
