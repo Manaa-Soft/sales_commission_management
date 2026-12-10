@@ -20,6 +20,14 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 17:32 - Phase 0: frozen GP cost single source of truth (no live recompute drift)
+- commission_entry.py: added structured cost contract (`_normalize_cost_snapshot`, `_resolve_cost_for_item`) with resolution status/reason/source/inputs; `_calculate_basis`/`_target_metric_current_delta` consume frozen/structured cost and fail closed on required-frozen GP paths (no live fallback).
+- commission_entry.py: `_insert_entry` no longer recomputes COGS live; persists resolved/frozen COGS + cost_resolution provenance in `calculation_snapshot`.
+- commission_entry.py: frozen attribution snapshot bumped to schema v4 with structured `cost_snapshots` entries; loader accepts v2/v3/v4 (legacy provenance marked `legacy_unknown`) and normalizes cost snapshot shape.
+- commission_entry.py: Net Profit target-metric paths now throw explicit "period-level P&L (Income minus Expenses), per-invoice-item allocation not supported" (no silent zero).
+- Validation: `python -m py_compile` passed for commission_entry.py, target_performance.py, target_progress.py, gross_profit_vs_commission.py.
+- Commit: (pending)
+
 ### 13:30 — Fix: thread cost snapshot through GP basis + dedup report + DN warehouse
 - commission_entry.py: threaded doc/cost_snapshot through _resolve_posted_cost, _calculate_basis, _insert_entry, _target_metric_current_delta; freeze stores row-level cost_snapshots (schema v2→v3, both accepted); On Payment generation reuses invoice-time cost.
 - gross_profit_vs_commission.py: dedup Gross Profit by source identity; removed silent negative-COGS clamp; fetched source_doctype/source_name.
