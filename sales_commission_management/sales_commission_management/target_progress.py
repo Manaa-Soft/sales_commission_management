@@ -10,7 +10,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate
+from frappe.utils import cint, cstr, flt, getdate
 
 from sales_commission_management.sales_commission_management.target_performance import (
     _company_currency,
@@ -533,7 +533,7 @@ def _compute_credited_value(target, metric_result, allocation_pct, doc):
     }
 
     if metric == "Quantity":
-        # quantity conversion
+        # quantity conversion (item UOM -> target UOM)
         item = metric_result.get("_item")
         source_uom = metric_result.get("source_uom") or (getattr(item, "uom", None) if item else None) or (getattr(item, "stock_uom", None) if item else None)
         target_uom = target.get("target_uom")
@@ -668,13 +668,6 @@ def insert_progress_event(payload: dict):
         if not existing_name:
             raise
         return _compare_existing(existing_name)
-
-
-def _source_revision_token(doc):
-    # Progress event identity is deliberately independent of volatile document
-    # modification time (e.g. Sales Invoice.modified can change on payment).
-    # Returning a constant keeps this helper backward compatible for callers/tests.
-    return ""
 
 
 def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, matched_sources, sign=1, event_type="Invoice Credit", source_event_key=None, reverses_event=None):
@@ -958,6 +951,7 @@ def _create_return_progress_events(doc):
                             "target_config_hash", "target_credit_method", "target_metric",
                         ],
                         limit_page_length=1,
+                        order_by="creation desc, name desc",
                     ) or []
                 except Exception:
                     _head_rows = []
@@ -2116,10 +2110,5 @@ def recompute_target_progress_events(*args, **kwargs):
     return repair_invoice_target_progress_events(*args, **kwargs)
 
 
-# Module-level aliases (non-whitelisted convenience).
-repair_target_progress_event = repair_target_progress_event
-repair_progress_event = repair_progress_event
-repair_target_progress = repair_target_progress
-repair_incomplete_progress_event = repair_incomplete_progress_event
-recompute_invoice_target_progress_events = recompute_invoice_target_progress_events
-recompute_target_progress_events = recompute_target_progress_events
+# Aliases for compatibility are defined above; no further module-level
+# rebindings are needed.

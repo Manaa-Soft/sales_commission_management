@@ -1565,6 +1565,8 @@ def _available_balance_for_entry(entry_name, exclude_settlement=None):
 @frappe.whitelist()
 def hrms_available():
     """Whether the HRMS 'Additional Salary' DocType is available on this site."""
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
     return bool(frappe.db.exists("DocType", "Additional Salary"))
 
 
@@ -1848,6 +1850,17 @@ def make_commission_payment_entry(source_name=None, *args, **kwargs):
     frappe.has_permission("Payment Entry", ptype="create", throw=True)
 
     sett = frappe.get_doc("Commission Settlement", sett_name)
+
+    # Enforce read access and company scope on the settlement.
+    frappe.has_permission("Commission Settlement", "read", doc=sett, throw=True)
+    if frappe.session.user != "Administrator":
+        allowed_companies = frappe.get_all(
+            "User Permission",
+            filters={"user": frappe.session.user, "allow": "Company"},
+            pluck="for_value",
+        )
+        if allowed_companies and sett.company not in allowed_companies:
+            frappe.throw(_("Not permitted to access this company's settlement."), frappe.PermissionError)
 
     # Validations.
     if sett.docstatus != 1:

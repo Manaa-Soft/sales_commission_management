@@ -1278,8 +1278,6 @@ def _load_invoice_attribution(doc, required=False):
     elif _sv != 2:
         if _run_mandatory:
             frappe.throw(_("Unsupported commission attribution snapshot schema_version {0} for {1}.").format(_sv, getattr(doc, "name", None)))
-        if _run_mandatory:
-            return None
     # earning_event
     if "earning_event" in parsed and parsed.get("earning_event") is not None:
         if parsed.get("earning_event") not in _allowed_earning_events:

@@ -175,6 +175,14 @@ def contributor_source_migration_audit():
     Read-only: never modifies the database. Returns a list of rows:
     Commission Plan | Existing contributors | Current source | Suggested action
     """
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
+    if not (
+        frappe.has_permission("Commission Plan", "read")
+        or "System Manager" in frappe.get_roles(frappe.session.user)
+        or "Commission Manager" in frappe.get_roles(frappe.session.user)
+    ):
+        frappe.throw(_("Not permitted to audit Commission Plans."), frappe.PermissionError)
     rows = []
     for pname in frappe.get_all("Commission Plan", pluck="name"):
         current = frappe.db.get_value("Commission Plan", pname, "contributor_source")

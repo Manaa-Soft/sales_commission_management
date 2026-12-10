@@ -129,8 +129,9 @@
     },
     {
       "fieldname": "status",
-      "fieldtype": "Data",
+      "fieldtype": "Select",
       "label": "Status",
+      "options": "Achieved\nOn Pace\nAt Risk\nNot Started\nIncomplete",
       "in_list_view": 1
     },
     {
