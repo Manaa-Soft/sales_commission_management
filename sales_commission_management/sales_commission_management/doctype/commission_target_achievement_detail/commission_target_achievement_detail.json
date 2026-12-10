@@ -115,7 +115,8 @@
       "fieldname": "credited_achievement",
       "fieldtype": "Float",
       "label": "Credited Achievement",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "bold": 1
     },
     {
       "fieldname": "adjustment_type",
@@ -189,7 +190,8 @@
       "fieldtype": "Check",
       "label": "Excluded From Total",
       "read_only": 1,
-      "description": "Diagnostic row; excluded contributions never affect totals."
+      "description": "Diagnostic row; excluded contributions never affect totals.",
+      "bold": 1
     },
     {
       "fieldname": "exclusion_reason",

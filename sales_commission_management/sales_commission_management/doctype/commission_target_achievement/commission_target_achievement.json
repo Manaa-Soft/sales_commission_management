@@ -40,7 +40,8 @@
       "label": "Commission Plan",
       "options": "Commission Plan",
       "in_list_view": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "commission_target",
@@ -54,25 +55,29 @@
       "fieldname": "beneficiary_type",
       "fieldtype": "Data",
       "label": "Beneficiary Type",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "beneficiary",
       "fieldtype": "Data",
       "label": "Beneficiary",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "target_metric",
       "fieldtype": "Data",
       "label": "Target Metric",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "period",
       "fieldtype": "Data",
       "label": "Period",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "period_from",
@@ -120,7 +125,8 @@
     {
       "fieldname": "achievement_pct",
       "fieldtype": "Percent",
-      "label": "Achievement %"
+      "label": "Achievement %",
+      "bold": 1
     },
     {
       "fieldname": "remaining",
@@ -132,7 +138,9 @@
       "fieldtype": "Select",
       "label": "Status",
       "options": "Achieved\nOn Pace\nAt Risk\nNot Started\nIncomplete",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "bold": 1
     },
     {
       "fieldname": "credit_method",
@@ -197,6 +205,7 @@
   "modified_by": "Administrator",
   "module": "Sales Commission Management",
   "name": "Commission Target Achievement",
+  "icon": "chart-line",
   "owner": "Administrator",
   "permissions": [
     {

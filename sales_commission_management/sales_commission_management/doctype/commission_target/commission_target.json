@@ -44,7 +44,8 @@
       "label": "Beneficiary Type",
       "options": "Sales Person\nSales Partner",
       "reqd": 1,
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "column_break_1",
@@ -57,7 +58,8 @@
       "label": "Sales Person",
       "options": "Sales Person",
       "depends_on": "eval:doc.beneficiary_type=='Sales Person'",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "sales_partner",
@@ -65,7 +67,8 @@
       "label": "Sales Partner",
       "options": "Sales Partner",
       "depends_on": "eval:doc.beneficiary_type=='Sales Partner'",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "section_target",
@@ -77,7 +80,8 @@
       "fieldtype": "Link",
       "label": "Item Group",
       "options": "Item Group",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "item_code",
@@ -85,6 +89,7 @@
       "label": "Item Code",
       "options": "Item",
       "in_list_view": 1,
+      "in_standard_filter": 1,
       "description": "Optional exact item scope. When set, only this item contributes to the target."
     },
     {
@@ -93,7 +98,9 @@
       "label": "Target Metric",
       "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
       "reqd": 1,
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "bold": 1
     },
     {
       "fieldname": "column_break_2",
@@ -105,7 +112,8 @@
       "fieldtype": "Float",
       "label": "Target Value",
       "reqd": 1,
-      "in_list_view": 1
+      "in_list_view": 1,
+      "bold": 1
     },
     {
       "fieldname": "target_currency",
@@ -141,7 +149,8 @@
       "fieldtype": "Link",
       "label": "Fiscal Year",
       "options": "Fiscal Year",
-      "in_list_view": 1
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "period_type",
@@ -151,6 +160,7 @@
       "default": "Monthly",
       "reqd": 1,
       "in_list_view": 1,
+      "in_standard_filter": 1,
       "description": "How target achievement is reviewed/displayed. Target Value is the annual objective; monthly distribution spreads it across months."
     },
     {

@@ -78,7 +78,9 @@
       "label": "Event Key",
       "read_only": 1,
       "unique": 1,
-      "reqd": 1
+      "reqd": 1,
+      "bold": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "event_type",
@@ -86,7 +88,9 @@
       "label": "Event Type",
       "options": "Payout\nPayout Reversal\nRecovery\nRecovery Reversal\nManual Adjustment",
       "read_only": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "column_break_1",
@@ -97,7 +101,9 @@
       "fieldtype": "Date",
       "label": "Posting Date",
       "read_only": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_list_view": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "evidence_level",
@@ -144,21 +150,24 @@
       "label": "Company",
       "options": "Company",
       "read_only": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "beneficiary_type",
       "fieldtype": "Data",
       "label": "Beneficiary Type",
       "read_only": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_standard_filter": 1
     },
     {
       "fieldname": "beneficiary",
       "fieldtype": "Data",
       "label": "Beneficiary",
       "read_only": 1,
-      "reqd": 1
+      "reqd": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "section_source",
@@ -240,7 +249,8 @@
       "fieldtype": "Currency",
       "label": "Settlement Amount",
       "read_only": 1,
-      "options": "settlement_currency"
+      "options": "settlement_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "column_break_5",
@@ -258,7 +268,8 @@
       "fieldtype": "Currency",
       "label": "Commission Amount",
       "read_only": 1,
-      "options": "commission_currency"
+      "options": "commission_currency",
+      "in_list_view": 1
     },
     {
       "fieldname": "column_break_6",
@@ -281,7 +292,8 @@
     {
       "fieldname": "section_fx",
       "fieldtype": "Section Break",
-      "label": "FX Snapshot"
+      "label": "FX Snapshot",
+      "collapsible": 1
     },
     {
       "fieldname": "fx_from_currency",
@@ -392,7 +404,8 @@
     {
       "fieldname": "section_excess",
       "fieldtype": "Section Break",
-      "label": "Non-commission Excess"
+      "label": "Non-commission Excess",
+      "collapsible": 1
     },
     {
       "fieldname": "excess_source_amount",
@@ -424,7 +437,8 @@
     {
       "fieldname": "section_audit",
       "fieldtype": "Section Break",
-      "label": "Audit"
+      "label": "Audit",
+      "collapsible": 1
     },
     {
       "fieldname": "remarks",
@@ -446,6 +460,7 @@
   "modified_by": "Administrator",
   "module": "Sales Commission Management",
   "name": "Commission Payout Event",
+  "icon": "receipt",
   "owner": "Administrator",
   "permissions": [
     {
@@ -543,5 +558,5 @@
   "sort_order": "DESC",
   "states": [],
   "track_changes": 1,
-  "title_field": null
+  "title_field": "event_key"
 }
