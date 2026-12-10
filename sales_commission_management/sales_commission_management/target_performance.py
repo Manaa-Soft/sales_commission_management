@@ -778,6 +778,7 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                 frappe.log_error(frappe.get_traceback(), "resolve_posted_cost dn_name_lookup")
                 return _cost_result("Error", source="dn_lookup", reason="dn_name_lookup_error", currency=company_currency)
 
+        sle_found_but_unvalued = False
         if dn_detail and dn_name:
             warehouse = getattr(item, "delivered_warehouse", None) or getattr(item, "warehouse", None)
             sle_res = _resolve_outgoing_sle_cost(
@@ -911,6 +912,18 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None):
                         currency=company_currency,
                         inputs={"si_detail": item_row_name, "incoming_rate": incoming_rate, "total_qty": dn_qty, "row_qty": row_qty},
                     )
+
+        # ERPNext parity: when an SLE row was found but could not be valued (falsy previous
+        # stock value / zero qty), do not use SO-DN aggregate; fall back to valuation/average
+        # buying rate like calculate_buying_amount_from_sle.
+        if sle_found_but_unvalued:
+            try:
+                amount = _historical_valuation_cost(item, company, company_currency, voucher_no, "Sales Invoice")
+            except Exception:
+                return _cost_result("Error", source="valuation", reason="historical_valuation_error", currency=company_currency)
+            if amount is None:
+                return _cost_result("Unresolved", source="valuation", reason="valuation_not_found", currency=company_currency)
+            return _cost_result("Resolved", amount=amount, source="valuation", reason=None, currency=company_currency)
 
         # SO-linked DN aggregate fallback (ERPNext get_buying_amount_from_so_dn).
         so_detail = getattr(item, "so_detail", None)
