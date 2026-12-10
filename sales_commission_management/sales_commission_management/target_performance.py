@@ -144,7 +144,8 @@ def _sum_outgoing_sle_cost(filters):
             fields=["stock_value_difference", "actual_qty"],
         )
     except Exception:
-        return None
+        frappe.log_error(frappe.get_traceback(), "sum_outgoing_sle_cost")
+        raise
 
     total_cost = 0.0
     found = False
@@ -172,7 +173,8 @@ def _resolve_posted_cost(item_obj, company, company_currency):
     try:
         is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
     except Exception:
-        is_stock = None
+        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost is_stock_item")
+        raise
     if not is_stock:
         return None
 
