@@ -20,6 +20,11 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 13:00 — Fix: ERPNext v16 GP compatibility
+- target_performance.py: 4 fixes (DN fallback continuation, delivered_warehouse-first selection, stock-quantity-based non-stock cost, zero-valuation acceptance). Net Profit architectural stance documented (period/P&L-level only).
+- Updated docs/calculation.md and docs/review-erpnext-gross-profit-compat.md.
+- Commit: 1bb1a2e (feature/improvment_commission)
+
 ### 12:30 — Feat: ERPNext-compatible Gross Profit cost resolution fallback chain
 - target_performance.py: resolve_posted_cost now follows ERPNext-compatible fallback chain: exact outgoing SLE → linked DN SLE → historical valuation rate (_get_incoming_rate) at invoice posting date/time → non-stock last purchase rate → None (fail-closed).
 - Added helpers: _posting_datetime_for_item, _stock_qty_for_item, _historical_valuation_cost, _last_purchase_rate, _resolve_non_stock_cost.
