@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 13:30 — Fix: thread cost snapshot through GP basis + dedup report + DN warehouse
+- commission_entry.py: threaded doc/cost_snapshot through _resolve_posted_cost, _calculate_basis, _insert_entry, _target_metric_current_delta; freeze stores row-level cost_snapshots (schema v2→v3, both accepted); On Payment generation reuses invoice-time cost.
+- gross_profit_vs_commission.py: dedup Gross Profit by source identity; removed silent negative-COGS clamp; fetched source_doctype/source_name.
+- target_performance.py: resolve delivered_warehouse from linked DN Item row; non-stock inherits Project/Cost Center from parent.
+- target_progress.py: minor adjustment.
+- Commit: 4bf17c6 (feature/improvment_commission)
+
 ### 13:00 — Fix: ERPNext v16 GP compatibility
 - target_performance.py: 4 fixes (DN fallback continuation, delivered_warehouse-first selection, stock-quantity-based non-stock cost, zero-valuation acceptance). Net Profit architectural stance documented (period/P&L-level only).
 - Updated docs/calculation.md and docs/review-erpnext-gross-profit-compat.md.
