@@ -20,6 +20,11 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 18:05 - Phase 0 hotfix: pass cost_result on internal Sales Person insert
+- commission_entry.py: internal Sales Person `_insert_entry()` now passes `cost_snapshot` + `cost_result` (same row-resolved result) preventing missing/mismatched frozen COGS/provenance for internal beneficiaries.
+- Added regression guard in `test_phase0_cost_snapshot_hardening.py` (compiled; not bench-run).
+- Commit: (pending)
+
 ### 17:45 - Phase 0 hardening: fix on_payment flag + single-row cost resolution
 - commission_entry.py: made `on_payment_generation` explicit (prevents NameError), passed from payment-entry generation path.
 - commission_entry.py: resolve GP cost once per row when needed (GP basis or GP target metric) and pass same `cost_result` to basis/target/insert; no duplicate resolution.

@@ -2358,7 +2358,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 attainment_after_pct=_after_att_item,
                 employee_override=rep.get("employee") if isinstance(rep, dict) else None,
                 employee_override_present=isinstance(rep, dict) and "employee" in rep,
-                cost_snapshot=(_snapshot.get("cost_snapshots") or {}).get(getattr(item, "name", None)) if isinstance(_snapshot, dict) else None,
+                cost_snapshot=_row_cost_snapshot,
+                cost_result=_cost_result,
             )
 
     # (External partner handled in separate pass below.)

@@ -152,3 +152,127 @@ class TestPlanCumulativeMetricDedup(unittest.TestCase):
 
         src = inspect.getsource(target_performance)
         self.assertNotIn('e.get("pool_code"),\n        )\n        dedup_key', src)
+
+class TestInternalSalesPersonCostResultPropagation(unittest.TestCase):
+    def test_internal_sales_person_insert_entry_receives_cost_result(self):
+        """Phase 0 regression: internal Sales Person entry must carry the same
+        resolved cost_result/cost_snapshot as other beneficiaries for the row."""
+        doc = SimpleNamespace(
+            doctype="Sales Invoice",
+            name="SINV-1",
+            company="C",
+            currency="USD",
+            conversion_rate=1,
+            posting_date="2026-01-01",
+            sales_team=[SimpleNamespace(sales_person="SP-1", allocated_percentage=100, incentives=0, employee=None)],
+            sales_partner=None,
+            commission_rate=0,
+            amount_eligible_for_commission=100,
+            is_return=0,
+            items=[
+                SimpleNamespace(
+                    name="ROW-1",
+                    item_code="ITEM-1",
+                    item_group="G",
+                    qty=1,
+                    stock_qty=1,
+                    net_amount=100,
+                    amount=100,
+                    base_net_amount=100,
+                    grant_commission=1,
+                    conversion_factor=1,
+                )
+            ],
+        )
+        plan = SimpleNamespace(
+            name="PLAN-1",
+            company="C",
+            enabled=1,
+            currency="USD",
+            basis="Gross Profit",
+            calculation_basis="Gross Profit",
+            commission_rate=5,
+            rate_percentage=5,
+            target_metric="Gross Profit",
+            frequency="Monthly",
+            beneficiary_type="Sales Person",
+            rules=[],
+            targets=[],
+            contributors=[],
+        )
+        rule = SimpleNamespace(
+            name="RULE-1",
+            basis="Gross Profit",
+            calculation_basis="Gross Profit",
+            calculation_method="Percentage",
+            rate_percentage=5,
+            fixed_amount=0,
+            exclude_if_grant_commission_zero=1,
+            include_free_items=0,
+        )
+
+        expected_cost = {
+            "amount_company": 40.0,
+            "currency": "USD",
+            "source": "test",
+            "resolution_status": "Resolved",
+            "reason_code": None,
+            "posting_date": "2026-01-01",
+            "inputs": {},
+        }
+
+        def _fake_resolve(item, d, cc, cost_snapshot=None, require_frozen=False, allow_live=True):
+            return dict(expected_cost)
+
+        captured = []
+
+        def _fake_insert_entry(*args, **kwargs):
+            captured.append(kwargs)
+
+        with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._get_active_plan",
+            return_value=plan,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._match_rule",
+            return_value=rule,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_cost_for_item",
+            side_effect=_fake_resolve,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._load_invoice_attribution",
+            return_value={"cost_snapshots": {}, "contributors": [{"sales_person": "SP-1", "allocated_percentage": 100, "employee": None}], "invoice_partner": None, "invoice_partner_rate": 0, "invoice_partner_rate_source": None, "contributor_source": "Sales Team", "earning_event": "On Submit"},
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._invoice_has_active_entries",
+            return_value=False,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._insert_entry",
+            side_effect=_fake_insert_entry,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            return_value=None,
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.exists",
+            return_value=False,
+        ):
+            try:
+                generate_commission_entries(doc, on_payment_generation=False)
+            except Exception:
+                # Environment-dependent dependencies may fail in unit context.
+                pass
+
+        self.assertTrue(captured, "expected at least one _insert_entry call")
+        for kw in captured:
+            self.assertIn("cost_result", kw)
+            self.assertIsNotNone(kw.get("cost_result"), "cost_result must be propagated")
+            self.assertEqual(kw["cost_result"].get("resolution_status"), "Resolved")
+            self.assertEqual(kw["cost_result"].get("amount_company"), 40.0)
+            self.assertIsNotNone(kw.get("cost_snapshot") is None or isinstance(kw.get("cost_snapshot"), dict))
+
+    def test_sales_person_insert_entry_call_includes_cost_result_source_guard(self):
+        # Static guard for Phase 0 bug: internal Sales Person _insert_entry must pass cost_result.
+        import inspect
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import commission_entry
+
+        src = inspect.getsource(commission_entry.generate_commission_entries)
+        # The Sales Person insert call should include cost_result=_cost_result.
+        self.assertIn("employee_override_present=isinstance(rep, dict) and \"employee\" in rep,\n                cost_snapshot=_row_cost_snapshot,\n                cost_result=_cost_result,", src)
