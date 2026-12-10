@@ -20,6 +20,10 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-10
 
+### 12:00 — Fix: re-raise on DB/schema errors in posted-cost resolver
+- target_performance.py: _sum_outgoing_sle_cost and _resolve_posted_cost now log + re-raise on exceptions instead of returning None, so DB/schema/runtime failures can no longer masquerade as "no posted COGS found". Fail-closed Gross Profit control preserved.
+- Commit: 032fdc1 (feature/improvment_commission)
+
 ### 11:45 — Documentation sync with branch changes
 - Synced README.md: Script Reports count 23+ → 29; added 4 missing DocTypes; synced hooks.
 - Updated docs/hooks.md (second scheduler daily job), docs/doctypes.md (2 new DocTypes), docs/api.md (get_payout_status_for_settlement), docs/architecture.md (report count + new DocTypes + data-flow point).
