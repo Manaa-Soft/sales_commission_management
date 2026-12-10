@@ -159,12 +159,159 @@ def _sum_outgoing_sle_cost(filters):
     return flt(total_cost, 6)
 
 
+def _posting_datetime_for_item(item, voucher_no, source_doctype):
+    pd = getattr(item, "posting_date", None)
+    pt = getattr(item, "posting_time", None)
+    if pd and pt:
+        return pd, pt
+    if voucher_no and source_doctype in ("Sales Invoice", "POS Invoice"):
+        try:
+            row = frappe.db.get_value(
+                source_doctype, voucher_no, ["posting_date", "posting_time"], as_dict=True
+            )
+            if row:
+                pd = row.get("posting_date") if isinstance(row, dict) else getattr(row, "posting_date", None)
+                pt = row.get("posting_time") if isinstance(row, dict) else getattr(row, "posting_time", None)
+                if pd:
+                    return pd, pt
+        except Exception:
+            pass
+    return None, None
+
+
+def _stock_qty_for_item(item):
+    stock_qty = getattr(item, "stock_qty", None)
+    if stock_qty is not None:
+        try:
+            return flt(stock_qty)
+        except Exception:
+            pass
+    qty = flt(getattr(item, "qty", 0) or 0)
+    cf = getattr(item, "conversion_factor", None)
+    if cf:
+        try:
+            return flt(qty * flt(cf))
+        except Exception:
+            pass
+    return qty
+
+
+def _historical_valuation_cost(item, company, company_currency, voucher_no, source_doctype):
+    """ERPNext-compatible historical valuation fallback for stock items.
+
+    Uses ERPNext's valuation logic (FIFO/Moving Average/Standard Cost/etc.) to
+    resolve the average buying rate at the original invoice date/time, instead
+    of requiring a directly linked outgoing Stock Ledger Entry. Returns cost in
+    company currency, or None when no valuation can be resolved.
+    """
+    item_code = getattr(item, "item_code", None)
+    if not item_code:
+        return None
+    warehouse = getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
+    posting_date, posting_time = _posting_datetime_for_item(item, voucher_no, source_doctype)
+    if not warehouse or not posting_date:
+        return None
+    qty = _stock_qty_for_item(item)
+    if not qty:
+        return None
+    try:
+        from erpnext.stock.utils import _get_incoming_rate
+    except Exception:
+        return None
+    try:
+        args = frappe._dict(
+            {
+                "item_code": item_code,
+                "warehouse": warehouse,
+                "posting_date": posting_date,
+                "posting_time": posting_time,
+                "voucher_type": source_doctype or "Sales Invoice",
+                "voucher_no": voucher_no,
+                "qty": qty,
+                "company": company,
+                "allow_zero_valuation": True,
+            }
+        )
+        if getattr(item, "serial_and_batch_bundle", None):
+            args.serial_and_batch_bundle = item.serial_and_batch_bundle
+        if getattr(item, "batch_no", None):
+            args.batch_no = item.batch_no
+        if getattr(item, "serial_no", None):
+            args.serial_no = item.serial_no
+        rate = flt(_get_incoming_rate(args))
+        if rate <= 0:
+            return None
+        return flt(qty * rate, 6)
+    except Exception:
+        try:
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost historical_valuation")
+        except Exception:
+            pass
+        return None
+
+
+def _last_purchase_rate(item_code, project, cost_center, to_date):
+    """Last purchase rate for a non-stock item (ERPNext Gross Profit logic)."""
+    try:
+        purchase_invoice = frappe.qb.DocType("Purchase Invoice")
+        purchase_invoice_item = frappe.qb.DocType("Purchase Invoice Item")
+        query = (
+            frappe.qb.from_(purchase_invoice_item)
+            .inner_join(purchase_invoice)
+            .on(purchase_invoice.name == purchase_invoice_item.parent)
+            .select(purchase_invoice_item.base_net_rate / purchase_invoice_item.conversion_factor)
+            .where(purchase_invoice.docstatus == 1)
+            .where(purchase_invoice.posting_date <= to_date)
+            .where(purchase_invoice_item.item_code == item_code)
+            .where(purchase_invoice.is_return == 0)
+            .where(purchase_invoice_item.parenttype == "Purchase Invoice")
+        )
+        if project:
+            query = query.where(purchase_invoice_item.project == project)
+        if cost_center:
+            query = query.where(purchase_invoice_item.cost_center == cost_center)
+        query = query.orderby(purchase_invoice.posting_date, order=frappe.qb.desc).orderby(
+            purchase_invoice.name, order=frappe.qb.desc
+        ).limit(1)
+        res = query.run()
+        if res:
+            return flt(res[0][0])
+    except Exception:
+        try:
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost last_purchase_rate")
+        except Exception:
+            pass
+    return 0.0
+
+
+def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no):
+    project = getattr(item, "project", None)
+    cost_center = getattr(item, "cost_center", None)
+    if not (project or cost_center):
+        return None
+    posting_date, _ = _posting_datetime_for_item(item, voucher_no, getattr(item, "source_doctype", None) or "Sales Invoice")
+    to_date = posting_date
+    if not to_date:
+        try:
+            to_date = frappe.utils.nowdate()
+        except Exception:
+            return None
+    rate = _last_purchase_rate(item_code, project, cost_center, to_date)
+    if not rate or rate <= 0:
+        return None
+    qty = flt(getattr(item, "qty", 0) or 0)
+    if not qty:
+        return None
+    return flt(qty * rate, 6)
+
+
 def _resolve_posted_cost(item_obj, company, company_currency):
     """Resolve actual posted COGS for a Sales/POS Invoice Item row.
 
-    Returns cost in company currency (positive outgoing cost), or None if no
-    traceable row-specific posted source exists. Missing/unresolvable COGS must
-    be treated as incomplete by callers; never substitute valuation estimates.
+    Priority: exact outgoing SLE -> linked Delivery Note SLE -> ERPNext historical
+    valuation (FIFO/Moving Average/etc. at original invoice date/time) ->
+    non-stock last purchase rate (project/cost center). Returns None (fail
+    closed) when no resolvable posted/valuation source exists.
     """
     item = item_obj
     item_code = getattr(item, "item_code", None)
@@ -176,7 +323,10 @@ def _resolve_posted_cost(item_obj, company, company_currency):
         frappe.log_error(frappe.get_traceback(), "resolve_posted_cost is_stock_item")
         raise
     if not is_stock:
-        return None
+        # ERPNext Gross Profit fallback for non-stock items assigned a Project
+        # or Cost Center: use the last purchase rate. Fail closed otherwise.
+        _vn = getattr(item, "_parent", None) or getattr(item, "parent", None)
+        return _resolve_non_stock_cost(item, item_code, company, company_currency, _vn)
 
     voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
     item_row_name = getattr(item, "name", None)
@@ -254,7 +404,7 @@ def _resolve_posted_cost(item_obj, company, company_currency):
                 }
             )
 
-        return _sum_outgoing_sle_cost(
+        posted = _sum_outgoing_sle_cost(
             {
                 "voucher_type": "Sales Invoice",
                 "voucher_no": voucher_no,
@@ -263,10 +413,18 @@ def _resolve_posted_cost(item_obj, company, company_currency):
                 "is_cancelled": 0,
             }
         )
+        if posted is not None:
+            return posted
+        # ERPNext-compatible historical valuation fallback (FIFO/Moving Average
+        # average buying rate at the original invoice date/time). Fail closed if
+        # no valuation can be resolved.
+        return _historical_valuation_cost(
+            item, company, company_currency, voucher_no, "Sales Invoice"
+        )
 
     if source_doctype == "POS Invoice":
         # Exact POS Invoice Item -> Stock Ledger Entry row mapping.
-        return _sum_outgoing_sle_cost(
+        posted = _sum_outgoing_sle_cost(
             {
                 "voucher_type": "POS Invoice",
                 "voucher_no": voucher_no,
@@ -275,8 +433,20 @@ def _resolve_posted_cost(item_obj, company, company_currency):
                 "is_cancelled": 0,
             }
         )
+        if posted is not None:
+            return posted
+        return _historical_valuation_cost(
+            item, company, company_currency, voucher_no, "POS Invoice"
+        )
 
-    # Unsupported/unknown source: fail closed for GP.
+    # Unsupported/unknown source: try historical valuation for stock items when
+    # a voucher is available; otherwise fail closed for GP.
+    if voucher_no:
+        fb = _historical_valuation_cost(
+            item, company, company_currency, voucher_no, source_doctype or "Sales Invoice"
+        )
+        if fb is not None:
+            return fb
     return None
 
 

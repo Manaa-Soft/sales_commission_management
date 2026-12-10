@@ -188,8 +188,8 @@ def _resolve_posted_cost(item, company, company_currency):
     """Resolve actual posted COGS using the canonical shared resolver.
 
     Returns positive outgoing cost in company currency, or None when no
-    traceable row-specific posted source exists. Callers must treat None as
-    incomplete/pending cost - never substitute valuation estimates.
+    resolvable posted/valuation source exists. Callers must treat None as
+    incomplete/pending cost - never invent a cost.
     """
     from sales_commission_management.sales_commission_management.target_performance import (
         resolve_posted_cost,
@@ -557,7 +557,8 @@ def _calculate_basis(item, rule, doc, target_uom=None):
             frappe.throw(
                 _(
                     "Cannot calculate Gross Profit commission for item {0} on {1}: "
-                    "no row-specific posted COGS (Stock Ledger Entry) was found. "
+                    "no resolvable posted/valuation COGS was found (neither an outgoing "
+                    "Stock Ledger Entry nor an ERPNext-compatible historical valuation). "
                     "Commission accrual is blocked until posted cost is resolved."
                 ).format(
                     getattr(item, "item_code", "") or getattr(item, "name", ""),
