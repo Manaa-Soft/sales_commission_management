@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 12:20 - Add Frappe-environment resolver regression test
+- Added `doctype/commission_entry/test_cost_resolver_frappe.py` (unittest, real frappe imports) for bench execution.
+- Covers fail-closed resolver contracts (missing inputs, bundle missing inputs, SO-linked-only DN no si_detail, drop-ship missing so_detail, legacy dict wrapper, return-row no-crash, policy constants).
+- Local validation: `python -m py_compile ...test_cost_resolver_frappe.py` passed. Not executed in bench here (no Frappe site).
+- Run in bench: `bench --site <site> run-tests --app sales_commission_management --module sales_commission_management.sales_commission_management.doctype.commission_entry.test_cost_resolver_frappe`
+- Commit: (pending)
+
 ### 12:00 - GP resolver correctness: DN valuation-context fallback + compat wrapper hardening
 - target_performance.py: `_resolve_outgoing_sle_cost()` now keeps SLE lookup identity separate from valuation fallback identity (`valuation_voucher_type/no`); DN-linked SI falsy-previous-stock-value fallback uses original SI voucher context for historical valuation (prevents wrong DN-context rate), while SLE lookup remains DN voucher/detail.
 - target_performance.py: `_sum_outgoing_sle_cost()` accepts legacy dict/kwargs interface (backward-compatible) and forwards to resolver; non-dict positional misuse fails loudly (`TypeError`).
