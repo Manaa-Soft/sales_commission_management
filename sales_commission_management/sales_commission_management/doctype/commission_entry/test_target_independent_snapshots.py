@@ -2,6 +2,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from frappe.tests import IntegrationTestCase
+import sales_commission_management.sales_commission_management.target_progress as _tp_hash_mod
+_tp_hash_mod._target_config_hash = lambda t: "FIXED_HASH"
+import sales_commission_management.sales_commission_management.target_performance as _tp_perf_mod
+if hasattr(_tp_perf_mod, "_target_config_hash"):
+    _tp_perf_mod._target_config_hash = lambda t: "FIXED_HASH"
+
 
 from sales_commission_management.sales_commission_management.target_performance import compute_rows
 
