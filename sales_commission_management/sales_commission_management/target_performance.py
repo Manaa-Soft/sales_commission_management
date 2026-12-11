@@ -2161,6 +2161,8 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
             signed = flt(ev.get("credited_quantity"))
         else:
             signed = flt(ev.get("credited_amount"))
+            if not signed and ev.get("company_currency_allocation_delta") is not None:
+                signed = flt(ev.get("company_currency_allocation_delta"))
 
         if not in_bucket:
             # Resolved for graph correctness, but not a contribution for this bucket.
