@@ -236,7 +236,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             }]
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
-        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else targets if dt == "Commission Target" else []), \
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else targets if dt == "Commission Target" else (events.get(a[0] if a else k.get('filters', {}).get('commission_entry'), []) if dt == "Commission Target Progress Event" else [])), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else []), \
             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._target_config_hash", return_value="FIXED_HASH", create=True), \
