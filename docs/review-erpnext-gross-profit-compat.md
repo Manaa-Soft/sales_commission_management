@@ -1,4 +1,4 @@
-﻿# Code Review: ERPNext-Compatible Gross Profit Cost Resolution
+# Code Review: ERPNext-Compatible Gross Profit Cost Resolution
 
 ## Summary
 
@@ -35,8 +35,8 @@ These are product-policy decisions, not ERPNext-parity bugs. Changing them requi
 2. **Product bundle packed-item components**: resolve each packed component cost (SLE/valuation path) and sum.
    - Supports SI packed_items (update_stock bundle row).
    - Supports DN-delivered bundle packed items by `dn_detail` match.
-   - Supports DN delivery discovery by `si_detail` (against_sales_invoice + SI row name) and SO-linked fallback (`against_sales_order` + `so_detail` + item_code) when direct dn_detail link is missing.
-   - Uses delivered billed share (`row stock_qty / delivered DN item stock_qty`, ERPNext parity) per delivery unit.
+   - Supports DN delivery discovery by `si_detail` (against_sales_invoice + SI row name) when direct dn_detail link is missing (ERPNext `load_bundle_deliveries` parity). SO-linked-only DN rows without `si_detail` are **not** component-expanded (ERPNext does not map them in bundle_deliveries); resolver fails closed when no supported mapping/SI packed items exist.
+   - Uses delivered billed share per ERPNext path: direct dn_detail => `row stock_qty / delivered DN item stock_qty`; si_detail-linked deliveries => share 1 per matching delivery (summed).
    - Carries `serial_and_batch_bundle`, `serial_no`, `batch_no` into component resolution.
    - Any component ambiguity/missing => fail closed.
 3. **Non-stock item** (ERPNext parity path): last purchase rate (`base_net_rate/conversion_factor`, stock-UOM qty) when Project or Cost Center is set and posting_date is known. Missing rate => unresolved. Explicit zero purchase rate => unresolved by policy.

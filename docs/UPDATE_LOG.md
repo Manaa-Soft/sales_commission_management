@@ -20,6 +20,15 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 11:30 - ERPNext bundle parity: remove speculative SO-linked component expansion; fail closed
+- target_performance.py: removed SO-linked-only DN bundle packed-component expansion (not ERPNext parity; ERPNext load_bundle_deliveries maps si_detail+against_sales_invoice only). When no direct dn_detail / si_detail mapping and no SI packed items exist, resolver now fails closed (`bundle_components_not_found_fail_closed`).
+- target_performance.py: added scoped Packed Item DB fallback for SI/POS bundle rows (parenttype/parent/parent_detail_docname, docstatus=1) when doc.packed_items missing; fail-closed on lookup error.
+- target_performance.py: kept/confirmed ERPNext parity for direct SI update_stock bundle SLE identity (original SI item row) and si_detail-linked DN deliveries (billed share 1 per delivery, summed).
+- tests/test_cost_resolver_unit.py: replaced speculative SO-linked aggregate test with fail-closed regression (`test_so_linked_dn_bundle_without_si_detail_fails_closed`); normalized line endings.
+- docs/review-erpnext-gross-profit-compat.md: documented SO-linked-only non-expansion + billed-share parity.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` passed; `python sales_commission_management/tests/test_cost_resolver_unit.py` passed (10 tests). No Frappe/ERPNext bench differential/runtime tests run.
+- Commit: (pending)
+
 ### 10:30 - GP resolver hardening: SLE cache + bundle DN/SO discovery + explicit fail-closed policies
 - target_performance.py: added request-scoped SLE stream cache (`_get_sle_stream`, `frappe.local._scm_sle_stream_cache`, keyed by company/item_code/warehouse) to reduce repeated SLE reads (no behavior change intended).
 - target_performance.py: bundle resolution now discovers DN-delivered packed components via `si_detail`/`against_sales_invoice` and SO-linked fallback (`against_sales_order`+`so_detail`+`item_code`); supports multiple DN delivery rows with per-delivery billed-share (`stock_qty/delivered_qty`); carries `serial_no`/`batch_no`; constrains SO-linked si_detail discovery by `item_code` when present; remains fail-closed on missing identity/qty/ambiguity.

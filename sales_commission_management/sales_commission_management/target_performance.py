@@ -496,7 +496,7 @@ def _last_purchase_rate(item_code, project, cost_center, to_date):
     return None
 
 
-def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no, doc=None):
+def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no, doc=None, source_doctype=None):
     project = getattr(item, "project", None)
     if not project and doc is not None:
         project = getattr(doc, "project", None)
@@ -505,7 +505,13 @@ def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_
         cost_center = getattr(doc, "cost_center", None)
     if not (project or cost_center):
         return {"resolution_status": "Unresolved", "reason_code": "non_stock_missing_project_cost_center"}
-    posting_date, _ = _posting_datetime_for_item(item, voucher_no, getattr(item, "source_doctype", None) or "Sales Invoice")
+    resolved_source_doctype = (
+        source_doctype
+        or getattr(item, "source_doctype", None)
+        or (getattr(doc, "doctype", None) if doc is not None else None)
+        or "Sales Invoice"
+    )
+    posting_date, _ = _posting_datetime_for_item(item, voucher_no, resolved_source_doctype)
     to_date = posting_date
     if not to_date:
         # Invoice-time snapshot policy: no nowdate() fallback.
@@ -650,10 +656,30 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                 if pdn == item_row_name:
                     bundle_components.append(pi)
         is_bundle_row = bool(bundle_components) or bool(getattr(item, "product_bundle", None)) or cint(getattr(item, "is_product_bundle", 0)) == 1
+        # ERPNext parity: packed items are stored in Packed Item table (docstatus=1). If not present on doc,
+        # do a scoped lookup by parent row identity (fail closed on error).
+        if is_bundle_row and not bundle_components and doc is not None and item_row_name:
+            try:
+                parenttype = getattr(doc, "doctype", None) or getattr(item, "source_doctype", None)
+                if parenttype and voucher_no:
+                    bundle_components = frappe.get_all(
+                        "Packed Item",
+                        filters={
+                            "parenttype": parenttype,
+                            "parent": voucher_no,
+                            "parent_detail_docname": item_row_name,
+                            "docstatus": 1,
+                        },
+                        fields=["name", "item_code", "warehouse", "qty", "rate", "parent_detail_docname", "serial_and_batch_bundle", "serial_no", "batch_no"],
+                    ) or []
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_packed_items_lookup")
+                return _cost_result("Error", source="bundle", reason="bundle_packed_items_lookup_error", currency=company_currency)
     if not _skip_bundle_expansion and is_bundle_row:
         # DN-delivered bundle parity: if SI row has no packed_items but was delivered by DN,
         # resolve packed items from the Delivery Note's packed_items for the bundle item.
         bundle_deliveries = []  # list of dict(delivery_note, dn_detail, delivered_qty, packed_items)
+        discovery_mode = None  # direct_dn_detail | si_detail | so_detail
         if not bundle_components:
             dn_detail_for_bundle = getattr(item, "dn_detail", None)
             dn_name_for_bundle = getattr(item, "delivery_note", None)
@@ -666,37 +692,31 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
             dn_delivery_rows = []
             if dn_name_for_bundle and dn_detail_for_bundle:
                 dn_delivery_rows = [{"name": dn_detail_for_bundle, "parent": dn_name_for_bundle, "stock_qty": None}]
+                discovery_mode = "direct_dn_detail"
             else:
-                # SO-linked / DN-delivery discovery: find DN items referencing this SI row (si_detail)
-                # or the SO detail. Mirrors ERPNext bundle_deliveries (si_detail keyed).
+                # DN-delivery discovery parity (ERPNext Gross Profit load_bundle_deliveries):
+                # SI-linked DN rows only: si_detail + against_sales_invoice => billed share 1 per delivery.
+                # (SO-linked-only rows without si_detail are intentionally NOT expanded.)
                 try:
-                    dn_filters = {"docstatus": 1}
-                    or_filters = None
                     if voucher_no and item_row_name:
-                        dn_filters.update({"against_sales_invoice": voucher_no, "si_detail": item_row_name})
-                    so_detail = getattr(item, "so_detail", None)
-                    sales_order = getattr(item, "sales_order", None)
-                    if dn_filters.get("si_detail"):
+                        dn_filters = {
+                            "docstatus": 1,
+                            "against_sales_invoice": voucher_no,
+                            "si_detail": item_row_name,
+                        }
                         if item_code:
                             dn_filters["item_code"] = item_code
                         dn_delivery_rows = frappe.get_all(
                             "Delivery Note Item",
                             filters=dn_filters,
-                            fields=["name", "parent", "stock_qty", "qty", "so_detail", "against_sales_order", "item_code"],
+                            fields=["name", "parent", "stock_qty", "qty", "so_detail", "against_sales_order", "item_code", "against_sales_invoice"],
                             order_by="creation asc, idx asc",
                         ) or []
-                    if not dn_delivery_rows and sales_order and so_detail and item_code:
-                        dn_delivery_rows = frappe.get_all(
-                            "Delivery Note Item",
-                            filters={
-                                "docstatus": 1,
-                                "against_sales_order": sales_order,
-                                "so_detail": so_detail,
-                                "item_code": item_code,
-                            },
-                            fields=["name", "parent", "stock_qty", "qty", "so_detail", "against_sales_order"],
-                            order_by="creation asc, idx asc",
-                        ) or []
+                        if dn_delivery_rows:
+                            discovery_mode = "si_detail"
+                    # ERPNext Gross Profit does NOT expand bundle packed components via SO-linked-only
+                    # DN rows (load_bundle_deliveries maps by si_detail + against_sales_invoice only).
+                    # Do not guess component expansion here; fail closed when no si_detail/direct-DN mapping.
                 except Exception:
                     frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_dn_discovery")
                     return _cost_result("Error", source="bundle", reason="bundle_dn_discovery_error", currency=company_currency)
@@ -737,10 +757,17 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                         pi["qty"] = flt(pi.get("qty"))
                         matched.append(pi)
                 if matched:
+                    delivered_qty = dn_row.get("stock_qty") if isinstance(dn_row, dict) else getattr(dn_row, "stock_qty", None)
+                    if delivered_qty is None:
+                        try:
+                            delivered_qty = frappe.db.get_value("Delivery Note Item", dn_detail, "stock_qty")
+                        except Exception:
+                            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_billed_share")
+                            return _cost_result("Error", source="bundle", reason="bundle_billed_share_lookup_error", currency=company_currency)
                     bundle_deliveries.append({
                         "delivery_note": dn_name,
                         "dn_detail": dn_detail,
-                        "delivered_qty": flt(dn_row.get("stock_qty") if isinstance(dn_row, dict) else getattr(dn_row, "stock_qty", 0)),
+                        "delivered_qty": flt(delivered_qty),
                         "packed_items": matched,
                     })
             # Fallback: if discovery found nothing but we had a direct dn pair with no packed items matched,
@@ -753,62 +780,26 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                 currency=company_currency,
                 inputs={"item_code": item_code, "voucher_no": voucher_no, "item_row_name": item_row_name},
             )
-        # Build a uniform list of (packed_items, billed_share, dn_detail, delivery_note) work units.
-        work_units = []
-        bundle_row_qty = getattr(item, "stock_qty", None)
-        if bundle_row_qty is None:
-            bundle_row_qty = getattr(item, "qty", 0)
-        if bundle_components:
-            # SI packed_items (update_stock) or direct DN-detail matched packed items.
-            billed_share = 1.0
-            dn_detail_for_bundle = getattr(item, "dn_detail", None)
-            if dn_detail_for_bundle:
-                try:
-                    delivered_qty = flt(frappe.db.get_value("Delivery Note Item", dn_detail_for_bundle, "stock_qty"))
-                except Exception:
-                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_billed_share")
-                    return _cost_result("Error", source="bundle", reason="bundle_billed_share_lookup_error", currency=company_currency)
-                billed_share = (flt(bundle_row_qty) / delivered_qty) if delivered_qty else 1.0
-            work_units.append({
-                "packed_items": bundle_components,
-                "billed_share": billed_share,
-                "dn_detail": getattr(item, "dn_detail", None),
-                "delivery_note": getattr(item, "delivery_note", None),
-            })
-        else:
-            # DN-delivery discovered bundles (including si_detail/SO-linked discovery).
-            for delivery in bundle_deliveries:
-                delivered_qty = flt(delivery.get("delivered_qty"))
-                if not delivered_qty:
-                    try:
-                        delivered_qty = flt(frappe.db.get_value("Delivery Note Item", delivery.get("dn_detail"), "stock_qty"))
-                    except Exception:
-                        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_billed_share")
-                        return _cost_result("Error", source="bundle", reason="bundle_billed_share_lookup_error", currency=company_currency)
-                billed_share = (flt(bundle_row_qty) / delivered_qty) if delivered_qty else 1.0
-                work_units.append({
-                    "packed_items": delivery.get("packed_items") or [],
-                    "billed_share": billed_share,
-                    "dn_detail": delivery.get("dn_detail"),
-                    "delivery_note": delivery.get("delivery_note"),
-                })
+        # Resolve bundle component costs with ERPNext Gross Profit parity.
+        # Paths:
+        # - direct SI bundle (update_stock): use original SI item row identity for SLE; share 1.
+        # - direct dn_detail link: use DN item row for SLE; billed_share = SI row stock qty / DN stock qty.
+        # - si_detail-discovered DN deliveries: billed_share 1 per delivery; sum delivery component costs.
+        # - so_detail-discovered DN deliveries: billed_share 1 per delivery; amount = SI row stock qty *
+        #   (total component cost across deliveries / total delivered stock qty).
+        bundle_row_qty = _stock_qty_for_item(item)
 
-        total = 0.0
-        total_components = 0
-        billed_shares = []
-        for unit in work_units:
-            billed_share = flt(unit.get("billed_share"))
-            billed_shares.append(billed_share)
-            for comp in (unit.get("packed_items") or []):
+        def _resolve_bundle_components(packed_items, *, billed_share, dn_detail, delivery_note):
+            total_cost = 0.0
+            count = 0
+            for comp in (packed_items or []):
                 comp_item_code = getattr(comp, "item_code", None) if not isinstance(comp, dict) else comp.get("item_code")
                 comp_wh = (getattr(comp, "warehouse", None) if not isinstance(comp, dict) else comp.get("warehouse")) or getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
                 comp_qty_raw = comp.get("qty") if isinstance(comp, dict) else getattr(comp, "qty", 0)
                 comp_qty = flt(comp_qty_raw) * flt(billed_share)
                 comp_name = getattr(comp, "name", None) if not isinstance(comp, dict) else comp.get("name")
-                comp_dn_detail = unit.get("dn_detail")
-                comp_delivery_note = unit.get("delivery_note")
                 if not comp_name:
-                    return _cost_result(
+                    return None, _cost_result(
                         "Unresolved",
                         source="bundle",
                         reason="bundle_component_missing_identity",
@@ -816,11 +807,17 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                         inputs={"item_code": item_code, "component_item_code": comp_item_code},
                     )
                 if not comp_item_code or not comp_qty:
-                    return _cost_result("Unresolved", source="bundle", reason="bundle_component_missing_inputs", currency=company_currency, inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_qty": comp_qty})
-                # Resolve component using SLE/valuation on the same parent voucher context.
-                # Do not mutate original item; bundle component is a synthetic row.
-                # For direct SI (update_stock) packed items, SLE detail identity is the Packed Item row name.
-                # For DN-delivered components, dn_detail remains the DN SLE lookup key.
+                    return None, _cost_result(
+                        "Unresolved",
+                        source="bundle",
+                        reason="bundle_component_missing_inputs",
+                        currency=company_currency,
+                        inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_qty": comp_qty},
+                    )
+                # SLE identity parity:
+                # - Direct SI update_stock bundle components use the original SI item row identity.
+                # - DN-delivered components use the DN item row (dn_detail) for SLE lookup.
+                voucher_detail_identity = item_row_name
                 comp_obj = frappe._dict({
                     "item_code": comp_item_code,
                     "warehouse": comp_wh,
@@ -828,38 +825,97 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                     "qty": comp_qty,
                     "stock_qty": comp_qty,
                     "conversion_factor": 1,
-                    "name": comp_name,
+                    "name": voucher_detail_identity,
+                    "packed_item_name": comp_name,
                     "_parent": voucher_no,
                     "parent": voucher_no,
-                    "dn_detail": comp_dn_detail,
-                    "delivery_note": comp_delivery_note,
+                    "dn_detail": dn_detail,
+                    "delivery_note": delivery_note,
                     "so_detail": getattr(item, "so_detail", None),
                     "sales_order": getattr(item, "sales_order", None),
                     "posting_date": getattr(item, "posting_date", None),
                     "posting_time": getattr(item, "posting_time", None),
-                    "source_doctype": getattr(item, "source_doctype", None),
+                    "source_doctype": getattr(item, "source_doctype", None) or (getattr(doc, "doctype", None) if doc is not None else None),
+                    "update_stock": getattr(item, "update_stock", None) if getattr(item, "update_stock", None) is not None else (getattr(doc, "update_stock", None) if doc is not None else None),
                     "serial_and_batch_bundle": getattr(comp, "serial_and_batch_bundle", None) if not isinstance(comp, dict) else comp.get("serial_and_batch_bundle"),
                     "serial_no": getattr(comp, "serial_no", None) if not isinstance(comp, dict) else comp.get("serial_no"),
                     "batch_no": getattr(comp, "batch_no", None) if not isinstance(comp, dict) else comp.get("batch_no"),
                 })
                 comp_res = resolve_posted_cost_result(comp_obj, company, company_currency, doc=doc, _skip_bundle_expansion=True)
                 if not isinstance(comp_res, dict) or comp_res.get("resolution_status") != "Resolved" or comp_res.get("amount_company") is None:
-                    return _cost_result(
+                    return None, _cost_result(
                         "Unresolved",
                         source="bundle",
                         reason="bundle_component_unresolved_fail_closed",
                         currency=company_currency,
-                        inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_reason": (comp_res or {}).get("reason_code") if isinstance(comp_res, dict) else "invalid_result", "dn_detail": comp_dn_detail, "delivery_note": comp_delivery_note},
+                        inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_reason": (comp_res or {}).get("reason_code") if isinstance(comp_res, dict) else "invalid_result", "dn_detail": dn_detail, "delivery_note": delivery_note},
                     )
-                total += flt(comp_res.get("amount_company"), 6)
-                total_components += 1
+                total_cost += flt(comp_res.get("amount_company"), 6)
+                count += 1
+            return {"total_cost": flt(total_cost, 6), "component_count": count}, None
+
+        if bundle_components:
+            # SI packed_items (update_stock) or direct DN-detail matched packed items.
+            billed_share = 1.0
+            dn_detail_for_bundle = getattr(item, "dn_detail", None)
+            delivery_note_for_bundle = getattr(item, "delivery_note", None)
+            if dn_detail_for_bundle:
+                try:
+                    delivered_qty = flt(frappe.db.get_value("Delivery Note Item", dn_detail_for_bundle, "stock_qty"))
+                except Exception:
+                    frappe.log_error(frappe.get_traceback(), "resolve_posted_cost bundle_billed_share")
+                    return _cost_result("Error", source="bundle", reason="bundle_billed_share_lookup_error", currency=company_currency)
+                billed_share = (flt(bundle_row_qty) / delivered_qty) if delivered_qty else 1.0
+            resolved, err = _resolve_bundle_components(
+                bundle_components,
+                billed_share=billed_share,
+                dn_detail=dn_detail_for_bundle,
+                delivery_note=delivery_note_for_bundle,
+            )
+            if err:
+                return err
+            return _cost_result(
+                "Resolved",
+                amount=flt(resolved["total_cost"], 6),
+                source="bundle",
+                reason=None,
+                currency=company_currency,
+                inputs={"item_code": item_code, "component_count": resolved["component_count"], "delivery_count": 1, "billed_share": billed_share},
+            )
+
+        # si_detail discovery or direct_dn_detail fallback (ERPNext-supported mappings only).
+        # si_detail-linked deliveries: billed share 1 per matching delivery (sum across deliveries).
+        # direct_dn_detail: billed share = SI row stock qty / DN delivered stock qty.
+        total = 0.0
+        total_components = 0
+        billed_shares = []
+        for delivery in bundle_deliveries:
+            delivered_qty = flt(delivery.get("delivered_qty"))
+            if discovery_mode == "direct_dn_detail":
+                if not delivered_qty:
+                    return _cost_result("Unresolved", source="bundle", reason="bundle_delivery_qty_missing", currency=company_currency, inputs={"item_code": item_code, "dn_detail": delivery.get("dn_detail")})
+                billed_share = (flt(bundle_row_qty) / delivered_qty) if delivered_qty else 1.0
+            else:
+                # si_detail-linked DN discovery: share is 1 per matching delivery.
+                billed_share = 1.0
+            billed_shares.append(billed_share)
+            resolved, err = _resolve_bundle_components(
+                delivery.get("packed_items") or [],
+                billed_share=billed_share,
+                dn_detail=delivery.get("dn_detail"),
+                delivery_note=delivery.get("delivery_note"),
+            )
+            if err:
+                return err
+            total += flt(resolved["total_cost"], 6)
+            total_components += cint(resolved["component_count"])
         return _cost_result(
             "Resolved",
             amount=flt(total, 6),
             source="bundle",
             reason=None,
             currency=company_currency,
-            inputs={"item_code": item_code, "component_count": total_components, "delivery_count": len(work_units), "billed_shares": billed_shares},
+            inputs={"item_code": item_code, "component_count": total_components, "delivery_count": len(bundle_deliveries), "billed_shares": billed_shares, "discovery_mode": discovery_mode},
         )
     if not voucher_no or not item_row_name:
         return _cost_result("Unresolved", source="validation", reason="missing_voucher_or_row", currency=company_currency)
@@ -883,7 +939,15 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
 
     if not is_stock:
         try:
-            ns = _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_no, doc=doc)
+            ns = _resolve_non_stock_cost(
+                item,
+                item_code,
+                company,
+                company_currency,
+                voucher_no,
+                doc=doc,
+                source_doctype=getattr(item, "source_doctype", None) or (getattr(doc, "doctype", None) if doc is not None else None),
+            )
         except Exception:
             frappe.log_error(frappe.get_traceback(), "resolve_posted_cost non_stock")
             return _cost_result("Error", source="purchase_rate", reason="non_stock_cost_error", currency=company_currency)

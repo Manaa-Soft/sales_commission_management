@@ -1,4 +1,5 @@
 ﻿import importlib
+import os
 import sys
 import types
 import unittest
@@ -8,20 +9,24 @@ def _install_frappe_stub():
     frappe = types.ModuleType("frappe")
     frappe._ = lambda x=None, *a, **k: x
     frappe.local = types.SimpleNamespace()
+
     class _Dict(dict):
         def __getattr__(self, k):
             try:
                 return self[k]
             except KeyError:
                 raise AttributeError(k)
+
         def __setattr__(self, k, v):
             self[k] = v
+
     def fdict(*a, **k):
         d = _Dict()
         if a and isinstance(a[0], dict):
             d.update(a[0])
         d.update(k)
         return d
+
     frappe._dict = fdict
     frappe.utils = types.ModuleType("frappe.utils")
     frappe.utils.flt = lambda v=None, precision=None: (round(float(v or 0), precision) if precision is not None else float(v or 0))
@@ -35,40 +40,66 @@ def _install_frappe_stub():
     frappe.log_error = lambda *a, **k: None
     frappe.get_traceback = lambda: "traceback"
     frappe.throw = lambda msg, *a, **k: (_ for _ in ()).throw(Exception(msg))
+
     def _whitelist(*a, **k):
         def deco(fn=None):
             if fn is None:
                 return lambda f: f
             return fn
+
         if a and callable(a[0]):
             return a[0]
         return deco
+
     frappe.whitelist = _whitelist
     frappe.only_for = lambda *a, **k: None
     frappe.session = types.SimpleNamespace(user="Administrator")
     frappe.qb = types.ModuleType("frappe.qb")
-    sys.modules["frappe"] = frappe
-    sys.modules["frappe.utils"] = frappe.utils
-    sys.modules["frappe.query_builder"] = types.ModuleType("frappe.query_builder")
-    sys.modules["frappe.query_builder.functions"] = types.ModuleType("frappe.query_builder.functions")
-    sys.modules["frappe.model"] = types.ModuleType("frappe.model")
-    sys.modules["frappe.model.document"] = types.ModuleType("frappe.model.document")
-    sys.modules["frappe.model.document"].Document = object
     return frappe
 
 
 class TestCostResolverUnit(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._orig_modules = {}
+        for name in list(sys.modules):
+            if name == "frappe" or name.startswith("frappe."):
+                cls._orig_modules[name] = sys.modules[name]
         cls.frappe = _install_frappe_stub()
-        # ensure fresh import
+        for name, mod in {
+            "frappe": cls.frappe,
+            "frappe.utils": cls.frappe.utils,
+            "frappe.query_builder": cls.frappe.qb,
+            "frappe.query_builder.functions": types.ModuleType("frappe.query_builder.functions"),
+            "frappe.model": types.ModuleType("frappe.model"),
+            "frappe.model.document": types.ModuleType("frappe.model.document"),
+        }.items():
+            sys.modules[name] = mod
+        sys.modules["frappe.model.document"].Document = object
+
         mod_name = "sales_commission_management.sales_commission_management.target_performance"
+        cls._orig_target = sys.modules.get(mod_name)
         sys.modules.pop(mod_name, None)
-        # make package modules resolvable from workspace path
-        root = r"C:\Users\lenovo\Downloads\Sales Commission Management for ERPNext\sales_commission_management"
+        # Resolve app package root relative to this test file (works in any workspace).
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
         if root not in sys.path:
             sys.path.insert(0, root)
+        cls._added_path = root
         cls.mod = importlib.import_module(mod_name)
+
+    @classmethod
+    def tearDownClass(cls):
+        mod_name = "sales_commission_management.sales_commission_management.target_performance"
+        if cls._orig_target is None:
+            sys.modules.pop(mod_name, None)
+        else:
+            sys.modules[mod_name] = cls._orig_target
+        for name in list(sys.modules):
+            if name == "frappe" or name.startswith("frappe."):
+                if name not in cls._orig_modules:
+                    del sys.modules[name]
+        for name, mod in cls._orig_modules.items():
+            sys.modules[name] = mod
 
     def setUp(self):
         # reset request cache
@@ -104,9 +135,11 @@ class TestCostResolverUnit(unittest.TestCase):
     def test_sle_stream_request_cache(self):
         m = self.mod
         calls = {"n": 0}
+
         def fake_get_all(*a, **k):
             calls["n"] += 1
             return []
+
         self.frappe.get_all = fake_get_all
         m._get_sle_stream("C", "ITEM", "WH")
         m._get_sle_stream("C", "ITEM", "WH")
@@ -115,9 +148,11 @@ class TestCostResolverUnit(unittest.TestCase):
     def test_sle_stream_cache_isolated_by_key(self):
         m = self.mod
         calls = []
+
         def fake_get_all(doctype, *a, **k):
             calls.append((k.get("filters") or {}).get("warehouse"))
             return []
+
         self.frappe.get_all = fake_get_all
         m._get_sle_stream("C", "ITEM", "WH-A")
         m._get_sle_stream("C", "ITEM", "WH-B")
@@ -144,14 +179,165 @@ class TestCostResolverUnit(unittest.TestCase):
         # import commission_entry helpers with stubs
         mname = "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry"
         sys.modules.pop(mname, None)
-        # stub required module imports used by commission_entry
-        # minimal stubs for frappe modules referenced
-        try:
-            ce = importlib.import_module(mname)
-        except Exception as e:
-            self.skipTest(f"commission_entry import not available in stub env: {e}")
+        ce = importlib.import_module(mname)
         res = ce._normalize_cost_snapshot({"resolution_status": "Resolved", "amount_company": "x"}, expected_currency="USD")
         self.assertIsNone(res)
+
+    def test_direct_si_bundle_uses_original_si_row_for_sle_identity(self):
+        m = self.mod
+        # bundle component packed item has its own name, but SLE lookup must use original SI item row name.
+        doc = m.frappe._dict({
+            "packed_items": [
+                m.frappe._dict({
+                    "name": "PACK-1",
+                    "parent_detail_docname": "SI-ROW-1",
+                    "item_code": "COMP",
+                    "qty": 2,
+                    "warehouse": "Stores",
+                })
+            ]
+        })
+        item = m.frappe._dict({
+            "item_code": "BUNDLE",
+            "name": "SI-ROW-1",
+            "parent": "SI-1",
+            "qty": 1,
+            "stock_qty": 1,
+            "is_product_bundle": 1,
+            "warehouse": "Stores",
+            "update_stock": 1,
+            "source_doctype": "Sales Invoice",
+        })
+        self.frappe.get_cached_value = lambda doctype, name, field: 1 if (doctype == "Item" and field == "is_stock_item") else None
+
+        def fake_get_all(doctype, *a, **k):
+            if doctype == "Stock Ledger Entry":
+                # Only the original SI row identity is valid (not packed item name).
+                return [
+                    m.frappe._dict({
+                        "name": "SLE-1",
+                        "stock_value": 0.0,
+                        "actual_qty": -2,
+                        "posting_datetime": "2026-01-02 00:00:00",
+                        "creation": "2026-01-02 00:00:00",
+                        "warehouse": "Stores",
+                        "voucher_type": "Sales Invoice",
+                        "voucher_no": "SI-1",
+                        "voucher_detail_no": "SI-ROW-1",
+                        "item_code": "COMP",
+                    }),
+                    m.frappe._dict({
+                        "name": "SLE-PREV",
+                        "stock_value": 100.0,
+                        "actual_qty": 2,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:00",
+                        "warehouse": "Stores",
+                        "voucher_type": "Purchase Receipt",
+                        "voucher_no": "PR-1",
+                        "voucher_detail_no": "PR-ROW-1",
+                        "item_code": "COMP",
+                    }),
+                ]
+            return []
+
+        self.frappe.get_all = fake_get_all
+        res = m.resolve_posted_cost_result(item, "C", "USD", doc=doc)
+        self.assertEqual(res["resolution_status"], "Resolved")
+        self.assertEqual(res["source"], "bundle")
+        # amount = previous_stock_value - current_stock_value = 100 - 0 (no previous row)
+        self.assertEqual(res["amount_company"], 100.0)
+
+    def test_si_linked_dn_bundle_uses_billed_share_one_per_delivery(self):
+        m = self.mod
+        # Two DN deliveries discovered via si_detail; each has delivered qty 5 but invoice row qty is 2.
+        # si_detail discovery must NOT scale by invoice_row_qty/delivered_qty.
+        item = m.frappe._dict({
+            "item_code": "BUNDLE",
+            "name": "SI-ROW-1",
+            "parent": "SI-1",
+            "qty": 2,
+            "stock_qty": 2,
+            "is_product_bundle": 1,
+        })
+        self.frappe.get_cached_value = lambda doctype, name, field: 1 if (doctype == "Item" and field == "is_stock_item") else None
+
+        def fake_get_all(doctype, *a, **k):
+            filters = k.get("filters") or {}
+            if doctype == "Delivery Note Item":
+                if filters.get("si_detail") == "SI-ROW-1" and filters.get("against_sales_invoice") == "SI-1":
+                    return [
+                        m.frappe._dict({"name": "DNI-1", "parent": "DN-1", "stock_qty": 5}),
+                        m.frappe._dict({"name": "DNI-2", "parent": "DN-2", "stock_qty": 5}),
+                    ]
+                return []
+            if doctype == "Packed Item":
+                parent = filters.get("parent")
+                if parent == "DN-1":
+                    return [m.frappe._dict({"name": "P-1", "item_code": "COMP", "qty": 5, "warehouse": "WH", "parent_detail_docname": "DNI-1"})]
+                if parent == "DN-2":
+                    return [m.frappe._dict({"name": "P-2", "item_code": "COMP", "qty": 5, "warehouse": "WH", "parent_detail_docname": "DNI-2"})]
+                return []
+            if doctype == "Stock Ledger Entry":
+                # Stream query is by company/item_code/warehouse; desc-ordered rows.
+                # Each DN outgoing row is followed by its own previous inbound row.
+                return [
+                    m.frappe._dict({"name": "SLE-DN2", "stock_value": 0.0, "actual_qty": -5, "posting_datetime": "2026-01-02", "creation": "2026-01-02", "warehouse": "WH", "voucher_type": "Delivery Note", "voucher_no": "DN-2", "voucher_detail_no": "DNI-2", "item_code": "COMP"}),
+                    m.frappe._dict({"name": "SLE-DN2-PREV", "stock_value": 70.0, "actual_qty": 5, "posting_datetime": "2026-01-01 12:00:00", "creation": "2026-01-01 12:00:00", "warehouse": "WH", "voucher_type": "Purchase Receipt", "voucher_no": "PR-2", "voucher_detail_no": "PRR-2", "item_code": "COMP"}),
+                    m.frappe._dict({"name": "SLE-DN1", "stock_value": 0.0, "actual_qty": -5, "posting_datetime": "2026-01-01", "creation": "2026-01-01", "warehouse": "WH", "voucher_type": "Delivery Note", "voucher_no": "DN-1", "voucher_detail_no": "DNI-1", "item_code": "COMP"}),
+                    m.frappe._dict({"name": "SLE-DN1-PREV", "stock_value": 50.0, "actual_qty": 5, "posting_datetime": "2025-12-31", "creation": "2025-12-31", "warehouse": "WH", "voucher_type": "Purchase Receipt", "voucher_no": "PR-1", "voucher_detail_no": "PRR-1", "item_code": "COMP"}),
+                ]
+            return []
+
+        self.frappe.get_all = fake_get_all
+        res = m.resolve_posted_cost_result(item, "C", "USD", doc=m.frappe._dict({"doctype": "Sales Invoice", "packed_items": []}))
+        self.assertEqual(res["resolution_status"], "Resolved")
+        # billed_share=1 per delivery: 50 + 70 = 120 (NOT scaled by 2/5)
+        self.assertEqual(res["amount_company"], 120.0)
+
+    def test_so_linked_dn_bundle_without_si_detail_fails_closed(self):
+        m = self.mod
+        # ERPNext Gross Profit load_bundle_deliveries() maps only by si_detail + against_sales_invoice.
+        # SO-linked-only DN rows (no si_detail mapping) must NOT be guessed via packed-component expansion.
+        item = m.frappe._dict({
+            "item_code": "BUNDLE",
+            "name": "SI-ROW-1",
+            "parent": "SI-1",
+            "qty": 3,
+            "stock_qty": 3,
+            "is_product_bundle": 1,
+            "so_detail": "SO-ROW-1",
+            "sales_order": "SO-1",
+        })
+        self.frappe.get_cached_value = lambda doctype, name, field: 1 if (doctype == "Item" and field == "is_stock_item") else None
+
+        dn_queries = []
+
+        def fake_get_all(doctype, *a, **k):
+            filters = k.get("filters") or {}
+            if doctype == "Delivery Note Item":
+                dn_queries.append(dict(filters))
+                # si_detail lookup returns none
+                if filters.get("si_detail") == "SI-ROW-1":
+                    return []
+                # SO-linked rows exist but must not be used for speculative bundle component expansion.
+                if filters.get("so_detail") == "SO-ROW-1" and filters.get("item_code") == "BUNDLE":
+                    return [
+                        m.frappe._dict({"name": "DNI-1", "parent": "DN-1", "stock_qty": 2, "against_sales_invoice": None}),
+                    ]
+                return []
+            if doctype == "Packed Item":
+                return []
+            if doctype == "Stock Ledger Entry":
+                return []
+            return []
+
+        self.frappe.get_all = fake_get_all
+        res = m.resolve_posted_cost_result(item, "C", "USD", doc=m.frappe._dict({"doctype": "Sales Invoice", "packed_items": []}))
+        self.assertEqual(res["resolution_status"], "Unresolved")
+        self.assertEqual(res["reason_code"], "bundle_components_not_found_fail_closed")
+        # Must not query SO-linked DN rows for speculative component expansion.
+        self.assertFalse(any(f.get("so_detail") == "SO-ROW-1" and "si_detail" not in f for f in dn_queries))
 
 
 if __name__ == "__main__":
