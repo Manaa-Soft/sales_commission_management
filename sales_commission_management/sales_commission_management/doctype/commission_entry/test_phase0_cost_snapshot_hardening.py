@@ -282,24 +282,33 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
         )
         doc = SimpleNamespace(doctype="Sales Invoice", name="SINV-1", packed_items=[])
 
-        captured_get_all = {}
+        get_all_calls = []
         captured_comp = {}
 
-        def _fake_get_all(doctype, filters=None, fields=None):
-            captured_get_all["doctype"] = doctype
-            captured_get_all["filters"] = dict(filters or {})
-            captured_get_all["fields"] = list(fields or [])
-            return [
-                {
-                    "name": "PI-1",
-                    "item_code": "COMP-1",
-                    "warehouse": "WH-COMP",
-                    "qty": 3,
-                    "rate": 10,
-                    "parent_detail_docname": "DN-ROW-1",
-                    "serial_and_batch_bundle": "SBB-1",
-                }
-            ]
+        def _fake_get_all(doctype, filters=None, fields=None, **kwargs):
+            call = {
+                "doctype": doctype,
+                "filters": dict(filters or {}),
+                "fields": list(fields or []),
+            }
+            get_all_calls.append(call)
+            # SI Packed Item lookup (new fail-closed fallback) returns empty;
+            # DN Packed Item lookup returns the delivered component row.
+            if doctype == "Packed Item" and (filters or {}).get("parenttype") == "Sales Invoice":
+                return []
+            if doctype == "Packed Item" and (filters or {}).get("parenttype") == "Delivery Note":
+                return [
+                    {
+                        "name": "PI-1",
+                        "item_code": "COMP-1",
+                        "warehouse": "WH-COMP",
+                        "qty": 3,
+                        "rate": 10,
+                        "parent_detail_docname": "DN-ROW-1",
+                        "serial_and_batch_bundle": "SBB-1",
+                    }
+                ]
+            return []
 
         def _fake_get_value(doctype, name, fieldname=None, as_dict=False):
             if doctype == "Delivery Note Item" and name == "DN-ROW-1" and fieldname == "stock_qty":
@@ -331,10 +340,18 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.log_error", return_value=None):
             res = resolve_posted_cost_result(item, "COMPANY", "USD", doc=doc)
 
-        self.assertEqual(captured_get_all.get("doctype"), "Packed Item")
-        self.assertEqual(captured_get_all.get("filters", {}).get("docstatus"), 1)
-        self.assertNotIn("total_qty", captured_get_all.get("fields", []))
-        self.assertIn("qty", captured_get_all.get("fields", []))
+        # First call: SI Packed Item lookup (empty). Second: DN Packed Item lookup (used).
+        self.assertGreaterEqual(len(get_all_calls), 2)
+        si_lookup = get_all_calls[0]
+        dn_lookup = get_all_calls[1]
+        self.assertEqual(si_lookup["doctype"], "Packed Item")
+        self.assertEqual(si_lookup["filters"].get("parenttype"), "Sales Invoice")
+        self.assertEqual(si_lookup["filters"].get("parent_detail_docname"), "SI-ROW-1")
+        self.assertEqual(dn_lookup["doctype"], "Packed Item")
+        self.assertEqual(dn_lookup["filters"].get("parenttype"), "Delivery Note")
+        self.assertEqual(dn_lookup["filters"].get("docstatus"), 1)
+        self.assertNotIn("total_qty", dn_lookup.get("fields", []))
+        self.assertIn("qty", dn_lookup.get("fields", []))
 
         self.assertEqual(res.get("resolution_status"), "Resolved")
         # billed_share = stock_qty(2) / delivered_qty(2) = 1; comp qty = 3 * 1 = 3; cost = 30
@@ -364,10 +381,24 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
         )
         doc = SimpleNamespace(doctype="Sales Invoice", name="SINV-1", packed_items=[])
 
-        def _boom(*args, **kwargs):
-            raise Exception("db down")
+        captured_calls = []
 
-        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=_boom), patch(
+        def _fake_get_all(doctype, *args, **kwargs):
+            filters = kwargs.get("filters", {})
+            captured_calls.append({"doctype": doctype, "filters": dict(filters)})
+            # SI packed-item lookup (by SI parent row identity) returns empty so
+            # resolver proceeds to DN-delivered bundle packed-item lookup.
+            if doctype == "Packed Item" and filters.get("parenttype") == "Sales Invoice":
+                return []
+            # DN packed-item lookup fails (e.g. DB error) -> must fail closed.
+            if doctype == "Packed Item" and filters.get("parenttype") == "Delivery Note":
+                raise Exception("db down")
+            raise AssertionError(f"unexpected get_all call: doctype={doctype} filters={filters}")
+
+        with patch(
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
+            side_effect=_fake_get_all,
+        ), patch(
             "sales_commission_management.sales_commission_management.target_performance._historical_valuation_cost"
         ) as _hist, patch(
             "sales_commission_management.sales_commission_management.target_performance._resolve_outgoing_sle_cost"
@@ -377,6 +408,10 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
         self.assertEqual(res.get("resolution_status"), "Error")
         self.assertEqual(res.get("source"), "bundle")
         self.assertEqual(res.get("reason_code"), "bundle_dn_packed_items_error")
+        self.assertEqual(len(captured_calls), 2)
+        self.assertEqual(captured_calls[0]["filters"].get("parenttype"), "Sales Invoice")
+        self.assertEqual(captured_calls[1]["filters"].get("parenttype"), "Delivery Note")
+        self.assertEqual(captured_calls[1]["filters"].get("parent"), "DN-1")
         _hist.assert_not_called()
         _sle.assert_not_called()
 

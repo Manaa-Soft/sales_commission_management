@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 15:30 - Fix DN bundle lookup-error test contract for bench run
+- tests/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py: corrected `test_dn_packed_item_lookup_error_fails_closed` to exercise DN packed-item lookup failure path (SI Packed Item lookup returns empty; DN Packed Item lookup raises) and assert fail-closed `bundle_dn_packed_items_error` with no historical/SLE fallback.
+- tests/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py: hardened `test_dn_packed_item_lookup_uses_qty_warehouse_and_serial_batch_bundle` to distinguish SI Packed Item lookup vs DN Packed Item lookup after SI packed-item DB fallback was added (prevents false path selection).
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py` PASS; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (12 tests). Bench command: `bench --site manaa-soft run-tests --app sales_commission_management`.
+- Commit: (pending)
+
+
 ### 12:35 - Fix Frappe bench test failures (resolver compat + guards)
 - target_performance.py: `_sum_outgoing_sle_cost()` defaults missing voucher identity keys for legacy dict callers (no TypeError).
 - target_performance.py: fail closed on missing `company` in `resolve_posted_cost_result()` (`missing_company`).
