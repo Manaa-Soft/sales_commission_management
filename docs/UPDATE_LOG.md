@@ -18,6 +18,18 @@ Entries are appended at the top (newest first).
 
 ---
 
+## 2026-12-11
+
+### 10:30 - GP resolver hardening: SLE cache + bundle DN/SO discovery + explicit fail-closed policies
+- target_performance.py: added request-scoped SLE stream cache (`_get_sle_stream`, `frappe.local._scm_sle_stream_cache`, keyed by company/item_code/warehouse) to reduce repeated SLE reads (no behavior change intended).
+- target_performance.py: bundle resolution now discovers DN-delivered packed components via `si_detail`/`against_sales_invoice` and SO-linked fallback (`against_sales_order`+`so_detail`+`item_code`); supports multiple DN delivery rows with per-delivery billed-share (`stock_qty/delivered_qty`); carries `serial_no`/`batch_no`; constrains SO-linked si_detail discovery by `item_code` when present; remains fail-closed on missing identity/qty/ambiguity.
+- target_performance.py: made product policies explicit constants (`DROP_SHIP_FAIL_CLOSED_ON_UNRESOLVED=True`, `NON_STOCK_ZERO_PURCHASE_RATE_FAIL_CLOSED=True`); explicit zero non-stock purchase rate now guarded by policy constant. `_posting_datetime_for_item` accepts date-only posting_date evidence.
+- docs/runbook-legacy-frozen-snapshot-backfill.md: added manual/approval-gated legacy frozen-snapshot runbook (no fake historical cost backfill / no today-valuation rewrite).
+- docs/review-erpnext-gross-profit-compat.md: updated status/policy/validation notes.
+- tests/test_cost_resolver_unit.py: added mocked unit tests (SLE cache reuse/key isolation, bundle identity fail-closed, drop-ship missing so_detail, non-stock zero-rate policy, frozen snapshot normalization).
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` passed; `python sales_commission_management/tests/test_cost_resolver_unit.py` passed (7 tests). No Frappe/ERPNext bench differential/runtime tests run.
+- Commit: (pending)
+
 ## 2026-12-10
 
 ### 20:10 - ERPNext GP parity: bundle billed-share/qty hardening (code-safe)
@@ -28,7 +40,8 @@ Entries are appended at the top (newest first).
 ### 19:40 - ERPNext GP parity follow-up (returns/bundle/adapter hardening)
 - target_performance.py: preserve signed row qty in SLE cost calc (return/credit-note parity); DN/SI fallback ordering adjusted to avoid masking found-but-unvalued SLE rows.
 - target_performance.py: conservative bundle packed-item component resolution attempt (fail-closed on incomplete/unresolved components); drop-ship remains fail-closed when PI/PO unresolved.
-- target_performance.py: _get_incoming_rate adapter tries aise_error_if_no_rate=False with TypeError signature fallback.
+- target_performance.py: _get_incoming_rate adapter tries 
+aise_error_if_no_rate=False with TypeError signature fallback.
 - Validation: python -m py_compile passed. No Frappe/ERPNext bench differential tests run (bench unavailable).
 - Commit: (pending)
 ### 19:10 - ERPNext GP parity resolver refinement (SLE/DN/drop-ship/non-stock)
