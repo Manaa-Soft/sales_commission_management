@@ -25,7 +25,7 @@ Entries are appended at the top (newest first).
 - test_target_recompute_parity.py: add `name="Commission Target Achievement"` to mocked meta SimpleNamespace; Frappe v16 permission/query path reads `doctype_meta.name`.
 - Bench env (manaa-soft, no code change): linked `_Test Company` to Fiscal Years 2025 and 2026 so ERPNext test fixtures with 2025/2026 posting dates can resolve fiscal year.
 - Validation: `python -m py_compile` PASS. Full bench rerun in progress/required after pull.
-- Commit: pending (feature/improvment_commission)
+- Commit: 0c76de6 (feature/improvment_commission)
 
 ### 18:20 - Fix unreconciliation/supplier-payment test setup (abbr + settlement method)
 - payout/test_unreconciliation.py: set explicit unique `abbr` on test Company (matches existing supplier-payment fixture pattern) to avoid `Abbreviation already used for another company` during bench setUp.
