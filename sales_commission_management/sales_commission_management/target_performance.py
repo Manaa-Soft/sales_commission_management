@@ -2104,12 +2104,16 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
         while resolved_pred in invalid_correction_reason_by_name:
             _pev = _event_by_name.get(resolved_pred)
             _next = ( (_pev.get("reverses_event") if _pev else "") or "").strip()
-            if not _next or _next in _visited_preds:
+            if not _next or _next in _visited_preds or _next == name:
+                resolved_pred = None
                 break
             _visited_preds.add(_next)
             resolved_pred = _next
         # Eligible correction in a valid graph position supersedes its predecessor.
-        reversed_names.add(resolved_pred)
+        # If resolution loops back to the correction itself (mixed-eligibility cycle
+        # broken only by an ineligible node), do not supersede anything.
+        if resolved_pred and resolved_pred != name:
+            reversed_names.add(resolved_pred)
 
     total = 0.0
     diagnosed = set()
@@ -2875,7 +2879,8 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
         tf["fiscal_year"] = filters["fiscal_year"]
 
     # Build list of plans with permission-aware query so User Permissions apply.
-    plan_filters = {"docstatus": ["!=", 2]}
+    # Commission Plan is not submittable; do not filter by docstatus.
+    plan_filters = {}
     if filters.get("company"):
         plan_filters["company"] = filters["company"]
     plan_names = frappe.get_list(
@@ -3190,7 +3195,8 @@ def _find_missing_progress_event_sources(filters=None, limit=50):
     scan_limit_reached = False
 
     # Enforce effective permitted plan scope before returning any source diagnostics.
-    plan_filters = {"docstatus": ["!=", 2]}
+    # Commission Plan is not submittable; do not filter by docstatus.
+    plan_filters = {}
     if company:
         plan_filters["company"] = company
     allowed_plan_names = set(
@@ -4424,7 +4430,7 @@ def _run_rebuild(filters=None, allow_delete_stale=0, user_selected_fiscal_year=N
     if _company:
         _permitted = frappe.get_list(
             "Commission Plan",
-            filters={"company": _company, "docstatus": ["!=", 2]},
+            filters={"company": _company},
             pluck="name",
         ) or []
         _selected = scope_filters.get("commission_plan")
@@ -4783,10 +4789,9 @@ def get_target_achievement_rebuild_job_status(job_id=None):
 
 
 def _companies_with_target_plans():
-    """Return distinct companies with non-cancelled plans that define targets."""
+    """Return distinct companies with plans that define targets."""
     plans = frappe.get_all(
         "Commission Plan",
-        filters={"docstatus": ["!=", 2]},
         fields=["name", "company"],
         limit_page_length=0,
     ) or []
@@ -5160,9 +5165,10 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
     if company:
         filters["company"] = company
         # Permission-aware: apply User Permissions / record-level access.
+        # Commission Plan is not submittable; do not filter by docstatus.
         plan_names = frappe.get_list(
             "Commission Plan",
-            filters={"company": company, "docstatus": ["!=", 2]},
+            filters={"company": company},
             pluck="name",
         ) or []
         if not plan_names:
@@ -5182,9 +5188,10 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
             )
         if plan_names is None:
             # No company scope given; still require the selected plan to be permitted.
+            # Commission Plan is not submittable; do not filter by docstatus.
             permitted = frappe.get_list(
                 "Commission Plan",
-                filters={"name": selected, "docstatus": ["!=", 2]},
+                filters={"name": selected},
                 pluck="name",
             ) or []
             if selected not in permitted:

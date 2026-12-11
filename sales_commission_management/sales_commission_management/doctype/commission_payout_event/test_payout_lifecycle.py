@@ -178,6 +178,8 @@ class TestPayoutLifecycle(IntegrationTestCase):
             "company": self.company,
             "posting_date": "2025-06-15",
             "set_posting_time": 1,
+            "currency": "USD",
+            "conversion_rate": 1,
             "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
         })
         pi.insert(ignore_permissions=True)
@@ -981,6 +983,8 @@ class TestPayoutLifecycle(IntegrationTestCase):
             "company": self.company,
             "posting_date": "2025-06-15",
             "set_posting_time": 1,
+            "currency": "USD",
+            "conversion_rate": 1,
             "items": [{
                 "item_code": self.commission_item,
                 "qty": 1,

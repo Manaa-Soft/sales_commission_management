@@ -83,9 +83,17 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
                 return targets
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         with patch(
             "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
             side_effect=get_all_side_effect,
+        ), patch(
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_list",
+            side_effect=get_list_side_effect,
         ), patch(
             "sales_commission_management.sales_commission_management.target_performance._fetch_entries",
             return_value=entries,

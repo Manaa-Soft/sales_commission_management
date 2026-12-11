@@ -128,12 +128,21 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return targets
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         patches = [
             patch(
                 "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
                 side_effect=get_all_side_effect,
+            ),
+            patch(
+                "sales_commission_management.sales_commission_management.target_performance.frappe.get_list",
+                side_effect=get_list_side_effect,
             ),
             patch(
                 "sales_commission_management.sales_commission_management.target_performance._fetch_entries",
@@ -322,8 +331,14 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return [target]
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         # POS item exists but no SLE mapping -> resolver returns None -> incomplete GP.
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=get_list_side_effect), \
              patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -375,7 +390,13 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return [target]
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=get_list_side_effect), \
              patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -421,7 +442,13 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return [target]
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=get_list_side_effect), \
              patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -478,6 +505,11 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return [target]
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         def md_pct(md_name, month):
             # Jan 10%, Feb 20%, rest 70/10
             if month == 1:
@@ -495,6 +527,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
         }
 
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=get_list_side_effect), \
              patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=entries), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -535,7 +568,13 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return [target]
             return []
 
+        def get_list_side_effect(doctype, *args, **kwargs):
+            if doctype == "Commission Plan":
+                return ["PLAN-1"]
+            return []
+
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=get_all_side_effect), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=get_list_side_effect), \
              patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -574,6 +613,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value=None), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", return_value=[]), \
              patch("erpnext.setup.utils.get_exchange_rate", return_value=1.1):
             result = _legacy_bucket_evaluation(
                 target, self._base_filters(), "2026-01-01", "2026-01-31",
@@ -615,6 +655,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value=None), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", return_value=[]), \
              patch("erpnext.setup.utils.get_exchange_rate", side_effect=Exception("no rate")):
             result = _legacy_bucket_evaluation(
                 target, self._base_filters(), "2026-01-01", "2026-01-31",

@@ -20,16 +20,24 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 23:05 - Fix target-scope query and test fixtures from full bench run
+- `target_performance`: remove invalid `docstatus` filters from `Commission Plan` lookups (non-submittable doctype) in plan-scope/report/scheduler paths; keep permission-aware `frappe.get_list` scoping.
+- `target_performance`: in mixed-eligibility correction cycles, do not supersede an original when an ineligible correction resolves back to the eligible correction itself (prevents dropping valid correction-chain evidence).
+- Payout/supplier-payment integration tests: set explicit `currency="USD", conversion_rate=1` on test Purchase Invoices to avoid environment-dependent YER->USD exchange-rate failures.
+- Target recompute/parity/regression tests: mock `frappe.get_list` for Commission Plan scope (code now uses get_list) to keep unit fixtures deterministic.
+- Validation: `python -m py_compile` on changed Python files PASS (local). Full VM rerun in progress/required after push+pull.
+- Commit: (pending)
+
 ### 20:25 - Stabilize resolver row-specific SLE unit tests
 - `test_commission_entry.py`: add explicit `source_doctype="Sales Invoice"` and row `stock_qty` to row-specific SLE resolver tests so mocked stream-resolution follows the SI/DN stock path deterministically (no DB voucher-existence inference / no zero-qty sign fallback).
 - `target_performance._get_sle_stream`: skip request-scoped SLE stream cache when `frappe.flags.in_test` is set to prevent cross-test mock pollution (production cache unchanged).
-- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py sales_commission_management/sales_commission_management/doctype/commission_entry/test_commission_entry.py` PASS (local). Targeted VM rerun required.
-- Commit: (pending)
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py sales_commission_management/sales_commission_management/doctype/commission_entry/test_commission_entry.py` PASS (local). Targeted VM rerun PASS (`test_commission_entry`: 22 tests OK).
+- Commit: 5847daf (feature/improvment_commission); cache isolation in faeb4f1
 
 ### 20:35 - Fallback warehouse lookup for SI/POS SLE resolver paths
 - `target_performance`: when SI update_stock / POS stock-item resolver rows omit `warehouse` (or row lookup fails to provide it), fall back to row warehouse then matching SLE warehouse for the exact voucher detail so row-specific SLE resolution does not fail with missing-inputs.
 - Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS (local). Targeted VM rerun required.
-- Commit: (pending)
+- Commit: 555734b (feature/improvment_commission)
 
 ### 19:45 - Harden payout/plan test fixtures for bench isolation
 - Payout integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`, `test_unreconciliation.py`, `test_supplier_payment.py`): make Company `abbr` collision-safe (reuse-check + hash fallback) and auto-link created test companies to Fiscal Years 2025/2026 when present, preventing abbr collisions and FiscalYearError on manaa-soft test runs.
