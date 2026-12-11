@@ -1303,9 +1303,7 @@ def resolve_posted_cost(item_obj, company, company_currency, doc=None):
     return None
 
 
-def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
-    """Private alias kept for internal callers."""
-    return resolve_posted_cost(item_obj, company, company_currency, doc=doc)
+# _resolve_posted_cost is aliased to resolve_posted_cost at module bottom for backward compatibility.
 
 
 def get_monthly_distribution_pct(md_name, month_number):
@@ -5275,7 +5273,9 @@ def _rebuild_scope_filters(filters, explicitly_selected_fiscal_year=None):
 
 
 # Public aliases for the canonical shared COGS resolver.
-resolve_posted_cost = _resolve_posted_cost
+# resolve_posted_cost is defined above as the numeric wrapper over resolve_posted_cost_result.
+# Keep private alias pointing to public wrapper for backward-compatible internal callers.
+_resolve_posted_cost = resolve_posted_cost
 sum_outgoing_sle_cost = _sum_outgoing_sle_cost
 
 

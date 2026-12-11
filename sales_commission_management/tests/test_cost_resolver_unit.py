@@ -427,6 +427,215 @@ class TestCostResolverUnit(unittest.TestCase):
         self.assertEqual(captured["source_doctype"], "Sales Invoice")
         self.assertEqual(captured["voucher_no"], "SI-1")
 
+    def test_resolve_posted_cost_public_wrapper_resolved_and_error(self):
+        m = self.mod
+        orig = m.resolve_posted_cost_result
+        try:
+            m.resolve_posted_cost_result = lambda *a, **k: {
+                "resolution_status": "Resolved",
+                "amount_company": 12.34567,
+            }
+            self.assertEqual(m.resolve_posted_cost("item", "C", "USD"), 12.34567)
+
+            m.resolve_posted_cost_result = lambda *a, **k: {
+                "resolution_status": "Error",
+                "reason_code": "boom",
+            }
+            with self.assertRaises(RuntimeError) as ctx:
+                m.resolve_posted_cost("item", "C", "USD")
+            self.assertIn("boom", str(ctx.exception))
+        finally:
+            m.resolve_posted_cost_result = orig
+
+    def test_missing_cached_stock_flag_falls_back_to_db_value(self):
+        m = self.mod
+        item = m.frappe._dict({
+            "item_code": "IT-1",
+            "parent": "SINV-1",
+            "name": "ROW-1",
+            "stock_qty": 1,
+            "qty": 1,
+            "posting_date": "2026-01-01",
+        })
+        orig_cached = m.frappe.get_cached_value
+        orig_exists = m.frappe.db.exists
+        orig_get_value = m.frappe.db.get_value
+        orig_non_stock = m._resolve_non_stock_cost
+        try:
+            # Cached miss, item exists, DB says non-stock -> non-stock resolver path.
+            calls = []
+
+            def fake_get_value(*a, **k):
+                calls.append((a, k))
+                # return stock flag for Item lookup; anything else stays harmless
+                if a[:2] == ("Item", "IT-1"):
+                    return 0
+                return None
+
+            m.frappe.get_cached_value = lambda doctype, name, field: None
+            m.frappe.db.exists = lambda doctype, name=None: True if (doctype == "Item" and name == "IT-1") else False
+            m.frappe.db.get_value = fake_get_value
+            m._resolve_non_stock_cost = lambda *a, **k: {
+                "resolution_status": "Resolved",
+                "amount_company": 55.0,
+                "source": "test_non_stock",
+            }
+            res = m.resolve_posted_cost_result(item, "C", "USD", doc=m.frappe._dict({"doctype": "Sales Invoice"}))
+            self.assertEqual(res["resolution_status"], "Resolved")
+            self.assertEqual(res["amount_company"], 55.0)
+            # Proves cache-miss fallback read the real Item stock flag.
+            self.assertTrue(any(a[:3] == ("Item", "IT-1", "is_stock_item") for a, _ in calls))
+
+            # DB failure while reading stock flag -> fail closed Error.
+            def boom_get_value(*a, **k):
+                raise Exception("db down")
+
+            m.frappe.db.get_value = boom_get_value
+            res = m.resolve_posted_cost_result(item, "C", "USD", doc=m.frappe._dict({"doctype": "Sales Invoice"}))
+            self.assertEqual(res["resolution_status"], "Error")
+            self.assertEqual(res["reason_code"], "item_stock_flag_lookup_error")
+
+            # Missing/ambiguous stock flag value -> fail closed Unresolved.
+            m.frappe.db.get_value = lambda *a, **k: None
+            res = m.resolve_posted_cost_result(item, "C", "USD", doc=m.frappe._dict({"doctype": "Sales Invoice"}))
+            self.assertEqual(res["resolution_status"], "Unresolved")
+            self.assertEqual(res["reason_code"], "item_stock_flag_missing")
+        finally:
+            m.frappe.get_cached_value = orig_cached
+            m.frappe.db.exists = orig_exists
+            m.frappe.db.get_value = orig_get_value
+            m._resolve_non_stock_cost = orig_non_stock
+
+    def test_so_linked_dn_zero_incoming_amount_falls_back_to_valuation(self):
+        m = self.mod
+        item = m.frappe._dict({
+            "item_code": "IT-1",
+            "parent": "SINV-1",
+            "name": "ROW-1",
+            "stock_qty": 2,
+            "qty": 2,
+            "so_detail": "SO-ROW-1",
+            "sales_order": "SO-1",
+        })
+        doc = m.frappe._dict({"doctype": "Sales Invoice"})
+        orig_cached = m.frappe.get_cached_value
+        orig_exists = m.frappe.db.exists
+        orig_get_value = m.frappe.db.get_value
+        orig_get_all = m.frappe.get_all
+        orig_sle = m._resolve_outgoing_sle_cost
+        orig_hist = m._historical_valuation_cost
+        orig_qb = m.frappe.qb
+        orig_qbf = sys.modules.get("frappe.query_builder.functions")
+
+        class _Field:
+            def __getattr__(self, name):
+                return self
+
+            def __eq__(self, other):
+                return self
+
+            def __ne__(self, other):
+                return self
+
+            def __and__(self, other):
+                return self
+
+            def __rand__(self, other):
+                return self
+
+            def __or__(self, other):
+                return self
+
+            def __mul__(self, other):
+                return self
+
+            def __rmul__(self, other):
+                return self
+
+            def __truediv__(self, other):
+                return self
+
+            def __rtruediv__(self, other):
+                return self
+
+            def isnotnull(self):
+                return self
+
+            def as_(self, name):
+                return self
+
+        class _Q:
+            def select(self, *a, **k):
+                return self
+
+            def from_(self, *a, **k):
+                return self
+
+            def where(self, *a, **k):
+                return self
+
+            def groupby(self, *a, **k):
+                return self
+
+            def run(self, as_dict=False):
+                return []
+
+        def _qb_func(*a, **k):
+            return _Field()
+
+        try:
+            m.frappe.get_cached_value = lambda doctype, name, field: 1 if (doctype == "Item" and field == "is_stock_item") else None
+            m.frappe.db.exists = lambda *a, **k: True
+
+            def fake_get_value(*a, **k):
+                # Stock flag lookup
+                if len(a) >= 3 and a[0] == "Item" and a[2] == "is_stock_item":
+                    return 1
+                # Sales Invoice Item row lookup (dn_detail, delivery_note) -> no DN link
+                if a and a[0] == "Sales Invoice Item":
+                    return None
+                return None
+
+            m.frappe.db.get_value = fake_get_value
+            m.frappe.get_all = lambda *a, **k: []
+            m._resolve_outgoing_sle_cost = lambda **kwargs: {
+                "resolution_status": "Unresolved",
+                "source": "sle",
+                "reason_code": "stock_ledger_entry_not_found",
+                "inputs": kwargs,
+            }
+            m._historical_valuation_cost = lambda *a, **k: 44.0
+
+            # DN-SI aggregate query returns no rows; SO-DN aggregate returns zero incoming amount.
+            calls = {"n": 0}
+
+            class _QZero(_Q):
+                def run(self, as_dict=False):
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        return []
+                    return [(0,)]
+
+            m.frappe.qb = types.SimpleNamespace(from_=lambda *a, **k: _QZero(), DocType=lambda *a, **k: _Field())
+            sys.modules["frappe.query_builder.functions"] = types.SimpleNamespace(Sum=_qb_func, NullIf=_qb_func)
+
+            res = m.resolve_posted_cost_result(item, "C", "USD", doc=doc)
+            self.assertEqual(res["resolution_status"], "Resolved")
+            self.assertEqual(res["source"], "valuation")
+            self.assertEqual(res["amount_company"], 44.0)
+        finally:
+            m.frappe.get_cached_value = orig_cached
+            m.frappe.db.exists = orig_exists
+            m.frappe.db.get_value = orig_get_value
+            m.frappe.get_all = orig_get_all
+            m._resolve_outgoing_sle_cost = orig_sle
+            m._historical_valuation_cost = orig_hist
+            m.frappe.qb = orig_qb
+            if orig_qbf is None:
+                sys.modules.pop("frappe.query_builder.functions", None)
+            else:
+                sys.modules["frappe.query_builder.functions"] = orig_qbf
+
 
 if __name__ == "__main__":
     unittest.main()
