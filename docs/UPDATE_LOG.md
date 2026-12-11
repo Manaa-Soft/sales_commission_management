@@ -25,7 +25,7 @@ Entries are appended at the top (newest first).
 - target_performance.py: fail closed on missing `company` in `resolve_posted_cost_result()` (`missing_company`).
 - test_cost_resolver_frappe.py: accepted stable fail-closed reason variants for missing-company and drop-ship missing-so_detail.
 - Validation: `py_compile` PASS; local stub `test_cost_resolver_unit.py` PASS (12). Bench rerun needed by user.
-- Commit: (pending)
+- Commit: (pushed)
 
 ### 12:20 - Add Frappe-environment resolver regression test
 - Added `doctype/commission_entry/test_cost_resolver_frappe.py` (unittest, real frappe imports) for bench execution.

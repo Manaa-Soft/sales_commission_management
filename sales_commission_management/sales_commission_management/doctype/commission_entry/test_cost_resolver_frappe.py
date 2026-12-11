@@ -23,10 +23,10 @@ class TestCostResolverFrappe(unittest.TestCase):
         self.assertIn(res.get("reason_code"), {"missing_inputs", "missing_voucher_or_row", "missing_company", "missing_item_code"})
 
     def test_legacy_sum_outgoing_sle_cost_dict_interface(self):
-        # legacy wrapper must not raise TypeError for dict interface
+        # legacy numeric wrapper must not raise TypeError for dict interface
         res = _sum_outgoing_sle_cost({"company": "", "item_code": "", "warehouse": ""})
-        # unresolved/error is acceptable in empty context; contract is "no TypeError" and dict result
-        self.assertIsInstance(res, dict)
+        # unresolved is acceptable in empty context; contract is no TypeError and numeric/None result
+        self.assertTrue(res is None or isinstance(res, (int, float)))
 
     def test_zero_qty_bundle_component_fails_closed(self):
         item = frappe._dict({
