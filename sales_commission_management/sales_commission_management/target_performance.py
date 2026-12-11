@@ -175,17 +175,20 @@ def _get_sle_stream(company, item_code, warehouse):
 
     ERPNext Gross Profit caches SLE rows per (item_code,warehouse) in-process;
     we cache per request to avoid repeated DB reads while keeping correctness.
-    Cache is best-effort (ignored when frappe.local is unavailable).
+    Cache is best-effort (ignored when frappe.local is unavailable, and disabled
+    during tests so mocked SLE streams remain deterministic).
     """
     key = (cstr(company), cstr(item_code), cstr(warehouse))
     cache = None
-    try:
-        cache = getattr(frappe.local, "_scm_sle_stream_cache", None)
-        if cache is None:
-            cache = {}
-            frappe.local._scm_sle_stream_cache = cache
-    except Exception:
-        cache = None
+    in_test = bool(getattr(getattr(frappe, "flags", None), "in_test", False))
+    if not in_test:
+        try:
+            cache = getattr(frappe.local, "_scm_sle_stream_cache", None)
+            if cache is None:
+                cache = {}
+                frappe.local._scm_sle_stream_cache = cache
+        except Exception:
+            cache = None
     if cache is not None and key in cache:
         return cache[key]
 

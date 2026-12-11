@@ -20,11 +20,16 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 20:05 - Disable SLE stream cache during tests for resolver determinism
+- `target_performance._get_sle_stream`: skip request-scoped SLE stream cache when `frappe.flags.in_test` is set so mocked `frappe.get_all` SLE streams (row-specific DN/SI resolver tests) are not polluted by earlier same-key lookups; production request cache behavior unchanged.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS (local). Targeted VM test rerun required.
+- Commit: (pending)
+
 ### 19:45 - Harden payout/plan test fixtures for bench isolation
 - Payout integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`, `test_unreconciliation.py`, `test_supplier_payment.py`): make Company `abbr` collision-safe (reuse-check + hash fallback) and auto-link created test companies to Fiscal Years 2025/2026 when present, preventing abbr collisions and FiscalYearError on manaa-soft test runs.
 - `test_commission_plan.py`: align `test_plan_sync_net_profit` with intentional Net Profit basis block (expects `frappe.ValidationError`), matching current contract.
 - Validation: `python -m py_compile` on changed test files PASS (local). Fresh targeted/full bench rerun required on manaa-soft.
-- Commit: (pending)
+- Commit: bc56b5e (feature/improvment_commission)
 
 ### 19:15 - Align resolver/Net-Profit tests with ERPNext-parity resolver paths
 - test_commission_entry.py: mark Net Profit sync-helper cases as ValidationError (matches intentional Net Profit block); update resolver row-specific tests for ERPNext-parity paths (update_stock SI SLE path / DN warehouse context) and keep target_performance.frappe patch targets.
