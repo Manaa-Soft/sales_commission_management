@@ -393,6 +393,9 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
             # DN packed-item lookup fails (e.g. DB error) -> must fail closed.
             if doctype == "Packed Item" and filters.get("parenttype") == "Delivery Note":
                 raise Exception("db down")
+            # Frappe log_error() may trigger internal permission/meta lookups.
+            if doctype in ("Custom DocPerm", "DocPerm", "Role", "User Permission"):
+                return []
             raise AssertionError(f"unexpected get_all call: doctype={doctype} filters={filters}")
 
         with patch(

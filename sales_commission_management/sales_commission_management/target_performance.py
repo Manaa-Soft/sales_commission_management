@@ -873,9 +873,9 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                         inputs={"item_code": item_code, "component_item_code": comp_item_code, "component_qty": comp_qty},
                     )
                 # SLE identity parity:
-                # - Direct SI update_stock bundle components use the original SI item row identity.
+                # - Direct SI update_stock bundle components use the packed item row identity.
                 # - DN-delivered components use the DN item row (dn_detail) for SLE lookup.
-                voucher_detail_identity = item_row_name
+                voucher_detail_identity = comp_name
                 comp_obj = frappe._dict({
                     "item_code": comp_item_code,
                     "warehouse": comp_wh,

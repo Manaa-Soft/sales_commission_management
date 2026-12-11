@@ -183,9 +183,9 @@ class TestCostResolverUnit(unittest.TestCase):
         res = ce._normalize_cost_snapshot({"resolution_status": "Resolved", "amount_company": "x"}, expected_currency="USD")
         self.assertIsNone(res)
 
-    def test_direct_si_bundle_uses_original_si_row_for_sle_identity(self):
+    def test_direct_si_bundle_uses_packed_item_row_identity_for_sle(self):
         m = self.mod
-        # bundle component packed item has its own name, but SLE lookup must use original SI item row name.
+        # SI update_stock bundle component SLE is posted against the packed item row identity.
         doc = m.frappe._dict({
             "packed_items": [
                 m.frappe._dict({
@@ -212,7 +212,7 @@ class TestCostResolverUnit(unittest.TestCase):
 
         def fake_get_all(doctype, *a, **k):
             if doctype == "Stock Ledger Entry":
-                # Only the original SI row identity is valid (not packed item name).
+                # Packed item row identity is the SLE voucher_detail_no.
                 return [
                     m.frappe._dict({
                         "name": "SLE-1",
@@ -223,7 +223,7 @@ class TestCostResolverUnit(unittest.TestCase):
                         "warehouse": "Stores",
                         "voucher_type": "Sales Invoice",
                         "voucher_no": "SI-1",
-                        "voucher_detail_no": "SI-ROW-1",
+                        "voucher_detail_no": "PACK-1",
                         "item_code": "COMP",
                     }),
                     m.frappe._dict({
@@ -245,7 +245,7 @@ class TestCostResolverUnit(unittest.TestCase):
         res = m.resolve_posted_cost_result(item, "C", "USD", doc=doc)
         self.assertEqual(res["resolution_status"], "Resolved")
         self.assertEqual(res["source"], "bundle")
-        # amount = previous_stock_value - current_stock_value = 100 - 0 (no previous row)
+        # amount = abs(previous_stock_value - current_stock_value) * row_qty / abs(sle_qty)
         self.assertEqual(res["amount_company"], 100.0)
 
     def test_si_linked_dn_bundle_uses_billed_share_one_per_delivery(self):

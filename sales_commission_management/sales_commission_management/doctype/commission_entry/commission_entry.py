@@ -2130,7 +2130,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         # include_free_items check
         if (
             not getattr(rule, "include_free_items", 0)
-            and flt(item.rate or item.price_list_rate or 0) == 0
+            and flt(getattr(item, "rate", None) or getattr(item, "price_list_rate", None) or 0) == 0
         ):
             # free item
             if flt(item.net_amount) == 0:
