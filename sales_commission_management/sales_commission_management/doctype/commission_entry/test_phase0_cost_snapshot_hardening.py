@@ -126,7 +126,7 @@ class TestPhase0CostSnapshotHardening(unittest.TestCase):
             return_value=None,
         ), patch(
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
-            return_value=10,
+            return_value="USD",
         ), patch(
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.exists",
             return_value=False,
