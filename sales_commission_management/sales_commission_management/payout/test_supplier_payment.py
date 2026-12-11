@@ -554,25 +554,23 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         si.submit()
         self.sales_invoice = si.name
 
-        ce_name = f"CE-{self.uid}"
-        if not frappe.db.exists("Commission Entry", ce_name):
-            frappe.get_doc({
-                "doctype": "Commission Entry",
-                "name": ce_name,
-                "sales_invoice": self.sales_invoice,
-                "posting_date": "2025-06-15",
-                "company": self.company,
-                "beneficiary_type": "Sales Person",
-                "sales_person": self.sales_person,
-                "earned_commission": 1000,
-                "payable_amount": 1000,
-                "collection_eligible_amount": 1000,
-                "commission_currency": "USD",
-                "company_currency": "USD",
-                "status": "Earned",
-                "docstatus": 1,
-            }).insert(ignore_permissions=True)
-        self.commission_entry = ce_name
+        ce = frappe.get_doc({
+            "doctype": "Commission Entry",
+            "sales_invoice": self.sales_invoice,
+            "posting_date": "2025-06-15",
+            "company": self.company,
+            "beneficiary_type": "Sales Person",
+            "sales_person": self.sales_person,
+            "earned_commission": 1000,
+            "payable_amount": 1000,
+            "collection_eligible_amount": 1000,
+            "commission_currency": "USD",
+            "company_currency": "USD",
+            "status": "Earned",
+            "docstatus": 1,
+        })
+        ce.insert(ignore_permissions=True)
+        self.commission_entry = ce.name
 
         supplier_name = f"SUP-{self.uid}"
         if not frappe.db.exists("Supplier", supplier_name):
@@ -583,28 +581,23 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             }).insert(ignore_permissions=True)
         self.supplier = supplier_name
 
-        sett_name = f"CS-{self.uid}"
-        if not frappe.db.exists("Commission Settlement", sett_name):
-            sett = frappe.get_doc({
-                "doctype": "Commission Settlement",
-                "name": sett_name,
-                "company": self.company,
-                "beneficiary_type": "Sales Person",
-                "sales_person": self.sales_person,
-                "supplier": self.supplier,
-                "status": "Draft",
-                "commission_currency": "USD",
-                "total_payable": 1000,
-                "entries": [{
-                    "commission_ledger_entry": self.commission_entry,
-                    "amount_included": 1000,
-                }],
-            })
-            sett.insert(ignore_permissions=True)
-            sett.submit()
-        else:
-            frappe.db.set_value("Commission Settlement", sett_name, "supplier", self.supplier, update_modified=False)
-        self.settlement = sett_name
+        sett = frappe.get_doc({
+            "doctype": "Commission Settlement",
+            "company": self.company,
+            "beneficiary_type": "Sales Person",
+            "sales_person": self.sales_person,
+            "supplier": self.supplier,
+            "status": "Draft",
+            "commission_currency": "USD",
+            "total_payable": 1000,
+            "entries": [{
+                "commission_ledger_entry": self.commission_entry,
+                "amount_included": 1000,
+            }],
+        })
+        sett.insert(ignore_permissions=True)
+        sett.submit()
+        self.settlement = sett.name
         frappe.db.set_value("Commission Settlement", self.settlement, "supplier", self.supplier, update_modified=False)
 
         self.settlement_item = frappe.db.get_value(
@@ -613,50 +606,44 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             "name",
         )
 
-        pi_name = f"PI-{self.uid}"
-        if not frappe.db.exists("Purchase Invoice", pi_name):
-            pi = frappe.get_doc({
-                "doctype": "Purchase Invoice",
-                "name": pi_name,
-                "supplier": self.supplier,
-                "company": self.company,
-                "posting_date": "2025-06-15",
-                "set_posting_time": 1,
-                "items": [{"item_code": self.commission_item, "qty": 1, "rate": 2000}],
-            })
-            pi.insert(ignore_permissions=True)
-            pi.submit()
-        self.purchase_invoice = pi_name
+        pi = frappe.get_doc({
+            "doctype": "Purchase Invoice",
+            "supplier": self.supplier,
+            "company": self.company,
+            "posting_date": "2025-06-15",
+            "set_posting_time": 1,
+            "items": [{"item_code": self.commission_item, "qty": 1, "rate": 2000}],
+        })
+        pi.insert(ignore_permissions=True)
+        pi.submit()
+        self.purchase_invoice = pi.name
 
         bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company}, "name")
         payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company}, "name")
         self.bank_account = bank_account
         self.payable_account = payable_account
 
-        pe_name = f"PE-{self.uid}"
-        if not frappe.db.exists("Payment Entry", pe_name):
-            pe = frappe.get_doc({
-                "doctype": "Payment Entry",
-                "name": pe_name,
-                "payment_type": "Pay",
-                "party_type": "Supplier",
-                "party": self.supplier,
-                "company": self.company,
-                "posting_date": "2025-06-15",
-                "paid_amount": 1000,
-                "received_amount": 1000,
-                "paid_from": self.bank_account,
-                "paid_to": self.payable_account,
-                "target_exchange_rate": 1,
-                "references": [{
-                    "reference_doctype": "Purchase Invoice",
-                    "reference_name": self.purchase_invoice,
-                    "allocated_amount": 1000,
-                }],
-            })
-            pe.insert(ignore_permissions=True)
-            pe.submit()
-        self.payment_entry = pe_name
+        pe = frappe.get_doc({
+            "doctype": "Payment Entry",
+            "payment_type": "Pay",
+            "party_type": "Supplier",
+            "party": self.supplier,
+            "company": self.company,
+            "posting_date": "2025-06-15",
+            "paid_amount": 1000,
+            "received_amount": 1000,
+            "paid_from": self.bank_account,
+            "paid_to": self.payable_account,
+            "target_exchange_rate": 1,
+            "references": [{
+                "reference_doctype": "Purchase Invoice",
+                "reference_name": self.purchase_invoice,
+                "allocated_amount": 1000,
+            }],
+        })
+        pe.insert(ignore_permissions=True)
+        pe.submit()
+        self.payment_entry = pe.name
 
         self.source_row = frappe.db.get_value(
             "Payment Entry Reference",
@@ -781,25 +768,23 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         )
 
         # Create a second submitted settlement linked to the same PI.
-        sett2_name = f"CS2-{self.uid}"
-        if not frappe.db.exists("Commission Settlement", sett2_name):
-            sett2 = frappe.get_doc({
-                "doctype": "Commission Settlement",
-                "name": sett2_name,
-                "company": self.company,
-                "beneficiary_type": "Sales Person",
-                "sales_person": self.sales_person,
-                "supplier": self.supplier,
-                "status": "Draft",
-                "commission_currency": "USD",
-                "total_payable": 1000,
-                "entries": [{
-                    "commission_ledger_entry": self.commission_entry,
-                    "amount_included": 1000,
-                }],
-            })
-            sett2.insert(ignore_permissions=True)
-            sett2.submit()
+        sett2 = frappe.get_doc({
+            "doctype": "Commission Settlement",
+            "company": self.company,
+            "beneficiary_type": "Sales Person",
+            "sales_person": self.sales_person,
+            "supplier": self.supplier,
+            "status": "Draft",
+            "commission_currency": "USD",
+            "total_payable": 1000,
+            "entries": [{
+                "commission_ledger_entry": self.commission_entry,
+                "amount_included": 1000,
+            }],
+        })
+        sett2.insert(ignore_permissions=True)
+        sett2.submit()
+        sett2_name = sett2.name
         frappe.db.set_value("Commission Settlement", sett2_name, {
             "settlement_document_type": "Purchase Invoice",
             "settlement_document": self.purchase_invoice,
@@ -948,37 +933,34 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         # Create a second payment entry paying the same settlement. Suppress the
         # automatic supplier-payout hook while submitting, so the test can drive
         # the handler explicitly.
-        pe2_name = f"PE2-{self.uid}"
-        if not frappe.db.exists("Payment Entry", pe2_name):
-            import sales_commission_management.sales_commission_management.payout.supplier_payment as _sp_mod
+        import sales_commission_management.sales_commission_management.payout.supplier_payment as _sp_mod
 
-            _orig_handler = _sp_mod.process_supplier_payment_entry
-            _sp_mod.process_supplier_payment_entry = lambda *a, **k: []
-            try:
-                pe2 = frappe.get_doc({
-                    "doctype": "Payment Entry",
-                    "name": pe2_name,
-                    "payment_type": "Pay",
-                    "party_type": "Supplier",
-                    "party": self.supplier,
-                    "company": self.company,
-                    "posting_date": "2025-06-15",
-                    "paid_amount": 1000,
-                    "received_amount": 1000,
-                    "paid_from": self.bank_account,
-                    "paid_to": self.payable_account,
-                    "target_exchange_rate": 1,
-                    "references": [{
-                        "reference_doctype": "Purchase Invoice",
-                        "reference_name": self.purchase_invoice,
-                        "allocated_amount": 1000,
-                    }],
-                })
-                pe2.insert(ignore_permissions=True)
-                pe2.submit()
-            finally:
-                _sp_mod.process_supplier_payment_entry = _orig_handler
-        self.payment_entry_2 = pe2_name
+        _orig_handler = _sp_mod.process_supplier_payment_entry
+        _sp_mod.process_supplier_payment_entry = lambda *a, **k: []
+        try:
+            pe2 = frappe.get_doc({
+                "doctype": "Payment Entry",
+                "payment_type": "Pay",
+                "party_type": "Supplier",
+                "party": self.supplier,
+                "company": self.company,
+                "posting_date": "2025-06-15",
+                "paid_amount": 1000,
+                "received_amount": 1000,
+                "paid_from": self.bank_account,
+                "paid_to": self.payable_account,
+                "target_exchange_rate": 1,
+                "references": [{
+                    "reference_doctype": "Purchase Invoice",
+                    "reference_name": self.purchase_invoice,
+                    "allocated_amount": 1000,
+                }],
+            })
+            pe2.insert(ignore_permissions=True)
+            pe2.submit()
+        finally:
+            _sp_mod.process_supplier_payment_entry = _orig_handler
+        self.payment_entry_2 = pe2.name
 
         frappe.db.commit()
 

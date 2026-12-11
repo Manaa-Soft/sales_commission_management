@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 18:10 - Fix supplier payment handler integration test setup (naming_series names)
+- payout/test_supplier_payment.py (`TestSupplierPaymentHandler.setUp` and `test_multiple_settlements_same_pi_raises`): stop forcing `name` for naming_series doctypes (Commission Entry, Commission Settlement, Purchase Invoice, Payment Entry) and use the actual inserted document names. Fixes 6 bench ERRORs on manaa-soft (`LinkValidationError: Could not find Row #1: Commission Ledger Entry ...`) caused by autoname overriding forced names.
+- No production logic changed; test fixture/setup only.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/payout/test_supplier_payment.py` PASS.
+- Bench evidence (user-provided, manaa-soft, 2026-12-11): 25 errors total in 97 tests were 19 `setUpClass` ERPNext fixture-generation errors (`Fiscal Year` missing for `_Test Company` covering 2026-12-11, environment issue) + these 6 test setup errors. Full 295-test rerun still required after site fiscal-year fixture is fixed.
+- Commit: b09aa88 (feature/improvment_commission)
+
 ### 17:30 - Align Frappe cost-resolver tests with item-existence fail-closed guard
 - test_cost_resolver_frappe.py: mock `frappe.get_cached_value` for item master lookups in bundle/return-path tests (`test_zero_qty_bundle_component_fails_closed`, `test_so_linked_bundle_without_si_detail_fails_closed`, `test_return_signed_qty_does_not_crash`) so bench tests exercise their intended resolver paths instead of exiting early on `item_not_found` after the hardened item-existence guard.
 - No resolver behavior weakened: missing Item master still fails closed (`item_not_found`); bundle component missing qty/identity remains fail-closed.
