@@ -231,6 +231,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "name": f"EV-{name}", "posting_date": "2026-01-15", "allocation_operation_id": "op-a",
                 "collection_source_key": "PE-1|R1|Sales Invoice|SINV-1|Collection",
                 "company_currency_allocation_delta": 1000,
+                "credited_amount": 1000,
                 "is_reversal": 0,
             }]
 
@@ -325,6 +326,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                     "payment_reference": "REF-1",
                     "posting_date": "2026-01-15",
                     "company_currency_allocation_delta": 1000,
+                "credited_amount": 1000,
                     "is_reversal": 0,
                 }
             ],
@@ -338,6 +340,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                     "payment_reference": "REF-1",
                     "posting_date": "2026-01-15",
                     "company_currency_allocation_delta": 1000,
+                "credited_amount": 1000,
                     "is_reversal": 0,
                 }
             ],

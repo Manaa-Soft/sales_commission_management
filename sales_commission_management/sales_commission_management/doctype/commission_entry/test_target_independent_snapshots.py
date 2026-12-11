@@ -288,6 +288,7 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
                         "allocation_operation_id": "op-1",
                         "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
                         "company_currency_allocation_delta": 1000,
+                "credited_amount": 1000,
                         "is_reversal": 0,
                     }
                 ]
@@ -322,6 +323,7 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
                         "allocation_operation_id": "op-1",
                         "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
                         "company_currency_allocation_delta": 1000,
+                "credited_amount": 1000,
                         "is_reversal": 0,
                     }
                 ]
