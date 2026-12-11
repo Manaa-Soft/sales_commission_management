@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import flt
@@ -44,7 +45,10 @@ class TestCostResolverFrappe(unittest.TestCase):
                 frappe._dict({"name": "PI-1", "parent_detail_docname": "SI-ROW-1", "item_code": "COMP-1", "qty": 0, "warehouse": "WH"}),
             ],
         })
-        res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
+        # Item-existence guard is fail-closed; mock item master lookup so this test exercises
+        # the zero-qty bundle-component validation path.
+        with patch("frappe.get_cached_value", return_value=1):
+            res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
         self.assertEqual(res.get("resolution_status"), "Unresolved")
         self.assertEqual(res.get("reason_code"), "bundle_component_missing_inputs")
 
@@ -61,7 +65,10 @@ class TestCostResolverFrappe(unittest.TestCase):
             "sales_order": "SO-1",
         })
         doc = frappe._dict({"doctype": "Sales Invoice", "name": "SINV-1", "packed_items": []})
-        res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
+        # Item-existence guard is fail-closed; mock item master lookup so this test exercises
+        # SO-linked bundle discovery (no si_detail => fail closed, no speculative SO-only expansion).
+        with patch("frappe.get_cached_value", return_value=1):
+            res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
         self.assertEqual(res.get("resolution_status"), "Unresolved")
         self.assertIn(res.get("reason_code"), {"bundle_components_not_found_fail_closed", "bundle_packed_items_lookup_error", "bundle_dn_discovery_error"})
 
@@ -91,7 +98,10 @@ class TestCostResolverFrappe(unittest.TestCase):
             "warehouse": "Stores - TC",
         })
         doc = frappe._dict({"doctype": "Sales Invoice", "name": "SINV-RET-1", "update_stock": 1})
-        res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
+        # Item-existence guard is fail-closed; mock item master lookup so this test exercises
+        # the signed-qty return path rather than exiting early at item lookup.
+        with patch("frappe.get_cached_value", return_value=1):
+            res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
         self.assertIn(res.get("resolution_status"), {"Resolved", "Unresolved", "Error"})
         # must never silently resolve to positive wrong sign by crashing/guessing; just ensure structured response
         self.assertIsInstance(res, dict)
