@@ -39,8 +39,9 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 **kwargs,
             }
         )
-        doc.flags.ignore_links = True
+        frappe.flags.ignore_links = True
         doc.insert(ignore_permissions=True)
+        frappe.flags.ignore_links = False
         doc.submit()
         return doc
 
@@ -74,8 +75,9 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "target_config_hash": "FIXED_HASH",
             }
         )
-        legacy.flags.ignore_links = True
+        frappe.flags.ignore_links = True
         legacy.insert(ignore_permissions=True)
+        frappe.flags.ignore_links = False
 
         op_id = build_allocation_operation_id("PE-LEGACY", "REF-LEGACY", 0, 100, "Submit", "PE-LEGACY")
         event_key = build_collection_event_key(ce.name, op_id, "Collection", legacy_event_key=legacy_event_key)
@@ -409,8 +411,9 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "target_config_hash": "FIXED_HASH",
             }
         )
-        legacy.flags.ignore_links = True
+        frappe.flags.ignore_links = True
         legacy.insert(ignore_permissions=True)
+        frappe.flags.ignore_links = False
 
         op1 = build_allocation_operation_id("PE-1", "REF-1", 20000, 30000, "Increase", "tok-1")
         event1 = get_or_create_collection_event(
