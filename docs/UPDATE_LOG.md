@@ -26,6 +26,11 @@ Entries are appended at the top (newest first).
 - Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py sales_commission_management/sales_commission_management/doctype/commission_entry/test_commission_entry.py` PASS (local). Targeted VM rerun required.
 - Commit: (pending)
 
+### 20:35 - Fallback warehouse lookup for SI/POS SLE resolver paths
+- `target_performance`: when SI update_stock / POS stock-item resolver rows omit `warehouse` (or row lookup fails to provide it), fall back to row warehouse then matching SLE warehouse for the exact voucher detail so row-specific SLE resolution does not fail with missing-inputs.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS (local). Targeted VM rerun required.
+- Commit: (pending)
+
 ### 19:45 - Harden payout/plan test fixtures for bench isolation
 - Payout integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`, `test_unreconciliation.py`, `test_supplier_payment.py`): make Company `abbr` collision-safe (reuse-check + hash fallback) and auto-link created test companies to Fiscal Years 2025/2026 when present, preventing abbr collisions and FiscalYearError on manaa-soft test runs.
 - `test_commission_plan.py`: align `test_plan_sync_net_profit` with intentional Net Profit basis block (expects `frappe.ValidationError`), matching current contract.

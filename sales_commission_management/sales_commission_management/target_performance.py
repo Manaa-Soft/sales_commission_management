@@ -1136,6 +1136,22 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
 
             if update_stock:
                 warehouse = getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
+                if not warehouse and item_row_name:
+                    try:
+                        warehouse = frappe.db.get_value("Sales Invoice Item", item_row_name, "warehouse")
+                    except Exception:
+                        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost si_warehouse_lookup")
+                        return _cost_result("Error", source="si_lookup", reason="si_warehouse_lookup_error", currency=company_currency)
+                if not warehouse and voucher_no and item_row_name:
+                    try:
+                        warehouse = frappe.db.get_value(
+                            "Stock Ledger Entry",
+                            {"company": company, "item_code": item_code, "voucher_type": "Sales Invoice", "voucher_no": voucher_no, "voucher_detail_no": item_row_name, "is_cancelled": 0},
+                            "warehouse",
+                        )
+                    except Exception:
+                        frappe.log_error(frappe.get_traceback(), "resolve_posted_cost si_sle_warehouse_lookup")
+                        return _cost_result("Error", source="si_lookup", reason="si_sle_warehouse_lookup_error", currency=company_currency)
                 sle_res = _resolve_outgoing_sle_cost(
                     item_code=item_code,
                     warehouse=warehouse,
@@ -1261,6 +1277,22 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
 
     if source_doctype == "POS Invoice":
         warehouse = getattr(item, "warehouse", None) or getattr(item, "delivered_warehouse", None)
+        if not warehouse and item_row_name:
+            try:
+                warehouse = frappe.db.get_value("POS Invoice Item", item_row_name, "warehouse")
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost pos_warehouse_lookup")
+                return _cost_result("Error", source="pos_lookup", reason="pos_warehouse_lookup_error", currency=company_currency)
+        if not warehouse and voucher_no and item_row_name:
+            try:
+                warehouse = frappe.db.get_value(
+                    "Stock Ledger Entry",
+                    {"company": company, "item_code": item_code, "voucher_type": "POS Invoice", "voucher_no": voucher_no, "voucher_detail_no": item_row_name, "is_cancelled": 0},
+                    "warehouse",
+                )
+            except Exception:
+                frappe.log_error(frappe.get_traceback(), "resolve_posted_cost pos_sle_warehouse_lookup")
+                return _cost_result("Error", source="pos_lookup", reason="pos_sle_warehouse_lookup_error", currency=company_currency)
         sle_res = _resolve_outgoing_sle_cost(
             item_code=item_code,
             warehouse=warehouse,
