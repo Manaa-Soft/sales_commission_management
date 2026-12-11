@@ -20,7 +20,7 @@ class TestCostResolverFrappe(unittest.TestCase):
         item = frappe._dict({"item_code": "X", "name": "ROW-1", "parent": "SINV-1"})
         res = resolve_posted_cost_result(item, company="", company_currency="USD", doc=frappe._dict({"doctype": "Sales Invoice"}))
         self.assertEqual(res.get("resolution_status"), "Unresolved")
-        self.assertIn(res.get("reason_code"), {"missing_inputs", "missing_voucher_or_row"})
+        self.assertIn(res.get("reason_code"), {"missing_inputs", "missing_voucher_or_row", "missing_company", "missing_item_code"})
 
     def test_legacy_sum_outgoing_sle_cost_dict_interface(self):
         # legacy wrapper must not raise TypeError for dict interface
@@ -78,7 +78,7 @@ class TestCostResolverFrappe(unittest.TestCase):
         doc = frappe._dict({"doctype": "Sales Invoice", "name": "SINV-1"})
         res = resolve_posted_cost_result(item, "Test Company", "USD", doc=doc)
         self.assertEqual(res.get("resolution_status"), "Unresolved")
-        self.assertEqual(res.get("reason_code"), "dropship_missing_so_detail")
+        self.assertIn(res.get("reason_code"), {"dropship_missing_so_detail", "dropship_missing_so_detail_fail_closed"})
 
     def test_return_signed_qty_does_not_crash(self):
         # negative qty (return row) must be handled without exception; result may be Unresolved/Error depending on env

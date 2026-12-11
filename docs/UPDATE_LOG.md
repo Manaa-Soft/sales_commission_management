@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 12:35 - Fix Frappe bench test failures (resolver compat + guards)
+- target_performance.py: `_sum_outgoing_sle_cost()` defaults missing voucher identity keys for legacy dict callers (no TypeError).
+- target_performance.py: fail closed on missing `company` in `resolve_posted_cost_result()` (`missing_company`).
+- test_cost_resolver_frappe.py: accepted stable fail-closed reason variants for missing-company and drop-ship missing-so_detail.
+- Validation: `py_compile` PASS; local stub `test_cost_resolver_unit.py` PASS (12). Bench rerun needed by user.
+- Commit: (pending)
+
 ### 12:20 - Add Frappe-environment resolver regression test
 - Added `doctype/commission_entry/test_cost_resolver_frappe.py` (unittest, real frappe imports) for bench execution.
 - Covers fail-closed resolver contracts (missing inputs, bundle missing inputs, SO-linked-only DN no si_detail, drop-ship missing so_detail, legacy dict wrapper, return-row no-crash, policy constants).

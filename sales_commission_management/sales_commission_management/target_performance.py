@@ -151,6 +151,10 @@ def _sum_outgoing_sle_cost(filters=None, **kwargs):
         # Legacy positional misuse; fail loudly rather than silently resolving nothing.
         raise TypeError("sum_outgoing_sle_cost expects a filters dict or keyword arguments")
 
+    # Backward compat: older callers may omit voucher identity keys.
+    for k in ("voucher_type", "voucher_no", "voucher_detail_no", "row_qty", "valuation_voucher_type", "valuation_voucher_no"):
+        params.setdefault(k, None)
+
     res = _resolve_outgoing_sle_cost(**params)
     if not isinstance(res, dict):
         return None
@@ -583,6 +587,8 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
     item_code = getattr(item, "item_code", None)
     if not item_code:
         return _cost_result("Unresolved", source="validation", reason="missing_item_code", currency=company_currency)
+    if not company:
+        return _cost_result("Unresolved", source="validation", reason="missing_company", currency=company_currency, inputs={"item_code": item_code})
 
     # ERPNext Gross Profit parity: debit notes (including rate-adjustment debit notes with no
     # stock movement) use buying_amount 0. Do not guess COGS for debit notes.
