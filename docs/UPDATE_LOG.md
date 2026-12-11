@@ -20,6 +20,12 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 19:45 - Harden payout/plan test fixtures for bench isolation
+- Payout integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`, `test_unreconciliation.py`, `test_supplier_payment.py`): make Company `abbr` collision-safe (reuse-check + hash fallback) and auto-link created test companies to Fiscal Years 2025/2026 when present, preventing abbr collisions and FiscalYearError on manaa-soft test runs.
+- `test_commission_plan.py`: align `test_plan_sync_net_profit` with intentional Net Profit basis block (expects `frappe.ValidationError`), matching current contract.
+- Validation: `python -m py_compile` on changed test files PASS (local). Fresh targeted/full bench rerun required on manaa-soft.
+- Commit: (pending)
+
 ### 19:15 - Align resolver/Net-Profit tests with ERPNext-parity resolver paths
 - test_commission_entry.py: mark Net Profit sync-helper cases as ValidationError (matches intentional Net Profit block); update resolver row-specific tests for ERPNext-parity paths (update_stock SI SLE path / DN warehouse context) and keep target_performance.frappe patch targets.
 - Local validation: `python -m py_compile` PASS. Targeted/full bench rerun still needed on manaa-soft.

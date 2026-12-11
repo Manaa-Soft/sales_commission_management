@@ -11,6 +11,16 @@ class TestPayoutLifecycle(IntegrationTestCase):
     No dependency on pre-existing site data.
     """
 
+
+    def _ensure_fiscal_years(self, company):
+        for fy_name in ("2025", "2026"):
+            if not frappe.db.exists("Fiscal Year", fy_name):
+                continue
+            fy = frappe.get_doc("Fiscal Year", fy_name)
+            if not any(getattr(row, "company", None) == company for row in (fy.companies or [])):
+                fy.append("companies", {"company": company})
+                fy.flags.ignore_permissions = True
+                fy.save(ignore_permissions=True)
     def setUp(self):
         import uuid
 
@@ -19,14 +29,20 @@ class TestPayoutLifecycle(IntegrationTestCase):
         # --- Company (chart of accounts is created by ERPNext on insert). ---
         company_name = f"Test Company {self.uid}"
         if not frappe.db.exists("Company", company_name):
+            abbr = self.uid[:5].upper()
+            if frappe.db.exists("Company", {"abbr": abbr}):
+                abbr = ("X" + self.uid[:4]).upper()
+            if frappe.db.exists("Company", {"abbr": abbr}):
+                abbr = frappe.generate_hash(length=5).upper()
             frappe.get_doc({
                 "doctype": "Company",
                 "company_name": company_name,
-                "abbr": self.uid[:5].upper(),
+                "abbr": abbr,
                 "default_currency": "USD",
                 "country": "United States",
             }).insert(ignore_permissions=True)
         self.company = company_name
+        self._ensure_fiscal_years(self.company)
 
         # Ensure exchange rates exist for environments where YER is the default
         # price-list/currency; missing rate causes hard errors during SI creation.

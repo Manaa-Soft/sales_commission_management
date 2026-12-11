@@ -95,16 +95,17 @@ class TestCommissionPlan(IntegrationTestCase):
 
 
     def test_plan_sync_net_profit(self):
-        # Simulate a parent plan with a conflicting child rule and verify the
-        # parent-level sync resolves it according to the authoritative basis.
+        # Net Profit basis is intentionally blocked until item-level direct
+        # expense/overhead allocation is implemented.
+        import frappe
+
         plan = type("Plan", (), {})()
         row = type("Row", (), {})()
         row.basis = "Net Profit"
         row.calculation_basis = "Gross Profit"
         plan.rules = [row]
-        synchronise_plan_rule_basis_fields(plan)
-        self.assertEqual(row.basis, "Net Profit")
-        self.assertEqual(row.calculation_basis, "Net Profit")
+        with self.assertRaises(frappe.ValidationError):
+            synchronise_plan_rule_basis_fields(plan)
 
     def test_plan_sync_fixed_amount(self):
         plan = type("Plan", (), {})()
