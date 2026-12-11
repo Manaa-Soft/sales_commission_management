@@ -185,7 +185,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
-            patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0),
+            patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True), \
             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="USD"), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=False), \
@@ -237,7 +237,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=entries), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
-            patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0),
+            patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True), \
             patch("sales_commission_management.sales_commission_management.target_performance._company_currency", return_value="USD"), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=False), \
