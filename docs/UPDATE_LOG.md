@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 18:20 - Fix unreconciliation/supplier-payment test setup (abbr + settlement method)
+- payout/test_unreconciliation.py: set explicit unique `abbr` on test Company (matches existing supplier-payment fixture pattern) to avoid `Abbreviation already used for another company` during bench setUp.
+- payout/test_supplier_payment.py (`TestSupplierPaymentHandler`): set `settlement_method="Supplier Purchase Invoice"` on both submitted test settlements (setUp and `test_multiple_settlements_same_pi_raises`) so tests do not default to Additional Salary / HRMS route.
+- No production logic changed; test fixture/setup only.
+- Validation: `python -m py_compile` PASS for both files. Bench rerun still required on manaa-soft (also needs `_Test Company` fiscal year covering 2026-12-11 for ERPNext-generated fixtures).
+- Commit: pending (feature/improvment_commission)
+
 ### 15:31 - Fix payout integration fixtures, resolver wrapper alias recursion, and 19f5249 regressions
 - payout_event integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`): removed forced `name` values for naming_series doctypes (Commission Entry, Commission Settlement, Purchase Invoice, Payment Entry, including PI-OTHER/PE-OTHER). Capture actual inserted/submitted document names. Fixes bench `LinkValidationError: Could not find Row #1: Commission Ledger Entry: CE-<uid>` caused by autoname overriding forced names (same class fixed earlier in supplier payment tests).
 - target_performance.py: removed bottom-of-file alias `resolve_posted_cost = _resolve_posted_cost` that overwrote the 19f5249 public numeric wrapper and caused recursion (`_resolve_posted_cost -> resolve_posted_cost -> ...`). `_resolve_posted_cost` now aliases the public wrapper; wrapper remains numeric/Error-raising compatibility contract over `resolve_posted_cost_result`.
