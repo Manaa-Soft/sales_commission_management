@@ -178,6 +178,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else [target] if dt == "Commission Target" else []), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else []), \
             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="FIXED_HASH"), \
+             patch("sales_commission_management.sales_commission_management.target_performance._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -228,6 +229,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else targets if dt == "Commission Target" else []), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else []), \
             patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="FIXED_HASH"), \
+             patch("sales_commission_management.sales_commission_management.target_performance._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=entries), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
