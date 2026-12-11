@@ -108,7 +108,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
                 return targets
             return []
 
-        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+        meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         patches = [
             patch(
@@ -289,7 +289,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
         persisted = {}
-        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+        meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         def fake_set_value(doctype, name, values, update_modified=False):
             if doctype == "Commission Target":
@@ -342,7 +342,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
         entry = self._entry(name="CE-FX", company_currency="EUR", target_net_sales_company_amount=1000)
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
         persisted = {}
-        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+        meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         def fake_set_value(doctype, name, values, update_modified=False):
             if doctype == "Commission Target":
@@ -388,7 +388,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
         persisted = {}
-        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+        meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         def fake_set_value(doctype, name, values, update_modified=False):
             if doctype == "Commission Target":
@@ -445,7 +445,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
         persisted = {}
-        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+        meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         def fake_set_value(doctype, name, values, update_modified=False):
             if doctype == "Commission Target":
@@ -506,7 +506,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
         entry = self._entry(name="CE-1")
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
-        meta = SimpleNamespace(has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
+        meta = SimpleNamespace(name="Commission Target Achievement", has_field=lambda f: f in {"attainment_status", "attainment_percentage"})
 
         def get_all_side_effect(doctype, *args, **kwargs):
             if doctype == "Commission Plan":

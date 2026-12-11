@@ -133,6 +133,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
             "sales_person": self.sales_person,
             "supplier": self.supplier,
             "status": "Draft",
+            "settlement_method": "Supplier Purchase Invoice",
             "commission_currency": "USD",
             "total_payable": 1000,
             "entries": [{

@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 18:35 - Fix payout fixture settlement method and parity test meta stub
+- payout_event integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`): set `settlement_method="Supplier Purchase Invoice"` on test settlements to avoid default Additional Salary/HRMS validation on benches without HRMS (regression from prior fixture-name fix).
+- test_target_recompute_parity.py: add `name="Commission Target Achievement"` to mocked meta SimpleNamespace; Frappe v16 permission/query path reads `doctype_meta.name`.
+- Bench env (manaa-soft, no code change): linked `_Test Company` to Fiscal Years 2025 and 2026 so ERPNext test fixtures with 2025/2026 posting dates can resolve fiscal year.
+- Validation: `python -m py_compile` PASS. Full bench rerun in progress/required after pull.
+- Commit: pending (feature/improvment_commission)
+
 ### 18:20 - Fix unreconciliation/supplier-payment test setup (abbr + settlement method)
 - payout/test_unreconciliation.py: set explicit unique `abbr` on test Company (matches existing supplier-payment fixture pattern) to avoid `Abbreviation already used for another company` during bench setUp.
 - payout/test_supplier_payment.py (`TestSupplierPaymentHandler`): set `settlement_method="Supplier Purchase Invoice"` on both submitted test settlements (setUp and `test_multiple_settlements_same_pi_raises`) so tests do not default to Additional Salary / HRMS route.
