@@ -20,9 +20,10 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
-### 20:05 - Disable SLE stream cache during tests for resolver determinism
-- `target_performance._get_sle_stream`: skip request-scoped SLE stream cache when `frappe.flags.in_test` is set so mocked `frappe.get_all` SLE streams (row-specific DN/SI resolver tests) are not polluted by earlier same-key lookups; production request cache behavior unchanged.
-- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS (local). Targeted VM test rerun required.
+### 20:25 - Stabilize resolver row-specific SLE unit tests
+- `test_commission_entry.py`: add explicit `source_doctype="Sales Invoice"` and row `stock_qty` to row-specific SLE resolver tests so mocked stream-resolution follows the SI/DN stock path deterministically (no DB voucher-existence inference / no zero-qty sign fallback).
+- `target_performance._get_sle_stream`: skip request-scoped SLE stream cache when `frappe.flags.in_test` is set to prevent cross-test mock pollution (production cache unchanged).
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py sales_commission_management/sales_commission_management/doctype/commission_entry/test_commission_entry.py` PASS (local). Targeted VM rerun required.
 - Commit: (pending)
 
 ### 19:45 - Harden payout/plan test fixtures for bench isolation

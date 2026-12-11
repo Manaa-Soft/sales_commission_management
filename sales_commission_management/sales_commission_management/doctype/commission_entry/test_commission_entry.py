@@ -218,8 +218,24 @@ class TestCommissionEngine(IntegrationTestCase):
 
         # update_stock=1 models SI-posted SLE path (ERPNext parity: non-update_stock
         # SI without DN link uses DN aggregate by si_detail, not SI SLE).
-        item_a = SimpleNamespace(name="SII-A", item_code="ITEM-A", parent="SINV-1", update_stock=1, warehouse="WH-1")
-        item_b = SimpleNamespace(name="SII-B", item_code="ITEM-A", parent="SINV-1", update_stock=1, warehouse="WH-1")
+        item_a = SimpleNamespace(
+            name="SII-A",
+            item_code="ITEM-A",
+            parent="SINV-1",
+            source_doctype="Sales Invoice",
+            update_stock=1,
+            warehouse="WH-1",
+            stock_qty=2,
+        )
+        item_b = SimpleNamespace(
+            name="SII-B",
+            item_code="ITEM-A",
+            parent="SINV-1",
+            source_doctype="Sales Invoice",
+            update_stock=1,
+            warehouse="WH-1",
+            stock_qty=1,
+        )
 
         def fake_get_all(doctype, filters=None, fields=None, **kwargs):
             if doctype != "Stock Ledger Entry":
@@ -306,17 +322,21 @@ class TestCommissionEngine(IntegrationTestCase):
             name="SII-A",
             item_code="ITEM-A",
             parent="SINV-1",
+            source_doctype="Sales Invoice",
             dn_detail="DNI-A",
             delivery_note="DN-1",
             delivered_warehouse="WH-1",
+            stock_qty=2,
         )
         item_b = SimpleNamespace(
             name="SII-B",
             item_code="ITEM-A",
             parent="SINV-1",
+            source_doctype="Sales Invoice",
             dn_detail="DNI-B",
             delivery_note="DN-1",
             delivered_warehouse="WH-1",
+            stock_qty=1,
         )
 
         def fake_get_all(doctype, filters=None, fields=None, **kwargs):
