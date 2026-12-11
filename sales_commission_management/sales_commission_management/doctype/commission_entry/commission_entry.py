@@ -536,7 +536,7 @@ def _match_rule(plan, item_code, item_group):
 
     Within same specificity, higher priority wins. Ambiguous ties raise.
     """
-    rules = [r for r in (plan.get("rules") or []) if cint(getattr(r, "enabled", 1))]
+    rules = [r for r in (getattr(plan, "rules", None) or []) if cint(getattr(r, "enabled", 1))]
     if not rules:
         return None
 
@@ -1274,7 +1274,7 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
         )
     contributors = []
     if contributor_source == "Plan Contributors":
-        for pc in (plan.get("contributors") or []):
+        for pc in (getattr(plan, "contributors", None) or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
             # External Sales Partners are sourced exclusively from the Sales
             # Invoice (invoice_partner), never from Plan Contributors. Skip any
@@ -1874,7 +1874,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
 
     contributors = []
     if contributor_source == "Plan Contributors":
-        for pc in (plan.get("contributors") or []):
+        for pc in (getattr(plan, "contributors", None) or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
             # External Sales Partners are sourced exclusively from the Sales
             # Invoice (invoice_partner), never from Plan Contributors. Skip any
@@ -2079,7 +2079,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         plan, doc, company_currency, txn_currency, exchange_rate
     )
 
-    slabs = plan.get("slabs") or []
+    slabs = getattr(plan, "slabs", None) or []
     slab_method = getattr(plan, "slab_calculation_method", None) or "Progressive"
 
     # Quantity target UOM (plan-wide). Enforce consistency at generation time.
@@ -5269,7 +5269,7 @@ def _plan_target_value(plan):
     """
     plan_metric = getattr(plan, "target_metric", None)
     total = 0.0
-    for t in plan.get("targets") or []:
+    for t in getattr(plan, "targets", None) or []:
         tm = getattr(t, "target_metric", None)
         if plan_metric and tm and tm != plan_metric:
             continue

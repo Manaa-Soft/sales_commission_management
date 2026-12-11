@@ -399,6 +399,12 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
             "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
             side_effect=_fake_get_all,
         ), patch(
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value",
+            return_value=1,
+        ), patch(
+            "sales_commission_management.sales_commission_management.target_performance.frappe.db.exists",
+            return_value=True,
+        ), patch(
             "sales_commission_management.sales_commission_management.target_performance._historical_valuation_cost"
         ) as _hist, patch(
             "sales_commission_management.sales_commission_management.target_performance._resolve_outgoing_sle_cost"
@@ -438,7 +444,9 @@ class TestBundleComponentIdentity(unittest.TestCase):
             packed_items=[{"parent_detail_docname": "SI-ROW-1", "item_code": "COMP-1", "qty": 1, "warehouse": "WH-COMP"}],
         )
 
-        res = resolve_posted_cost_result(item, "C", "USD", doc=doc)
+        with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=1), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True):
+            res = resolve_posted_cost_result(item, "C", "USD", doc=doc)
 
         self.assertEqual(res.get("resolution_status"), "Unresolved")
         self.assertEqual(res.get("reason_code"), "bundle_component_missing_identity")
@@ -475,7 +483,9 @@ class TestBundleComponentIdentity(unittest.TestCase):
                 return {"resolution_status": "Resolved", "amount_company": 5.0, "source": "test", "reason_code": None, "inputs": {}}
             return real(comp, company, company_currency, doc=doc, _skip_bundle_expansion=_skip_bundle_expansion)
 
-        with patch.object(tp, "resolve_posted_cost_result", side_effect=_spy):
+        with patch.object(tp, "resolve_posted_cost_result", side_effect=_spy), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=1), \
+             patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True):
             res = tp.resolve_posted_cost_result(item, "C", "USD", doc=doc)
 
         self.assertEqual(res.get("resolution_status"), "Resolved")

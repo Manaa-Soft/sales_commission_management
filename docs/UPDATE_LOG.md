@@ -20,6 +20,12 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 16:45 - Fix bench regressions (plan getattr + bundle tests item-existence mocks)
+- commission_entry.py: use `getattr(plan, "slabs"/"rules"/"contributors"/"targets", None)` for SimpleNamespace/dict-safe plan access in generation/plan lookup paths (fixes Frappe bench AttributeError in mocked plan tests).
+- test_phase0_cost_snapshot_hardening.py: added Item is_stock_item/exists mocks to bundle tests so new resolver item-existence fail-closed check does not turn fake bundle-item fixtures into `item_not_found`.
+- Validation: `python -m py_compile` on changed files PASS; local mocked `test_cost_resolver_unit.py` still PASS (12 tests). Bench rerun required on manaa-soft.
+- Commit: (pending)
+
 ### 16:30 - Fix resolver public export, stock-flag ambiguity, and SO-DN zero-rate parity
 - target_performance.py: added public `resolve_posted_cost()` wrapper (and kept `_resolve_posted_cost()` alias) to match `commission_entry` import/call contract and prevent runtime ImportError on fallback paths.
 - target_performance.py: when `Item.is_stock_item` cache lookup is None but Item exists, fetch actual DB value and fail closed (`item_stock_flag_lookup_error` / `item_stock_flag_missing`) instead of misclassifying stock items as non-stock.
