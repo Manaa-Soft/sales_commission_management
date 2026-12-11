@@ -224,10 +224,31 @@ class TestCommissionEngine(IntegrationTestCase):
         def fake_get_all(doctype, filters=None, fields=None, **kwargs):
             if doctype != "Stock Ledger Entry":
                 return []
-            if filters.get("voucher_detail_no") == "SII-A":
-                return [{"stock_value_difference": -600, "actual_qty": -2}]
-            if filters.get("voucher_detail_no") == "SII-B":
-                return [{"stock_value_difference": -400, "actual_qty": -1}]
+            # New resolver uses ERPNext-style SLE stream (company/item/warehouse) and
+            # resolves row identity by (voucher_type, voucher_no, voucher_detail_no).
+            if (filters or {}).get("company") == "Test Co" and (filters or {}).get("item_code") == "ITEM-A":
+                return [
+                    {
+                        "name": "SLE-B",
+                        "voucher_type": "Sales Invoice",
+                        "voucher_no": "SINV-1",
+                        "voucher_detail_no": "SII-B",
+                        "stock_value_difference": -400,
+                        "actual_qty": -1,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:00",
+                    },
+                    {
+                        "name": "SLE-A",
+                        "voucher_type": "Sales Invoice",
+                        "voucher_no": "SINV-1",
+                        "voucher_detail_no": "SII-A",
+                        "stock_value_difference": -600,
+                        "actual_qty": -2,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:01",
+                    },
+                ]
             return []
 
         with patch(
@@ -275,12 +296,32 @@ class TestCommissionEngine(IntegrationTestCase):
         def fake_get_all(doctype, filters=None, fields=None, **kwargs):
             if doctype != "Stock Ledger Entry":
                 return []
-            self.assertEqual(filters.get("voucher_type"), "Delivery Note")
-            self.assertEqual(filters.get("voucher_no"), "DN-1")
-            if filters.get("voucher_detail_no") == "DNI-A":
-                return [{"stock_value_difference": -600, "actual_qty": -2}]
-            if filters.get("voucher_detail_no") == "DNI-B":
-                return [{"stock_value_difference": -400, "actual_qty": -1}]
+            # SLE stream query is by company/item/warehouse; row identity is resolved
+            # from the returned rows' (voucher_type, voucher_no, voucher_detail_no).
+            if (filters or {}).get("company") == "Test Co" and (filters or {}).get("item_code") == "ITEM-A":
+                self.assertEqual(filters.get("warehouse"), "WH-1")
+                return [
+                    {
+                        "name": "SLE-B",
+                        "voucher_type": "Delivery Note",
+                        "voucher_no": "DN-1",
+                        "voucher_detail_no": "DNI-B",
+                        "stock_value_difference": -400,
+                        "actual_qty": -1,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:00",
+                    },
+                    {
+                        "name": "SLE-A",
+                        "voucher_type": "Delivery Note",
+                        "voucher_no": "DN-1",
+                        "voucher_detail_no": "DNI-A",
+                        "stock_value_difference": -600,
+                        "actual_qty": -2,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:01",
+                    },
+                ]
             return []
 
         with patch(

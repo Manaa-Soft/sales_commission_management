@@ -23,7 +23,7 @@ Entries are appended at the top (newest first).
 ### 19:15 - Align resolver/Net-Profit tests with ERPNext-parity resolver paths
 - test_commission_entry.py: mark Net Profit sync-helper cases as ValidationError (matches intentional Net Profit block); update resolver row-specific tests for ERPNext-parity paths (update_stock SI SLE path / DN warehouse context) and keep target_performance.frappe patch targets.
 - Local validation: `python -m py_compile` PASS. Targeted/full bench rerun still needed on manaa-soft.
-- Commit: pending (feature/improvment_commission)
+- Commit: ab4331c (feature/improvment_commission)
 
 ### 18:52 - Fix payout fixture abbr, parity get_meta stub, resolver test patch targets
 - payout_event integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`): add unique `abbr` for test Company fixtures (prevents ERPNext "Abbreviation already used..." when multiple tests create companies).
