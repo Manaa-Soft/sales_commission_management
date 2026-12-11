@@ -689,8 +689,14 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
             return _cost_result("Error", source="item_lookup", reason="item_exists_lookup_error", currency=company_currency, inputs={"item_code": item_code})
         if not item_exists:
             return _cost_result("Unresolved", source="item_lookup", reason="item_not_found", currency=company_currency, inputs={"item_code": item_code})
-        # Item exists but cached value missing/None - treat as non-stock only if explicitly 0.
-        is_stock = 0
+        # Item exists but cache returned None - fetch actual value; fail closed on ambiguity.
+        try:
+            is_stock = frappe.db.get_value("Item", item_code, "is_stock_item")
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost is_stock_item_value")
+            return _cost_result("Error", source="item_lookup", reason="item_stock_flag_lookup_error", currency=company_currency, inputs={"item_code": item_code})
+        if is_stock is None:
+            return _cost_result("Unresolved", source="item_lookup", reason="item_stock_flag_missing", currency=company_currency, inputs={"item_code": item_code})
 
     voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
     item_row_name = getattr(item, "name", None)
@@ -1231,7 +1237,8 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
             except Exception:
                 frappe.log_error(frappe.get_traceback(), "resolve_posted_cost so_dn_aggregate")
                 return _cost_result("Error", source="dn_so_aggregate", reason="so_dn_aggregate_error", currency=company_currency)
-            if incoming_amount is not None:
+            # ERPNext parity: falsy/zero incoming_amount falls through to next fallback.
+            if incoming_amount:
                 return _cost_result(
                     "Resolved",
                     amount=flt(row_qty) * incoming_amount,
@@ -1284,8 +1291,8 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
     return _cost_result("Resolved", amount=amount, source="valuation", reason=None, currency=company_currency)
 
 
-def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
-    """Numeric wrapper for backward compatibility."""
+def resolve_posted_cost(item_obj, company, company_currency, doc=None):
+    """Public numeric wrapper for backward compatibility."""
     res = resolve_posted_cost_result(item_obj, company, company_currency, doc=doc)
     if not isinstance(res, dict):
         return None
@@ -1294,6 +1301,11 @@ def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
     if res.get("resolution_status") == "Error":
         raise RuntimeError(res.get("reason_code") or "posted_cost_error")
     return None
+
+
+def _resolve_posted_cost(item_obj, company, company_currency, doc=None):
+    """Private alias kept for internal callers."""
+    return resolve_posted_cost(item_obj, company, company_currency, doc=doc)
 
 
 def get_monthly_distribution_pct(md_name, month_number):

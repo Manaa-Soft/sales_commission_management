@@ -20,6 +20,13 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 16:30 - Fix resolver public export, stock-flag ambiguity, and SO-DN zero-rate parity
+- target_performance.py: added public `resolve_posted_cost()` wrapper (and kept `_resolve_posted_cost()` alias) to match `commission_entry` import/call contract and prevent runtime ImportError on fallback paths.
+- target_performance.py: when `Item.is_stock_item` cache lookup is None but Item exists, fetch actual DB value and fail closed (`item_stock_flag_lookup_error` / `item_stock_flag_missing`) instead of misclassifying stock items as non-stock.
+- target_performance.py: SO-linked DN aggregate now treats falsy/zero incoming amount as not-found fallback (ERPNext parity) instead of resolving to zero cost.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (Ran 12 tests, OK). Frappe bench tests not runnable from this Windows session (no SSH auth to manaa-soft/VMS); run on bench: `bench --site manaa-soft run-tests --app sales_commission_management`.
+- Commit: (pending)
+
 ### 15:55 - Fail closed when Item master record is missing
 - target_performance.py: `resolve_posted_cost_result()` now treats missing Item (`get_cached_value` returns None and `db.exists` false) as unresolved `item_not_found` (item_lookup) instead of misrouting into non-stock purchase-rate path.
 - Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (12 tests).
