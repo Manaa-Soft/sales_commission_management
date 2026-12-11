@@ -24,9 +24,9 @@ Entries are appended at the top (newest first).
 - target_performance.py: use packed item row identity (`comp_name`) for direct SI update_stock bundle component SLE lookup (ERPNext parity); DN-delivered components still resolve via DN item row (`dn_detail`).
 - commission_entry.py: guard `item.rate` / `item.price_list_rate` access with `getattr` for SimpleNamespace-safe test/fixture compatibility.
 - tests/test_cost_resolver_unit.py: updated direct SI bundle SLE identity test to expect packed-item row identity.
-- tests/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py: tolerate framework-internal `get_all` calls during `frappe.log_error()` in DN lookup-failure test.
+- tests/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py: tolerate framework-internal `get_all` calls during `frappe.log_error()` in DN lookup-failure test (return empty for non-Packed Item meta lookups).
 - Validation: `python -m py_compile` on changed files PASS; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (Ran 12 tests, OK). Bench rerun required on manaa-soft (pull latest).
-- Commit: (pending)
+- Commits: `d9c5d5d`, `4177247`, (pending)
 
 ### 16:45 - Fix bench regressions (plan getattr + bundle tests item-existence mocks)
 - commission_entry.py: use `getattr(plan, "slabs"/"rules"/"contributors"/"targets", None)` for SimpleNamespace/dict-safe plan access in generation/plan lookup paths (fixes Frappe bench AttributeError in mocked plan tests).
