@@ -197,7 +197,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(0, 0)), \
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=None):
-            rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31"})
+            rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31", "aggregation_mode": "legacy"})
         self.assertEqual(rows[0]["status"], "Not Started")
 
     def test_70_30_allocated_share_including_collected_net_sales(self):
@@ -251,7 +251,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", side_effect=lambda name: events.get(name, [])), \
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000):
-            rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31"})
+            rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31", "aggregation_mode": "legacy"})
 
         by_b = {r["beneficiary"]: r["actual"] for r in rows}
         self.assertAlmostEqual(by_b["SP-A"], 700.0, places=2)
