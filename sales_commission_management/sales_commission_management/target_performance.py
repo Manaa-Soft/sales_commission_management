@@ -1966,7 +1966,7 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
             if not (ev.get("source_uom") or "").strip():
                 return False, "missing_source_uom"
         else:
-            if ev.get("credited_amount") is None:
+            if ev.get("credited_amount") is None and ev.get("company_currency_allocation_delta") is None and ev.get("target_net_sales_company_amount") is None:
                 return False, "missing_credited_amount"
         return True, None
 
