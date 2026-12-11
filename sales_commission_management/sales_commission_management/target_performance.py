@@ -678,6 +678,19 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
     except Exception:
         frappe.log_error(frappe.get_traceback(), "resolve_posted_cost is_stock_item")
         return _cost_result("Error", source="item_lookup", reason="item_lookup_error", currency=company_currency, inputs={"item_code": item_code})
+    # get_cached_value returns None when item does not exist; fail closed (do not
+    # misroute missing items into non-stock purchase-rate path).
+    if is_stock is None:
+        item_exists = None
+        try:
+            item_exists = frappe.db.exists("Item", item_code)
+        except Exception:
+            frappe.log_error(frappe.get_traceback(), "resolve_posted_cost item_exists")
+            return _cost_result("Error", source="item_lookup", reason="item_exists_lookup_error", currency=company_currency, inputs={"item_code": item_code})
+        if not item_exists:
+            return _cost_result("Unresolved", source="item_lookup", reason="item_not_found", currency=company_currency, inputs={"item_code": item_code})
+        # Item exists but cached value missing/None - treat as non-stock only if explicitly 0.
+        is_stock = 0
 
     voucher_no = getattr(item, "_parent", None) or getattr(item, "parent", None)
     item_row_name = getattr(item, "name", None)

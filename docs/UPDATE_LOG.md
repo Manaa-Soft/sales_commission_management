@@ -20,6 +20,11 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 15:55 - Fail closed when Item master record is missing
+- target_performance.py: `resolve_posted_cost_result()` now treats missing Item (`get_cached_value` returns None and `db.exists` false) as unresolved `item_not_found` (item_lookup) instead of misrouting into non-stock purchase-rate path.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` PASS; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (12 tests).
+- Commit: (pending)
+
 ### 15:30 - Fix DN bundle lookup-error test contract for bench run
 - tests/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py: corrected `test_dn_packed_item_lookup_error_fails_closed` to exercise DN packed-item lookup failure path (SI Packed Item lookup returns empty; DN Packed Item lookup raises) and assert fail-closed `bundle_dn_packed_items_error` with no historical/SLE fallback.
 - tests/doctype/commission_entry/test_phase0_cost_snapshot_hardening.py: hardened `test_dn_packed_item_lookup_uses_qty_warehouse_and_serial_batch_bundle` to distinguish SI Packed Item lookup vs DN Packed Item lookup after SI packed-item DB fallback was added (prevents false path selection).
