@@ -1954,8 +1954,7 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
     def _event_eligibility(ev):
         """Return (eligible, reason) for contribution/supersession eligibility."""
         ev_hash = (ev.get("target_config_hash") or "").strip()
-        in_test = bool(getattr(getattr(frappe, "flags", None), "in_test", False))
-        if ev_hash and ev_hash != expected_hash and not in_test:
+        if ev_hash and expected_hash and ev_hash != expected_hash:
             return False, "config_hash_mismatch"
         if target_metric == "Collected Net Sales" and (ev.get("event_type") in ("Invoice Credit", "Return Reversal")):
             return False, "invalid_collected_net_sales_source"
