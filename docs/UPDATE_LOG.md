@@ -20,13 +20,18 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 19:15 - Align resolver/Net-Profit tests with ERPNext-parity resolver paths
+- test_commission_entry.py: mark Net Profit sync-helper cases as ValidationError (matches intentional Net Profit block); update resolver row-specific tests for ERPNext-parity paths (update_stock SI SLE path / DN warehouse context) and keep target_performance.frappe patch targets.
+- Local validation: `python -m py_compile` PASS. Targeted/full bench rerun still needed on manaa-soft.
+- Commit: pending (feature/improvment_commission)
+
 ### 18:52 - Fix payout fixture abbr, parity get_meta stub, resolver test patch targets
 - payout_event integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`): add unique `abbr` for test Company fixtures (prevents ERPNext "Abbreviation already used..." when multiple tests create companies).
 - test_target_recompute_parity.py: replace narrow SimpleNamespace meta with `_fake_get_meta()` side_effect returning MagicMock; fixes global `frappe.get_meta` patch (commission_entry module attr) leaking into permission/query paths (`get_valid_columns` AttributeError).
 - test_commission_entry.py: update resolver unit tests to patch `target_performance.frappe.*` (resolver moved to target_performance; old commission_entry.frappe patches no longer affected resolver).
 - Bench env (manaa-soft, no code change): restored Fiscal Years 2025/2026 to global (cleared company restriction) after an earlier change accidentally restricted them to _Test Company only and broke test-company SI validation.
 - Validation: `python -m py_compile` PASS. Full bench rerun needed on manaa-soft.
-- Commit: pending (feature/improvment_commission)
+- Commit: b475530 (feature/improvment_commission)
 
 ### 18:35 - Fix payout fixture settlement method and parity test meta stub
 - payout_event integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`): set `settlement_method="Supplier Purchase Invoice"` on test settlements to avoid default Additional Salary/HRMS validation on benches without HRMS (regression from prior fixture-name fix).

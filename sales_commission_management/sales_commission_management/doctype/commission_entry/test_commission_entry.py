@@ -100,13 +100,15 @@ class TestCommissionEngine(IntegrationTestCase):
         )
 
     def test_sync_helper_net_profit(self):
-        # basis authoritative: Net Profit -> Net Profit
+        # Net Profit basis is intentionally blocked until item-level direct
+        # expense/overhead allocation is implemented.
+        import frappe
+
         row = type("Row", (), {})()
         row.basis = "Net Profit"
         row.calculation_basis = "Net Sales"
-        synchronise_rule_basis_fields(row)
-        self.assertEqual(row.basis, "Net Profit")
-        self.assertEqual(row.calculation_basis, "Net Profit")
+        with self.assertRaises(frappe.ValidationError):
+            synchronise_rule_basis_fields(row)
 
     def test_sync_helper_gross_profit(self):
         row = type("Row", (), {})()
@@ -125,12 +127,14 @@ class TestCommissionEngine(IntegrationTestCase):
         self.assertEqual(row.calculation_basis, "Fixed")
 
     def test_sync_helper_calculation_basis_backfills_basis(self):
+        # Net Profit is rejected regardless of which field carries it.
+        import frappe
+
         row = type("Row", (), {})()
         row.basis = None
         row.calculation_basis = "Net Profit"
-        synchronise_rule_basis_fields(row)
-        self.assertEqual(row.basis, "Net Profit")
-        self.assertEqual(row.calculation_basis, "Net Profit")
+        with self.assertRaises(frappe.ValidationError):
+            synchronise_rule_basis_fields(row)
 
     def test_sync_helper_legacy_quantity_preserved(self):
         # Legacy Quantity calculation_basis is preserved; basis defaults to
@@ -143,13 +147,14 @@ class TestCommissionEngine(IntegrationTestCase):
         self.assertEqual(row.basis, "Net Total")
 
     def test_sync_helper_conflict_prefers_basis(self):
-        # Conflicting values resolve according to authoritative basis.
+        # Net Profit is rejected even when conflicting with another basis.
+        import frappe
+
         row = type("Row", (), {})()
         row.basis = "Net Profit"
         row.calculation_basis = "Gross Profit"
-        synchronise_rule_basis_fields(row)
-        self.assertEqual(row.basis, "Net Profit")
-        self.assertEqual(row.calculation_basis, "Net Profit")
+        with self.assertRaises(frappe.ValidationError):
+            synchronise_rule_basis_fields(row)
 
     def test_basis_to_calculation_mapping_complete(self):
         self.assertEqual(_BASIS_TO_CALCULATION_BASIS["Net Total"], "Net Sales")
@@ -211,8 +216,10 @@ class TestCommissionEngine(IntegrationTestCase):
             _resolve_posted_cost,
         )
 
-        item_a = SimpleNamespace(name="SII-A", item_code="ITEM-A", parent="SINV-1")
-        item_b = SimpleNamespace(name="SII-B", item_code="ITEM-A", parent="SINV-1")
+        # update_stock=1 models SI-posted SLE path (ERPNext parity: non-update_stock
+        # SI without DN link uses DN aggregate by si_detail, not SI SLE).
+        item_a = SimpleNamespace(name="SII-A", item_code="ITEM-A", parent="SINV-1", update_stock=1, warehouse="WH-1")
+        item_b = SimpleNamespace(name="SII-B", item_code="ITEM-A", parent="SINV-1", update_stock=1, warehouse="WH-1")
 
         def fake_get_all(doctype, filters=None, fields=None, **kwargs):
             if doctype != "Stock Ledger Entry":
@@ -254,6 +261,7 @@ class TestCommissionEngine(IntegrationTestCase):
             parent="SINV-1",
             dn_detail="DNI-A",
             delivery_note="DN-1",
+            delivered_warehouse="WH-1",
         )
         item_b = SimpleNamespace(
             name="SII-B",
@@ -261,6 +269,7 @@ class TestCommissionEngine(IntegrationTestCase):
             parent="SINV-1",
             dn_detail="DNI-B",
             delivery_note="DN-1",
+            delivered_warehouse="WH-1",
         )
 
         def fake_get_all(doctype, filters=None, fields=None, **kwargs):
