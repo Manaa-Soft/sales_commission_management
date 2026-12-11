@@ -25,7 +25,7 @@ Entries are appended at the top (newest first).
 - No production logic changed; test fixture/setup only.
 - Validation: `python -m py_compile sales_commission_management/sales_commission_management/payout/test_supplier_payment.py` PASS.
 - Bench evidence (user-provided, manaa-soft, 2026-12-11): 25 errors total in 97 tests were 19 `setUpClass` ERPNext fixture-generation errors (`Fiscal Year` missing for `_Test Company` covering 2026-12-11, environment issue) + these 6 test setup errors. Full 295-test rerun still required after site fiscal-year fixture is fixed.
-- Commit: b09aa88 (feature/improvment_commission)
+- Commit: 2675fe8 (feature/improvment_commission)
 
 ### 17:30 - Align Frappe cost-resolver tests with item-existence fail-closed guard
 - test_cost_resolver_frappe.py: mock `frappe.get_cached_value` for item master lookups in bundle/return-path tests (`test_zero_qty_bundle_component_fails_closed`, `test_so_linked_bundle_without_si_detail_fails_closed`, `test_return_signed_qty_does_not_crash`) so bench tests exercise their intended resolver paths instead of exiting early on `item_not_found` after the hardened item-existence guard.
