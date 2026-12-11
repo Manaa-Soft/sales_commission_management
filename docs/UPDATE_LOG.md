@@ -24,7 +24,7 @@ Entries are appended at the top (newest first).
 - test_cost_resolver_frappe.py: mock `frappe.get_cached_value` for item master lookups in bundle/return-path tests (`test_zero_qty_bundle_component_fails_closed`, `test_so_linked_bundle_without_si_detail_fails_closed`, `test_return_signed_qty_does_not_crash`) so bench tests exercise their intended resolver paths instead of exiting early on `item_not_found` after the hardened item-existence guard.
 - No resolver behavior weakened: missing Item master still fails closed (`item_not_found`); bundle component missing qty/identity remains fail-closed.
 - Validation: `python -m py_compile sales_commission_management/sales_commission_management/doctype/commission_entry/test_cost_resolver_frappe.py` PASS; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (Ran 12 tests, OK). Full Frappe bench rerun still required on manaa-soft.
-- Commit: (pending)
+- Commit: `89b5609` (feature/improvment_commission)
 
 ### 17:05 - Fix bundle packed-item SLE identity and bench test mock hardening
 - target_performance.py: use packed item row identity (`comp_name`) for direct SI update_stock bundle component SLE lookup (ERPNext parity); DN-delivered components still resolve via DN item row (`dn_detail`).
