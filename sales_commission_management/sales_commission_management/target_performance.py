@@ -135,9 +135,23 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
     return None
 
 
-def _sum_outgoing_sle_cost(filters):
-    """Backward-compat numeric wrapper (exact outgoing SLE row)."""
-    res = _resolve_outgoing_sle_cost(filters)
+def _sum_outgoing_sle_cost(filters=None, **kwargs):
+    """Backward-compat numeric wrapper (exact outgoing SLE row).
+
+    Accepts the legacy dict-based interface and forwards keyword args to
+    _resolve_outgoing_sle_cost(). Returns resolved company-currency amount,
+    None when unresolved, or raises RuntimeError on resolver error.
+    """
+    if isinstance(filters, dict):
+        params = dict(filters)
+        params.update(kwargs)
+    elif filters is None:
+        params = dict(kwargs)
+    else:
+        # Legacy positional misuse; fail loudly rather than silently resolving nothing.
+        raise TypeError("sum_outgoing_sle_cost expects a filters dict or keyword arguments")
+
+    res = _resolve_outgoing_sle_cost(**params)
     if not isinstance(res, dict):
         return None
     if res.get("resolution_status") == "Resolved" and res.get("amount_company") is not None:
@@ -215,6 +229,8 @@ def _resolve_outgoing_sle_cost(
     row_qty=None,
     row=None,
     source_doctype=None,
+    valuation_voucher_type=None,
+    valuation_voucher_no=None,
 ):
     """ERPNext-style SLE buying amount for an exact voucher detail row.
 
@@ -225,6 +241,11 @@ def _resolve_outgoing_sle_cost(
     - position selected by first match (setdefault) for (voucher_type,voucher_no,voucher_detail_no)
     - previous stock value is the next row in that desc-ordered stream (i+1)
     - falsy previous stock value => valuation/average-buying-rate fallback
+
+    SLE lookup identity (voucher_type/no/detail_no) is kept separate from
+    valuation fallback identity: when a DN SLE is matched for an SI row,
+    pass the original SI voucher context via valuation_voucher_type/no so
+    _get_incoming_rate() sees the invoice context (ERPNext parity).
     Returns structured result.
     """
     if not item_code or not warehouse or not company or not voucher_type or not voucher_no or not voucher_detail_no:
@@ -307,15 +328,24 @@ def _resolve_outgoing_sle_cost(
         }
 
     # Falsy previous stock value => valuation/average-buying-rate fallback (ERPNext parity).
-    if row is not None and company and voucher_no and source_doctype:
-        amount = _historical_valuation_cost(row, company, None, voucher_no, source_doctype)
+    # Preserve original invoice voucher context for valuation when SLE lookup used a DN identity.
+    val_voucher_type = valuation_voucher_type or source_doctype
+    val_voucher_no = valuation_voucher_no or voucher_no
+    if row is not None and company and val_voucher_no and val_voucher_type:
+        amount = _historical_valuation_cost(row, company, None, val_voucher_no, val_voucher_type)
         if amount is not None:
             return {
                 "resolution_status": "Resolved",
                 "amount_company": flt(amount, 6),
                 "source": "valuation_fallback",
                 "reason_code": "previous_stock_value_falsy",
-                "inputs": {"sle": sle.get("name"), "warehouse": sle.get("warehouse"), "row_qty": qty_basis},
+                "inputs": {
+                    "sle": sle.get("name"),
+                    "warehouse": sle.get("warehouse"),
+                    "row_qty": qty_basis,
+                    "valuation_voucher_type": val_voucher_type,
+                    "valuation_voucher_no": val_voucher_no,
+                },
             }
     return {
         "resolution_status": "Unresolved",
@@ -370,9 +400,10 @@ def _erpnext_incoming_rate(args):
     On import/signature/runtime failure returns (None, reason) so callers can
     classify as Error (not not-found). Missing inputs are handled by caller.
 
-    Compatibility: v15/v16 signatures differ; prefer no-raise form so missing
-    valuation is classified as unavailable (not runtime error). Real bench probe
-    is still required for full version parity proof.
+    Compatibility: inspected ERPNext v15/v16/develop currently expose the same
+    signature, but this adapter still probes with inspect.signature() and prefers
+    the no-raise form so missing valuation is classified as unavailable (not a
+    runtime error). Real bench probe is still required for full version parity proof.
     """
     try:
         from erpnext.stock.utils import _get_incoming_rate
@@ -626,13 +657,15 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                 currency=company_currency,
                 inputs={"item_code": item_code, "so_detail": so_detail, "buying_rate": rate, "row_qty": qty},
             )
-        return _cost_result(
-            "Unresolved",
-            source=source,
-            reason=reason,
-            currency=company_currency,
-            inputs={"item_code": item_code, "so_detail": so_detail},
-        )
+        if DROP_SHIP_FAIL_CLOSED_ON_UNRESOLVED:
+            return _cost_result(
+                "Unresolved",
+                source=source,
+                reason=reason,
+                currency=company_currency,
+                inputs={"item_code": item_code, "so_detail": so_detail, "row_qty": _stock_qty_for_item(item)},
+            )
+        # Policy override: allow downstream stock/valuation resolution when explicitly configured.
 
     try:
         is_stock = frappe.get_cached_value("Item", item_code, "is_stock_item")
@@ -1006,6 +1039,9 @@ def resolve_posted_cost_result(item_obj, company, company_currency, doc=None, _s
                 row_qty=row_qty,
                 row=item,
                 source_doctype="Delivery Note",
+                # SLE is on DN, but valuation fallback must use original SI context (ERPNext parity).
+                valuation_voucher_type="Sales Invoice",
+                valuation_voucher_no=voucher_no,
             )
             sle_res["source"] = "dn_sle" if sle_res.get("source") == "sle" else sle_res.get("source")
             if sle_res.get("resolution_status") == "Resolved":

@@ -20,6 +20,15 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-11
 
+### 12:00 - GP resolver correctness: DN valuation-context fallback + compat wrapper hardening
+- target_performance.py: `_resolve_outgoing_sle_cost()` now keeps SLE lookup identity separate from valuation fallback identity (`valuation_voucher_type/no`); DN-linked SI falsy-previous-stock-value fallback uses original SI voucher context for historical valuation (prevents wrong DN-context rate), while SLE lookup remains DN voucher/detail.
+- target_performance.py: `_sum_outgoing_sle_cost()` accepts legacy dict/kwargs interface (backward-compatible) and forwards to resolver; non-dict positional misuse fails loudly (`TypeError`).
+- target_performance.py: `DROP_SHIP_FAIL_CLOSED_ON_UNRESOLVED` constant is now consulted (default remains True; behavior unchanged, no dead switch).
+- docs: corrected stale SO-linked bundle fallback text and `_erpnext_incoming_rate` note (adapter remains defensive).
+- tests/test_cost_resolver_unit.py: added regressions for legacy dict wrapper and DN valuation fallback original-SI context.
+- Validation: `python -m py_compile sales_commission_management/sales_commission_management/target_performance.py` passed; `python sales_commission_management/tests/test_cost_resolver_unit.py` passed (12 tests). No Frappe/ERPNext bench differential/runtime tests run.
+- Commit: (pending)
+
 ### 11:30 - ERPNext bundle parity: remove speculative SO-linked component expansion; fail closed
 - target_performance.py: removed SO-linked-only DN bundle packed-component expansion (not ERPNext parity; ERPNext load_bundle_deliveries maps si_detail+against_sales_invoice only). When no direct dn_detail / si_detail mapping and no SI packed items exist, resolver now fails closed (`bundle_components_not_found_fail_closed`).
 - target_performance.py: added scoped Packed Item DB fallback for SI/POS bundle rows (parenttype/parent/parent_detail_docname, docstatus=1) when doc.packed_items missing; fail-closed on lookup error.
@@ -31,7 +40,7 @@ Entries are appended at the top (newest first).
 
 ### 10:30 - GP resolver hardening: SLE cache + bundle DN/SO discovery + explicit fail-closed policies
 - target_performance.py: added request-scoped SLE stream cache (`_get_sle_stream`, `frappe.local._scm_sle_stream_cache`, keyed by company/item_code/warehouse) to reduce repeated SLE reads (no behavior change intended).
-- target_performance.py: bundle resolution now discovers DN-delivered packed components via `si_detail`/`against_sales_invoice` and SO-linked fallback (`against_sales_order`+`so_detail`+`item_code`); supports multiple DN delivery rows with per-delivery billed-share (`stock_qty/delivered_qty`); carries `serial_no`/`batch_no`; constrains SO-linked si_detail discovery by `item_code` when present; remains fail-closed on missing identity/qty/ambiguity.
+- target_performance.py: bundle resolution discovers DN-delivered packed components via `si_detail`/`against_sales_invoice` (and direct `dn_detail`) and supports multiple DN delivery rows with per-delivery billed-share (`stock_qty/delivered_qty`); carries `serial_no`/`batch_no`. SO-linked-only DN rows without `si_detail` are not component-expanded (ERPNext v15/v16 parity); resolver fails closed on missing identity/qty/ambiguity.
 - target_performance.py: made product policies explicit constants (`DROP_SHIP_FAIL_CLOSED_ON_UNRESOLVED=True`, `NON_STOCK_ZERO_PURCHASE_RATE_FAIL_CLOSED=True`); explicit zero non-stock purchase rate now guarded by policy constant. `_posting_datetime_for_item` accepts date-only posting_date evidence.
 - docs/runbook-legacy-frozen-snapshot-backfill.md: added manual/approval-gated legacy frozen-snapshot runbook (no fake historical cost backfill / no today-valuation rewrite).
 - docs/review-erpnext-gross-profit-compat.md: updated status/policy/validation notes.

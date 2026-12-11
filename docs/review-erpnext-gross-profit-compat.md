@@ -61,7 +61,7 @@ These are product-policy decisions, not ERPNext-parity bugs. Changing them requi
 ## Code-level fixes applied in this workspace
 
 - Added request-scoped SLE stream cache (`_get_sle_stream`) keyed by company/item/warehouse to reduce repeated SLE reads.
-- Added DN delivery discovery for bundle rows by SI row `si_detail` and SO-linked fallback (`sales_order`/`so_detail`/item_code), supporting multiple delivered DN rows.
+- Added DN delivery discovery for bundle rows by SI row `si_detail` + `against_sales_invoice` (and direct `dn_detail`) with per-delivery billed-share support for multiple DN rows. SO-linked-only DN rows without `si_detail` are intentionally not component-expanded (ERPNext v15/v16 parity; fail-closed when no supported mapping exists).
 - Bundle component resolution now carries `serial_no`/`batch_no` and records delivery context in unresolved inputs.
 - Made product-policy fail-closed decisions explicit as constants.
 - Made `_posting_datetime_for_item` accept posting_date without posting_time (date-only evidence) while preserving voucher fallback.
@@ -73,7 +73,7 @@ These are not provable from static code in this workspace (no Frappe/ERPNext v15
 1. Differential parity vs `erpnext-develop` GrossProfitGenerator for SLE selection (multi-SLE same voucher detail, same datetime/different creation, multi-warehouse, split rows, falsy previous stock value/no previous SLE).
 2. DN aggregate parity edge cases (partial DN, multiple DNs, si_detail mapping, update_stock SI, no-DN-link SI).
 3. Drop-ship real cases (PI partial, PO-only not invoiced, missing so_detail, zero stock_qty). Policy remains fail-closed on unresolved.
-4. Bundle packed-item parity (DN-delivered bundle billed share, component warehouse/serial-batch, return bundle, multiple DN deliveries, SO-linked bundle delivery).
+4. Bundle packed-item parity (DN-delivered bundle billed share, component warehouse/serial-batch, return bundle, multiple DN deliveries). Also verify SO-linked-only bundle delivery behavior per target ERPNext version (v15/v16 do not map it; current develop does) and confirm fail-closed/result policy.
 5. Non-stock stock-UOM/qty and zero-rate business confirmation against ERPNext bench behavior.
 6. `_get_incoming_rate` v15/v16 signature/runtime probe on real bench.
 7. Returns/credit-note-specific differential cases (SI return, POS return, DN-linked return).

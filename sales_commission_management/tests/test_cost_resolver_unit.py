@@ -339,6 +339,94 @@ class TestCostResolverUnit(unittest.TestCase):
         # Must not query SO-linked DN rows for speculative component expansion.
         self.assertFalse(any(f.get("so_detail") == "SO-ROW-1" and "si_detail" not in f for f in dn_queries))
 
+    def test_sum_outgoing_sle_cost_legacy_dict_interface(self):
+        m = self.mod
+        orig = m._resolve_outgoing_sle_cost
+        m._resolve_outgoing_sle_cost = lambda **kwargs: {
+            "resolution_status": "Resolved",
+            "amount_company": 123.456789,
+            "source": "sle",
+            "reason_code": None,
+            "inputs": kwargs,
+        }
+        try:
+            # legacy dict positional interface (must not raise TypeError)
+            amount = m._sum_outgoing_sle_cost({
+                "item_code": "ITEM",
+                "warehouse": "WH",
+                "company": "C",
+                "voucher_type": "Delivery Note",
+                "voucher_no": "DN-1",
+                "voucher_detail_no": "DNI-1",
+            })
+            self.assertEqual(amount, 123.456789)
+            # module-level alias uses same wrapper
+            amount2 = m.sum_outgoing_sle_cost({
+                "item_code": "ITEM",
+                "warehouse": "WH",
+                "company": "C",
+                "voucher_type": "Delivery Note",
+                "voucher_no": "DN-1",
+                "voucher_detail_no": "DNI-1",
+            })
+            self.assertEqual(amount2, 123.456789)
+        finally:
+            m._resolve_outgoing_sle_cost = orig
+
+    def test_dn_sle_valuation_fallback_preserves_original_invoice_context(self):
+        m = self.mod
+        # SLE matched on DN identity, but previous stock value is falsy -> valuation fallback.
+        sle_rows = [
+            m.frappe._dict({
+                "name": "SLE-DN", "stock_value": 0.0, "actual_qty": -2,
+                "posting_datetime": "2026-01-02", "creation": "2026-01-02",
+                "warehouse": "WH", "voucher_type": "Delivery Note",
+                "voucher_no": "DN-1", "voucher_detail_no": "DNI-1", "item_code": "ITEM",
+            }),
+            # previous row has falsy stock_value => triggers fallback
+            m.frappe._dict({
+                "name": "SLE-PREV", "stock_value": 0.0, "actual_qty": 2,
+                "posting_datetime": "2026-01-01", "creation": "2026-01-01",
+                "warehouse": "WH", "voucher_type": "Purchase Receipt",
+                "voucher_no": "PR-1", "voucher_detail_no": "PRI-1", "item_code": "ITEM",
+            }),
+        ]
+        self.frappe.get_all = lambda doctype, *a, **k: sle_rows if doctype == "Stock Ledger Entry" else []
+
+        captured = {}
+        orig = m._historical_valuation_cost
+
+        def fake_hist(item, company, company_currency, voucher_no, source_doctype):
+            captured["voucher_no"] = voucher_no
+            captured["source_doctype"] = source_doctype
+            captured["company"] = company
+            return 77.0
+
+        m._historical_valuation_cost = fake_hist
+        try:
+            res = m._resolve_outgoing_sle_cost(
+                item_code="ITEM",
+                warehouse="WH",
+                company="C",
+                voucher_type="Delivery Note",
+                voucher_no="DN-1",
+                voucher_detail_no="DNI-1",
+                row_qty=2,
+                row=m.frappe._dict({"item_code": "ITEM"}),
+                source_doctype="Delivery Note",
+                valuation_voucher_type="Sales Invoice",
+                valuation_voucher_no="SI-1",
+            )
+        finally:
+            m._historical_valuation_cost = orig
+
+        self.assertEqual(res["resolution_status"], "Resolved")
+        self.assertEqual(res["source"], "valuation_fallback")
+        self.assertEqual(res["amount_company"], 77.0)
+        # Critical: valuation must use original SI context, not DN context.
+        self.assertEqual(captured["source_doctype"], "Sales Invoice")
+        self.assertEqual(captured["voucher_no"], "SI-1")
+
 
 if __name__ == "__main__":
     unittest.main()
