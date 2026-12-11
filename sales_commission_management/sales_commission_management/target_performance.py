@@ -2303,6 +2303,8 @@ def _legacy_bucket_evaluation(target, filters, bfrom, bto, members, bt, ben, tar
             # Use actual allocated customer collections, excluding taxes.
             # Collection events are incremental and may be reversals.
             events = _collection_events_for_entry(e.get("name"))
+            import frappe as _dbg
+            _dbg.log_error(f"DEBUG events for {e.get(chr(110)+chr(97)+chr(109)+chr(101))}: {events}", "DEBUG")
             if not events:
                 # No collection events means no collected achievement yet.
                 # Do not mark the period incomplete solely because the
