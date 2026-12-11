@@ -22,6 +22,7 @@ class TestCommissionPayoutEvent(IntegrationTestCase):
             frappe.get_doc({
                 "doctype": "Company",
                 "company_name": company_name,
+                "abbr": self.uid[:5].upper(),
                 "default_currency": "USD",
                 "country": "United States",
             }).insert(ignore_permissions=True)

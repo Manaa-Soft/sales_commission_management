@@ -224,13 +224,13 @@ class TestCommissionEngine(IntegrationTestCase):
             return []
 
         with patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value",
             return_value=1,
         ), patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value",
             side_effect=lambda *args, **kwargs: None,
         ), patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_all",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
             side_effect=fake_get_all,
         ):
             cost_a = _resolve_posted_cost(item_a, "Test Co", "USD")
@@ -275,13 +275,13 @@ class TestCommissionEngine(IntegrationTestCase):
             return []
 
         with patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value",
             return_value=1,
         ), patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value",
             side_effect=lambda *args, **kwargs: None,
         ), patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_all",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
             side_effect=fake_get_all,
         ):
             self.assertEqual(_resolve_posted_cost(item_a, "Test Co", "USD"), 600.0)
@@ -299,15 +299,15 @@ class TestCommissionEngine(IntegrationTestCase):
         item = SimpleNamespace(name="SII-A", item_code="ITEM-A", parent="SINV-1")
 
         with patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_cached_value",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value",
             return_value=1,
         ), patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value",
             side_effect=lambda doctype, name, field=None, *args, **kwargs: "DN-1"
             if doctype == "Sales Invoice" and field == "delivery_note"
             else None,
         ), patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_all",
+            "sales_commission_management.sales_commission_management.target_performance.frappe.get_all",
             return_value=[{"stock_value_difference": -1000, "actual_qty": -3}],
         ) as mock_get_all:
             self.assertIsNone(_resolve_posted_cost(item, "Test Co", "USD"))

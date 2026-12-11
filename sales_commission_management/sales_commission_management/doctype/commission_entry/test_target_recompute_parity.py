@@ -1,5 +1,25 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+
+def _fake_get_meta(doctype=None, *args, **kwargs):
+    """Return a minimal meta stub safe for global frappe.get_meta patching.
+
+    The parity tests patch commission_entry.commission_entry.frappe.get_meta,
+    which mutates the shared frappe module object. Returning a single narrow
+    SimpleNamespace breaks unrelated get_meta() calls (e.g. Commission Plan
+    permission checks). This side_effect keeps non-target doctypes benign.
+    """
+    meta = MagicMock()
+    meta.name = doctype or "Commission Target Achievement"
+    meta.get_valid_columns.return_value = []
+    meta.get_table_fields.return_value = []
+    meta.high_permlevel_fields = []
+    if doctype == "Commission Target Achievement":
+        meta.has_field.side_effect = lambda f: f in {"attainment_status", "attainment_percentage"}
+    else:
+        meta.has_field.return_value = False
+    return meta
 
 from frappe.tests import IntegrationTestCase
 
@@ -153,7 +173,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
             ),
             patch(
                 "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta",
-                return_value=meta,
+                side_effect=_fake_get_meta,
             ),
         ]
 
@@ -315,7 +335,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value={"name": "POS-ROW-1", "parent": "POS-1", "item_code": "ITEM-1", "item_group": "All Item Groups", "net_amount": 1000, "base_net_amount": 1000, "qty": 1, "conversion_factor": 1, "uom": "Nos"}), \
              patch("sales_commission_management.sales_commission_management.target_performance._sum_outgoing_sle_cost", return_value=None), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
-             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta):
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", side_effect=_fake_get_meta):
             rows = compute_rows(self._base_filters())
             _recompute_one_period(self._period())
 
@@ -365,7 +385,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
-             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", side_effect=_fake_get_meta), \
              patch("erpnext.setup.utils.get_exchange_rate", return_value=1.1):
             rows = compute_rows(self._base_filters())
             _recompute_one_period(self._period())
@@ -413,7 +433,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value={"name": "POS-ROW-1", "parent": "POS-1", "item_code": "ITEM-1", "item_group": "All Item Groups", "net_amount": 1000, "base_net_amount": 1000, "qty": 1, "conversion_factor": 1, "uom": "Nos"}), \
              patch("sales_commission_management.sales_commission_management.target_performance._sum_outgoing_sle_cost", return_value=600), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
-             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta):
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", side_effect=_fake_get_meta):
             rows = compute_rows(self._base_filters())
             _recompute_one_period(self._period())
 
@@ -485,7 +505,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
-             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta):
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", side_effect=_fake_get_meta):
             rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-03-31"})
             _recompute_one_period(period)
 
@@ -524,7 +544,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry", return_value=[]), \
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
-             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", return_value=meta), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", side_effect=_fake_get_meta), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=RuntimeError("db fail")), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.log_error") as log_error, \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_traceback", return_value="trace"):
