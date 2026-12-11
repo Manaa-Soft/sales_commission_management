@@ -78,7 +78,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
             }
         )
         frappe.flags.ignore_links = True
@@ -110,7 +109,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertEqual(found, legacy.name)
@@ -149,7 +147,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             "collection_ratio": 100,
             "eligibility_delta": 10,
             "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
         }
         first = get_or_create_collection_event(dict(payload))
         second = get_or_create_collection_event(dict(payload))
@@ -234,8 +231,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "name": f"EV-{name}", "posting_date": "2026-01-15", "allocation_operation_id": "op-a",
                 "collection_source_key": "PE-1|R1|Sales Invoice|SINV-1|Collection",
                 "company_currency_allocation_delta": 1000,
-                "target_config_hash": "FIXED_HASH", "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
+                "is_reversal": 0,
             }]
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
@@ -329,9 +325,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                     "payment_reference": "REF-1",
                     "posting_date": "2026-01-15",
                     "company_currency_allocation_delta": 1000,
-                "target_config_hash": "FIXED_HASH",
                     "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
                 }
             ],
             "CE-B": [
@@ -344,9 +338,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                     "payment_reference": "REF-1",
                     "posting_date": "2026-01-15",
                     "company_currency_allocation_delta": 1000,
-                "target_config_hash": "FIXED_HASH",
                     "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
                 }
             ],
         }
@@ -420,7 +412,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 20,
                 "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
             }
         )
         frappe.flags.ignore_links = True
@@ -452,7 +443,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertNotEqual(event1, legacy.name)
@@ -480,7 +470,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertEqual(event1_retry, event1)
@@ -510,7 +499,6 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
-                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertNotEqual(event2, event1)
