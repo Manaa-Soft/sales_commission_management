@@ -25,7 +25,7 @@ Entries are appended at the top (newest first).
 - target_performance.py: removed bottom-of-file alias `resolve_posted_cost = _resolve_posted_cost` that overwrote the 19f5249 public numeric wrapper and caused recursion (`_resolve_posted_cost -> resolve_posted_cost -> ...`). `_resolve_posted_cost` now aliases the public wrapper; wrapper remains numeric/Error-raising compatibility contract over `resolve_posted_cost_result`.
 - tests/test_cost_resolver_unit.py: added 3 regression tests for 19f5249 changes — public wrapper returns resolved amount / raises on Error reason; missing cached Item `is_stock_item` falls back to DB value (non-stock path resolved) and fails closed on DB lookup error / missing stock flag; zero SO-linked DN incoming amount falls through to historical valuation (ERPNext parity).
 - Validation: `python -m py_compile` PASS for changed test/resolver files; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (Ran 15 tests, OK). Bench rerun still required on manaa-soft (pull latest branch first).
-- Commit: pending (feature/improvment_commission)
+- Commit: 92700a1 (feature/improvment_commission)
 
 ### 18:10 - Fix supplier payment handler integration test setup (naming_series names)
 - payout/test_supplier_payment.py (`TestSupplierPaymentHandler.setUp` and `test_multiple_settlements_same_pi_raises`): stop forcing `name` for naming_series doctypes (Commission Entry, Commission Settlement, Purchase Invoice, Payment Entry) and use the actual inserted document names. Fixes 6 bench ERRORs on manaa-soft (`LinkValidationError: Could not find Row #1: Commission Ledger Entry ...`) caused by autoname overriding forced names.
