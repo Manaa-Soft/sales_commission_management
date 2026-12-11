@@ -15,7 +15,7 @@ def _fake_get_meta(doctype=None, *args, **kwargs):
     meta.get_valid_columns.return_value = []
     meta.get_table_fields.return_value = []
     meta.high_permlevel_fields = []
-    if doctype == "Commission Target Achievement":
+    if doctype in ("Commission Target Achievement", "Commission Target"):
         meta.has_field.side_effect = lambda f: f in {"attainment_status", "attainment_percentage"}
     else:
         meta.has_field.return_value = False
