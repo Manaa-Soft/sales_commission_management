@@ -226,18 +226,10 @@ class TestCommissionEngine(IntegrationTestCase):
                 return []
             # New resolver uses ERPNext-style SLE stream (company/item/warehouse) and
             # resolves row identity by (voucher_type, voucher_no, voucher_detail_no).
+            # Stream is desc by posting_datetime/creation; previous row provides
+            # previous_stock_value (ERPNext Gross Profit parity).
             if (filters or {}).get("company") == "Test Co" and (filters or {}).get("item_code") == "ITEM-A":
                 return [
-                    {
-                        "name": "SLE-B",
-                        "voucher_type": "Sales Invoice",
-                        "voucher_no": "SINV-1",
-                        "voucher_detail_no": "SII-B",
-                        "stock_value_difference": -400,
-                        "actual_qty": -1,
-                        "posting_datetime": "2026-01-01 00:00:00",
-                        "creation": "2026-01-01 00:00:00",
-                    },
                     {
                         "name": "SLE-A",
                         "voucher_type": "Sales Invoice",
@@ -245,8 +237,42 @@ class TestCommissionEngine(IntegrationTestCase):
                         "voucher_detail_no": "SII-A",
                         "stock_value_difference": -600,
                         "actual_qty": -2,
+                        "stock_value": 400,
+                        "posting_datetime": "2026-01-02 00:00:00",
+                        "creation": "2026-01-02 00:00:01",
+                    },
+                    {
+                        "name": "SLE-PREV-A",
+                        "voucher_type": "Purchase Receipt",
+                        "voucher_no": "PR-1",
+                        "voucher_detail_no": "PRI-1",
+                        "stock_value_difference": 1000,
+                        "actual_qty": 5,
+                        "stock_value": 1000,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:02",
+                    },
+                    {
+                        "name": "SLE-B",
+                        "voucher_type": "Sales Invoice",
+                        "voucher_no": "SINV-1",
+                        "voucher_detail_no": "SII-B",
+                        "stock_value_difference": -400,
+                        "actual_qty": -1,
+                        "stock_value": 0,
                         "posting_datetime": "2026-01-01 00:00:00",
                         "creation": "2026-01-01 00:00:01",
+                    },
+                    {
+                        "name": "SLE-PREV-B",
+                        "voucher_type": "Purchase Receipt",
+                        "voucher_no": "PR-0",
+                        "voucher_detail_no": "PRI-0",
+                        "stock_value_difference": 400,
+                        "actual_qty": 2,
+                        "stock_value": 400,
+                        "posting_datetime": "2025-12-31 00:00:00",
+                        "creation": "2025-12-31 00:00:01",
                     },
                 ]
             return []
@@ -298,19 +324,10 @@ class TestCommissionEngine(IntegrationTestCase):
                 return []
             # SLE stream query is by company/item/warehouse; row identity is resolved
             # from the returned rows' (voucher_type, voucher_no, voucher_detail_no).
+            # Include previous-stock-value rows for ERPNext Gross Profit parity.
             if (filters or {}).get("company") == "Test Co" and (filters or {}).get("item_code") == "ITEM-A":
                 self.assertEqual(filters.get("warehouse"), "WH-1")
                 return [
-                    {
-                        "name": "SLE-B",
-                        "voucher_type": "Delivery Note",
-                        "voucher_no": "DN-1",
-                        "voucher_detail_no": "DNI-B",
-                        "stock_value_difference": -400,
-                        "actual_qty": -1,
-                        "posting_datetime": "2026-01-01 00:00:00",
-                        "creation": "2026-01-01 00:00:00",
-                    },
                     {
                         "name": "SLE-A",
                         "voucher_type": "Delivery Note",
@@ -318,8 +335,42 @@ class TestCommissionEngine(IntegrationTestCase):
                         "voucher_detail_no": "DNI-A",
                         "stock_value_difference": -600,
                         "actual_qty": -2,
+                        "stock_value": 400,
+                        "posting_datetime": "2026-01-02 00:00:00",
+                        "creation": "2026-01-02 00:00:01",
+                    },
+                    {
+                        "name": "SLE-PREV-A",
+                        "voucher_type": "Purchase Receipt",
+                        "voucher_no": "PR-1",
+                        "voucher_detail_no": "PRI-1",
+                        "stock_value_difference": 1000,
+                        "actual_qty": 5,
+                        "stock_value": 1000,
+                        "posting_datetime": "2026-01-01 00:00:00",
+                        "creation": "2026-01-01 00:00:02",
+                    },
+                    {
+                        "name": "SLE-B",
+                        "voucher_type": "Delivery Note",
+                        "voucher_no": "DN-1",
+                        "voucher_detail_no": "DNI-B",
+                        "stock_value_difference": -400,
+                        "actual_qty": -1,
+                        "stock_value": 0,
                         "posting_datetime": "2026-01-01 00:00:00",
                         "creation": "2026-01-01 00:00:01",
+                    },
+                    {
+                        "name": "SLE-PREV-B",
+                        "voucher_type": "Purchase Receipt",
+                        "voucher_no": "PR-0",
+                        "voucher_detail_no": "PRI-0",
+                        "stock_value_difference": 400,
+                        "actual_qty": 2,
+                        "stock_value": 400,
+                        "posting_datetime": "2025-12-31 00:00:00",
+                        "creation": "2025-12-31 00:00:01",
                     },
                 ]
             return []
