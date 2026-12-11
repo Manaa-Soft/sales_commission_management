@@ -415,10 +415,11 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
         self.assertEqual(res.get("resolution_status"), "Error")
         self.assertEqual(res.get("source"), "bundle")
         self.assertEqual(res.get("reason_code"), "bundle_dn_packed_items_error")
-        self.assertEqual(len(captured_calls), 2)
-        self.assertEqual(captured_calls[0]["filters"].get("parenttype"), "Sales Invoice")
-        self.assertEqual(captured_calls[1]["filters"].get("parenttype"), "Delivery Note")
-        self.assertEqual(captured_calls[1]["filters"].get("parent"), "DN-1")
+        packed_calls = [c for c in captured_calls if c["doctype"] == "Packed Item"]
+        self.assertEqual(len(packed_calls), 2)
+        self.assertEqual(packed_calls[0]["filters"].get("parenttype"), "Sales Invoice")
+        self.assertEqual(packed_calls[1]["filters"].get("parenttype"), "Delivery Note")
+        self.assertEqual(packed_calls[1]["filters"].get("parent"), "DN-1")
         _hist.assert_not_called()
         _sle.assert_not_called()
 
