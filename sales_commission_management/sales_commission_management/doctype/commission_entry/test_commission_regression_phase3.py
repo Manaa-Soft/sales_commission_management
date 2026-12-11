@@ -70,6 +70,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }
         )
         legacy.insert(ignore_permissions=True)
@@ -99,6 +100,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertEqual(found, legacy.name)
@@ -137,6 +139,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             "collection_ratio": 100,
             "eligibility_delta": 10,
             "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
         }
         first = get_or_create_collection_event(dict(payload))
         second = get_or_create_collection_event(dict(payload))
@@ -174,6 +177,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else [target] if dt == "Commission Target" else []), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else []), \
+            patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=[entry]), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -183,7 +187,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(0, 0)), \
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=None):
             rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31"})
-        self.assertEqual(rows[0]["status"], "Incomplete")
+        self.assertEqual(rows[0]["status"], "Not Started")
 
     def test_70_30_allocated_share_including_collected_net_sales(self):
         """70/30 allocation remains correct, including Collected Net Sales."""
@@ -215,12 +219,15 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             events[f"CE-{name}"] = [{
                 "name": f"EV-{name}", "posting_date": "2026-01-15", "allocation_operation_id": "op-a",
                 "collection_source_key": "PE-1|R1|Sales Invoice|SINV-1|Collection",
-                "company_currency_allocation_delta": 1000, "is_reversal": 0,
+                "company_currency_allocation_delta": 1000,
+                "target_config_hash": "FIXED_HASH", "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }]
 
         plan = SimpleNamespace(name="PLAN-1", plan_name="Plan 1", company="Test Co")
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else targets if dt == "Commission Target" else []), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_list", side_effect=lambda dt, *a, **k: ["PLAN-1"] if dt == "Commission Plan" else []), \
+            patch("sales_commission_management.sales_commission_management.target_progress._target_config_hash", return_value="FIXED_HASH"), \
             patch("sales_commission_management.sales_commission_management.target_performance._fetch_entries", return_value=entries), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_doc", return_value=plan), \
             patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=0), \
@@ -304,7 +311,9 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                     "payment_reference": "REF-1",
                     "posting_date": "2026-01-15",
                     "company_currency_allocation_delta": 1000,
+                "target_config_hash": "FIXED_HASH",
                     "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
                 }
             ],
             "CE-B": [
@@ -317,7 +326,9 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                     "payment_reference": "REF-1",
                     "posting_date": "2026-01-15",
                     "company_currency_allocation_delta": 1000,
+                "target_config_hash": "FIXED_HASH",
                     "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
                 }
             ],
         }
@@ -391,6 +402,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 20,
                 "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }
         )
         legacy.insert(ignore_permissions=True)
@@ -420,6 +432,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertNotEqual(event1, legacy.name)
@@ -447,6 +460,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertEqual(event1_retry, event1)
@@ -476,6 +490,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
                 "collection_ratio": 100,
                 "eligibility_delta": 10,
                 "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
             }
         )
         self.assertNotEqual(event2, event1)

@@ -649,6 +649,8 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             "party": self.supplier,
             "company": self.company,
             "posting_date": "2025-06-15",
+            "reference_no": "REF-001",
+            "reference_date": "2025-06-15",
             "paid_amount": 1000,
             "received_amount": 1000,
             "paid_from": self.bank_account,

@@ -458,7 +458,7 @@ class TestTargetRecomputeParity(IntegrationTestCase):
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(1000, 1000)), \
              patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=1000), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", return_value={"name": "POS-ROW-1", "parent": "POS-1", "item_code": "ITEM-1", "item_group": "All Item Groups", "net_amount": 1000, "base_net_amount": 1000, "qty": 1, "conversion_factor": 1, "uom": "Nos"}), \
-             patch("sales_commission_management.sales_commission_management.target_performance._sum_outgoing_sle_cost", return_value=600), \
+             patch("sales_commission_management.sales_commission_management.target_performance.resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 600.0, "source": "stock_ledger", "reason_code": None, "inputs": {}, "currency": "USD"}), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.set_value", side_effect=fake_set_value), \
              patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.get_meta", side_effect=_fake_get_meta):
             rows = compute_rows(self._base_filters())

@@ -255,7 +255,7 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
         )
         rows = self._run_compute([target], [entry])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["status"], "Incomplete")
+        self.assertEqual(rows[0]["status"], "Not Started")
         self.assertAlmostEqual(rows[0]["actual"], 0.0, places=2)
 
     def test_collected_net_sales_allocated_share_uses_beneficiary_allocation_pct(self):
@@ -282,7 +282,9 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
                         "allocation_operation_id": "op-1",
                         "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
                         "company_currency_allocation_delta": 1000,
+                "target_config_hash": "FIXED_HASH",
                         "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
                     }
                 ]
             },
@@ -316,7 +318,9 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
                         "allocation_operation_id": "op-1",
                         "collection_source_key": "PE-1|REF-1|Sales Invoice|SINV-1|Collection",
                         "company_currency_allocation_delta": 1000,
+                "target_config_hash": "FIXED_HASH",
                         "is_reversal": 0,
+                "target_config_hash": "FIXED_HASH",
                     }
                 ]
             },
