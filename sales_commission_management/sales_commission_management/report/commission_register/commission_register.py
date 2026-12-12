@@ -120,6 +120,38 @@ def get_columns():
             "options": "Company",
             "width": 120,
         },
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+        {
+            "fieldname": "transaction_currency",
+            "label": _("Transaction Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+        {
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+        {
+            "fieldname": "commission_currency",
+            "label": _("Commission Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
     ]
 
 
