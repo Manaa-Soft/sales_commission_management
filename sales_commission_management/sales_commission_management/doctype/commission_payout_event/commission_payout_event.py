@@ -3,7 +3,7 @@ import hashlib
 import json
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import flt, getdate, get_datetime
 from sales_commission_management.sales_commission_management.utils import currency_precision as _currency_precision
 
 
@@ -816,8 +816,19 @@ class CommissionPayoutEvent(Document):
         )
         if not db_values:
             return
+        meta = frappe.get_meta(self.doctype)
         for field in db_values:
-            if getattr(self, field, None) != db_values.get(field):
+            current_value = getattr(self, field, None)
+            stored_value = db_values.get(field)
+            df = meta.get_field(field)
+            fieldtype = df.fieldtype if df else None
+            if fieldtype == "Date":
+                current_value = getdate(current_value) if current_value not in (None, "") else None
+                stored_value = getdate(stored_value) if stored_value not in (None, "") else None
+            elif fieldtype == "Datetime":
+                current_value = get_datetime(current_value) if current_value not in (None, "") else None
+                stored_value = get_datetime(stored_value) if stored_value not in (None, "") else None
+            if current_value != stored_value:
                 frappe.throw(
                     _("Commission Payout Event field '{0}' cannot be changed after creation.").format(field)
                 )
