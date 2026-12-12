@@ -26,6 +26,13 @@ def get_columns():
             "width": 140,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "beneficiary",
             "label": _("Beneficiary"),
             "fieldtype": "Data",
@@ -83,6 +90,8 @@ def get_data(filters):
             "sales_person",
             "sales_partner",
             "beneficiary_type",
+            "company",
+            "commission_currency",
             "total_payable",
             "total_paid",
             "outstanding",
@@ -100,7 +109,10 @@ def get_data(filters):
         data.append(
             {
                 "settlement": r.name,
+                "company": r.company,
                 "beneficiary": r.sales_person or r.sales_partner,
+                "commission_currency": r.commission_currency,
+                "currency": r.commission_currency,
                 "payable": flt(payable, 2),
                 "settled": flt(settled, 2),
                 "variance": flt(variance, 2),

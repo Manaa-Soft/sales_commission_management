@@ -107,6 +107,7 @@ def get_data(filters):
             "period_from",
             "period_to",
             "accrual_date",
+            "accounting_currency",
             "total_amount",
             "status",
             "journal_entry",

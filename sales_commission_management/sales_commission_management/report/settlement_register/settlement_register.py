@@ -138,6 +138,7 @@ def get_data(filters):
             "period_from",
             "period_to",
             "settlement_method",
+            "commission_currency",
             "total_payable",
             "total_paid",
             "outstanding",
@@ -156,6 +157,8 @@ def get_data(filters):
                 "name": r.name,
                 "company": r.company,
                 "beneficiary_type": r.beneficiary_type,
+                "commission_currency": r.commission_currency,
+                "currency": r.commission_currency,
                 "beneficiary": r.beneficiary
                 or r.sales_person
                 or r.sales_partner
@@ -163,6 +166,7 @@ def get_data(filters):
                 "period_from": r.period_from,
                 "period_to": r.period_to,
                 "settlement_method": r.settlement_method,
+                "commission_currency": r.commission_currency,
                 "total_payable": flt(r.total_payable, 2),
                 "total_paid": flt(r.total_paid, 2),
                 "outstanding": flt(r.outstanding, 2),
