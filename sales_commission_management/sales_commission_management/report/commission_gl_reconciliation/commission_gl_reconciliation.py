@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt, getdate, nowdate
 
@@ -13,8 +14,8 @@ def execute(filters=None):
     columns = get_columns()
     data = get_data(filters)
     for _row in (data or []):
-        if isinstance(_row, dict):
-            _row['currency'] = (_row.get('commission_currency') or _row.get('company_currency') or _row.get('transaction_currency') or (frappe.get_cached_value('Company', _row.get('company') or (filters or {}).get('company'), 'default_currency') if (_row.get('company') or (filters or {}).get('company')) else None) or (filters or {}).get('currency') or 'USD')
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return columns, data
 
 

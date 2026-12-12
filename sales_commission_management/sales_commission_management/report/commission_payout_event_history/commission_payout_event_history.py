@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,5 +12,99 @@ def execute(filters=None):
     _cols = get_columns()
     _data = get_data(filters)
     for _row in (_data or []):
-        if isinstance(_row, dict):
-            _row['currency'] = (_row.get('commission_currency') or _row.get('company_currency') or _row.get('transaction_currency') or (frappe.get_cached_value('Company', _row.get('company') or (filters or {}).get('company'), 'default_currency') if (_row.get('company') or (filters or {}).get('company')) else None) or (filters or {}).get('currency') or 'USD')
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _row['currency'] = resolve_currency(filters, _row.get('company'))
+    return _cols, _data
+
+
+def get_columns():
+    return [
+        {"fieldname": "event", "label": _("Payout Event"), "fieldtype": "Link",
+         "options": "Commission Payout Event", "width": 160},
+        {"fieldname": "settlement", "label": _("Settlement"), "fieldtype": "Link",
+         "options": "Commission Settlement", "width": 150},
+        {"fieldname": "event_type", "label": _("Event Type"), "fieldtype": "Data", "width": 130},
+        {"fieldname": "posting_date", "label": _("Posting Date"), "fieldtype": "Date", "width": 110},
+        {"fieldname": "source_doctype", "label": _("Source DocType"), "fieldtype": "Data", "width": 130},
+        {"fieldname": "source_name", "label": _("Source"), "fieldtype": "Dynamic Link",
+         "options": "source_doctype", "width": 150},
+        {"fieldname": "settlement_amount", "label": _("Settlement Amount"), "fieldtype": "Currency", "options": "currency", "width": 130},
+        {"fieldname": "commission_amount", "label": _("Commission Amount"), "fieldtype": "Currency", "options": "currency", "width": 130},
+        {"fieldname": "evidence_level", "label": _("Evidence Level"), "fieldtype": "Data", "width": 140},
+        {"fieldname": "reversal_of", "label": _("Reversal Of"), "fieldtype": "Link",
+         "options": "Commission Payout Event", "width": 150},
+        {"fieldname": "recovery_of", "label": _("Recovery Of"), "fieldtype": "Link",
+         "options": "Commission Payout Event", "width": 150},
+        {"fieldname": "remarks", "label": _("Remarks"), "fieldtype": "Data", "width": 200},
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
+    ]
+
+
+def get_data(filters):
+    flt_filters = {"docstatus": 1}
+    if filters.get("settlement"):
+        flt_filters["settlement"] = filters["settlement"]
+    if filters.get("company"):
+        # resolve via settlement's company
+        pass
+    if filters.get("event_type"):
+        flt_filters["event_type"] = filters["event_type"]
+
+    rows = frappe.get_list(
+        "Commission Payout Event",
+        filters=flt_filters,
+        fields=[
+            "name",
+            "settlement",
+            "event_type",
+            "posting_date",
+            "source_doctype",
+            "source_name",
+            "settlement_amount",
+            "commission_amount",
+            "evidence_level",
+            "reversal_of",
+            "recovery_of",
+            "remarks",
+        ],
+        order_by="posting_date desc, name desc",
+        limit_page_length=0,
+    )
+
+    # Company filter applied via settlement lookup.
+    company = filters.get("company")
+    if company:
+        allowed = set(
+            r.name for r in frappe.get_list(
+                "Commission Settlement", filters={"company": company}, fields=["name"]
+            )
+        )
+        rows = [r for r in rows if r.settlement in allowed]
+
+    data = []
+    for r in rows:
+        data.append(
+            {
+                "event": r.name,
+                "settlement": r.settlement,
+                "event_type": r.event_type,
+                "posting_date": r.posting_date,
+                "source_doctype": r.source_doctype,
+                "source_name": r.source_name,
+                "settlement_amount": flt(r.settlement_amount, 2),
+                "commission_amount": flt(r.commission_amount, 2),
+                "evidence_level": r.evidence_level,
+                "reversal_of": r.reversal_of,
+                "recovery_of": r.recovery_of,
+                "remarks": r.remarks,
+            }
+        )
+    return data

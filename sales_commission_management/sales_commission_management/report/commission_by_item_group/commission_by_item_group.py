@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,5 +12,136 @@ def execute(filters=None):
     _cols = get_columns()
     _data = get_data(filters)
     for _row in (_data or []):
-        if isinstance(_row, dict):
-            _row['currency'] = (_row.get('commission_currency') or _row.get('company_currency') or _row.get('transaction_currency') or (frappe.get_cached_value('Company', _row.get('company') or (filters or {}).get('company'), 'default_currency') if (_row.get('company') or (filters or {}).get('company')) else None) or (filters or {}).get('currency') or 'USD')
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _row['currency'] = resolve_currency(filters, _row.get('company'))
+    return _cols, _data
+
+
+def get_columns():
+    return [
+        {
+            "fieldname": "item_group",
+            "label": _("Item Group"),
+            "fieldtype": "Link",
+            "options": "Item Group",
+            "width": 160,
+        },
+        {"fieldname": "qty", "label": _("Qty"), "fieldtype": "Float", "width": 80},
+        {
+            "fieldname": "commission_basis",
+            "label": _("Basis"),
+            "fieldtype": "Data",
+            "width": 100,
+        },
+        {
+            "fieldname": "commission_rate",
+            "label": _("Rate %"),
+            "fieldtype": "Percent",
+            "width": 80,
+        },
+        {
+            "fieldname": "total_basis",
+            "label": _("Total Basis"),
+            "fieldtype": "Currency",
+            "options": "currency",
+            "width": 120,
+        },
+        {
+            "fieldname": "total_commission",
+            "label": _("Total Commission"),
+            "fieldtype": "Currency",
+            "options": "currency",
+            "width": 130,
+        },
+        {
+            "fieldname": "pct_of_total",
+            "label": _("% of Total"),
+            "fieldtype": "Percent",
+            "width": 90,
+        },
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
+    ]
+
+
+def get_data(filters):
+    flt_filters = {"docstatus": 1}
+    if filters.get("company"):
+        flt_filters["company"] = filters["company"]
+    if filters.get("from_date"):
+        flt_filters["posting_date"] = [">=", filters["from_date"]]
+    if filters.get("to_date"):
+        if "posting_date" in flt_filters and isinstance(
+            flt_filters["posting_date"], list
+        ):
+            flt_filters["posting_date"] = [
+                "between",
+                [filters["from_date"], filters["to_date"]],
+            ]
+        else:
+            flt_filters["posting_date"] = ["<=", filters["to_date"]]
+    if filters.get("item_group"):
+        flt_filters["item_group"] = filters["item_group"]
+
+    rows = frappe.get_list(
+        "Commission Entry",
+        filters=flt_filters,
+        fields=[
+            "item_group",
+            "source_name",
+            "source_row",
+            "event_type",
+            "source_qty",
+            "commission_basis",
+            "commission_rate",
+            "company_basis_amount",
+            "earned_commission",
+        ],
+        limit_page_length=0,
+    )
+
+    agg = {}
+    seen_sales = set()
+    for r in rows:
+        key = r.item_group or _("(none)")
+        a = agg.setdefault(
+            key,
+            {
+                "item_group": r.item_group,
+                "qty": 0.0,
+                "basis": r.commission_basis,
+                "rate": flt(r.commission_rate),
+                "total_basis": 0.0,
+                "total_commission": 0.0,
+            },
+        )
+        sales_key = (r.source_name, r.source_row, r.event_type)
+        if sales_key not in seen_sales:
+            seen_sales.add(sales_key)
+            a["qty"] += flt(r.source_qty)
+            a["total_basis"] += flt(r.company_basis_amount)
+        a["total_commission"] += flt(r.earned_commission)
+
+    grand = sum(a["total_commission"] for a in agg.values()) or 1.0
+    data = []
+    for a in agg.values():
+        data.append(
+            {
+                "item_group": a["item_group"],
+                "qty": flt(a["qty"], 2),
+                "commission_basis": a["basis"],
+                "commission_rate": a["rate"],
+                "total_basis": flt(a["total_basis"], 2),
+                "total_commission": flt(a["total_commission"], 2),
+                "pct_of_total": flt(a["total_commission"] / grand * 100.0, 2),
+            }
+        )
+    data.sort(key=lambda d: d["total_commission"], reverse=True)
+    return data
