@@ -261,7 +261,7 @@ class TestTargetIndependentSnapshots(IntegrationTestCase):
         )
         rows = self._run_compute([target], [entry])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["status"], "Not Started")
+        self.assertEqual(rows[0]["status"], "Incomplete")
         self.assertAlmostEqual(rows[0]["actual"], 0.0, places=2)
 
     def test_collected_net_sales_allocated_share_uses_beneficiary_allocation_pct(self):

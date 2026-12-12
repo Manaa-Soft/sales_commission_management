@@ -212,6 +212,7 @@ class TestCommissionApi(IntegrationTestCase):
             u = frappe.get_doc(
                 {
                     "doctype": "User",
+                    "name": user,
                     "email": user,
                     "first_name": "Test",
                     "last_name": "SP",
