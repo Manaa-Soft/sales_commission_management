@@ -97,6 +97,15 @@ def get_columns():
             "options": "settlement_document_type",
             "width": 140,
         },
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 

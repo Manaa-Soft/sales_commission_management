@@ -36,6 +36,15 @@ def get_columns():
         {"fieldname": "recovery_of", "label": _("Recovery Of"), "fieldtype": "Link",
          "options": "Commission Payout Event", "width": 150},
         {"fieldname": "remarks", "label": _("Remarks"), "fieldtype": "Data", "width": 200},
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 

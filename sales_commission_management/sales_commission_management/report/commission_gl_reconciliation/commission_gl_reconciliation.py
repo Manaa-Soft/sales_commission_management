@@ -55,6 +55,15 @@ def get_columns():
             "options": "currency",
             "width": 140,
         },
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 

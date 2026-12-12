@@ -59,6 +59,15 @@ def get_columns():
             "fieldtype": "Percent",
             "width": 90,
         },
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 

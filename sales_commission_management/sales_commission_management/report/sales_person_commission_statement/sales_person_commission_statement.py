@@ -81,6 +81,15 @@ def get_columns():
             "fieldtype": "Data",
             "width": 100,
         },
+        {
+            "fieldname": "currency",
+            "label": _("Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 
