@@ -317,10 +317,6 @@ class TestPayoutLifecycle(IntegrationTestCase):
             ("`tabCommission Settlement`", ("settlement",)),
             ("`tabCommission Entry`", ("commission_entry",)),
             ("`tabSales Invoice`", ("sales_invoice",)),
-            ("`tabSupplier`", ("supplier",)),
-            ("`tabCustomer`", ("customer",)),
-            ("`tabSales Person`", ("sales_person",)),
-            ("`tabCompany`", ("company",)),
         ]
         for table, attrs in _sql_deletes:
             for attr in attrs:
