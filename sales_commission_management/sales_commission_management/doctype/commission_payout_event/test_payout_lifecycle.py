@@ -313,10 +313,6 @@ class TestPayoutLifecycle(IntegrationTestCase):
         # to avoid cancel/link checks blocking cleanup in concurrency tests.
         _sql_deletes = [
             ("`tabPayment Entry`", ("other_payment_entry", "payment_entry")),
-            ("`tabPurchase Invoice`", ("other_purchase_invoice", "purchase_invoice")),
-            ("`tabCommission Settlement`", ("settlement",)),
-            ("`tabCommission Entry`", ("commission_entry",)),
-            ("`tabSales Invoice`", ("sales_invoice",)),
         ]
         for table, attrs in _sql_deletes:
             for attr in attrs:
