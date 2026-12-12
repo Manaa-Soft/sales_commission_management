@@ -8,7 +8,13 @@ from frappe.utils import flt
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    for _row in (_data or []):
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _comp = _row.get('company') or (filters or {}).get('company')
+            _row['currency'] = (frappe.get_cached_value('Company', _comp, 'default_currency') if _comp else None) or (filters or {}).get('currency') or 'USD'
+    return _cols, _data
 
 
 def get_columns():
@@ -22,8 +28,8 @@ def get_columns():
         {"fieldname": "source_doctype", "label": _("Source DocType"), "fieldtype": "Data", "width": 130},
         {"fieldname": "source_name", "label": _("Source"), "fieldtype": "Dynamic Link",
          "options": "source_doctype", "width": 150},
-        {"fieldname": "settlement_amount", "label": _("Settlement Amount"), "fieldtype": "Currency", "width": 130},
-        {"fieldname": "commission_amount", "label": _("Commission Amount"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "settlement_amount", "label": _("Settlement Amount"), "fieldtype": "Currency", "options": "currency", "width": 130},
+        {"fieldname": "commission_amount", "label": _("Commission Amount"), "fieldtype": "Currency", "options": "currency", "width": 130},
         {"fieldname": "evidence_level", "label": _("Evidence Level"), "fieldtype": "Data", "width": 140},
         {"fieldname": "reversal_of", "label": _("Reversal Of"), "fieldtype": "Link",
          "options": "Commission Payout Event", "width": 150},

@@ -12,6 +12,10 @@ def execute(filters=None):
     filters = filters or {}
     columns = get_columns()
     data = get_data(filters)
+    for _row in (data or []):
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _comp = _row.get('company') or (filters or {}).get('company')
+            _row['currency'] = (frappe.get_cached_value('Company', _comp, 'default_currency') if _comp else None) or (filters or {}).get('currency') or 'USD'
     return columns, data
 
 
@@ -34,18 +38,21 @@ def get_columns():
             "fieldname": "gl_balance",
             "label": _("GL Balance (as of To Date)"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 160,
         },
         {
             "fieldname": "subledger_amount",
             "label": _("Subledger Amount (as of To Date)"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 180,
         },
         {
             "fieldname": "difference",
             "label": _("Difference"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 140,
         },
     ]

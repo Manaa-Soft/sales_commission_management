@@ -14,6 +14,10 @@ def execute(filters=None):
     filters = filters or {}
     columns = get_columns()
     data = get_data(filters)
+    for _row in (data or []):
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _comp = _row.get('company') or (filters or {}).get('company')
+            _row['currency'] = (frappe.get_cached_value('Company', _comp, 'default_currency') if _comp else None) or (filters or {}).get('currency') or 'USD'
     return columns, data
 
 
@@ -35,48 +39,56 @@ def get_columns():
             "fieldname": "earned",
             "label": _("Earned"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 110,
         },
         {
             "fieldname": "payable_eligible",
             "label": _("Payable Eligible"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 120,
         },
         {
             "fieldname": "paid",
             "label": _("Paid"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 100,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 110,
         },
         {
             "fieldname": "bucket_0_30",
             "label": _("0-30 Days"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 100,
         },
         {
             "fieldname": "bucket_31_60",
             "label": _("31-60 Days"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 100,
         },
         {
             "fieldname": "bucket_61_90",
             "label": _("61-90 Days"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 100,
         },
         {
             "fieldname": "bucket_90_plus",
             "label": _("90+ Days"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 100,
         },
     ]

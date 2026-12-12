@@ -15,7 +15,13 @@ from sales_commission_management.sales_commission_management.utils import (
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    for _row in (_data or []):
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _comp = _row.get('company') or (filters or {}).get('company')
+            _row['currency'] = (frappe.get_cached_value('Company', _comp, 'default_currency') if _comp else None) or (filters or {}).get('currency') or 'USD'
+    return _cols, _data
 
 
 def get_columns():
@@ -26,11 +32,11 @@ def get_columns():
          "options": "Company", "width": 140},
         {"fieldname": "beneficiary", "label": _("Beneficiary"), "fieldtype": "Data", "width": 140},
         {"fieldname": "currency", "label": _("Currency"), "fieldtype": "Data", "width": 80},
-        {"fieldname": "original_commission", "label": _("Original Commission"), "fieldtype": "Currency", "width": 130},
-        {"fieldname": "net_entitlement", "label": _("Net Entitlement"), "fieldtype": "Currency", "width": 130},
-        {"fieldname": "net_paid", "label": _("Net Paid"), "fieldtype": "Currency", "width": 120},
-        {"fieldname": "net_recovered", "label": _("Net Recovered"), "fieldtype": "Currency", "width": 120},
-        {"fieldname": "outstanding_recovery", "label": _("Outstanding Recovery"), "fieldtype": "Currency", "width": 140},
+        {"fieldname": "original_commission", "label": _("Original Commission"), "fieldtype": "Currency", "options": "currency", "width": 130},
+        {"fieldname": "net_entitlement", "label": _("Net Entitlement"), "fieldtype": "Currency", "options": "currency", "width": 130},
+        {"fieldname": "net_paid", "label": _("Net Paid"), "fieldtype": "Currency", "options": "currency", "width": 120},
+        {"fieldname": "net_recovered", "label": _("Net Recovered"), "fieldtype": "Currency", "options": "currency", "width": 120},
+        {"fieldname": "outstanding_recovery", "label": _("Outstanding Recovery"), "fieldtype": "Currency", "options": "currency", "width": 140},
     ]
 
 

@@ -8,7 +8,13 @@ from frappe.utils import flt
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    for _row in (_data or []):
+        if isinstance(_row, dict) and 'currency' not in _row:
+            _comp = _row.get('company') or (filters or {}).get('company')
+            _row['currency'] = (frappe.get_cached_value('Company', _comp, 'default_currency') if _comp else None) or (filters or {}).get('currency') or 'USD'
+    return _cols, _data
 
 
 def get_columns():
@@ -30,18 +36,21 @@ def get_columns():
             "fieldname": "earned",
             "label": _("Earned"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 110,
         },
         {
             "fieldname": "paid",
             "label": _("Paid"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 100,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
+            "options": "currency",
             "width": 110,
         },
         {
