@@ -225,6 +225,7 @@ def get_data(filters):
         _tg = a["total_gp"]
         print("DEBUG tc:", _tc, "tg:", _tg, file=__import__("sys").stderr)
         pct = (_tc / _tg * 100.0) if _tg else 0.0
+        print("DEBUG flt module:", flt.__module__, flt.__name__, file=__import__("sys").stderr)
         _tc_flt = flt(_tc, 2)
         _tg_flt = flt(_tg, 2)
         print("DEBUG tc_flt:", _tc_flt, "tg_flt:", _tg_flt, file=__import__("sys").stderr)
