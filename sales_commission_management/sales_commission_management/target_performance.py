@@ -1750,7 +1750,13 @@ def _target_progress_cutover_date():
         )
     if raw is None or not str(raw).strip():
         return None
-    return getdate(raw)
+    parsed = getdate(raw)
+    # Treat the Frappe "empty date" sentinel (0001-01-01) as unconfigured
+    # so that targets fall back to the legacy aggregation path instead of
+    # being routed through the event-ledger with an invalid cutover.
+    if parsed is None or parsed.year <= 1:
+        return None
+    return parsed
 
 
 def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
