@@ -33,6 +33,13 @@ def get_columns():
             "width": 140,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "earned",
             "label": _("Earned"),
             "fieldtype": "Currency",
@@ -218,5 +225,5 @@ def get_data(filters):
                 "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
             }
         )
-    data.sort(key=lambda d: d["outstanding"], reverse=True)
+    data.sort(key=lambda d: -(d.get("outstanding") or 0.0))
     return data

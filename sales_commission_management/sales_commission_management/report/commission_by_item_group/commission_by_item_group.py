@@ -23,6 +23,13 @@ def get_columns():
             "options": "Item Group",
             "width": 160,
         },
+        {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
         {"fieldname": "qty", "label": _("Qty"), "fieldtype": "Float", "width": 80},
         {
             "fieldname": "commission_basis",

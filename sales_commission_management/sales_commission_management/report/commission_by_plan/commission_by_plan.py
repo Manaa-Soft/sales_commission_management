@@ -24,6 +24,13 @@ def get_columns():
             "width": 160,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "invoices",
             "label": _("Invoices"),
             "fieldtype": "Int",
@@ -49,6 +56,12 @@ def get_columns():
             "fieldtype": "Currency",
             "options": "company_currency",
             "width": 110,
+        },
+        {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
         },
         {
             "fieldname": "pct_of_gp",
@@ -91,6 +104,9 @@ def get_data(filters):
         fields=[
             "plan",
             "sales_invoice",
+            "source_name",
+            "source_row",
+            "event_type",
             "commission_currency",
             "company",
             "company_currency",
@@ -120,6 +136,7 @@ def get_data(filters):
                 "basis": 0.0,
                 "gp": 0.0,
                 "fx_complete": True,
+                "basis_sources": set(),
             },
         )
         a["invoices"].add(r.sales_invoice)
@@ -133,7 +150,10 @@ def get_data(filters):
             a["paid"] += paid
             a["outstanding"] += outstanding
         if r.commission_basis == "Gross Profit":
-            a["basis"] += flt(r.company_basis_amount)
+            basis_key = (r.source_name, r.source_row, r.event_type)
+            if basis_key not in a["basis_sources"]:
+                a["basis_sources"].add(basis_key)
+                a["basis"] += flt(r.company_basis_amount)
 
     data = []
     for a in agg.values():
@@ -152,5 +172,5 @@ def get_data(filters):
                 "pct_of_gp": flt(pct, 2) if a["fx_complete"] else None,
             }
         )
-    data.sort(key=lambda d: d["earned"], reverse=True)
+    data.sort(key=lambda d: -(d.get("earned") or 0.0))
     return data
