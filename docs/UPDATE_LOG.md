@@ -18,6 +18,15 @@ Entries are appended at the top (newest first).
 
 ---
 
+## 2026-12-12
+
+### 04:30 - Fix cutover date sentinel causing event-ledger routing
+- `target_performance._target_progress_cutover_date`: treat Frappe's empty-date sentinel (`0001-01-01`) as unconfigured so targets fall back to legacy aggregation instead of being routed through the event-ledger path with an invalid cutover. Fixes `test_commission_regression_phase3` dedup test (actual was 0.0).
+- Validation: targeted VM rerun PASS (`test_commission_regression_phase3`: 7 tests OK).
+- Commit: 6edd87c (feature/improvment_commission)
+
+---
+
 ## 2026-12-11
 
 ### 23:05 - Fix target-scope query and test fixtures from full bench run
