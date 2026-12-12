@@ -145,5 +145,6 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
         import frappe as _f
         _f.log_error("DEBUG POS A: %s" % _ra, "dbg")
         _f.log_error("DEBUG POS B: %s" % _rb, "dbg")
+        self.assertEqual(_ra.get("resolution_status"), "Resolved", msg="A=%s" % _ra)
         self.assertEqual(flt(cost_a, 2), 100.0)
         self.assertEqual(flt(cost_b, 2), 250.0)
