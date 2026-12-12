@@ -20,6 +20,14 @@ Entries are appended at the top (newest first).
 
 ## 2026-12-12
 
+### 09:00 - Fix POS COGS SLE resolver and remaining test failures
+- `target_performance._resolve_outgoing_sle_cost`: add stock_value_difference fallback when previous_stock_value is falsy (first outgoing entries / POS invoices).
+- `target_performance._get_sle_stream`: fetch `stock_value_difference` field.
+- `api._resolve_sales_person_scope`: resolve linked Sales Person via User name (not just email) for sites with random User autoname.
+- Tests: POS COGS integration SLE chain setup, payout bank account leaf creation, snapshot/parity expectations, config-hash correction eligibility.
+- Validation: targeted VM reruns PASS (commission_entry 22, phase3 7, snapshots 8, parity 14, progress bucket 38, POS COGS 2, API 6, payout lifecycle 1).
+- Commit: (see git log)
+
 ### 04:30 - Fix cutover date sentinel causing event-ledger routing
 - `target_performance._target_progress_cutover_date`: treat Frappe's empty-date sentinel (`0001-01-01`) as unconfigured so targets fall back to legacy aggregation instead of being routed through the event-ledger path with an invalid cutover. Fixes `test_commission_regression_phase3` dedup test (actual was 0.0).
 - Validation: targeted VM rerun PASS (`test_commission_regression_phase3`: 7 tests OK).
