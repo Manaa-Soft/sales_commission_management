@@ -24,6 +24,13 @@ def get_columns():
             "width": 160,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "sales",
             "label": _("Sales"),
             "fieldtype": "Currency",
@@ -248,5 +255,5 @@ def get_data(filters):
                 "cost_reason": ", ".join(sorted(a.get("cost_reasons") or [])) or None,
             }
         )
-    data.sort(key=lambda d: d["gp"], reverse=True)
+    data.sort(key=lambda d: (d.get("company") or "", d.get("company_currency") or "", -(d.get("gp") or 0.0)))
     return data

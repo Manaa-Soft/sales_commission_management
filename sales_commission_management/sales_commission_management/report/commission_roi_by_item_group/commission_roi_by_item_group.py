@@ -24,6 +24,13 @@ def get_columns():
             "width": 160,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "sales",
             "label": _("Sales"),
             "fieldtype": "Currency",
@@ -155,5 +162,5 @@ def get_data(filters):
                 "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
             }
         )
-    data.sort(key=lambda d: d["roi"], reverse=True)
+    data.sort(key=lambda d: -(d.get("roi") or 0.0))
     return data
