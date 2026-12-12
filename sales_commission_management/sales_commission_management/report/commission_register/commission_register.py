@@ -291,7 +291,7 @@ def get_data(filters):
                 "currency": r.company_currency,
                 "company_currency": r.company_currency,
                 "commission_currency": r.commission_currency,
-                "transaction_currency": r.transaction_currency,
+                "transaction_currency": transaction_currency,
                 "transaction_basis_amount": r.transaction_basis_amount,
                 "earned_commission_transaction": commission_transaction,
             }

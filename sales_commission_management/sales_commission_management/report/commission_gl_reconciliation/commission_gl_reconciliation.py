@@ -38,26 +38,26 @@ def get_columns():
             "fieldname": "gl_balance",
             "label": _("GL Balance (as of To Date)"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 160,
         },
         {
             "fieldname": "subledger_amount",
             "label": _("Subledger Amount (as of To Date)"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 180,
         },
         {
             "fieldname": "difference",
             "label": _("Difference"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 140,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -628,6 +628,10 @@ def get_data(filters):
     if not to_date:
         to_date = nowdate()
 
+    company_currency = frappe.get_cached_value("Company", company, "default_currency")
+    if not company_currency:
+        frappe.throw(_("Company default currency is not configured."))
+
     data = []
 
     settings = _settings()
@@ -653,6 +657,7 @@ def get_data(filters):
         data.append(
             {
                 "account": acct,
+                "company_currency": company_currency,
                 "description": _("Accrued commission liability"),
                 "gl_balance": flt(gl, 2),
                 "subledger_amount": flt(sub, 2),
@@ -667,6 +672,7 @@ def get_data(filters):
         data.append(
             {
                 "account": acct,
+                "company_currency": company_currency,
                 "description": _("Commission payable"),
                 "gl_balance": flt(gl, 2),
                 "subledger_amount": flt(sub, 2),
@@ -678,6 +684,7 @@ def get_data(filters):
         data.append(
             {
                 "account": None,
+                "company_currency": company_currency,
                 "description": _("No commission accounts configured"),
                 "gl_balance": 0.0,
                 "subledger_amount": 0.0,
