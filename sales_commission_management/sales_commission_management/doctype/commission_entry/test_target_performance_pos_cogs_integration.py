@@ -111,15 +111,17 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
         frappe.db.delete("Stock Ledger Entry", {"voucher_no": pos_name})
 
         _cumulative = 0
+        _t = 0
         for row, cost in ((row_a, -100), (row_b, -250)):
             _cumulative += cost
+            _t += 1
             sle = frappe.get_doc(
                 {
                     "doctype": "Stock Ledger Entry",
                     "item_code": item_code,
                     "warehouse": warehouse,
                     "posting_date": nowdate(),
-                    "posting_time": "00:00:00",
+                    "posting_time": "00:00:%02d" % _t,
                     "voucher_type": "POS Invoice",
                     "voucher_no": pos_name,
                     "voucher_detail_no": row,
