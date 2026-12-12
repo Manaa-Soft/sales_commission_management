@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 
 
@@ -10,9 +9,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -54,7 +50,7 @@ def get_columns():
             "fieldname": "total_amount",
             "label": _("Total Amount"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "accounting_currency",
             "width": 120,
         },
         {
@@ -71,8 +67,8 @@ def get_columns():
             "width": 140,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "accounting_currency",
+            "label": _("Accounting Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -108,6 +104,7 @@ def get_data(filters):
             "period_from",
             "period_to",
             "accrual_date",
+            "accounting_currency",
             "total_amount",
             "status",
             "journal_entry",

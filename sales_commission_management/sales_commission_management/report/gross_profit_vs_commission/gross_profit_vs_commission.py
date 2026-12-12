@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +11,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -27,24 +24,31 @@ def get_columns():
             "width": 160,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "sales",
             "label": _("Sales"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "cogs",
             "label": _("COGS"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "gp",
             "label": _("Gross Profit"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
@@ -57,7 +61,7 @@ def get_columns():
             "fieldname": "commission",
             "label": _("Commission"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
@@ -65,6 +69,12 @@ def get_columns():
             "label": _("Commission % of GP"),
             "fieldtype": "Percent",
             "width": 130,
+        },
+        {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 150,
         },
         {
             "fieldname": "cost_source",
@@ -85,8 +95,8 @@ def get_columns():
             "width": 180,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -120,6 +130,8 @@ def get_data(filters):
         filters=flt_filters,
         fields=[
             "item_group",
+            "company",
+            "company_currency",
             "source_row",
             "source_doctype",
             "source_name",
@@ -140,7 +152,7 @@ def get_data(filters):
         sr = r.source_row
         sdt = r.source_doctype or "Sales Invoice"
         sn = r.source_name
-        key = (sdt, sn, sr)
+        key = (r.company, sdt, sn, sr)
         if sr and key not in source_sales:
             base_net = None
             item_dt = "POS Invoice Item" if sdt == "POS Invoice" else "Sales Invoice Item"
@@ -166,17 +178,18 @@ def get_data(filters):
     agg = {}
     seen_gp_keys = set()
     for r in rows:
-        key = (r.item_group or _("(none)"), r.commission_currency)
+        key = (r.item_group or _("(none)"), r.company, r.company_currency)
         a = agg.setdefault(
             key,
             {
                 "item_group": r.item_group,
+                "company": r.company,
+                "company_currency": r.company_currency,
                 "sales": 0.0,
                 "cogs": 0.0,
                 "gp": 0.0,
-                "commission": 0.0,
                 "commission_company": 0.0,
-                "commission_currency": r.commission_currency,
+                "fx_complete": True,
                 "sales_keys": set(),
                 "gp_keys": set(),
                 "cost_sources": set(),
@@ -184,11 +197,19 @@ def get_data(filters):
                 "cost_reasons": set(),
             },
         )
-        # Commission is summed across all beneficiaries.
-        a["commission"] += flt(r.earned_commission)
-        a["commission_company"] += flt(r.earned_commission) * flt(r.commission_to_company_rate)
+        # Commission is summed across all beneficiaries after conversion into
+        # the same company currency used by the gross-profit amounts.
+        commission_company = convert_to_company_currency(
+            r.earned_commission, r.commission_to_company_rate,
+            r.commission_currency, r.company_currency
+        )
+        if commission_company is None:
+            a["fx_complete"] = False
+        else:
+            a["commission_company"] += commission_company
         src_key = (
-            getattr(r, "source_doctype", None),
+            getattr(r, "company", None),
+            getattr(r, "source_doctype", None) or "Sales Invoice",
             getattr(r, "source_name", None),
             r.source_row,
         )
@@ -223,13 +244,16 @@ def get_data(filters):
                 "cogs": flt(cogs, 2),
                 "gp": flt(gp, 2),
                 "gp_pct": flt(gp_pct, 2),
-                "commission": flt(a["commission"], 2),
-                "commission_currency": a.get("commission_currency"),
-                "commission_pct_gp": flt(comm_pct, 2),
+                "company": a.get("company"),
+                "company_currency": a.get("company_currency"),
+                "currency": a.get("company_currency"),
+                "commission": flt(a["commission_company"], 2) if a["fx_complete"] else None,
+                "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
+                "commission_pct_gp": flt(comm_pct, 2) if a["fx_complete"] else None,
                 "cost_source": ", ".join(sorted(a.get("cost_sources") or [])) or None,
                 "cost_status": ", ".join(sorted(a.get("cost_statuses") or [])) or None,
                 "cost_reason": ", ".join(sorted(a.get("cost_reasons") or [])) or None,
             }
         )
-    data.sort(key=lambda d: d["gp"], reverse=True)
+    data.sort(key=lambda d: (d.get("company") or "", d.get("company_currency") or "", -(d.get("gp") or 0.0)))
     return data

@@ -2,8 +2,9 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
+from frappe.utils import flt
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     _expand_sales_person,
@@ -14,9 +15,6 @@ def execute(filters=None):
     filters = filters or {}
     columns = get_columns()
     data = get_data(filters)
-    for _row in (data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return columns, data
 
 
@@ -58,21 +56,21 @@ def get_columns():
             "fieldname": "earned_commission",
             "label": _("Earned"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
             "fieldname": "paid_amount",
             "label": _("Paid"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "outstanding_amount",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
@@ -82,8 +80,14 @@ def get_columns():
             "width": 100,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -126,6 +130,8 @@ def get_data(filters):
             "item_code",
             "commission_basis",
             "commission_currency",
+            "company_currency",
+            "commission_to_company_rate",
             "earned_commission",
             "paid_amount",
             "outstanding_amount",
@@ -134,4 +140,21 @@ def get_data(filters):
         order_by="posting_date asc",
         limit_page_length=0,
     )
-    return rows
+    data = []
+    for r in rows:
+        data.append({
+            "posting_date": r.posting_date,
+            "sales_invoice": r.sales_invoice,
+            "event_type": r.event_type,
+            "item_code": r.item_code,
+            "commission_basis": r.commission_basis,
+            "earned_commission": convert_to_company_currency(r.earned_commission, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+            "paid_amount": convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+            "outstanding_amount": convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+            "commission_currency": r.commission_currency,
+            "company_currency": r.company_currency,
+            "currency": r.company_currency,
+            "fx_status": _("Complete") if (r.commission_currency == r.company_currency or flt(r.commission_to_company_rate) > 0) else _("Missing FX snapshot"),
+            "status": r.status,
+        })
+    return data

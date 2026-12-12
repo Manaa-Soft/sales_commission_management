@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +10,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -67,21 +63,21 @@ def get_columns():
             "fieldname": "total_payable",
             "label": _("Total Payable"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 120,
         },
         {
             "fieldname": "total_paid",
             "label": _("Total Paid"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
@@ -96,14 +92,6 @@ def get_columns():
             "fieldtype": "Dynamic Link",
             "options": "settlement_document_type",
             "width": 140,
-        },
-        {
-            "fieldname": "currency",
-            "label": _("Currency"),
-            "fieldtype": "Link",
-            "options": "Currency",
-            "hidden": 1,
-            "width": 80,
         },
 
     ]
@@ -139,6 +127,7 @@ def get_data(filters):
             "period_from",
             "period_to",
             "settlement_method",
+            "commission_currency",
             "total_payable",
             "total_paid",
             "outstanding",
@@ -164,6 +153,7 @@ def get_data(filters):
                 "period_from": r.period_from,
                 "period_to": r.period_to,
                 "settlement_method": r.settlement_method,
+                "commission_currency": r.commission_currency,
                 "total_payable": flt(r.total_payable, 2),
                 "total_paid": flt(r.total_paid, 2),
                 "outstanding": flt(r.outstanding, 2),

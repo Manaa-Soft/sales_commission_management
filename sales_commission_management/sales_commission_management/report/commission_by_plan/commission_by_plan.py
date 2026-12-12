@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +11,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -27,6 +24,13 @@ def get_columns():
             "width": 160,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "invoices",
             "label": _("Invoices"),
             "fieldtype": "Int",
@@ -36,22 +40,28 @@ def get_columns():
             "fieldname": "earned",
             "label": _("Earned"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
             "fieldname": "paid",
             "label": _("Paid"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
+        },
+        {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
         },
         {
             "fieldname": "pct_of_gp",
@@ -60,8 +70,8 @@ def get_columns():
             "width": 120,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -94,7 +104,13 @@ def get_data(filters):
         fields=[
             "plan",
             "sales_invoice",
+            "source_name",
+            "source_row",
+            "event_type",
             "commission_currency",
+            "company",
+            "company_currency",
+            "commission_to_company_rate",
             "earned_commission",
             "paid_amount",
             "outstanding_amount",
@@ -106,26 +122,38 @@ def get_data(filters):
 
     agg = {}
     for r in rows:
-        key = (r.plan, r.commission_currency)
+        key = (r.plan, r.company, r.company_currency)
         a = agg.setdefault(
             key,
             {
                 "plan": r.plan,
-                "commission_currency": r.commission_currency,
+                "company": r.company,
+                "company_currency": r.company_currency,
                 "invoices": set(),
                 "earned": 0.0,
                 "paid": 0.0,
                 "outstanding": 0.0,
                 "basis": 0.0,
                 "gp": 0.0,
+                "fx_complete": True,
+                "basis_sources": set(),
             },
         )
         a["invoices"].add(r.sales_invoice)
-        a["earned"] += flt(r.earned_commission)
-        a["paid"] += flt(r.paid_amount)
-        a["outstanding"] += flt(r.outstanding_amount)
+        earned = convert_to_company_currency(r.earned_commission, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        paid = convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        outstanding = convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        if any(value is None for value in (earned, paid, outstanding)):
+            a["fx_complete"] = False
+        else:
+            a["earned"] += earned
+            a["paid"] += paid
+            a["outstanding"] += outstanding
         if r.commission_basis == "Gross Profit":
-            a["basis"] += flt(r.company_basis_amount)
+            basis_key = (r.source_name, r.source_row, r.event_type)
+            if basis_key not in a["basis_sources"]:
+                a["basis_sources"].add(basis_key)
+                a["basis"] += flt(r.company_basis_amount)
 
     data = []
     for a in agg.values():
@@ -134,12 +162,15 @@ def get_data(filters):
             {
                 "plan": a["plan"],
                 "invoices": len(a["invoices"]),
-                "commission_currency": a.get("commission_currency"),
-                "earned": flt(a["earned"], 2),
-                "paid": flt(a["paid"], 2),
-                "outstanding": flt(a["outstanding"], 2),
-                "pct_of_gp": flt(pct, 2),
+                "company": a.get("company"),
+                "company_currency": a.get("company_currency"),
+                "currency": a.get("company_currency"),
+                "earned": flt(a["earned"], 2) if a["fx_complete"] else None,
+                "paid": flt(a["paid"], 2) if a["fx_complete"] else None,
+                "outstanding": flt(a["outstanding"], 2) if a["fx_complete"] else None,
+                "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
+                "pct_of_gp": flt(pct, 2) if a["fx_complete"] else None,
             }
         )
-    data.sort(key=lambda d: d["earned"], reverse=True)
+    data.sort(key=lambda d: -(d.get("earned") or 0.0))
     return data

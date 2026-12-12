@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +10,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -27,6 +23,13 @@ def get_columns():
             "width": 140,
         },
         {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
+        },
+        {
             "fieldname": "beneficiary",
             "label": _("Beneficiary"),
             "fieldtype": "Data",
@@ -36,21 +39,21 @@ def get_columns():
             "fieldname": "payable",
             "label": _("Payable"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "settled",
             "label": _("Settled"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "variance",
             "label": _("Variance"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
@@ -58,14 +61,6 @@ def get_columns():
             "label": _("Status"),
             "fieldtype": "Data",
             "width": 100,
-        },
-        {
-            "fieldname": "currency",
-            "label": _("Currency"),
-            "fieldtype": "Link",
-            "options": "Currency",
-            "hidden": 1,
-            "width": 80,
         },
 
     ]
@@ -84,6 +79,8 @@ def get_data(filters):
             "sales_person",
             "sales_partner",
             "beneficiary_type",
+            "company",
+            "commission_currency",
             "total_payable",
             "total_paid",
             "outstanding",
@@ -101,7 +98,9 @@ def get_data(filters):
         data.append(
             {
                 "settlement": r.name,
+                "company": r.company,
                 "beneficiary": r.sales_person or r.sales_partner,
+                "commission_currency": r.commission_currency,
                 "payable": flt(payable, 2),
                 "settled": flt(settled, 2),
                 "variance": flt(variance, 2),

@@ -3,9 +3,14 @@
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     _expand_sales_person,
+)
+from sales_commission_management.sales_commission_management.report_utils import (
+    convert_between_company_rates,
+    convert_to_company_currency,
 )
 
 
@@ -96,6 +101,12 @@ def get_columns(filters=None):
             "fieldtype": "Currency",
             "options": "company_currency",
             "width": 110,
+        },
+        {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
         },
         {
             "fieldname": "status",
@@ -225,6 +236,7 @@ def get_data(filters):
             "company_currency",
             "transaction_currency",
             "commission_to_company_rate",
+            "conversion_rate_snapshot",
             "status",
             "company",
         ],
@@ -234,8 +246,31 @@ def get_data(filters):
 
     data = []
     for r in rows:
-        # Convert commission to company currency using historical rate
-        commission_company = flt(r.earned_commission) * flt(r.commission_to_company_rate or 1)
+        commission_currency = r.commission_currency
+        company_currency = r.company_currency
+        transaction_currency = r.transaction_currency or commission_currency
+
+        commission_company = convert_to_company_currency(
+            r.earned_commission,
+            r.commission_to_company_rate,
+            commission_currency,
+            company_currency,
+        )
+
+        # Convert commission -> company -> transaction currency using only
+        # the two stored snapshots. Equal currencies use the identity rate.
+        commission_transaction = convert_between_company_rates(
+            r.earned_commission,
+            1.0 if commission_currency == company_currency else r.commission_to_company_rate,
+            1.0 if transaction_currency == company_currency else r.conversion_rate_snapshot,
+            commission_currency,
+            transaction_currency,
+        )
+
+        fx_complete = commission_company is not None
+        if filters.get("add_values_in_transaction_currency") and commission_transaction is None:
+            fx_complete = False
+
         data.append(
             {
                 "posting_date": r.posting_date,
@@ -250,14 +285,15 @@ def get_data(filters):
                 "commission_rate": r.commission_rate,
                 "company_basis_amount": r.company_basis_amount,
                 "earned_commission_company": commission_company,
+                "fx_status": _("Complete") if fx_complete else _("Missing FX snapshot"),
                 "status": r.status,
                 "company": r.company,
                 "currency": r.company_currency,
                 "company_currency": r.company_currency,
                 "commission_currency": r.commission_currency,
-                "transaction_currency": r.transaction_currency,
+                "transaction_currency": transaction_currency,
                 "transaction_basis_amount": r.transaction_basis_amount,
-                "earned_commission_transaction": r.earned_commission,
+                "earned_commission_transaction": commission_transaction,
             }
         )
     return data
