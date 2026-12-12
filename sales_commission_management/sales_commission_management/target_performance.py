@@ -334,6 +334,32 @@ def _resolve_outgoing_sle_cost(
             },
         }
 
+    # Fallback: when there is no prior stock value but the SLE recorded a
+    # stock_value_difference, use that as the cost basis (ERPNext parity for
+    # first outgoing entries / POS invoices without valuation rate).
+    svd = flt(sle.get("stock_value_difference"))
+    if svd and sle_qty:
+        amount = abs(svd) * abs(flt(qty_basis)) / sle_qty
+        return {
+            "resolution_status": "Resolved",
+            "amount_company": flt(amount, 6),
+            "source": "sle",
+            "reason_code": None,
+            "inputs": {
+                "sle": sle.get("name"),
+                "previous_stock_value": previous_stock_value,
+                "sle_stock_value": flt(sle.get("stock_value")),
+                "sle_qty": sle_qty,
+                "row_qty": qty_basis,
+                "warehouse": sle.get("warehouse"),
+                "voucher_type": voucher_type,
+                "voucher_no": voucher_no,
+                "voucher_detail_no": voucher_detail_no,
+                "stream_index": idx,
+                "fallback": "stock_value_difference",
+            },
+        }
+
     # Falsy previous stock value => valuation/average-buying-rate fallback (ERPNext parity).
     # Preserve original invoice voucher context for valuation when SLE lookup used a DN identity.
     val_voucher_type = valuation_voucher_type or source_doctype
