@@ -92,6 +92,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
                 "item_code": item_code,
                 "source_doctype": "POS Invoice",
                 "warehouse": _wh,
+                "qty": 1,
             }
         )
         cost = resolve_posted_cost(item, company, frappe.get_cached_value("Company", company, "default_currency"))
@@ -135,7 +136,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
             sle.insert()
 
         currency = frappe.get_cached_value("Company", company, "default_currency")
-        cost_a = resolve_posted_cost(frappe._dict({"name": row_a, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse}), company, currency)
-        cost_b = resolve_posted_cost(frappe._dict({"name": row_b, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse}), company, currency)
+        cost_a = resolve_posted_cost(frappe._dict({"name": row_a, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse, "qty": 1}), company, currency)
+        cost_b = resolve_posted_cost(frappe._dict({"name": row_b, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse, "qty": 1}), company, currency)
         self.assertEqual(flt(cost_a, 2), 100.0)
         self.assertEqual(flt(cost_b, 2), 250.0)
