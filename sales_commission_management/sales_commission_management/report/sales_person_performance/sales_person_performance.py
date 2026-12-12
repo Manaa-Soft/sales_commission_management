@@ -144,10 +144,14 @@ def get_data(filters):
 
     # Aggregate commission per sales person
     agg = {}
+    import sys as _dbg_sys
+    print("DEBUG rows:", len(rows), file=_dbg_sys.stderr)
     for r in rows:
         sp = r.sales_person
         if not sp:
+            print("DEBUG sp is None/empty", file=__import__("sys").stderr)
             continue
+        print("DEBUG processing:", sp, r.commission_currency, r.commission_to_company_rate, r.earned_commission, file=__import__("sys").stderr)
         key = (r.company, r.company_currency, sp)
         a = agg.setdefault(
             key,
