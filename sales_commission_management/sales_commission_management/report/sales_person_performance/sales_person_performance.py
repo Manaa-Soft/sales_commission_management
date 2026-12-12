@@ -227,7 +227,7 @@ def get_data(filters):
                 "total_gp": flt(a["total_gp"], 2),
                 "total_commission": flt(a["total_commission_company"], 2) if a["fx_complete"] else None,
                 "commission_pct_gp": flt(pct, 2) if a["fx_complete"] else None,
-                "target": flt(a.get("target", 0), 2),
+                "target": flt(a.get("target", 0), 2) if a.get("target_currency") else None,
                 "target_currency": a.get("target_currency"),
                 "achievement_pct": flt(a["achievement_pct"], 2) if a.get("achievement_pct") is not None and a["fx_complete"] else None,
                 "fx_status": _("Missing FX snapshot") if not a["fx_complete"] else (_("Target currency differs from company currency") if a.get("target_currency") and a.get("target_currency") != a.get("company_currency") else _("Complete")),

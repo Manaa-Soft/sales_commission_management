@@ -209,7 +209,7 @@ def get_data(filters):
             a["commission_company"] += commission_company
         src_key = (
             getattr(r, "company", None),
-            getattr(r, "source_doctype", None),
+            getattr(r, "source_doctype", None) or "Sales Invoice",
             getattr(r, "source_name", None),
             r.source_row,
         )

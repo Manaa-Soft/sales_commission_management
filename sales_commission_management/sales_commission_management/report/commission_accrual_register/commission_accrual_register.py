@@ -70,8 +70,8 @@ def get_columns():
             "width": 140,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "accounting_currency",
+            "label": _("Accounting Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
