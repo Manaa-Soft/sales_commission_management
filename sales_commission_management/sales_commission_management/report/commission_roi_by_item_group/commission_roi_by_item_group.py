@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +11,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -30,21 +27,21 @@ def get_columns():
             "fieldname": "sales",
             "label": _("Sales"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "gp",
             "label": _("Gross Profit"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "commission",
             "label": _("Commission"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
@@ -54,8 +51,14 @@ def get_columns():
             "width": 130,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 150,
+        },
+        {
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -89,6 +92,13 @@ def get_data(filters):
         filters=flt_filters,
         fields=[
             "item_group",
+            "company",
+            "company_currency",
+            "commission_currency",
+            "commission_to_company_rate",
+            "source_name",
+            "source_row",
+            "event_type",
             "company_basis_amount",
             "earned_commission",
             "commission_basis",
@@ -98,16 +108,36 @@ def get_data(filters):
 
     agg = {}
     for r in rows:
-        key = r.item_group or _("(none)")
+        key = (r.item_group or _("(none)"), r.company, r.company_currency)
         a = agg.setdefault(
             key,
-            {"item_group": r.item_group, "sales": 0.0, "gp": 0.0, "commission": 0.0},
+            {
+                "item_group": r.item_group,
+                "company": r.company,
+                "company_currency": r.company_currency,
+                "sales": 0.0,
+                "gp": 0.0,
+                "commission": 0.0,
+                "fx_complete": True,
+                "seen_basis": set(),
+            },
         )
-        a["commission"] += flt(r.earned_commission)
-        if r.commission_basis == "Gross Profit":
-            a["gp"] += flt(r.company_basis_amount)
-        elif r.commission_basis == "Net Total":
-            a["sales"] += flt(r.company_basis_amount)
+        commission_company = convert_to_company_currency(
+            r.earned_commission, r.commission_to_company_rate,
+            r.commission_currency, r.company_currency
+        )
+        if commission_company is None:
+            a["fx_complete"] = False
+        else:
+            a["commission"] += commission_company
+
+        source_key = (r.company, r.source_name, r.source_row, r.event_type)
+        if source_key not in a["seen_basis"]:
+            a["seen_basis"].add(source_key)
+            if r.commission_basis == "Gross Profit":
+                a["gp"] += flt(r.company_basis_amount)
+            elif r.commission_basis == "Net Total":
+                a["sales"] += flt(r.company_basis_amount)
 
     data = []
     for a in agg.values():
@@ -115,10 +145,14 @@ def get_data(filters):
         data.append(
             {
                 "item_group": a["item_group"],
+                "company": a["company"],
+                "company_currency": a["company_currency"],
+                "currency": a["company_currency"],
                 "sales": flt(a["sales"], 2),
                 "gp": flt(a["gp"], 2),
-                "commission": flt(a["commission"], 2),
-                "roi": flt(roi, 2),
+                "commission": flt(a["commission"], 2) if a["fx_complete"] else None,
+                "roi": flt(roi, 2) if a["fx_complete"] else None,
+                "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
             }
         )
     data.sort(key=lambda d: d["roi"], reverse=True)
