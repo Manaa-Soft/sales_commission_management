@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +10,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -28,8 +24,10 @@ def get_columns():
         {"fieldname": "source_doctype", "label": _("Source DocType"), "fieldtype": "Data", "width": 130},
         {"fieldname": "source_name", "label": _("Source"), "fieldtype": "Dynamic Link",
          "options": "source_doctype", "width": 150},
-        {"fieldname": "settlement_amount", "label": _("Settlement Amount"), "fieldtype": "Currency", "options": "currency", "width": 130},
-        {"fieldname": "commission_amount", "label": _("Commission Amount"), "fieldtype": "Currency", "options": "currency", "width": 130},
+        {"fieldname": "source_amount", "label": _("Source Amount"), "fieldtype": "Currency", "options": "source_currency", "width": 120},
+        {"fieldname": "settlement_amount", "label": _("Settlement Amount"), "fieldtype": "Currency", "options": "settlement_currency", "width": 130},
+        {"fieldname": "commission_amount", "label": _("Commission Amount"), "fieldtype": "Currency", "options": "commission_currency", "width": 130},
+        {"fieldname": "company_amount", "label": _("Company Amount"), "fieldtype": "Currency", "options": "company_currency", "width": 130},
         {"fieldname": "evidence_level", "label": _("Evidence Level"), "fieldtype": "Data", "width": 140},
         {"fieldname": "reversal_of", "label": _("Reversal Of"), "fieldtype": "Link",
          "options": "Commission Payout Event", "width": 150},

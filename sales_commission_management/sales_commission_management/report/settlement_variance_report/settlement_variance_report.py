@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -36,21 +35,21 @@ def get_columns():
             "fieldname": "payable",
             "label": _("Payable"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "settled",
             "label": _("Settled"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "variance",
             "label": _("Variance"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {

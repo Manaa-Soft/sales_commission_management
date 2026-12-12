@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -67,21 +66,21 @@ def get_columns():
             "fieldname": "total_payable",
             "label": _("Total Payable"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 120,
         },
         {
             "fieldname": "total_paid",
             "label": _("Total Paid"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
