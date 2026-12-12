@@ -232,9 +232,15 @@ def get_data(filters):
         print("DEBUG type tc:", type(_tc), "val:", _tc, file=__import__("sys").stderr)
         # Try flt without precision
         print("DEBUG flt no prec:", flt(_tc), file=__import__("sys").stderr)
-        print("DEBUG flt(28112, 2):", flt(28112.0, 2), file=__import__("sys").stderr)
-        print("DEBUG rounded(28112, 2):", rounded(28112.0, 2), file=__import__("sys").stderr)
-        print("DEBUG cint(2):", cint(2), file=__import__("sys").stderr)
+        try:
+            print("DEBUG flt(28112, 2):", flt(28112.0, 2), file=__import__("sys").stderr)
+        except Exception as e:
+            print("DEBUG flt exc:", repr(e), file=__import__("sys").stderr)
+        try:
+            from frappe.utils import rounded
+            print("DEBUG rounded(28112, 2):", rounded(28112.0, 2), file=__import__("sys").stderr)
+        except Exception as e:
+            print("DEBUG rounded exc:", repr(e), file=__import__("sys").stderr)
         # Try direct
         from frappe.utils import rounded
         print("DEBUG rounded:", rounded(_tc, 2), file=__import__("sys").stderr)
