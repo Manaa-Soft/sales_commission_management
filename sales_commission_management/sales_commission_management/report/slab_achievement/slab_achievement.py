@@ -106,7 +106,7 @@ def get_data(filters):
                         or getattr(slab, "to_amount", 0),
                         2,
                     ),
-                    "rate": flt(getattr(slab, "rate_percentage", 0), 2),
+                    "rate": flt(getattr(slab, "rate_percentage", 0)),
                     "fixed_bonus": flt(
                         getattr(slab, "fixed_bonus", None)
                         or getattr(slab, "fixed_amount", 0),

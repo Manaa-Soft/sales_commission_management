@@ -186,9 +186,9 @@ def get_data(filters):
                 "commission_currency": r.commission_currency,
                 "company_currency": r.company_currency,
                 "currency": r.company_currency,
-                "original_commission": flt(orig_commission_company, 2) if orig_commission_company is not None else None,
-                "clawback_amount": flt(clawback_company, 2) if clawback_company is not None else None,
-                "ratio": flt(ratio, 2) if fx_complete else None,
+                "original_commission": flt(orig_commission_company) if orig_commission_company is not None else None,
+                "clawback_amount": flt(clawback_company) if clawback_company is not None else None,
+                "ratio": flt(ratio) if fx_complete else None,
                 "fx_status": _("Complete") if fx_complete else _("Missing FX snapshot"),
                 "status": r.status,
             }

@@ -655,9 +655,9 @@ def get_data(filters):
                 "account": acct,
                 "company_currency": company_currency,
                 "description": _("Accrued commission liability"),
-                "gl_balance": flt(gl, 2),
-                "subledger_amount": flt(sub, 2),
-                "difference": flt(sub - gl, 2),
+                "gl_balance": flt(gl),
+                "subledger_amount": flt(sub),
+                "difference": flt(sub - gl),
             }
         )
 
@@ -670,9 +670,9 @@ def get_data(filters):
                 "account": acct,
                 "company_currency": company_currency,
                 "description": _("Commission payable"),
-                "gl_balance": flt(gl, 2),
-                "subledger_amount": flt(sub, 2),
-                "difference": flt(sub - gl, 2),
+                "gl_balance": flt(gl),
+                "subledger_amount": flt(sub),
+                "difference": flt(sub - gl),
             }
         )
 

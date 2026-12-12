@@ -226,14 +226,14 @@ def get_data(filters):
         print("DEBUG tc:", _tc, "tg:", _tg, file=__import__("sys").stderr)
         pct = (_tc / _tg * 100.0) if _tg else 0.0
         print("DEBUG flt module:", flt.__module__, flt.__name__, file=__import__("sys").stderr)
-        _tc_flt = flt(_tc, 2)
-        _tg_flt = flt(_tg, 2)
+        _tc_flt = flt(_tc)
+        _tg_flt = flt(_tg)
         print("DEBUG tc_flt:", _tc_flt, "tg_flt:", _tg_flt, file=__import__("sys").stderr)
         print("DEBUG type tc:", type(_tc), "val:", _tc, file=__import__("sys").stderr)
         # Try flt without precision
         print("DEBUG flt no prec:", flt(_tc), file=__import__("sys").stderr)
         try:
-            print("DEBUG flt(28112, 2):", flt(28112.0, 2), file=__import__("sys").stderr)
+            print("DEBUG flt(28112):", flt(28112.0), file=__import__("sys").stderr)
         except Exception as e:
             print("DEBUG flt exc:", repr(e), file=__import__("sys").stderr)
         try:
@@ -251,13 +251,13 @@ def get_data(filters):
                 "company": a.get("company"),
                 "company_currency": a.get("company_currency"),
                 "currency": a.get("company_currency"),
-                "total_sales": flt(a["total_sales"], 2),
+                "total_sales": flt(a["total_sales"]),
                 "total_gp": _tg_flt,
                 "total_commission": _tc_flt if a["fx_complete"] else None,
-                "commission_pct_gp": flt(pct, 2) if a["fx_complete"] else None,
-                "target": flt(a.get("target", 0), 2) if a.get("target_currency") else None,
+                "commission_pct_gp": flt(pct) if a["fx_complete"] else None,
+                "target": flt(a.get("target", 0)) if a.get("target_currency") else None,
                 "target_currency": a.get("target_currency"),
-                "achievement_pct": flt(a["achievement_pct"], 2) if a.get("achievement_pct") is not None and a["fx_complete"] else None,
+                "achievement_pct": flt(a["achievement_pct"]) if a.get("achievement_pct") is not None and a["fx_complete"] else None,
                 "fx_status": _("Missing FX snapshot") if not a["fx_complete"] else (_("Target currency differs from company currency") if a.get("target_currency") and a.get("target_currency") != a.get("company_currency") else _("Complete")),
             }
         )

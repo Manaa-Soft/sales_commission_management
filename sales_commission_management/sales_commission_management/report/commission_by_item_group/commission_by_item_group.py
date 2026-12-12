@@ -162,16 +162,16 @@ def get_data(filters):
         data.append(
             {
                 "item_group": a["item_group"],
-                "qty": flt(a["qty"], 2),
+                "qty": flt(a["qty"]),
                 "commission_basis": a["basis"],
                 "commission_rate": a["rate"],
                 "company": a.get("company"),
                 "company_currency": a.get("company_currency"),
                 "currency": a.get("company_currency"),
-                "total_basis": flt(a["total_basis"], 2),
-                "total_commission": flt(a["total_commission"], 2) if a["fx_complete"] else None,
+                "total_basis": flt(a["total_basis"]),
+                "total_commission": flt(a["total_commission"]) if a["fx_complete"] else None,
                 "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
-                "pct_of_total": flt(a["total_commission"] / (grand_by_company_currency.get((a["company"], a["company_currency"])) or 1.0) * 100.0, 2) if a["fx_complete"] else None,
+                "pct_of_total": flt(a["total_commission"] / (grand_by_company_currency.get((a["company"], a["company_currency"])) or 1.0) * 100.0) if a["fx_complete"] else None,
             }
         )
     data.sort(key=lambda d: (d.get("company") or "", d.get("company_currency") or "", -(d.get("total_commission") or 0)))

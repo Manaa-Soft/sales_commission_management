@@ -101,9 +101,9 @@ def get_data(filters):
                 "company": r.company,
                 "beneficiary": r.sales_person or r.sales_partner,
                 "commission_currency": r.commission_currency,
-                "payable": flt(payable, 2),
-                "settled": flt(settled, 2),
-                "variance": flt(variance, 2),
+                "payable": flt(payable),
+                "settled": flt(settled),
+                "variance": flt(variance),
                 "status": r.status,
             }
         )

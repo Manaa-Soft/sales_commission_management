@@ -165,11 +165,11 @@ def get_data(filters):
                 "company": a.get("company"),
                 "company_currency": a.get("company_currency"),
                 "currency": a.get("company_currency"),
-                "earned": flt(a["earned"], 2) if a["fx_complete"] else None,
-                "paid": flt(a["paid"], 2) if a["fx_complete"] else None,
-                "outstanding": flt(a["outstanding"], 2) if a["fx_complete"] else None,
+                "earned": flt(a["earned"]) if a["fx_complete"] else None,
+                "paid": flt(a["paid"]) if a["fx_complete"] else None,
+                "outstanding": flt(a["outstanding"]) if a["fx_complete"] else None,
                 "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
-                "pct_of_gp": flt(pct, 2) if a["fx_complete"] else None,
+                "pct_of_gp": flt(pct) if a["fx_complete"] else None,
             }
         )
     data.sort(key=lambda d: -(d.get("earned") or 0.0))

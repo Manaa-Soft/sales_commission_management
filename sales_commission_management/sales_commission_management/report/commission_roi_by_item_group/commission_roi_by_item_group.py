@@ -155,10 +155,10 @@ def get_data(filters):
                 "company": a["company"],
                 "company_currency": a["company_currency"],
                 "currency": a["company_currency"],
-                "sales": flt(a["sales"], 2),
-                "gp": flt(a["gp"], 2),
-                "commission": flt(a["commission"], 2) if a["fx_complete"] else None,
-                "roi": flt(roi, 2) if a["fx_complete"] else None,
+                "sales": flt(a["sales"]),
+                "gp": flt(a["gp"]),
+                "commission": flt(a["commission"]) if a["fx_complete"] else None,
+                "roi": flt(roi) if a["fx_complete"] else None,
                 "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
             }
         )

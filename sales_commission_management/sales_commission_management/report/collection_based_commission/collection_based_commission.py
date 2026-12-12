@@ -177,8 +177,8 @@ def get_data(filters):
                 "paid_amount": convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
                 "outstanding_amount": convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
                 "fx_status": _("Complete") if (r.commission_currency == r.company_currency or flt(r.commission_to_company_rate) > 0) else _("Missing FX snapshot"),
-                "collection_pct": flt(collection_pct, 2),
-                "payout_pct": flt(payout_pct, 2),
+                "collection_pct": flt(collection_pct),
+                "payout_pct": flt(payout_pct),
                 "status": r.status,
             }
         )
