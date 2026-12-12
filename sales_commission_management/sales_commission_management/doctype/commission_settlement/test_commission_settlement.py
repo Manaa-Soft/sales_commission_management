@@ -1,9 +1,17 @@
+from unittest.mock import Mock, patch
+
+import frappe
 from frappe.tests import IntegrationTestCase
 
+from sales_commission_management.sales_commission_management.doctype.commission_settlement import (
+    commission_settlement as settlement_module,
+)
 from sales_commission_management.sales_commission_management.doctype.commission_settlement.commission_settlement import (
+    CommissionSettlement,
     _available_balance_for_entry,
     _reserved_for_entry,
     _resolve_settlement_accounts,
+    _validate_additional_salary_component,
 )
 
 
@@ -12,6 +20,7 @@ class TestCommissionSettlement(IntegrationTestCase):
         self.assertTrue(callable(_available_balance_for_entry))
         self.assertTrue(callable(_reserved_for_entry))
         self.assertTrue(callable(_resolve_settlement_accounts))
+        self.assertTrue(callable(_validate_additional_salary_component))
 
     def test_resolve_settlement_accounts_signature(self):
         # _resolve_settlement_accounts now returns a 6-tuple including the
@@ -20,3 +29,96 @@ class TestCommissionSettlement(IntegrationTestCase):
 
         sig = inspect.signature(_resolve_settlement_accounts)
         self.assertEqual(list(sig.parameters.keys()), ["company"])
+
+    def test_additional_salary_requires_configured_component(self):
+        with patch.object(frappe.db, "get_value") as get_value:
+            with self.assertRaises(frappe.ValidationError):
+                _validate_additional_salary_component(None)
+        get_value.assert_not_called()
+
+    def test_additional_salary_component_must_exist(self):
+        with patch.object(frappe.db, "get_value", return_value=None):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                _validate_additional_salary_component("Sales Commission")
+        self.assertIn("does not exist", str(ctx.exception))
+
+    def test_additional_salary_component_must_be_enabled_earning(self):
+        cases = (
+            ({"disabled": 1, "type": "Earning"}, "is disabled"),
+            ({"disabled": 0, "type": "Deduction"}, "must be an Earning"),
+        )
+        for component, expected_message in cases:
+            with self.subTest(component=component):
+                with patch.object(
+                    frappe.db,
+                    "get_value",
+                    return_value=frappe._dict(component),
+                ):
+                    with self.assertRaises(frappe.ValidationError) as ctx:
+                        _validate_additional_salary_component("Sales Commission")
+                self.assertIn(expected_message, str(ctx.exception))
+
+    def test_additional_salary_component_does_not_require_structure_membership(self):
+        component = frappe._dict(disabled=0, type="Earning")
+        with patch.object(frappe.db, "get_value", return_value=component) as get_value:
+            result = _validate_additional_salary_component("Sales Commission")
+
+        self.assertEqual(result, "Sales Commission")
+        get_value.assert_called_once_with(
+            "Salary Component",
+            "Sales Commission",
+            ["disabled", "type"],
+            as_dict=True,
+        )
+
+    def test_additional_salary_is_created_as_non_overwrite_earning(self):
+        settlement = frappe._dict(
+            employee="HR-EMP-TEST",
+            company="Test Company",
+            commission_currency="YER",
+            total_payable=19985.13,
+            period_from="2026-12-01",
+            period_to="2026-12-31",
+            name="CS-TEST-COMPONENT",
+        )
+        additional_salary = Mock()
+        additional_salary.name = "HR-ADS-TEST"
+        captured_payload = {}
+
+        def fake_get_doc(payload):
+            captured_payload.update(payload)
+            return additional_salary
+
+        def fake_get_value(doctype, name, fieldname=None, **kwargs):
+            if doctype == "Employee":
+                return "Test Company"
+            if doctype == "Salary Component":
+                return frappe._dict(disabled=0, type="Earning")
+            raise AssertionError(f"Unexpected get_value call: {doctype}.{fieldname}")
+
+        with (
+            patch.object(
+                settlement_module,
+                "_commission_settings",
+                return_value=frappe._dict(default_salary_component="Sales Commission"),
+            ),
+            patch.object(settlement_module, "_company_currency", return_value="YER"),
+            patch.object(frappe.db, "exists", return_value=True),
+            patch.object(frappe.db, "get_value", side_effect=fake_get_value),
+            patch.object(
+                frappe,
+                "get_all",
+                return_value=[{"currency": "YER", "from_date": "2026-01-01"}],
+            ),
+            patch.object(frappe, "get_doc", side_effect=fake_get_doc),
+        ):
+            CommissionSettlement._create_additional_salary(settlement)
+
+        self.assertEqual(captured_payload["salary_component"], "Sales Commission")
+        self.assertEqual(captured_payload["overwrite_salary_structure_amount"], 0)
+        self.assertEqual(captured_payload["amount"], 19985.13)
+        self.assertEqual(captured_payload["commission_settlement"], "CS-TEST-COMPONENT")
+        additional_salary.insert.assert_called_once_with(ignore_permissions=True)
+        additional_salary.submit.assert_called_once_with()
+        self.assertEqual(settlement.settlement_document_type, "Additional Salary")
+        self.assertEqual(settlement.settlement_document, "HR-ADS-TEST")

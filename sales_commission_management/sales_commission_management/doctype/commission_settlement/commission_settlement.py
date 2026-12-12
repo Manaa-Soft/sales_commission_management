@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from sales_commission_management.sales_commission_management.utils import currency_precision as _cp
-from frappe.utils import flt, now_datetime, getdate
+from frappe.utils import cint, flt, now_datetime, getdate
 
 
 def _company_currency(company):
@@ -150,6 +150,44 @@ def _resolve_settlement_accounts(company):
                 ).format(clearing, clearing_acct_type)
             )
     return accrued, payable, clearing, expense, cost_center, payroll_expense
+
+
+def _validate_additional_salary_component(salary_component):
+    """Validate the configured HRMS component for commission payroll payouts.
+
+    Commission is an additional earning, so it does not need to be present in
+    the employee's Salary Structure. The Additional Salary document is created
+    with overwrite_salary_structure_amount=0 for that reason.
+    """
+    if not salary_component:
+        frappe.throw(
+            _("Please configure Default Salary Component in Commission Settings.")
+        )
+
+    component = frappe.db.get_value(
+        "Salary Component",
+        salary_component,
+        ["disabled", "type"],
+        as_dict=True,
+    )
+    if not component:
+        frappe.throw(
+            _("Configured Salary Component {0} does not exist.").format(
+                salary_component
+            )
+        )
+    if cint(component.get("disabled")):
+        frappe.throw(
+            _("Salary Component {0} is disabled.").format(salary_component)
+        )
+    if component.get("type") != "Earning":
+        frappe.throw(
+            _("Salary Component {0} must be an Earning component.").format(
+                salary_component
+            )
+        )
+
+    return salary_component
 
 
 class CommissionSettlement(Document):
@@ -904,13 +942,9 @@ class CommissionSettlement(Document):
         if not self.company:
             frappe.throw(_("Company is required for settlement."))
         _settings = _commission_settings()
-        salary_component = getattr(_settings, "default_salary_component", None) if _settings else None
-        if not salary_component:
-            salary_component = (
-                "Commission"
-                if frappe.db.exists("Salary Component", "Commission")
-                else None
-            )
+        salary_component = _validate_additional_salary_component(
+            getattr(_settings, "default_salary_component", None) if _settings else None
+        )
 
         # Validate employee belongs to the settlement company.
         emp_company = frappe.db.get_value("Employee", self.employee, "company")
@@ -1002,6 +1036,7 @@ class CommissionSettlement(Document):
                 "doctype": "Additional Salary",
                 "employee": self.employee,
                 "salary_component": salary_component,
+                "overwrite_salary_structure_amount": 0,
                 "amount": amount,
                 "currency": salary_currency,
                 "payroll_date": self.period_from or frappe.utils.nowdate(),

@@ -141,7 +141,8 @@
    "fieldname": "default_salary_component",
    "fieldtype": "Link",
    "label": "Default Salary Component",
-   "options": "Salary Component"
+   "options": "Salary Component",
+   "description": "Required when using the Additional Salary settlement method. Select an enabled Earning Salary Component. It does not need to be included in the employee's Salary Structure."
   },
   {
    "fieldname": "section_defaults",
