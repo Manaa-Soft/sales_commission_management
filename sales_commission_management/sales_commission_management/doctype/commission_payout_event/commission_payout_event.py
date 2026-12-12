@@ -828,6 +828,9 @@ class CommissionPayoutEvent(Document):
             elif fieldtype == "Datetime":
                 current_value = get_datetime(current_value) if current_value not in (None, "") else None
                 stored_value = get_datetime(stored_value) if stored_value not in (None, "") else None
+            elif fieldtype in ("Float", "Currency", "Percent", "Int", "Long Int", "Check"):
+                current_value = flt(current_value) if current_value is not None else 0
+                stored_value = flt(stored_value) if stored_value is not None else 0
             if current_value != stored_value:
                 frappe.throw(
                     _("Commission Payout Event field '{0}' cannot be changed after creation.").format(field)
