@@ -144,14 +144,10 @@ def get_data(filters):
 
     # Aggregate commission per sales person
     agg = {}
-    import sys as _dbg_sys
-    print("DEBUG rows:", len(rows), file=_dbg_sys.stderr)
     for r in rows:
         sp = r.sales_person
         if not sp:
-            print("DEBUG sp is None/empty", file=__import__("sys").stderr)
             continue
-        print("DEBUG processing:", sp, r.commission_currency, r.commission_to_company_rate, r.earned_commission, file=__import__("sys").stderr)
         key = (r.company, r.company_currency, sp)
         a = agg.setdefault(
             key,
@@ -220,31 +216,11 @@ def get_data(filters):
 
     data = []
     for a in agg.values():
-        print("DEBUG agg:", a, file=__import__("sys").stderr)
         _tc = a["total_commission_company"]
         _tg = a["total_gp"]
-        print("DEBUG tc:", _tc, "tg:", _tg, file=__import__("sys").stderr)
         pct = (_tc / _tg * 100.0) if _tg else 0.0
-        print("DEBUG flt module:", flt.__module__, flt.__name__, file=__import__("sys").stderr)
         _tc_flt = flt(_tc)
         _tg_flt = flt(_tg)
-        print("DEBUG tc_flt:", _tc_flt, "tg_flt:", _tg_flt, file=__import__("sys").stderr)
-        print("DEBUG type tc:", type(_tc), "val:", _tc, file=__import__("sys").stderr)
-        # Try flt without precision
-        print("DEBUG flt no prec:", flt(_tc), file=__import__("sys").stderr)
-        try:
-            print("DEBUG flt(28112):", flt(28112.0), file=__import__("sys").stderr)
-        except Exception as e:
-            print("DEBUG flt exc:", repr(e), file=__import__("sys").stderr)
-        try:
-            from frappe.utils import rounded
-            print("DEBUG rounded(28112, 2):", rounded(28112.0, 2), file=__import__("sys").stderr)
-        except Exception as e:
-            print("DEBUG rounded exc:", repr(e), file=__import__("sys").stderr)
-        # Try direct
-        from frappe.utils import rounded
-        print("DEBUG rounded:", rounded(_tc, 2), file=__import__("sys").stderr)
-        print("DEBUG system rounding:", frappe.get_system_settings("rounding_method"), file=__import__("sys").stderr)
         data.append(
             {
                 "sales_person": a["sales_person"],
@@ -261,8 +237,5 @@ def get_data(filters):
                 "fx_status": _("Missing FX snapshot") if not a["fx_complete"] else (_("Target currency differs from company currency") if a.get("target_currency") and a.get("target_currency") != a.get("company_currency") else _("Complete")),
             }
         )
-    print("DEBUG final data:", data, file=__import__("sys").stderr)
-    import sys as _dbg_sys2
-    print("DEBUG final data:", data, file=_dbg_sys2.stderr)
     data.sort(key=lambda d: -(d.get("total_commission") or 0.0))
     return data
