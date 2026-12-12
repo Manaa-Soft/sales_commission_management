@@ -10,9 +10,8 @@ def execute(filters=None):
     columns = get_columns()
     data = get_data(filters)
     for _row in (data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _comp = _row.get('company') or (filters or {}).get('company')
-            _row['currency'] = (frappe.get_cached_value('Company', _comp, 'default_currency') if _comp else None) or (filters or {}).get('currency') or 'USD'
+        if isinstance(_row, dict):
+            _row['currency'] = (_row.get('commission_currency') or _row.get('company_currency') or _row.get('transaction_currency') or (frappe.get_cached_value('Company', _row.get('company') or (filters or {}).get('company'), 'default_currency') if (_row.get('company') or (filters or {}).get('company')) else None) or (filters or {}).get('currency') or 'USD')
     return columns, data
 
 
