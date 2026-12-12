@@ -357,6 +357,9 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             "sales_commission_management.sales_commission_management.target_performance._fetch_entries",
             return_value=entries,
         ), patch(
+            "sales_commission_management.sales_commission_management.target_performance._collection_events_for_entry",
+            side_effect=lambda name: events.get(name, []),
+        ), patch(
             "sales_commission_management.sales_commission_management.target_performance.frappe.get_doc",
             return_value=plan,
         ), patch(
