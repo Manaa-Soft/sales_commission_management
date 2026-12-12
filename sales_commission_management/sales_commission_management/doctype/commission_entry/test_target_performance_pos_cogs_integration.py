@@ -40,11 +40,12 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
         # Clean up any leftovers from prior failed runs in non-rollback envs.
         frappe.db.delete("Stock Ledger Entry", {"voucher_detail_no": pos_row, "voucher_no": pos_name})
 
+        _wh = frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name") or "Stores - " + frappe.db.get_value("Company", company, "abbr")
         sle = frappe.get_doc(
             {
                 "doctype": "Stock Ledger Entry",
                 "item_code": item_code,
-                "warehouse": frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name") or "Stores - " + frappe.db.get_value("Company", company, "abbr"),
+                "warehouse": _wh,
                 "posting_date": nowdate(),
                 "posting_time": "00:00:00",
                 "voucher_type": "POS Invoice",
@@ -52,6 +53,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
                 "voucher_detail_no": pos_row,
                 "actual_qty": -1,
                 "stock_value_difference": -123.45,
+                "stock_value": -123.45,
                 "company": company,
                 "is_cancelled": 0,
             }
@@ -67,6 +69,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
                 "parent": pos_name,
                 "item_code": item_code,
                 "source_doctype": "POS Invoice",
+                "warehouse": _wh,
             }
         )
         cost = resolve_posted_cost(item, company, frappe.get_cached_value("Company", company, "default_currency"))
@@ -84,7 +87,9 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
         row_b = "POS-ROW-B"
         frappe.db.delete("Stock Ledger Entry", {"voucher_no": pos_name})
 
+        _cumulative = 0
         for row, cost in ((row_a, -100), (row_b, -250)):
+            _cumulative += cost
             sle = frappe.get_doc(
                 {
                     "doctype": "Stock Ledger Entry",
@@ -97,6 +102,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
                     "voucher_detail_no": row,
                     "actual_qty": -1,
                     "stock_value_difference": cost,
+                    "stock_value": _cumulative,
                     "company": company,
                     "is_cancelled": 0,
                 }
@@ -107,7 +113,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
             sle.insert()
 
         currency = frappe.get_cached_value("Company", company, "default_currency")
-        cost_a = resolve_posted_cost(frappe._dict({"name": row_a, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice"}), company, currency)
-        cost_b = resolve_posted_cost(frappe._dict({"name": row_b, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice"}), company, currency)
+        cost_a = resolve_posted_cost(frappe._dict({"name": row_a, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse}), company, currency)
+        cost_b = resolve_posted_cost(frappe._dict({"name": row_b, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse}), company, currency)
         self.assertEqual(flt(cost_a, 2), 100.0)
         self.assertEqual(flt(cost_b, 2), 250.0)
