@@ -106,6 +106,7 @@ class TestCommissionTargetAchievement(_BaseTestCase):
              patch.object(target_performance, "_rebuild_scope_filters", return_value={"commission_plan": "CP-001"}), \
              patch.object(target_performance, "compute_rows", return_value=[row]), \
              patch.object(target_performance.frappe.db, "exists", side_effect=lambda dt, name=None: False if dt == "Commission Target Achievement" else True), \
+             patch.object(target_performance.frappe.db, "get_value", return_value=None), \
              patch.object(target_performance.frappe.db, "sql", return_value=[{"locked": 1}]), \
              patch.object(target_performance.frappe, "get_doc", side_effect=fake_get_doc), \
              patch.object(target_performance.frappe.utils, "now_datetime", return_value="2026-04-06 12:00:00"):
