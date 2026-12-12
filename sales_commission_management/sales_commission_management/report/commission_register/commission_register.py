@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
 from frappe import _
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
@@ -12,16 +11,14 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 
 def execute(filters=None):
     filters = filters or {}
-    columns = get_columns()
+    columns = get_columns(filters)
     data = get_data(filters)
-    for _row in (data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return columns, data
 
 
-def get_columns():
-    return [
+def get_columns(filters=None):
+    filters = filters or {}
+    columns = [
         {
             "fieldname": "posting_date",
             "label": _("Posting Date"),
@@ -87,24 +84,17 @@ def get_columns():
             "width": 80,
         },
         {
-            "fieldname": "transaction_basis_amount",
-            "label": _("Basis Amount (Txn)"),
-            "fieldtype": "Currency",
-            "options": "transaction_currency",
-            "width": 120,
-        },
-        {
             "fieldname": "company_basis_amount",
-            "label": _("Basis Amount (Company)"),
+            "label": _("Basis Amount"),
             "fieldtype": "Currency",
             "options": "company_currency",
             "width": 130,
         },
         {
-            "fieldname": "earned_commission",
+            "fieldname": "earned_commission_company",
             "label": _("Commission"),
             "fieldtype": "Currency",
-            "options": "commission_currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
@@ -129,14 +119,6 @@ def get_columns():
             "width": 80,
         },
         {
-            "fieldname": "transaction_currency",
-            "label": _("Transaction Currency"),
-            "fieldtype": "Link",
-            "options": "Currency",
-            "hidden": 1,
-            "width": 80,
-        },
-        {
             "fieldname": "company_currency",
             "label": _("Company Currency"),
             "fieldtype": "Link",
@@ -152,7 +134,36 @@ def get_columns():
             "hidden": 1,
             "width": 80,
         },
+        {
+            "fieldname": "transaction_currency",
+            "label": _("Transaction Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
     ]
+
+    # Conditionally add transaction currency columns
+    if filters.get("add_values_in_transaction_currency"):
+        columns.extend([
+            {
+                "fieldname": "transaction_basis_amount",
+                "label": _("Basis Amount (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "transaction_currency",
+                "width": 120,
+            },
+            {
+                "fieldname": "earned_commission_transaction",
+                "label": _("Commission (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "transaction_currency",
+                "width": 110,
+            },
+        ])
+
+    return columns
 
 
 def get_data(filters):
@@ -162,7 +173,6 @@ def get_data(filters):
     if filters.get("from_date"):
         flt_filters["posting_date"] = [">=", filters["from_date"]]
     if filters.get("to_date"):
-        # combine with from_date if both present
         if (
             "posting_date" in flt_filters
             and isinstance(flt_filters["posting_date"], list)
@@ -211,11 +221,12 @@ def get_data(filters):
             "transaction_basis_amount",
             "company_basis_amount",
             "earned_commission",
-            "status",
-            "company",
             "commission_currency",
             "company_currency",
             "transaction_currency",
+            "commission_to_company_rate",
+            "status",
+            "company",
         ],
         order_by="posting_date desc",
         limit_page_length=0,
@@ -223,6 +234,8 @@ def get_data(filters):
 
     data = []
     for r in rows:
+        # Convert commission to company currency using historical rate
+        commission_company = flt(r.earned_commission) * flt(r.commission_to_company_rate or 1)
         data.append(
             {
                 "posting_date": r.posting_date,
@@ -235,15 +248,16 @@ def get_data(filters):
                 "item_group": r.item_group,
                 "commission_basis": r.commission_basis,
                 "commission_rate": r.commission_rate,
-                "transaction_basis_amount": r.transaction_basis_amount,
                 "company_basis_amount": r.company_basis_amount,
-                "earned_commission": r.earned_commission,
+                "earned_commission_company": commission_company,
                 "status": r.status,
                 "company": r.company,
-                "transaction_currency": r.transaction_currency or r.commission_currency,
+                "currency": r.company_currency,
                 "company_currency": r.company_currency,
                 "commission_currency": r.commission_currency,
-                "currency": r.company_currency or r.commission_currency,
+                "transaction_currency": r.transaction_currency,
+                "transaction_basis_amount": r.transaction_basis_amount,
+                "earned_commission_transaction": r.earned_commission,
             }
         )
     return data
