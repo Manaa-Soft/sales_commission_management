@@ -349,7 +349,7 @@ class TestCommissionPayoutEvent(IntegrationTestCase):
         doc1 = self._make_event("test-dup-001")
         doc1.insert(ignore_permissions=True)
         doc2 = self._make_event("test-dup-001", source_name=self.payment_entry)
-        self.assertRaises(frappe.DuplicateEntryError, doc2.insert)
+        self.assertRaises((frappe.DuplicateEntryError, frappe.UniqueValidationError), doc2.insert)
 
     def test_reversal_requires_original(self):
         doc = self._make_event("test-rev-001", event_type="Payout Reversal")
