@@ -90,21 +90,21 @@ def get_columns():
             "fieldname": "transaction_basis_amount",
             "label": _("Basis Amount (Txn)"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "transaction_currency",
             "width": 120,
         },
         {
             "fieldname": "company_basis_amount",
             "label": _("Basis Amount (Company)"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 130,
         },
         {
             "fieldname": "earned_commission",
             "label": _("Commission"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
@@ -181,6 +181,9 @@ def get_data(filters):
             "earned_commission",
             "status",
             "company",
+            "commission_currency",
+            "company_currency",
+            "transaction_currency",
         ],
         order_by="posting_date desc",
         limit_page_length=0,
@@ -205,6 +208,10 @@ def get_data(filters):
                 "earned_commission": r.earned_commission,
                 "status": r.status,
                 "company": r.company,
+                "transaction_currency": r.transaction_currency or r.commission_currency,
+                "company_currency": r.company_currency,
+                "commission_currency": r.commission_currency,
+                "currency": r.company_currency or r.commission_currency,
             }
         )
     return data
