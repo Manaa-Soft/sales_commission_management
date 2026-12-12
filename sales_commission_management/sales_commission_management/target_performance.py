@@ -1959,8 +1959,13 @@ def _progress_bucket_evaluation(target, bfrom, bto, company=None, context=None):
 
     def _event_eligibility(ev):
         """Return (eligible, reason) for contribution/supersession eligibility."""
-        # Config hash mismatch only affects correction supersession, not basic inclusion.
-        # Events are always counted regardless of hash (hash is for correction-chain integrity).
+        # Config hash mismatch makes an event ineligible so a config-mismatched
+        # correction cannot supersede a valid predecessor or create branch/cycle
+        # edges. It is diagnosed as config_hash_mismatch.
+        ev_hash = (ev.get("target_config_hash") or "").strip() if isinstance(ev.get("target_config_hash"), str) else ev.get("target_config_hash")
+        ev_hash = "" if ev_hash is None else str(ev_hash).strip()
+        if ev_hash and expected_hash is not None and ev_hash != str(expected_hash).strip():
+            return False, "config_hash_mismatch"
         if target_metric == "Collected Net Sales" and (ev.get("event_type") in ("Invoice Credit", "Return Reversal")):
             return False, "invalid_collected_net_sales_source"
         status = (ev.get("calculation_status") or "").strip() or "Complete"
