@@ -285,7 +285,6 @@ def get_data(filters):
                 "commission_rate": r.commission_rate,
                 "company_basis_amount": r.company_basis_amount,
                 "earned_commission_company": commission_company,
-                "earned_commission_transaction": commission_transaction,
                 "fx_status": _("Complete") if fx_complete else _("Missing FX snapshot"),
                 "status": r.status,
                 "company": r.company,

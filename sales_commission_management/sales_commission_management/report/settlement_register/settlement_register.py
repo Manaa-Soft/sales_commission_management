@@ -157,7 +157,6 @@ def get_data(filters):
                 "name": r.name,
                 "company": r.company,
                 "beneficiary_type": r.beneficiary_type,
-                "commission_currency": r.commission_currency,
                 "currency": r.commission_currency,
                 "beneficiary": r.beneficiary
                 or r.sales_person

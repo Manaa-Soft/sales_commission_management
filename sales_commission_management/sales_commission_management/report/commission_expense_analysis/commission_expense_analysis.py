@@ -166,5 +166,5 @@ def get_data(filters):
                 "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
             }
         )
-    data.sort(key=lambda d: d["earned"], reverse=True)
+    data.sort(key=lambda d: -(d.get("earned") or 0.0))
     return data
