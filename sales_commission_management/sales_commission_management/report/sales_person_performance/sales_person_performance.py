@@ -231,8 +231,10 @@ def get_data(filters):
         print("DEBUG type tc:", type(_tc), "val:", _tc, file=__import__("sys").stderr)
         # Try flt without precision
         print("DEBUG flt no prec:", flt(_tc), file=__import__("sys").stderr)
-        # Try str conversion
-        print("DEBUG str:", str(_tc), file=__import__("sys").stderr)
+        # Try direct
+        from frappe.utils import rounded
+        print("DEBUG rounded:", rounded(_tc, 2), file=__import__("sys").stderr)
+        print("DEBUG system rounding:", frappe.get_system_settings("rounding_method"), file=__import__("sys").stderr)
         data.append(
             {
                 "sales_person": a["sales_person"],
