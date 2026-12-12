@@ -637,13 +637,36 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         pi.submit()
         self.purchase_invoice = pi.name
 
-        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 0}, "name")
+        bank_account = frappe.db.get_value(
+            "Account",
+            {"account_type": "Bank", "company": self.company, "is_group": 0, "disabled": 0},
+            "name",
+        )
+        if bank_account and int(frappe.db.get_value("Account", bank_account, "is_group") or 0):
+            bank_account = None
         if not bank_account:
-            parent = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 1}, "name")
-            acc = frappe.get_doc({"doctype": "Account", "account_name": "Test Bank", "parent_account": parent, "company": self.company, "account_type": "Bank", "is_group": 0})
+            parent = frappe.db.get_value(
+                "Account", {"account_type": "Bank", "company": self.company, "is_group": 1}, "name"
+            )
+            acc = frappe.get_doc(
+                {
+                    "doctype": "Account",
+                    "account_name": f"Test Bank {self.uid}",
+                    "parent_account": parent,
+                    "company": self.company,
+                    "account_type": "Bank",
+                    "is_group": 0,
+                }
+            )
             acc.insert(ignore_permissions=True)
             bank_account = acc.name
-        payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company}, "name")
+        payable_account = frappe.db.get_value(
+            "Account",
+            {"account_type": "Payable", "company": self.company, "is_group": 0},
+            "name",
+        )
+        if payable_account and int(frappe.db.get_value("Account", payable_account, "is_group") or 0):
+            payable_account = None
         self.bank_account = bank_account
         self.payable_account = payable_account
 

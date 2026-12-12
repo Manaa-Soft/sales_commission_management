@@ -1,3 +1,4 @@
+import frappe
 from unittest.mock import MagicMock, patch
 
 from frappe.tests import IntegrationTestCase
@@ -91,7 +92,7 @@ class TestCommissionCollectionDelta(IntegrationTestCase):
             if "allocation_operation_id = %s" in query:
                 return []
             if "event_key = %s AND parent = %s" in query and params and params[0] == legacy_event_key:
-                return [{"name": "CCE-LEGACY"}]
+                return [frappe._dict({"name": "CCE-LEGACY"})]
             return []
 
         with patch(

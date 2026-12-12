@@ -191,14 +191,65 @@ class TestPayoutLifecycle(IntegrationTestCase):
             "settlement_document": self.purchase_invoice,
         }, update_modified=False)
 
-        # --- Payment Entry accounts: resolve and assert. ---
-        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 0}, "name")
-        if not bank_account:
-            parent = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 1}, "name")
-            acc = frappe.get_doc({"doctype": "Account", "account_name": "Test Bank", "parent_account": parent, "company": self.company, "account_type": "Bank", "is_group": 0})
-            acc.insert(ignore_permissions=True)
-            bank_account = acc.name
-        payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company, "is_group": 0}, "name")
+        # --- Payment Entry accounts: resolve and assert (leaf accounts only). ---
+        def _get_leaf_bank_account():
+            bank = frappe.db.get_value(
+                "Account",
+                {
+                    "company": self.company,
+                    "account_type": "Bank",
+                    "is_group": 0,
+                    "disabled": 0,
+                },
+                "name",
+            )
+            # Verify the returned account is actually a leaf account.
+            if bank and int(
+                frappe.db.get_value("Account", bank, "is_group") or 0
+            ):
+                bank = None
+            if not bank:
+                parent = frappe.db.get_value(
+                    "Account",
+                    {
+                        "company": self.company,
+                        "account_type": "Bank",
+                        "is_group": 1,
+                    },
+                    "name",
+                )
+                if not parent:
+                    raise AssertionError(
+                        f"No Bank parent account found for {self.company}"
+                    )
+                account = frappe.get_doc(
+                    {
+                        "doctype": "Account",
+                        "account_name": f"Test Bank {self.uid}",
+                        "parent_account": parent,
+                        "company": self.company,
+                        "account_type": "Bank",
+                        "is_group": 0,
+                    }
+                )
+                account.insert(ignore_permissions=True)
+                bank = account.name
+            return bank
+
+        bank_account = _get_leaf_bank_account()
+        payable_account = frappe.db.get_value(
+            "Account",
+            {
+                "account_type": "Payable",
+                "company": self.company,
+                "is_group": 0,
+            },
+            "name",
+        )
+        if payable_account and int(
+            frappe.db.get_value("Account", payable_account, "is_group") or 0
+        ):
+            payable_account = None
         assert bank_account is not None, "Bank account could not be resolved."
         assert payable_account is not None, "Payable account could not be resolved."
         self.bank_account = bank_account

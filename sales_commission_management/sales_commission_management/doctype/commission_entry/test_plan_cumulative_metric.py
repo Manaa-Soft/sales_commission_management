@@ -270,8 +270,16 @@ class TestPlanCumulativeMetricDecoupling(IntegrationTestCase):
         self.assertAlmostEqual(delta_ns, 1000.0, places=2)
 
         with patch(
-            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_posted_cost",
-            return_value=600,
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_cost_for_item",
+            return_value={
+                "resolution_status": "Resolved",
+                "amount_company": 600.0,
+                "currency": "USD",
+                "source": "test",
+                "reason_code": None,
+                "posting_date": "2026-01-01",
+                "inputs": {},
+            },
         ):
             delta_gp = _target_metric_current_delta(gp_plan, item, doc, 1)
         self.assertAlmostEqual(delta_gp, 400.0, places=2)

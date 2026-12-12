@@ -209,13 +209,13 @@ class TestCommissionApi(IntegrationTestCase):
     def test_linked_sales_person_only_sees_own_beneficiary_rows(self):
         """Beneficiary filtering: linked non-privileged user sees only own Sales Person rows."""
         self._as_system_manager()
-        user = "test_commission_api_sp@example.com"
-        if not frappe.db.exists("User", user):
+        user_email = "test_commission_api_sp@example.com"
+        user_name = frappe.db.get_value("User", {"email": user_email}, "name")
+        if not user_name:
             u = frappe.get_doc(
                 {
                     "doctype": "User",
-                    "name": user,
-                    "email": user,
+                    "email": user_email,
                     "first_name": "Test",
                     "last_name": "SP",
                     "send_welcome_email": 0,
@@ -223,14 +223,15 @@ class TestCommissionApi(IntegrationTestCase):
                 }
             )
             u.insert(ignore_permissions=True)
+            user_name = u.name
 
-        own_sp = self._make_sales_person("_Test API Own SP", user=user)
+        own_sp = self._make_sales_person("_Test API Own SP", user=user_name)
         other_sp = self._make_sales_person("_Test API Other SP")
 
         own_ce = self._make_ce(sales_person=own_sp, posting_date="2026-04-01", earned_commission=111)
         self._make_ce(sales_person=other_sp, posting_date="2026-04-01", earned_commission=999)
 
-        frappe.set_user(user)
+        frappe.set_user(user_name)
         try:
             rows = get_commission_summary(
                 from_date="2026-04-01", to_date="2026-04-30", company=self.company

@@ -188,14 +188,35 @@ class TestCommissionPayoutEvent(IntegrationTestCase):
             "settlement_document": self.purchase_invoice,
         }, update_modified=False)
 
-        # --- Payment Entry accounts. ---
-        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 0}, "name")
+        # --- Payment Entry accounts (leaf only). ---
+        bank_account = frappe.db.get_value(
+            "Account",
+            {"account_type": "Bank", "company": self.company, "is_group": 0, "disabled": 0},
+            "name",
+        )
+        if bank_account and int(frappe.db.get_value("Account", bank_account, "is_group") or 0):
+            bank_account = None
         if not bank_account:
-            parent = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 1}, "name")
-            acc = frappe.get_doc({"doctype": "Account", "account_name": "Test Bank", "parent_account": parent, "company": self.company, "account_type": "Bank", "is_group": 0})
+            parent = frappe.db.get_value(
+                "Account", {"account_type": "Bank", "company": self.company, "is_group": 1}, "name"
+            )
+            acc = frappe.get_doc(
+                {
+                    "doctype": "Account",
+                    "account_name": f"Test Bank {self.uid}",
+                    "parent_account": parent,
+                    "company": self.company,
+                    "account_type": "Bank",
+                    "is_group": 0,
+                }
+            )
             acc.insert(ignore_permissions=True)
             bank_account = acc.name
-        payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company, "is_group": 0}, "name")
+        payable_account = frappe.db.get_value(
+            "Account", {"account_type": "Payable", "company": self.company, "is_group": 0}, "name"
+        )
+        if payable_account and int(frappe.db.get_value("Account", payable_account, "is_group") or 0):
+            payable_account = None
         assert bank_account is not None
         assert payable_account is not None
         self.bank_account = bank_account
@@ -209,6 +230,8 @@ class TestCommissionPayoutEvent(IntegrationTestCase):
             "party": self.supplier,
             "company": self.company,
             "posting_date": "2025-06-15",
+            "reference_no": f"REF-{self.uid}",
+            "reference_date": "2025-06-15",
             "paid_amount": 1000,
             "received_amount": 1000,
             "paid_from": self.bank_account,
