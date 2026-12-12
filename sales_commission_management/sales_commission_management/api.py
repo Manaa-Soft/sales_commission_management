@@ -63,18 +63,31 @@ def _resolve_sales_person_scope(sales_person):
     if privileged & user_roles:
         return sales_person, True
 
+    # Resolve the session user to its User record name, since User autoname may
+    # not equal the login email on all sites.
+    session_user = frappe.session.user
+    user_name = frappe.db.get_value("User", {"email": session_user}, "name") or session_user
+
     sp_meta = frappe.get_meta("Sales Person")
     if sp_meta.has_field("user"):
         linked = frappe.db.get_value(
-            "Sales Person", {"user": frappe.session.user}, "name"
+            "Sales Person", {"user": user_name}, "name"
         )
+        if not linked:
+            linked = frappe.db.get_value(
+                "Sales Person", {"user": session_user}, "name"
+            )
         if linked:
             return linked, True
 
     if sp_meta.has_field("employee"):
         linked_emp = frappe.db.get_value(
-            "Employee", {"user_id": frappe.session.user}, "name"
+            "Employee", {"user_id": user_name}, "name"
         )
+        if not linked_emp:
+            linked_emp = frappe.db.get_value(
+                "Employee", {"user_id": session_user}, "name"
+            )
         if linked_emp:
             linked = frappe.db.get_value(
                 "Sales Person", {"employee": linked_emp}, "name"

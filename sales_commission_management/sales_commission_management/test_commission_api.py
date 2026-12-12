@@ -48,18 +48,20 @@ class TestCommissionApi(IntegrationTestCase):
     def _link_sales_person_user(self, sp_name, user):
         sp_meta = frappe.get_meta("Sales Person")
         if sp_meta.has_field("user"):
-            frappe.db.set_value("Sales Person", sp_name, "user", user, update_modified=False)
+            linked_user = frappe.db.get_value("User", {"email": user}, "name") or user
+            frappe.db.set_value("Sales Person", sp_name, "user", linked_user, update_modified=False)
             return
         if sp_meta.has_field("employee"):
             # Ensure Employee exists and is linked to user
-            emp = frappe.db.get_value("Employee", {"user_id": user}, "name")
+            linked_user = frappe.db.get_value("User", {"email": user}, "name") or user
+            emp = frappe.db.get_value("Employee", {"user_id": linked_user}, "name")
             if not emp:
                 emp_doc = frappe.get_doc(
                     {
                         "doctype": "Employee",
                         "first_name": user.split("@")[0],
                         "company": self.company,
-                        "user_id": user,
+                        "user_id": linked_user,
                         "status": "Active",
                         "date_of_joining": nowdate(),
                         "date_of_birth": "1990-01-01",
