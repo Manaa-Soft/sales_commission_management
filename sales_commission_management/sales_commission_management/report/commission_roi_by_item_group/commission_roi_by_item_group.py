@@ -91,6 +91,8 @@ def get_data(filters):
             "item_group",
             "company_basis_amount",
             "earned_commission",
+            "commission_currency",
+            "commission_to_company_rate",
             "commission_basis",
         ],
         limit_page_length=0,
@@ -101,9 +103,10 @@ def get_data(filters):
         key = r.item_group or _("(none)")
         a = agg.setdefault(
             key,
-            {"item_group": r.item_group, "sales": 0.0, "gp": 0.0, "commission": 0.0},
+            {"item_group": r.item_group, "sales": 0.0, "gp": 0.0, "commission": 0.0, "commission_company": 0.0, "commission_currency": r.commission_currency},
         )
         a["commission"] += flt(r.earned_commission)
+        a["commission_company"] += flt(r.earned_commission) * flt(r.commission_to_company_rate)
         if r.commission_basis == "Gross Profit":
             a["gp"] += flt(r.company_basis_amount)
         elif r.commission_basis == "Net Total":
@@ -111,14 +114,15 @@ def get_data(filters):
 
     data = []
     for a in agg.values():
-        roi = (a["gp"] / a["commission"]) if a["commission"] else 0.0
+        roi = (a["gp"] / a["commission_company"]) if a["commission_company"] else 0.0
         data.append(
             {
                 "item_group": a["item_group"],
                 "sales": flt(a["sales"], 2),
                 "gp": flt(a["gp"], 2),
                 "commission": flt(a["commission"], 2),
-                "roi": flt(roi, 2),
+                "commission_currency": a.get("commission_currency"),
+                "roi": flt(roi * 100.0, 2),
             }
         )
     data.sort(key=lambda d: d["roi"], reverse=True)

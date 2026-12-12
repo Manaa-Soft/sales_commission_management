@@ -166,7 +166,7 @@ def get_data(filters):
     agg = {}
     seen_gp_keys = set()
     for r in rows:
-        key = r.item_group or _("(none)")
+        key = (r.item_group or _("(none)"), r.commission_currency)
         a = agg.setdefault(
             key,
             {

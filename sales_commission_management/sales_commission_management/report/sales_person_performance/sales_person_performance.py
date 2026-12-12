@@ -126,13 +126,14 @@ def get_data(filters):
         if not sp:
             continue
         a = agg.setdefault(
-            sp,
+            (sp, r.commission_currency),
             {
                 "sales_person": sp,
                 "total_sales": 0.0,
                 "total_gp": 0.0,
                 "total_commission": 0.0,
                 "total_commission_company": 0.0,
+                "commission_currency": r.commission_currency,
             },
         )
         a["total_commission"] += flt(r.earned_commission)
@@ -179,7 +180,7 @@ def get_data(filters):
                 "total_sales": flt(a["total_sales"], 2),
                 "total_gp": flt(a["total_gp"], 2),
                 "total_commission": flt(a["total_commission"], 2),
-                "commission_currency": None,
+                "commission_currency": a.get("commission_currency"),
                 "commission_pct_gp": flt(pct, 2),
                 "target": flt(a.get("target", 0), 2),
                 "achievement_pct": flt(a.get("achievement_pct", 0), 2),
