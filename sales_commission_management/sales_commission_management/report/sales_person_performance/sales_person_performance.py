@@ -228,6 +228,10 @@ def get_data(filters):
         _tc_flt = flt(_tc, 2)
         _tg_flt = flt(_tg, 2)
         print("DEBUG tc_flt:", _tc_flt, "tg_flt:", _tg_flt, file=__import__("sys").stderr)
+        # Direct test
+        from frappe.utils import rounded
+        print("DEBUG rounded:", rounded(_tc, 2), file=__import__("sys").stderr)
+        print("DEBUG type:", type(_tc), file=__import__("sys").stderr)
         data.append(
             {
                 "sales_person": a["sales_person"],
