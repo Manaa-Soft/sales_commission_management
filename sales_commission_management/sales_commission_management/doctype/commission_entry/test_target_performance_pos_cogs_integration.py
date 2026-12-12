@@ -41,6 +41,28 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
         frappe.db.delete("Stock Ledger Entry", {"voucher_detail_no": pos_row, "voucher_no": pos_name})
 
         _wh = frappe.db.get_value("Warehouse", {"company": company, "is_group": 0}, "name") or "Stores - " + frappe.db.get_value("Company", company, "abbr")
+        # Prior incoming SLE so the outgoing row has a non-zero previous stock value.
+        prior = frappe.get_doc(
+            {
+                "doctype": "Stock Ledger Entry",
+                "item_code": item_code,
+                "warehouse": _wh,
+                "posting_date": nowdate(),
+                "posting_time": "00:00:00",
+                "voucher_type": "Stock Entry",
+                "voucher_no": pos_name + "-IN",
+                "voucher_detail_no": pos_row + "-IN",
+                "actual_qty": 1,
+                "stock_value_difference": 123.45,
+                "stock_value": 123.45,
+                "company": company,
+                "is_cancelled": 0,
+            }
+        )
+        prior.flags.ignore_permissions = True
+        prior.flags.ignore_validate = True
+        prior.flags.ignore_links = True
+        prior.insert()
         sle = frappe.get_doc(
             {
                 "doctype": "Stock Ledger Entry",
@@ -53,7 +75,7 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
                 "voucher_detail_no": pos_row,
                 "actual_qty": -1,
                 "stock_value_difference": -123.45,
-                "stock_value": -123.45,
+                "stock_value": 0,
                 "company": company,
                 "is_cancelled": 0,
             }
