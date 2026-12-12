@@ -11,6 +11,12 @@ from sales_commission_management.sales_commission_management.report_utils import
 from sales_commission_management.sales_commission_management.report.commission_register.commission_register import (
     get_data as get_commission_register_data,
 )
+from sales_commission_management.sales_commission_management.report.commission_by_item.commission_by_item import (
+    get_data as get_commission_by_item_data,
+)
+from sales_commission_management.sales_commission_management.report.sales_person_performance.sales_person_performance import (
+    get_data as get_sales_person_performance_data,
+)
 
 
 class TestReportMultiCurrency(unittest.TestCase):
@@ -81,6 +87,165 @@ class TestReportMultiCurrency(unittest.TestCase):
         self.assertEqual(rows[0]["earned_commission_company"], 27612)
         self.assertEqual(rows[0]["earned_commission_transaction"], 52)
         self.assertEqual(rows[0]["fx_status"], "Complete")
+
+    def test_register_transaction_commission_uses_commission_currency_rate_when_invoice_is_usd(self):
+        entry = frappe._dict(
+            {
+                "posting_date": "2026-12-12",
+                "event_type": "Accrual",
+                "sales_invoice": "SINV-TEST",
+                "original_entry": None,
+                "beneficiary_type": "Sales Person",
+                "sales_person": "Sales Person A",
+                "sales_partner": None,
+                "item_code": "ITEM-1",
+                "item_group": "Products",
+                "commission_basis": "Net Total",
+                "commission_rate": 10,
+                "transaction_basis_amount": 520,
+                "company_basis_amount": 276120,
+                "earned_commission": 27612,
+                "commission_currency": "YER",
+                "company_currency": "YER",
+                "transaction_currency": "USD",
+                "commission_to_company_rate": 1,
+                "conversion_rate_snapshot": 531,
+                "status": "Earned",
+                "company": "Manaa Soft",
+            }
+        )
+        with patch("frappe.get_list", return_value=[entry]):
+            rows = get_commission_register_data(
+                {"add_values_in_transaction_currency": 1}
+            )
+
+        self.assertEqual(rows[0]["earned_commission_company"], 27612)
+        self.assertEqual(rows[0]["earned_commission_transaction"], 52)
+        self.assertEqual(rows[0]["transaction_currency"], "USD")
+        self.assertEqual(rows[0]["fx_status"], "Complete")
+
+    def test_item_summary_converts_mixed_commission_currencies_before_aggregation(self):
+        rows_in = [
+            frappe._dict(
+                {
+                    "item_code": "ITEM-1",
+                    "item_group": "Seeds",
+                    "source_name": "SINV-USD",
+                    "source_row": "SINV-USD-ROW",
+                    "event_type": "Invoice Earned",
+                    "source_qty": 1,
+                    "commission_basis": "Net Total",
+                    "commission_rate": 10,
+                    "commission_currency": "USD",
+                    "company": "Manaa Soft",
+                    "company_currency": "YER",
+                    "commission_to_company_rate": 531,
+                    "company_basis_amount": 276120,
+                    "earned_commission": 52,
+                }
+            ),
+            frappe._dict(
+                {
+                    "item_code": "ITEM-1",
+                    "item_group": "Seeds",
+                    "source_name": "SINV-YER",
+                    "source_row": "SINV-YER-ROW",
+                    "event_type": "Invoice Earned",
+                    "source_qty": 1,
+                    "commission_basis": "Net Total",
+                    "commission_rate": 10,
+                    "commission_currency": "YER",
+                    "company": "Manaa Soft",
+                    "company_currency": "YER",
+                    "commission_to_company_rate": 1,
+                    "company_basis_amount": 531000,
+                    "earned_commission": 500,
+                }
+            ),
+        ]
+        with patch("frappe.get_list", return_value=rows_in):
+            rows = get_commission_by_item_data({})
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["company_currency"], "YER")
+        self.assertEqual(rows[0]["total_commission"], 28112)
+        self.assertEqual(rows[0]["fx_status"], "Complete")
+
+    def test_salesperson_summary_does_not_add_usd_and_yer_nominal_values(self):
+        entries = [
+            frappe._dict(
+                {
+                    "sales_person": "Sales Person A",
+                    "company": "Manaa Soft",
+                    "company_currency": "YER",
+                    "commission_currency": "USD",
+                    "commission_to_company_rate": 531,
+                    "earned_commission": 52,
+                    "commission_basis": "Gross Profit",
+                    "company_basis_amount": 100000,
+                    "source_name": "SINV-USD",
+                    "source_row": "USD-ROW",
+                    "event_type": "Invoice Earned",
+                }
+            ),
+            frappe._dict(
+                {
+                    "sales_person": "Sales Person A",
+                    "company": "Manaa Soft",
+                    "company_currency": "YER",
+                    "commission_currency": "YER",
+                    "commission_to_company_rate": 1,
+                    "earned_commission": 500,
+                    "commission_basis": "Gross Profit",
+                    "company_basis_amount": 50000,
+                    "source_name": "SINV-YER",
+                    "source_row": "YER-ROW",
+                    "event_type": "Invoice Earned",
+                }
+            ),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            if doctype == "Commission Target":
+                return []
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_sales_person_performance_data({})
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["total_commission"], 28112)
+        self.assertEqual(rows[0]["company_currency"], "YER")
+        self.assertAlmostEqual(rows[0]["commission_pct_gp"], 28112 / 150000 * 100, places=2)
+        self.assertEqual(rows[0]["fx_status"], "Complete")
+
+    def test_incomplete_fx_makes_mixed_currency_summary_unavailable(self):
+        entry = frappe._dict(
+            {
+                "item_code": "ITEM-1",
+                "item_group": "Seeds",
+                "source_name": "SINV-USD",
+                "source_row": "SINV-USD-ROW",
+                "event_type": "Invoice Earned",
+                "source_qty": 1,
+                "commission_basis": "Net Total",
+                "commission_rate": 10,
+                "commission_currency": "USD",
+                "company": "Manaa Soft",
+                "company_currency": "YER",
+                "commission_to_company_rate": None,
+                "company_basis_amount": 276120,
+                "earned_commission": 52,
+            }
+        )
+        with patch("frappe.get_list", return_value=[entry]):
+            rows = get_commission_by_item_data({})
+
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["total_commission"])
+        self.assertEqual(rows[0]["fx_status"], "Missing FX snapshot")
 
     def test_register_flags_missing_company_fx_snapshot(self):
         entry = frappe._dict(
