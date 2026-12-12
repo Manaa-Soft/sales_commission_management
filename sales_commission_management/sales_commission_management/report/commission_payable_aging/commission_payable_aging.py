@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt, getdate, nowdate
 
@@ -15,9 +15,6 @@ def execute(filters=None):
     filters = filters or {}
     columns = get_columns()
     data = get_data(filters)
-    for _row in (data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return columns, data
 
 
@@ -39,61 +36,67 @@ def get_columns():
             "fieldname": "earned",
             "label": _("Earned"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
             "fieldname": "payable_eligible",
             "label": _("Payable Eligible"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "paid",
             "label": _("Paid"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
+        },
+        {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
         },
         {
             "fieldname": "bucket_0_30",
             "label": _("0-30 Days"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "bucket_31_60",
             "label": _("31-60 Days"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "bucket_61_90",
             "label": _("61-90 Days"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "bucket_90_plus",
             "label": _("90+ Days"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -134,6 +137,9 @@ def get_data(filters):
         filters=flt_filters,
         fields=[
             "beneficiary_type",
+            "company",
+            "company_currency",
+            "commission_to_company_rate",
             "sales_person",
             "sales_partner",
             "commission_currency",
@@ -153,12 +159,14 @@ def get_data(filters):
         ben = r.sales_person if bt == "Sales Person" else r.sales_partner
         if not ben:
             ben = "(group)"
-        key = (bt, ben, r.commission_currency)
+        key = (r.company, r.company_currency, bt, ben)
         a = agg.setdefault(
             key,
             {
-                "commission_currency": r.commission_currency,
+                "company": r.company,
+                "company_currency": r.company_currency,
                 "earned": 0.0,
+                "fx_complete": True,
                 "payable": 0.0,
                 "paid": 0.0,
                 "outstanding": 0.0,
@@ -168,37 +176,46 @@ def get_data(filters):
                 "b3": 0.0,
             },
         )
-        a["earned"] += flt(r.earned_commission)
-        # Use the actual payable amount, preserving a legitimate zero. Do not
-        # fall back to earned commission when nothing is payable yet.
-        a["payable"] += flt(r.payable_amount)
-        a["paid"] += flt(r.paid_amount)
-        a["outstanding"] += flt(r.outstanding_amount)
+        earned = convert_to_company_currency(r.earned_commission, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        payable = convert_to_company_currency(r.payable_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        paid = convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        outstanding = convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency)
+        if any(value is None for value in (earned, payable, paid, outstanding)):
+            a["fx_complete"] = False
+            continue
+        a["earned"] += earned
+        # Preserve a legitimate zero payable; do not substitute earned commission.
+        a["payable"] += payable
+        a["paid"] += paid
+        a["outstanding"] += outstanding
         age = (today - getdate(r.posting_date)).days if r.posting_date else 0
         if age <= 30:
-            a["b0"] += flt(r.outstanding_amount)
+            a["b0"] += outstanding
         elif age <= 60:
-            a["b1"] += flt(r.outstanding_amount)
+            a["b1"] += outstanding
         elif age <= 90:
-            a["b2"] += flt(r.outstanding_amount)
+            a["b2"] += outstanding
         else:
-            a["b3"] += flt(r.outstanding_amount)
+            a["b3"] += outstanding
 
     data = []
-    for (bt, ben), a in agg.items():
+    for (company, company_currency, bt, ben), a in agg.items():
         data.append(
             {
                 "beneficiary_type": bt,
                 "beneficiary": ben,
-                "commission_currency": a.get("commission_currency"),
-                "earned": flt(a["earned"], 2),
-                "payable_eligible": flt(a["payable"], 2),
-                "paid": flt(a["paid"], 2),
-                "outstanding": flt(a["outstanding"], 2),
-                "bucket_0_30": flt(a["b0"], 2),
-                "bucket_31_60": flt(a["b1"], 2),
-                "bucket_61_90": flt(a["b2"], 2),
-                "bucket_90_plus": flt(a["b3"], 2),
+                "company": company,
+                "company_currency": company_currency,
+                "currency": company_currency,
+                "earned": flt(a["earned"], 2) if a["fx_complete"] else None,
+                "payable_eligible": flt(a["payable"], 2) if a["fx_complete"] else None,
+                "paid": flt(a["paid"], 2) if a["fx_complete"] else None,
+                "outstanding": flt(a["outstanding"], 2) if a["fx_complete"] else None,
+                "bucket_0_30": flt(a["b0"], 2) if a["fx_complete"] else None,
+                "bucket_31_60": flt(a["b1"], 2) if a["fx_complete"] else None,
+                "bucket_61_90": flt(a["b2"], 2) if a["fx_complete"] else None,
+                "bucket_90_plus": flt(a["b3"], 2) if a["fx_complete"] else None,
+                "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
             }
         )
     data.sort(key=lambda d: d["outstanding"], reverse=True)
