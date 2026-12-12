@@ -637,7 +637,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         pi.submit()
         self.purchase_invoice = pi.name
 
-        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company}, "name")
+        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 0}, "name")
         payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company}, "name")
         self.bank_account = bank_account
         self.payable_account = payable_account

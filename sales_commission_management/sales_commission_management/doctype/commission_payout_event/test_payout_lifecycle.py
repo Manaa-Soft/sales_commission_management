@@ -192,8 +192,8 @@ class TestPayoutLifecycle(IntegrationTestCase):
         }, update_modified=False)
 
         # --- Payment Entry accounts: resolve and assert. ---
-        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company}, "name")
-        payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company}, "name")
+        bank_account = frappe.db.get_value("Account", {"account_type": "Bank", "company": self.company, "is_group": 0}, "name")
+        payable_account = frappe.db.get_value("Account", {"account_type": "Payable", "company": self.company, "is_group": 0}, "name")
         assert bank_account is not None, "Bank account could not be resolved."
         assert payable_account is not None, "Payable account could not be resolved."
         self.bank_account = bank_account
