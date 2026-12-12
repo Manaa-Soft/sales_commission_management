@@ -544,6 +544,8 @@ class TestTargetRecomputeParity(IntegrationTestCase):
 
         # Parity of per-bucket rows vs. the aggregate persisted record is not
         # meaningful for multi-bucket nonuniform distributions; verify totals instead.
+        import frappe as _f
+        _f.log_error("ROWS actuals: %s" % [r.get("actual") for r in rows], "dbg")
         self.assertAlmostEqual(sum(float(r.get("actual") or 0) for r in rows), 400.0, places=2)
 
     def test_recompute_per_invoice_period_is_rejected_not_remapped(self):
