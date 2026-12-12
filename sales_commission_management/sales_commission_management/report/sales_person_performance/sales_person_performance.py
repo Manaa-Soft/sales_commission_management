@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -15,9 +15,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -34,21 +31,21 @@ def get_columns():
             "fieldname": "total_sales",
             "label": _("Total Sales"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "total_gp",
             "label": _("Gross Profit"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "total_commission",
             "label": _("Commission"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
@@ -58,10 +55,16 @@ def get_columns():
             "width": 130,
         },
         {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 150,
+        },
+        {
             "fieldname": "target",
             "label": _("Target"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "target_currency",
             "width": 110,
         },
         {
@@ -71,8 +74,16 @@ def get_columns():
             "width": 110,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "target_currency",
+            "label": _("Target Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+        {
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -110,6 +121,8 @@ def get_data(filters):
         filters=flt_filters,
         fields=[
             "sales_person",
+            "company",
+            "company_currency",
             "company_basis_amount",
             "commission_basis",
             "earned_commission",
@@ -125,25 +138,35 @@ def get_data(filters):
         sp = r.sales_person
         if not sp:
             continue
+        key = (r.company, r.company_currency, sp)
         a = agg.setdefault(
-            sp,
+            key,
             {
                 "sales_person": sp,
+                "company": r.company,
+                "company_currency": r.company_currency,
                 "total_sales": 0.0,
                 "total_gp": 0.0,
-                "total_commission": 0.0,
                 "total_commission_company": 0.0,
+                "fx_complete": True,
             },
         )
-        a["total_commission"] += flt(r.earned_commission)
-        a["total_commission_company"] += flt(r.earned_commission) * flt(r.commission_to_company_rate)
+        commission_company = convert_to_company_currency(
+            r.earned_commission, r.commission_to_company_rate,
+            r.commission_currency, r.company_currency
+        )
+        if commission_company is None:
+            a["fx_complete"] = False
+        else:
+            a["total_commission_company"] += commission_company
         if r.commission_basis == "Net Total":
             a["total_sales"] += flt(r.company_basis_amount)
         elif r.commission_basis == "Gross Profit":
             a["total_gp"] += flt(r.company_basis_amount)
 
     # Look up targets
-    for sp, a in agg.items():
+    for group_key, a in agg.items():
+        sp = a["sales_person"]
         try:
             targets = frappe.get_list(
                 "Commission Target",
@@ -152,23 +175,30 @@ def get_data(filters):
                     "sales_person": sp,
                     "docstatus": 1,
                 },
-                fields=["target_value", "target_metric"],
+                fields=["target_value", "target_metric", "target_currency"],
                 order_by="modified desc",
                 limit_page_length=1,
             )
             if targets:
                 a["target"] = flt(targets[0].target_value)
+                a["target_currency"] = targets[0].get("target_currency")
                 metric = (targets[0].get("target_metric") or "").lower()
                 base = a["total_gp"] if "gross" in metric else a["total_sales"]
+                # Commission Target stores no conversion-rate snapshot. Only
+                # compare when target and company currency are identical.
                 a["achievement_pct"] = (
-                    (base / a["target"] * 100.0) if a["target"] else 0.0
+                    (base / a["target"] * 100.0)
+                    if a["target"] and a["target_currency"] == a["company_currency"]
+                    else None
                 )
             else:
                 a["target"] = 0.0
-                a["achievement_pct"] = 0.0
+                a["target_currency"] = None
+                a["achievement_pct"] = None
         except Exception:
             a["target"] = 0.0
-            a["achievement_pct"] = 0.0
+            a["target_currency"] = None
+            a["achievement_pct"] = None
 
     data = []
     for a in agg.values():
@@ -176,13 +206,17 @@ def get_data(filters):
         data.append(
             {
                 "sales_person": a["sales_person"],
+                "company": a.get("company"),
+                "company_currency": a.get("company_currency"),
+                "currency": a.get("company_currency"),
                 "total_sales": flt(a["total_sales"], 2),
                 "total_gp": flt(a["total_gp"], 2),
-                "total_commission": flt(a["total_commission"], 2),
-                "commission_currency": None,
-                "commission_pct_gp": flt(pct, 2),
+                "total_commission": flt(a["total_commission_company"], 2) if a["fx_complete"] else None,
+                "commission_pct_gp": flt(pct, 2) if a["fx_complete"] else None,
                 "target": flt(a.get("target", 0), 2),
-                "achievement_pct": flt(a.get("achievement_pct", 0), 2),
+                "target_currency": a.get("target_currency"),
+                "achievement_pct": flt(a["achievement_pct"], 2) if a.get("achievement_pct") is not None and a["fx_complete"] else None,
+                "fx_status": _("Complete") if a["fx_complete"] and a.get("target_currency") == a.get("company_currency") else _("Commission FX incomplete or target currency mismatch"),
             }
         )
     data.sort(key=lambda d: d["total_commission"], reverse=True)
