@@ -203,6 +203,7 @@ def _get_sle_stream(company, item_code, warehouse):
         fields=[
             "name",
             "stock_value",
+            "stock_value_difference",
             "actual_qty",
             "posting_datetime",
             "creation",

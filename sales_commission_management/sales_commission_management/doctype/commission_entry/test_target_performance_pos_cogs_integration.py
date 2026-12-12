@@ -3,7 +3,7 @@ from frappe.utils import flt, nowdate
 
 from frappe.tests import IntegrationTestCase
 
-from sales_commission_management.sales_commission_management.target_performance import resolve_posted_cost, resolve_posted_cost_result
+from sales_commission_management.sales_commission_management.target_performance import resolve_posted_cost
 
 
 class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
@@ -138,13 +138,8 @@ class TestTargetPerformancePOSCOGSIntegration(IntegrationTestCase):
             sle.insert()
 
         currency = frappe.get_cached_value("Company", company, "default_currency")
-        _ra = resolve_posted_cost_result(frappe._dict({"name": row_a, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse, "qty": 1}), company, currency)
-        _rb = resolve_posted_cost_result(frappe._dict({"name": row_b, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse, "qty": 1}), company, currency)
-        cost_a = _ra.get("amount_company") if _ra.get("resolution_status") == "Resolved" else None
-        cost_b = _rb.get("amount_company") if _rb.get("resolution_status") == "Resolved" else None
-        import frappe as _f
-        _f.log_error("DEBUG POS A: %s" % _ra, "dbg")
-        _f.log_error("DEBUG POS B: %s" % _rb, "dbg")
-        self.assertEqual(_ra.get("resolution_status"), "Resolved", msg="A=%s" % _ra)
+        cost_a = resolve_posted_cost(frappe._dict({"name": row_a, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse, "qty": 1}), company, currency)
+        cost_b = resolve_posted_cost(frappe._dict({"name": row_b, "parent": pos_name, "item_code": item_code, "source_doctype": "POS Invoice", "warehouse": warehouse, "qty": 1}), company, currency)
         self.assertEqual(flt(cost_a, 2), 100.0)
+        self.assertEqual(flt(cost_b, 2), 250.0)
         self.assertEqual(flt(cost_b, 2), 250.0)
