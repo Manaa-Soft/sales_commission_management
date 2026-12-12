@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -11,9 +11,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -68,14 +65,14 @@ def get_columns():
             "fieldname": "original_commission",
             "label": _("Original Commission"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 130,
         },
         {
             "fieldname": "clawback_amount",
             "label": _("Clawback Amount"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 130,
         },
         {
@@ -85,14 +82,20 @@ def get_columns():
             "width": 80,
         },
         {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
             "fieldname": "status",
             "label": _("Status"),
             "fieldtype": "Data",
             "width": 100,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -134,6 +137,8 @@ def get_data(filters):
             "sales_partner",
             "item_code",
             "commission_currency",
+            "company_currency",
+            "commission_to_company_rate",
             "earned_commission",
             "original_entry",
             "status",
@@ -144,17 +149,26 @@ def get_data(filters):
     data = []
     for r in rows:
         # look up original commission amount
-        orig_commission = 0.0
+        orig_commission_company = None
         orig_currency = r.commission_currency
+        orig_commission_company = None
+        fx_complete = False
         if r.original_entry:
-            try:
-                orig = frappe.get_doc("Commission Entry", r.original_entry)
-                orig_commission = flt(orig.earned_commission)
-                orig_currency = orig.commission_currency or orig_currency
-            except Exception:
-                orig_commission = 0.0
-        clawback = flt(r.earned_commission)
-        ratio = (abs(clawback) / orig_commission * 100.0) if orig_commission else 0.0
+            orig = frappe.get_doc("Commission Entry", r.original_entry)
+            orig_currency = orig.commission_currency or orig_currency
+            orig_commission_company = convert_to_company_currency(
+                orig.earned_commission, orig.commission_to_company_rate,
+                orig_currency, r.company_currency
+            )
+        clawback_company = convert_to_company_currency(
+            r.earned_commission, r.commission_to_company_rate,
+            r.commission_currency, r.company_currency
+        )
+        fx_complete = orig_commission_company is not None and clawback_company is not None
+        ratio = (
+            abs(clawback_company) / abs(orig_commission_company) * 100.0
+            if fx_complete and orig_commission_company else 0.0
+        )
         data.append(
             {
                 "posting_date": r.posting_date,
@@ -165,9 +179,12 @@ def get_data(filters):
                 "beneficiary": r.sales_person or r.sales_partner or "(group)",
                 "item_code": r.item_code,
                 "commission_currency": r.commission_currency,
-                "original_commission": flt(orig_commission, 2),
-                "clawback_amount": flt(clawback, 2),
-                "ratio": flt(ratio, 2),
+                "company_currency": r.company_currency,
+                "currency": r.company_currency,
+                "original_commission": flt(orig_commission_company, 2) if orig_commission_company is not None else None,
+                "clawback_amount": flt(clawback_company, 2) if clawback_company is not None else None,
+                "ratio": flt(ratio, 2) if fx_complete else None,
+                "fx_status": _("Complete") if fx_complete else _("Missing FX snapshot"),
                 "status": r.status,
             }
         )

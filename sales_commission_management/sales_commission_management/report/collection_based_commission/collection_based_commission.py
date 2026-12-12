@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import resolve_currency
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -15,9 +15,6 @@ def execute(filters=None):
     filters = filters or {}
     _cols = get_columns()
     _data = get_data(filters)
-    for _row in (_data or []):
-        if isinstance(_row, dict) and 'currency' not in _row:
-            _row['currency'] = resolve_currency(filters, _row.get('company'))
     return _cols, _data
 
 
@@ -43,38 +40,44 @@ def get_columns():
             "width": 140,
         },
         {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
             "fieldname": "earned_commission",
             "label": _("Earned"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
             "fieldname": "collection_eligible_amount",
             "label": _("Collection Eligible"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "payable_amount",
             "label": _("Payable"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
             "fieldname": "paid_amount",
             "label": _("Paid to Beneficiary"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "outstanding_amount",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
-            "options": "currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
@@ -96,8 +99,8 @@ def get_columns():
             "width": 100,
         },
         {
-            "fieldname": "currency",
-            "label": _("Currency"),
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
             "fieldtype": "Link",
             "options": "Currency",
             "hidden": 1,
@@ -139,6 +142,8 @@ def get_data(filters):
             "sales_person",
             "sales_partner",
             "commission_currency",
+            "company_currency",
+            "commission_to_company_rate",
             "earned_commission",
             "collection_eligible_amount",
             "payable_amount",
@@ -164,11 +169,14 @@ def get_data(filters):
                 "beneficiary_type": r.beneficiary_type,
                 "beneficiary": r.sales_person or r.sales_partner,
                 "commission_currency": r.commission_currency,
-                "earned_commission": flt(r.earned_commission, 2),
-                "collection_eligible_amount": flt(r.collection_eligible_amount, 2),
-                "payable_amount": flt(r.payable_amount, 2),
-                "paid_amount": flt(r.paid_amount, 2),
-                "outstanding_amount": flt(r.outstanding_amount, 2),
+                "company_currency": r.company_currency,
+                "currency": r.company_currency,
+                "earned_commission": convert_to_company_currency(r.earned_commission, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "collection_eligible_amount": convert_to_company_currency(r.collection_eligible_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "payable_amount": convert_to_company_currency(r.payable_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "paid_amount": convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "outstanding_amount": convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "fx_status": _("Complete") if (r.commission_currency == r.company_currency or flt(r.commission_to_company_rate) > 0) else _("Missing FX snapshot"),
                 "collection_pct": flt(collection_pct, 2),
                 "payout_pct": flt(payout_pct, 2),
                 "status": r.status,
