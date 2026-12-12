@@ -4,8 +4,13 @@
 import frappe
 
 
-def resolve_currency(filters=None, company=None, default="USD"):
-    """Resolve the display currency for a report row/company."""
+def resolve_currency(filters=None, company=None, default=None):
+    """Resolve the display currency for a report row/company.
+
+    Returns the company's default currency when no explicit currency is
+    provided.  Never silently falls back to USD -- a missing currency is a
+    data-integrity problem that should surface, not be guessed.
+    """
     if filters and filters.get("currency"):
         return filters["currency"]
     c = company or (filters.get("company") if filters else None)

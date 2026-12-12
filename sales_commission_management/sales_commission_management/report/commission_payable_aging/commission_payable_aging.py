@@ -136,6 +136,7 @@ def get_data(filters):
             "beneficiary_type",
             "sales_person",
             "sales_partner",
+            "commission_currency",
             "earned_commission",
             "payable_amount",
             "paid_amount",
@@ -152,10 +153,11 @@ def get_data(filters):
         ben = r.sales_person if bt == "Sales Person" else r.sales_partner
         if not ben:
             ben = "(group)"
-        key = (bt, ben)
+        key = (bt, ben, r.commission_currency)
         a = agg.setdefault(
             key,
             {
+                "commission_currency": r.commission_currency,
                 "earned": 0.0,
                 "payable": 0.0,
                 "paid": 0.0,
@@ -188,6 +190,7 @@ def get_data(filters):
             {
                 "beneficiary_type": bt,
                 "beneficiary": ben,
+                "commission_currency": a.get("commission_currency"),
                 "earned": flt(a["earned"], 2),
                 "payable_eligible": flt(a["payable"], 2),
                 "paid": flt(a["paid"], 2),

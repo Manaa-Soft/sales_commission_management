@@ -111,6 +111,7 @@ def get_data(filters):
             "source_qty",
             "commission_basis",
             "commission_rate",
+            "commission_currency",
             "company_basis_amount",
             "earned_commission",
         ],
@@ -122,7 +123,7 @@ def get_data(filters):
     # (not once per beneficiary), while commission is summed across beneficiaries.
     seen_sales = set()
     for r in rows:
-        key = r.item_code
+        key = (r.item_code, r.commission_currency)
         a = agg.setdefault(
             key,
             {
@@ -133,6 +134,7 @@ def get_data(filters):
                 "rate": flt(r.commission_rate),
                 "total_basis": 0.0,
                 "total_commission": 0.0,
+                "commission_currency": r.commission_currency,
             },
         )
         sales_key = (r.source_name, r.source_row, r.event_type)
@@ -152,6 +154,7 @@ def get_data(filters):
                 "qty": flt(a["qty"], 2),
                 "commission_basis": a["basis"],
                 "commission_rate": a["rate"],
+                "commission_currency": a.get("commission_currency"),
                 "total_basis": flt(a["total_basis"], 2),
                 "total_commission": flt(a["total_commission"], 2),
                 "pct_of_total": flt(a["total_commission"] / grand * 100.0, 2),

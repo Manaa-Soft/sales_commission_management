@@ -101,6 +101,7 @@ def get_data(filters):
             "source_qty",
             "commission_basis",
             "commission_rate",
+            "commission_currency",
             "company_basis_amount",
             "earned_commission",
         ],
@@ -110,7 +111,7 @@ def get_data(filters):
     agg = {}
     seen_sales = set()
     for r in rows:
-        key = r.item_group or _("(none)")
+        key = (r.item_group or _("(none)"), r.commission_currency)
         a = agg.setdefault(
             key,
             {
@@ -118,6 +119,7 @@ def get_data(filters):
                 "qty": 0.0,
                 "basis": r.commission_basis,
                 "rate": flt(r.commission_rate),
+                "commission_currency": r.commission_currency,
                 "total_basis": 0.0,
                 "total_commission": 0.0,
             },
@@ -138,6 +140,7 @@ def get_data(filters):
                 "qty": flt(a["qty"], 2),
                 "commission_basis": a["basis"],
                 "commission_rate": a["rate"],
+                "commission_currency": a.get("commission_currency"),
                 "total_basis": flt(a["total_basis"], 2),
                 "total_commission": flt(a["total_commission"], 2),
                 "pct_of_total": flt(a["total_commission"] / grand * 100.0, 2),

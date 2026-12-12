@@ -104,6 +104,7 @@ def get_data(filters):
             "beneficiary_type",
             "sales_person",
             "sales_partner",
+            "commission_currency",
             "earned_commission",
             "paid_amount",
             "outstanding_amount",
@@ -118,6 +119,7 @@ def get_data(filters):
             r.cost_center,
             r.beneficiary_type,
             r.sales_person or r.sales_partner,
+            r.commission_currency,
         )
         a = agg.setdefault(
             key,
@@ -126,6 +128,7 @@ def get_data(filters):
                 "cost_center": r.cost_center,
                 "beneficiary_type": r.beneficiary_type,
                 "beneficiary": r.sales_person or r.sales_partner,
+                "commission_currency": r.commission_currency,
                 "earned": 0.0,
                 "paid": 0.0,
                 "outstanding": 0.0,
@@ -143,6 +146,7 @@ def get_data(filters):
                 "cost_center": a["cost_center"],
                 "beneficiary_type": a["beneficiary_type"],
                 "beneficiary": a["beneficiary"],
+                "commission_currency": a.get("commission_currency"),
                 "earned": flt(a["earned"], 2),
                 "paid": flt(a["paid"], 2),
                 "outstanding": flt(a["outstanding"], 2),

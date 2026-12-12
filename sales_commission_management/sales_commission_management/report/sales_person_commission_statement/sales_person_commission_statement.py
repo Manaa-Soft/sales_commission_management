@@ -125,6 +125,7 @@ def get_data(filters):
             "event_type",
             "item_code",
             "commission_basis",
+            "commission_currency",
             "earned_commission",
             "paid_amount",
             "outstanding_amount",

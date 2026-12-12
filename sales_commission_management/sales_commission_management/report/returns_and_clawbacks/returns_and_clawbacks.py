@@ -133,6 +133,7 @@ def get_data(filters):
             "sales_person",
             "sales_partner",
             "item_code",
+            "commission_currency",
             "earned_commission",
             "original_entry",
             "status",
@@ -144,10 +145,12 @@ def get_data(filters):
     for r in rows:
         # look up original commission amount
         orig_commission = 0.0
+        orig_currency = r.commission_currency
         if r.original_entry:
             try:
                 orig = frappe.get_doc("Commission Entry", r.original_entry)
                 orig_commission = flt(orig.earned_commission)
+                orig_currency = orig.commission_currency or orig_currency
             except Exception:
                 orig_commission = 0.0
         clawback = flt(r.earned_commission)
@@ -161,6 +164,7 @@ def get_data(filters):
                 "beneficiary_type": r.beneficiary_type,
                 "beneficiary": r.sales_person or r.sales_partner or "(group)",
                 "item_code": r.item_code,
+                "commission_currency": r.commission_currency,
                 "original_commission": flt(orig_commission, 2),
                 "clawback_amount": flt(clawback, 2),
                 "ratio": flt(ratio, 2),

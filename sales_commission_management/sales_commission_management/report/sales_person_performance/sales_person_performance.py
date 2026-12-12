@@ -113,6 +113,8 @@ def get_data(filters):
             "company_basis_amount",
             "commission_basis",
             "earned_commission",
+            "commission_currency",
+            "commission_to_company_rate",
         ],
         limit_page_length=0,
     )
@@ -130,9 +132,11 @@ def get_data(filters):
                 "total_sales": 0.0,
                 "total_gp": 0.0,
                 "total_commission": 0.0,
+                "total_commission_company": 0.0,
             },
         )
         a["total_commission"] += flt(r.earned_commission)
+        a["total_commission_company"] += flt(r.earned_commission) * flt(r.commission_to_company_rate)
         if r.commission_basis == "Net Total":
             a["total_sales"] += flt(r.company_basis_amount)
         elif r.commission_basis == "Gross Profit":
@@ -168,13 +172,14 @@ def get_data(filters):
 
     data = []
     for a in agg.values():
-        pct = (a["total_commission"] / a["total_gp"] * 100.0) if a["total_gp"] else 0.0
+        pct = (a["total_commission_company"] / a["total_gp"] * 100.0) if a["total_gp"] else 0.0
         data.append(
             {
                 "sales_person": a["sales_person"],
                 "total_sales": flt(a["total_sales"], 2),
                 "total_gp": flt(a["total_gp"], 2),
                 "total_commission": flt(a["total_commission"], 2),
+                "commission_currency": None,
                 "commission_pct_gp": flt(pct, 2),
                 "target": flt(a.get("target", 0), 2),
                 "achievement_pct": flt(a.get("achievement_pct", 0), 2),

@@ -125,6 +125,8 @@ def get_data(filters):
             "source_name",
             "company_basis_amount",
             "earned_commission",
+            "commission_currency",
+            "commission_to_company_rate",
             "calculation_snapshot",
         ],
         limit_page_length=0,
@@ -173,6 +175,8 @@ def get_data(filters):
                 "cogs": 0.0,
                 "gp": 0.0,
                 "commission": 0.0,
+                "commission_company": 0.0,
+                "commission_currency": r.commission_currency,
                 "sales_keys": set(),
                 "gp_keys": set(),
                 "cost_sources": set(),
@@ -182,6 +186,7 @@ def get_data(filters):
         )
         # Commission is summed across all beneficiaries.
         a["commission"] += flt(r.earned_commission)
+        a["commission_company"] += flt(r.earned_commission) * flt(r.commission_to_company_rate)
         src_key = (
             getattr(r, "source_doctype", None),
             getattr(r, "source_name", None),
@@ -210,7 +215,7 @@ def get_data(filters):
         # Do not auto-clamp negative COGS to zero: returns/credits and
         # negative-cost cases must be visible and handled by reporting policy.
         gp_pct = (gp / sales * 100.0) if sales else 0.0
-        comm_pct = (a["commission"] / gp * 100.0) if gp else 0.0
+        comm_pct = (a["commission_company"] / gp * 100.0) if gp else 0.0
         data.append(
             {
                 "item_group": a["item_group"],
@@ -219,6 +224,7 @@ def get_data(filters):
                 "gp": flt(gp, 2),
                 "gp_pct": flt(gp_pct, 2),
                 "commission": flt(a["commission"], 2),
+                "commission_currency": a.get("commission_currency"),
                 "commission_pct_gp": flt(comm_pct, 2),
                 "cost_source": ", ".join(sorted(a.get("cost_sources") or [])) or None,
                 "cost_status": ", ".join(sorted(a.get("cost_statuses") or [])) or None,

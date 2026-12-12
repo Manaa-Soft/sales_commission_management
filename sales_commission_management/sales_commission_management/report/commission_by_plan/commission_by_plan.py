@@ -94,6 +94,7 @@ def get_data(filters):
         fields=[
             "plan",
             "sales_invoice",
+            "commission_currency",
             "earned_commission",
             "paid_amount",
             "outstanding_amount",
@@ -105,11 +106,12 @@ def get_data(filters):
 
     agg = {}
     for r in rows:
-        key = r.plan
+        key = (r.plan, r.commission_currency)
         a = agg.setdefault(
             key,
             {
-                "plan": key,
+                "plan": r.plan,
+                "commission_currency": r.commission_currency,
                 "invoices": set(),
                 "earned": 0.0,
                 "paid": 0.0,
@@ -132,6 +134,7 @@ def get_data(filters):
             {
                 "plan": a["plan"],
                 "invoices": len(a["invoices"]),
+                "commission_currency": a.get("commission_currency"),
                 "earned": flt(a["earned"], 2),
                 "paid": flt(a["paid"], 2),
                 "outstanding": flt(a["outstanding"], 2),
