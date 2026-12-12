@@ -1,3 +1,11 @@
+## 2026-12-12
+
+### 10:00 - Add multi-currency symbol support to all reports
+- All 22 report modules: added "options": "currency" to every Currency column and populate a per-row currency key from the company default currency.
+- Added report_utils.py with resolve_currency() and add_currency_to_rows() helpers.
+- Reports now render the correct currency symbol per row instead of a single default.
+- Commit: bd3d283 (feature/improvment_commission)
+
 # Update Log
 
 This file records every change to the Sales Commission Management for ERPNext app
