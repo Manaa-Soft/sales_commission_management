@@ -310,9 +310,22 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 pass
 
         # 2. Delete linked fixtures in dependency order.
+        # Payment Entry is deleted via SQL (test-only) to avoid cancel/link
+        # checks blocking cleanup in concurrency tests.
+        for attr in ("other_payment_entry", "payment_entry"):
+            name = getattr(self, attr, None)
+            if name:
+                try:
+                    frappe.db.sql("DELETE FROM `tabPayment Entry` WHERE name = %s", (name,))
+                    if commit:
+                        frappe.db.commit()
+                except Exception:
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed: Payment Entry %s" % name)
+                    try:
+                        frappe.db.rollback()
+                    except Exception:
+                        pass
         for doctype, attr in [
-            ("Payment Entry", "other_payment_entry"),
-            ("Payment Entry", "payment_entry"),
             ("Purchase Invoice", "other_purchase_invoice"),
             ("Purchase Invoice", "purchase_invoice"),
             ("Commission Settlement", "settlement"),
