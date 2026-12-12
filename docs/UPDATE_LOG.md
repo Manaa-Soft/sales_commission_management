@@ -1,5 +1,13 @@
 ## 2026-12-12
 
+### 17:00 - Add hidden currency columns to all reports for multi-currency rendering
+- All report modules with Currency columns: added a hidden "currency" Link column so Frappe resolves the correct currency symbol per row.
+- Combined with per-row currency population in execute() and "options": "currency" on Currency columns.
+- Reports now render the correct currency symbol per row (e.g., 52 USD shows as $52, not 52 YER).
+- Commit: b5d6a26 (feature/improvment_commission)
+
+## 2026-12-12
+
 ### 10:00 - Add multi-currency symbol support to all reports
 - All 22 report modules: added "options": "currency" to every Currency column and populate a per-row currency key from the company default currency.
 - Added report_utils.py with resolve_currency() and add_currency_to_rows() helpers.
