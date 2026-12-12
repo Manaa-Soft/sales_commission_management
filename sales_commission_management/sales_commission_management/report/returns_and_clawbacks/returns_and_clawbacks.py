@@ -154,12 +154,17 @@ def get_data(filters):
         orig_commission_company = None
         fx_complete = False
         if r.original_entry:
-            orig = frappe.get_doc("Commission Entry", r.original_entry)
-            orig_currency = orig.commission_currency or orig_currency
-            orig_commission_company = convert_to_company_currency(
-                orig.earned_commission, orig.commission_to_company_rate,
-                orig_currency, r.company_currency
-            )
+            try:
+                orig = frappe.get_doc("Commission Entry", r.original_entry)
+                orig_currency = orig.commission_currency or orig_currency
+                orig_commission_company = convert_to_company_currency(
+                    orig.earned_commission, orig.commission_to_company_rate,
+                    orig_currency, r.company_currency
+                )
+            except Exception:
+                # A missing original entry must not abort the whole report.
+                # The ratio remains blank and the row is marked FX-incomplete.
+                orig_commission_company = None
         clawback_company = convert_to_company_currency(
             r.earned_commission, r.commission_to_company_rate,
             r.commission_currency, r.company_currency
