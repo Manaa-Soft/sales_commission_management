@@ -221,7 +221,13 @@ def get_data(filters):
     data = []
     for a in agg.values():
         print("DEBUG agg:", a, file=__import__("sys").stderr)
-        pct = (a["total_commission_company"] / a["total_gp"] * 100.0) if a["total_gp"] else 0.0
+        _tc = a["total_commission_company"]
+        _tg = a["total_gp"]
+        print("DEBUG tc:", _tc, "tg:", _tg, file=__import__("sys").stderr)
+        pct = (_tc / _tg * 100.0) if _tg else 0.0
+        _tc_flt = flt(_tc, 2)
+        _tg_flt = flt(_tg, 2)
+        print("DEBUG tc_flt:", _tc_flt, "tg_flt:", _tg_flt, file=__import__("sys").stderr)
         data.append(
             {
                 "sales_person": a["sales_person"],
@@ -229,8 +235,8 @@ def get_data(filters):
                 "company_currency": a.get("company_currency"),
                 "currency": a.get("company_currency"),
                 "total_sales": flt(a["total_sales"], 2),
-                "total_gp": flt(a["total_gp"], 2),
-                "total_commission": flt(a["total_commission_company"], 2) if a["fx_complete"] else None,
+                "total_gp": _tg_flt,
+                "total_commission": _tc_flt if a["fx_complete"] else None,
                 "commission_pct_gp": flt(pct, 2) if a["fx_complete"] else None,
                 "target": flt(a.get("target", 0), 2) if a.get("target_currency") else None,
                 "target_currency": a.get("target_currency"),
@@ -239,5 +245,7 @@ def get_data(filters):
             }
         )
     print("DEBUG final data:", data, file=__import__("sys").stderr)
+    import sys as _dbg_sys2
+    print("DEBUG final data:", data, file=_dbg_sys2.stderr)
     data.sort(key=lambda d: -(d.get("total_commission") or 0.0))
     return data
