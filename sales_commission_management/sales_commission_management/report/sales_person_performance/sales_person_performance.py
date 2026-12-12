@@ -220,6 +220,7 @@ def get_data(filters):
 
     data = []
     for a in agg.values():
+        print("DEBUG agg:", a, file=__import__("sys").stderr)
         pct = (a["total_commission_company"] / a["total_gp"] * 100.0) if a["total_gp"] else 0.0
         data.append(
             {
