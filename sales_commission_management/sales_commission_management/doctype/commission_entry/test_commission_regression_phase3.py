@@ -198,7 +198,7 @@ class TestCommissionRegressionPhase3(IntegrationTestCase):
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_net_grand", return_value=(0, 0)), \
             patch("sales_commission_management.sales_commission_management.target_performance._invoice_item_net_amount", return_value=None):
             rows = compute_rows({"company": "Test Co", "period": "Monthly", "from_date": "2026-01-01", "to_date": "2026-01-31", "aggregation_mode": "legacy"})
-        self.assertEqual(rows[0]["status"], "Not Started")
+        self.assertEqual(rows[0]["status"], "Incomplete")
 
     def test_70_30_allocated_share_including_collected_net_sales(self):
         """70/30 allocation remains correct, including Collected Net Sales."""
