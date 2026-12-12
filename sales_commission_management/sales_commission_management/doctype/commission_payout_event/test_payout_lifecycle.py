@@ -309,22 +309,29 @@ class TestPayoutLifecycle(IntegrationTestCase):
             except Exception:
                 pass
 
-        # 2. Delete linked fixtures in dependency order.
-        # Payment Entry is deleted via SQL (test-only) to avoid cancel/link
-        # checks blocking cleanup in concurrency tests.
-        for attr in ("other_payment_entry", "payment_entry"):
-            name = getattr(self, attr, None)
-            if name:
-                try:
-                    frappe.db.sql("DELETE FROM `tabPayment Entry` WHERE name = %s", (name,))
-                    if commit:
-                        frappe.db.commit()
-                except Exception:
-                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed: Payment Entry %s" % name)
+        # 2. Delete linked fixtures in dependency order via SQL (test-only)
+        # to avoid cancel/link checks blocking cleanup in concurrency tests.
+        _sql_deletes = [
+            ("`tabPayment Entry`", ("other_payment_entry", "payment_entry")),
+            ("`tabPurchase Invoice`", ("other_purchase_invoice", "purchase_invoice")),
+            ("`tabCommission Settlement`", ("settlement",)),
+            ("`tabCommission Entry`", ("commission_entry",)),
+            ("`tabSales Invoice`", ("sales_invoice",)),
+        ]
+        for table, attrs in _sql_deletes:
+            for attr in attrs:
+                name = getattr(self, attr, None)
+                if name:
                     try:
-                        frappe.db.rollback()
+                        frappe.db.sql("DELETE FROM %s WHERE name = %%s" % table, (name,))
+                        if commit:
+                            frappe.db.commit()
                     except Exception:
-                        pass
+                        frappe.log_error(frappe.get_traceback(), "Test cleanup failed: %s %s" % (table, name))
+                        try:
+                            frappe.db.rollback()
+                        except Exception:
+                            pass
         for doctype, attr in [
             ("Purchase Invoice", "other_purchase_invoice"),
             ("Purchase Invoice", "purchase_invoice"),
