@@ -1532,6 +1532,30 @@ def process_supplier_payment_entry(payment_entry):
             if fully_reconciles:
                 # Idempotent: already fully processed.
                 continue
+            # Cross-currency consistency guard: a mixed state where some
+            # currency dimensions are already fully reconciled while others
+            # remain short is inconsistent history, not a valid incremental
+            # payment. Reject before entering delta mode.
+            dimensions = [
+                (net_src, expected_src, psrc),
+                (net_sett, expected_sett, psett),
+                (net_comm, expected_comm, pcomm),
+                (net_comp, expected_comp, pcomp),
+            ]
+            active_dimensions = [
+                (net, expected, precision)
+                for net, expected, precision in dimensions
+                if flt(expected, precision) > 0
+            ]
+            fully_matched = [
+                flt(net, precision) == flt(expected, precision)
+                for net, expected, precision in active_dimensions
+            ]
+            if active_dimensions and any(fully_matched) and not all(fully_matched):
+                frappe.throw(
+                    _("Existing payout events for reference {0} do not fully "
+                      "reconcile across currencies; refusing to process partially.").format(ref_name)
+                )
             # Over-allocated (existing net exceeds the current reference): fail
             # closed. Decreases are handled by the unreconciliation flow.
             if (

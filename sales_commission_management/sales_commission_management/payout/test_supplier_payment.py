@@ -725,11 +725,11 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     (f"%{uid}%",),
                 )
         except Exception as _ce:
-            print("CLEANUP ERROR:", _ce)
+            frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
             try:
                 frappe.db.rollback()
             except Exception as _ce2:
-                print("CLEANUP ERROR:", _ce2)
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
 
         for doctype, attr in [
             ("Payment Entry", "payment_entry"),
@@ -746,10 +746,13 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                         try:
                             doc.cancel()
                         except Exception as _ce:
-                            print("CLEANUP ERROR:", _ce)
+                            frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                     frappe.delete_doc(doctype, name, ignore_permissions=True)
                 except Exception as _ce:
-                    print("CLEANUP ERROR:", _ce)
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Test cleanup failed",
+                    )
 
         # second payment entry if created
         pe2 = getattr(self, "payment_entry_2", None)
@@ -760,10 +763,10 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     try:
                         doc.cancel()
                     except Exception as _ce:
-                        print("CLEANUP ERROR:", _ce)
+                        frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 frappe.delete_doc("Payment Entry", pe2, ignore_permissions=True)
             except Exception as _ce:
-                print("CLEANUP ERROR:", _ce)
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
 
         for doctype, attr in [
             ("Supplier", "supplier"),
@@ -776,7 +779,10 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 try:
                     frappe.delete_doc(doctype, name, ignore_permissions=True)
                 except Exception as _ce:
-                    print("CLEANUP ERROR:", _ce)
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Test cleanup failed",
+                    )
 
         try:
             cs = frappe.get_single("Commission Settings")
@@ -786,24 +792,24 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 cs.accounting_mode = self._original_cs_accounting_mode
             cs.save(ignore_permissions=True)
         except Exception as _ce:
-            print("CLEANUP ERROR:", _ce)
+            frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
 
         if getattr(self, "_commission_item_created", False):
             try:
                 if frappe.db.exists("Item", "Commission"):
                     frappe.delete_doc("Item", "Commission", ignore_permissions=True)
             except Exception as _ce:
-                print("CLEANUP ERROR:", _ce)
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
 
         if commit:
             try:
                 frappe.db.commit()
             except Exception as _ce:
-                print("CLEANUP ERROR:", _ce)
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception as _ce2:
-                    print("CLEANUP ERROR:", _ce2)
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
 
     def tearDown(self):
         self._cleanup_uid_records()
@@ -815,6 +821,26 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
         from sales_commission_management.sales_commission_management.payout.supplier_payment import (
             process_supplier_payment_entry,
         )
+
+        # Create a second Commission Entry with its own available balance, so
+        # the second settlement is not rejected for exhausting CE1.
+        ce2 = frappe.get_doc({
+            "doctype": "Commission Entry",
+            "sales_invoice": self.sales_invoice,
+            "posting_date": "2025-06-15",
+            "company": self.company,
+            "beneficiary_type": "Sales Person",
+            "sales_person": self.sales_person,
+            "earned_commission": 1000,
+            "payable_amount": 1000,
+            "collection_eligible_amount": 1000,
+            "commission_currency": "USD",
+            "company_currency": "USD",
+            "status": "Earned",
+            "docstatus": 1,
+        })
+        ce2.insert(ignore_permissions=True)
+        ce2_name = ce2.name
 
         # Create a second submitted settlement linked to the same PI.
         sett2 = frappe.get_doc({
@@ -828,7 +854,7 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             "commission_currency": "USD",
             "total_payable": 1000,
             "entries": [{
-                "commission_ledger_entry": self.commission_entry,
+                "commission_ledger_entry": ce2_name,
                 "amount_included": 1000,
             }],
         })
@@ -856,7 +882,22 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                         d.cancel()
                     frappe.delete_doc("Commission Settlement", sett2_name, ignore_permissions=True)
             except Exception as _ce:
-                print("CLEANUP ERROR:", _ce)
+                frappe.log_error(
+                    frappe.get_traceback(),
+                    f"Test cleanup failed: Commission Settlement {sett2_name}",
+                )
+            # cleanup second commission entry
+            try:
+                if frappe.db.exists("Commission Entry", ce2_name):
+                    d = frappe.get_doc("Commission Entry", ce2_name)
+                    if getattr(d, "docstatus", 0) == 1:
+                        d.cancel()
+                    frappe.delete_doc("Commission Entry", ce2_name, ignore_permissions=True)
+            except Exception as _ce:
+                frappe.log_error(
+                    frappe.get_traceback(),
+                    f"Test cleanup failed: Commission Entry {ce2_name}",
+                )
 
     # ------------------------------------------------------------------
     # Test 4: Database failure during settlement matching -> transaction fails
@@ -995,6 +1036,8 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 "party": self.supplier,
                 "company": self.company,
                 "posting_date": "2025-06-15",
+                "reference_no": f"REF-{self.uid}-2",
+                "reference_date": "2025-06-15",
                 "paid_amount": 1000,
                 "received_amount": 1000,
                 "paid_from": self.bank_account,
@@ -1052,12 +1095,18 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 try:
                     frappe.db.rollback()
                 except Exception as _ce:
-                    print("CLEANUP ERROR:", _ce)
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Test cleanup failed",
+                    )
             finally:
                 try:
                     frappe.local.db.close()
                 except Exception as _ce:
-                    print("CLEANUP ERROR:", _ce)
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Test cleanup failed",
+                    )
 
         t0 = threading.Thread(target=worker, args=(0, self.payment_entry), daemon=True)
         t1 = threading.Thread(target=worker, args=(1, self.payment_entry_2), daemon=True)
@@ -1110,19 +1159,25 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                 frappe.db.sql("DELETE FROM `tabCommission Payout Event` WHERE source_name IN (%s, %s)", (self.payment_entry, self.payment_entry_2))
                 frappe.db.commit()
             except Exception as _ce:
-                print("CLEANUP ERROR:", _ce)
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception as _ce:
-                    print("CLEANUP ERROR:", _ce)
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Test cleanup failed",
+                    )
             try:
                 self._cleanup_uid_records(commit=True)
             except Exception as _ce:
-                print("CLEANUP ERROR:", _ce)
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception as _ce:
-                    print("CLEANUP ERROR:", _ce)
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Test cleanup failed",
+                    )
 
 
 

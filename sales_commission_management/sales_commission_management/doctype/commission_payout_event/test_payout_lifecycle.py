@@ -327,10 +327,16 @@ class TestPayoutLifecycle(IntegrationTestCase):
                         try:
                             doc.cancel()
                         except Exception:
-                            pass
+                            frappe.log_error(
+                                frappe.get_traceback(),
+                                f"Test cleanup failed: {doctype} {name}",
+                            )
                     frappe.delete_doc(doctype, name, ignore_permissions=True)
                 except Exception:
-                    pass
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        f"Test cleanup failed: {doctype} {name}",
+                    )
 
         for doctype, attr in [
             ("Supplier", "supplier"),
@@ -368,10 +374,11 @@ class TestPayoutLifecycle(IntegrationTestCase):
             try:
                 frappe.db.commit()
             except Exception:
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception:
-                    pass
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
 
         # Do not commit here by default; let IntegrationTestCase handle rollback.
         # Concurrency tests that committed data should call frappe.db.commit()
@@ -542,8 +549,6 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 "roles": [{"role": "Accounts User"}],
             })
             u.insert(ignore_permissions=True)
-            u.set_password("testpass123")
-            u.save(ignore_permissions=True)
 
         # Switch to restricted user session.
         frappe.set_user(restricted_user)
@@ -723,6 +728,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
             self.assertFalse(t1.is_alive(), "concurrent creation worker 1 did not terminate")
 
             frappe.local.db = primary
+            frappe.db.commit()
 
             for err in errors:
                 if err is not None:
@@ -732,8 +738,12 @@ class TestPayoutLifecycle(IntegrationTestCase):
             self.assertIsNotNone(results[1])
             self.assertEqual(results[0], results[1])
 
-            count = frappe.db.count("Commission Payout Event", {"event_key": event_key})
-            self.assertEqual(count, 1)
+            rows = frappe.db.sql(
+                """SELECT name FROM `tabCommission Payout Event` WHERE event_key = %s FOR UPDATE""",
+                (event_key,),
+            )
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0], results[0])
 
             doc = frappe.get_doc("Commission Payout Event", results[0])
             self.assertEqual(doc.source_amount, event_data["source_amount"])
@@ -752,18 +762,20 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 frappe.db.sql("DELETE FROM `tabCommission Payout Event` WHERE event_key = %s", (event_key,))
                 frappe.db.commit()
             except Exception:
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception:
-                    pass
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
             # Ensure committed fixtures are removed (test-only).
             try:
                 self._cleanup_uid_records(commit=True)
             except Exception:
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception:
-                    pass
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
             # Assert no UID-scoped records remain after cleanup.
             remaining_events = frappe.db.sql(
                 "SELECT COUNT(*) FROM `tabCommission Payout Event` WHERE event_key LIKE %s",
@@ -860,6 +872,7 @@ class TestPayoutLifecycle(IntegrationTestCase):
             self.assertFalse(t1.is_alive(), "concurrent reversal worker 1 did not terminate")
 
             frappe.local.db = primary
+            frappe.db.commit()
 
             statuses = [r[0] for r in results if r is not None]
             self.assertEqual(sorted(statuses), ["err", "ok"])
@@ -869,13 +882,11 @@ class TestPayoutLifecycle(IntegrationTestCase):
             self.assertTrue(isinstance(err_result[1], frappe.ValidationError))
             self.assertIn("Cumulative reversal exceeds original event amount.", str(err_result[1]))
 
-            reversals = frappe.db.get_all(
-                "Commission Payout Event",
-                filters={"reversal_of": orig_name, "docstatus": 1},
-                pluck="name",
+            reversals = frappe.db.sql(
+                """SELECT name FROM `tabCommission Payout Event` WHERE reversal_of = %s AND docstatus = 1 FOR UPDATE""",
+                (orig_name,),
             )
-            self.assertEqual(len(reversals), 1)
-            self.assertEqual(reversals[0], ok_result[1])
+            self.assertEqual([r[0] for r in reversals], [ok_result[1]])
 
             total_comm = frappe.db.sql(
                 "SELECT COALESCE(SUM(commission_amount), 0) FROM `tabCommission Payout Event` "
@@ -907,18 +918,20 @@ class TestPayoutLifecycle(IntegrationTestCase):
                 frappe.db.sql("DELETE FROM `tabCommission Payout Event` WHERE reversal_of = %s", (orig_name,))
                 frappe.db.commit()
             except Exception:
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception:
-                    pass
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
             # Ensure committed fixtures are removed (test-only).
             try:
                 self._cleanup_uid_records(commit=True)
             except Exception:
+                frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
                 try:
                     frappe.db.rollback()
                 except Exception:
-                    pass
+                    frappe.log_error(frappe.get_traceback(), "Test cleanup failed")
             # Assert no UID-scoped records remain after cleanup.
             remaining_events = frappe.db.sql(
                 "SELECT COUNT(*) FROM `tabCommission Payout Event` WHERE event_key LIKE %s",
