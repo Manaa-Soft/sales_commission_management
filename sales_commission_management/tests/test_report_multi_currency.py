@@ -171,6 +171,56 @@ class TestReportMultiCurrency(unittest.TestCase):
         self.assertEqual(rows[0]["total_commission"], 28112)
         self.assertEqual(rows[0]["fx_status"], "Complete")
 
+    def test_item_summary_keeps_different_company_currencies_separate(self):
+        entries = [
+            frappe._dict(
+                {
+                    "item_code": "ITEM-1",
+                    "item_group": "Seeds",
+                    "source_name": "SINV-YER",
+                    "source_row": "YER-ROW",
+                    "event_type": "Invoice Earned",
+                    "source_qty": 1,
+                    "commission_basis": "Net Total",
+                    "commission_rate": 10,
+                    "commission_currency": "YER",
+                    "company": "Company YER",
+                    "company_currency": "YER",
+                    "commission_to_company_rate": 1,
+                    "company_basis_amount": 1000,
+                    "earned_commission": 100,
+                }
+            ),
+            frappe._dict(
+                {
+                    "item_code": "ITEM-1",
+                    "item_group": "Seeds",
+                    "source_name": "SINV-SAR",
+                    "source_row": "SAR-ROW",
+                    "event_type": "Invoice Earned",
+                    "source_qty": 1,
+                    "commission_basis": "Net Total",
+                    "commission_rate": 10,
+                    "commission_currency": "SAR",
+                    "company": "Company SAR",
+                    "company_currency": "SAR",
+                    "commission_to_company_rate": 1,
+                    "company_basis_amount": 20,
+                    "earned_commission": 7,
+                }
+            ),
+        ]
+        with patch("frappe.get_list", return_value=entries):
+            rows = get_commission_by_item_data({})
+
+        self.assertEqual(len(rows), 2)
+        totals = {
+            row["company"]: (row["company_currency"], row["total_commission"])
+            for row in rows
+        }
+        self.assertEqual(totals["Company YER"], ("YER", 100))
+        self.assertEqual(totals["Company SAR"], ("SAR", 7))
+
     def test_salesperson_summary_does_not_add_usd_and_yer_nominal_values(self):
         entries = [
             frappe._dict(
