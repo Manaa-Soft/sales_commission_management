@@ -79,12 +79,6 @@
       "fieldtype": "Check",
       "label": "Add Columns in Transaction Currency",
       "reqd": 0
-    },
-    {
-      "fieldname": "show_amount_in_company_currency",
-      "fieldtype": "Check",
-      "label": "Show Amounts in Company Currency",
-      "reqd": 0
     }
   ],
   "idx": 0,
