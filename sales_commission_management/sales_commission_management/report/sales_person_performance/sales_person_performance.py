@@ -238,5 +238,6 @@ def get_data(filters):
                 "fx_status": _("Missing FX snapshot") if not a["fx_complete"] else (_("Target currency differs from company currency") if a.get("target_currency") and a.get("target_currency") != a.get("company_currency") else _("Complete")),
             }
         )
+    print("DEBUG final data:", data, file=__import__("sys").stderr)
     data.sort(key=lambda d: -(d.get("total_commission") or 0.0))
     return data
