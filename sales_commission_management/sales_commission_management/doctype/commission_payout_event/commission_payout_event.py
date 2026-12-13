@@ -685,7 +685,8 @@ class CommissionPayoutEvent(Document):
             )
             expected_party = None
             expected_party_type = None
-            if self.settlement:
+            _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
+            if self.settlement and not _is_payroll_bank_entry:
                 sett_doc = frappe.get_doc("Commission Settlement", self.settlement)
                 resolved = resolve_commission_accounting_beneficiary(sett_doc)
                 expected_party = resolved["party"]
@@ -694,41 +695,43 @@ class CommissionPayoutEvent(Document):
             payable_credit = 0.0
             cash_credit = 0.0
             cash_debit = 0.0
-            for row in (je.accounts or []):
-                acct = getattr(row, "account", None)
-                debit = flt(getattr(row, "debit", 0))
-                credit = flt(getattr(row, "credit", 0))
-                if acct == payable:
-                    payable_debit += debit
-                    payable_credit += credit
-                    party = getattr(row, "party", None)
-                    party_type = getattr(row, "party_type", None)
-                    if not party:
-                        frappe.throw(_("Commission payable account row must identify the beneficiary."))
-                    if expected_party is not None and party != expected_party:
-                        frappe.throw(_("Incorrect accounting beneficiary."))
-                    if not party_type:
-                        frappe.throw(_("Party type is required when a party is referenced."))
-                    if expected_party_type is not None and party_type != expected_party_type:
-                        frappe.throw(_("Incorrect accounting party type."))
-                else:
-                    try:
-                        acct_type = frappe.get_cached_value("Account", acct, "account_type")
-                        acct_company = frappe.get_cached_value("Account", acct, "company")
-                    except Exception:
-                        acct_type = None
-                        acct_company = None
-                    if not acct:
-                        frappe.throw(_("Account is required."))
-                    if not frappe.db.exists("Account", acct):
-                        frappe.throw(_("Account does not exist."))
-                    if not acct_company:
-                        frappe.throw(_("Account company could not be resolved."))
-                    if acct_company != self.company:
-                        frappe.throw(_("Cash or bank account does not belong to the company."))
-                    if acct_type in ("Cash", "Bank"):
-                        cash_credit += credit
-                        cash_debit += debit
+            _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
+            if not _is_payroll_bank_entry:
+                for row in (je.accounts or []):
+                    acct = getattr(row, "account", None)
+                    debit = flt(getattr(row, "debit", 0))
+                    credit = flt(getattr(row, "credit", 0))
+                    if acct == payable:
+                        payable_debit += debit
+                        payable_credit += credit
+                        party = getattr(row, "party", None)
+                        party_type = getattr(row, "party_type", None)
+                        if not party:
+                            frappe.throw(_("Commission payable account row must identify the beneficiary."))
+                        if expected_party is not None and party != expected_party:
+                            frappe.throw(_("Incorrect accounting beneficiary."))
+                        if not party_type:
+                            frappe.throw(_("Party type is required when a party is referenced."))
+                        if expected_party_type is not None and party_type != expected_party_type:
+                            frappe.throw(_("Incorrect accounting party type."))
+                    else:
+                        try:
+                            acct_type = frappe.get_cached_value("Account", acct, "account_type")
+                            acct_company = frappe.get_cached_value("Account", acct, "company")
+                        except Exception:
+                            acct_type = None
+                            acct_company = None
+                        if not acct:
+                            frappe.throw(_("Account is required."))
+                        if not frappe.db.exists("Account", acct):
+                            frappe.throw(_("Account does not exist."))
+                        if not acct_company:
+                            frappe.throw(_("Account company could not be resolved."))
+                        if acct_company != self.company:
+                            frappe.throw(_("Cash or bank account does not belong to the company."))
+                        if acct_type in ("Cash", "Bank"):
+                            cash_credit += credit
+                            cash_debit += debit
             company_currency = self.company_currency
             if not company_currency:
                 frappe.throw(_("Company currency is required."))
