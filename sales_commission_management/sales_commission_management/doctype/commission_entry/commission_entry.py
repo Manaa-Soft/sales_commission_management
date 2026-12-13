@@ -1806,6 +1806,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
             if _si and _si not in _linked_sis:
                 _linked_sis.append(_si)
         _resolved_plans = []
+        _unresolved = []
         for _linked_si in _linked_sis:
             try:
                 _si_doc = frappe.get_doc("Sales Invoice", _linked_si)
@@ -1818,8 +1819,17 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 )
                 if _si_plan:
                     _resolved_plans.append((_linked_si, _si_plan))
+                else:
+                    _unresolved.append(_linked_si)
             except Exception:
-                pass
+                _unresolved.append(_linked_si)
+        if _unresolved:
+            frappe.throw(
+                _("Delivery Note {0}: could not resolve Commission Plan for "
+                  "Sales Invoice(s): {1}.").format(
+                    getattr(doc, "name", None), ", ".join(_unresolved)
+                )
+            )
         if _resolved_plans:
             # Require all linked invoices to resolve to the same plan; otherwise
             # fail closed rather than silently using the first invoice's plan.
@@ -1898,6 +1908,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         # their frozen plans to agree; otherwise fail closed.
         _snap_plans = set()
         _first_snap_si = None
+        _snap_failures = []
         for _si_name in _linked_sis_for_snap:
             try:
                 _si_doc = frappe.get_doc("Sales Invoice", _si_name)
@@ -1907,8 +1918,15 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 if _first_snap_si is None:
                     _first_snap_si = _si_name
             except Exception:
-                pass
-        if len(_snap_plans) > 1:
+                _snap_failures.append(_si_name)
+        if _snap_failures:
+            frappe.throw(
+                _("Delivery Note {0}: could not load frozen attribution for "
+                  "Sales Invoice(s): {1}.").format(
+                    getattr(doc, "name", None), ", ".join(_snap_failures)
+                )
+            )
+        if _snap_plans and len(_snap_plans) > 1:
             frappe.throw(
                 _("Delivery Note {0} contains items from Sales Invoices whose "
                   "frozen commission attribution snapshots disagree on the "

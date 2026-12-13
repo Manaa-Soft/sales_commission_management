@@ -210,7 +210,9 @@ class CommissionPeriod(Document):
             try:
                 dn_doc = frappe.get_doc("Delivery Note", dn_name)
             except Exception:
-                continue
+                frappe.throw(
+                    _("Could not load Delivery Note {0} for period reconciliation.").format(dn_name)
+                )
             # Distinct linked invoices for this DN.
             linked_invoices = set()
             for _it in (getattr(dn_doc, "items", None) or []):
@@ -224,7 +226,9 @@ class CommissionPeriod(Document):
                 try:
                     _si_doc = frappe.get_doc("Sales Invoice", _si_name)
                 except Exception:
-                    continue
+                    frappe.throw(
+                        _("Could not load Sales Invoice {0} for period reconciliation.").format(_si_name)
+                    )
                 plans = get_applicable_commission_plans(
                     getattr(_si_doc, "customer", None),
                     getattr(_si_doc, "customer_group", None),
@@ -233,7 +237,9 @@ class CommissionPeriod(Document):
                     getattr(_si_doc, "posting_date", None),
                 )
                 if not plans:
-                    continue
+                    frappe.throw(
+                        _("No applicable Commission Plan for Sales Invoice {0}.").format(_si_name)
+                    )
                 winning_plan = plans[0]
                 plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
                 earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
@@ -260,12 +266,8 @@ class CommissionPeriod(Document):
                     )
                     if not item_names_for_invoice.issubset(matched_rows):
                         unprocessed_dns.append(dn_name)
-                        break
                 elif not ce_list:
                     unprocessed_dns.append(dn_name)
-                    break
-            if dn_name in unprocessed_dns:
-                break
 
         if unprocessed_dns:
             frappe.throw(
@@ -386,12 +388,12 @@ class CommissionPeriod(Document):
                                 continue
                             if _dn.docstatus != 1:
                                 continue
-                            if not (period_from <= str(_dn.posting_date) <= period_to):
-                                continue
+                            # Delivery may have occurred in any period; only
+                            # require that a qualifying submitted DN with CEs exists.
                             _period_dn_with_ce = True
                             break
                         if not _period_dn_with_ce:
-                            # Delivery not yet occurred in this period; skip.
+                            # No qualifying delivery with CEs yet; skip.
                             continue
 
                 ce_list = frappe.get_all(

@@ -214,13 +214,16 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         _row_amt = _d if _d > 0 else _c
                         prior_pe_disbursed += _row_amt
 
-            if total_pe_net > 0:
-                fraction_before = min(1.0, prior_pe_disbursed / total_pe_net) if total_pe_net else 0.0
-                fraction_after = min(1.0, (prior_pe_disbursed + current_pe_disbursed) / total_pe_net)
-                incremental_fraction = max(0.0, fraction_after - fraction_before)
-            else:
-                # No payroll net computable; treat this disbursement as full.
-                incremental_fraction = 1.0
+            if total_pe_net <= 0:
+                # Fail closed: cannot compute disbursement fraction without
+                # a verified payroll net denominator.
+                frappe.throw(
+                    _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
+                      "total payroll net is zero or unavailable.").format(pe_name)
+                )
+            fraction_before = min(1.0, prior_pe_disbursed / total_pe_net)
+            fraction_after = min(1.0, (prior_pe_disbursed + current_pe_disbursed) / total_pe_net)
+            incremental_fraction = max(0.0, fraction_after - fraction_before)
             if incremental_fraction <= 0:
                 # Nothing new disbursed relative to prior state.
                 continue
@@ -266,10 +269,9 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                             frappe.throw(_("Missing or invalid commission-to-company rate for settlement {0}.").format(settlement.name))
 
                         # Cumulative allocation / overpayment protection:
-                        # how much commission has already been paid out for this
-                        # settlement item across all prior payout events?
+                        # net paid = submitted Payouts - submitted Payout Reversals.
                         already_paid = 0.0
-                        prior_events = frappe.get_all(
+                        prior_payouts = frappe.get_all(
                             "Commission Payout Event",
                             filters={
                                 "settlement": settlement.name,
@@ -277,12 +279,28 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                                 "event_type": "Payout",
                                 "docstatus": 1,
                             },
-                            fields=["commission_amount", "disbursement_amount"],
+                            fields=["name", "commission_amount"],
                         )
-                        for pev in (prior_events or []):
+                        for pev in (prior_payouts or []):
                             already_paid += flt(
                                 pev.get("commission_amount") if isinstance(pev, dict) else getattr(pev, "commission_amount", 0)
                             )
+                        prior_reversals = frappe.get_all(
+                            "Commission Payout Event",
+                            filters={
+                                "settlement": settlement.name,
+                                "settlement_item": info["settlement_item"],
+                                "event_type": "Payout Reversal",
+                                "docstatus": 1,
+                            },
+                            fields=["commission_amount", "reversal_of"],
+                        )
+                        for rev in (prior_reversals or []):
+                            already_paid -= flt(
+                                rev.get("commission_amount") if isinstance(rev, dict) else getattr(rev, "commission_amount", 0)
+                            )
+                        if already_paid < 0:
+                            already_paid = 0.0
                         remaining = item_amount - already_paid
                         if remaining <= 0:
                             # Fully paid already; skip.
