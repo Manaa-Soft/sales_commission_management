@@ -70,7 +70,7 @@ class CommissionPeriod(Document):
                     filters={
                         "source_doctype": "Sales Invoice",
                         "source_name": inv.name,
-                        "docstatus": ["!=", 2],
+                        "docstatus": 1,
                     },
                     fields=["name"],
                 )
@@ -112,7 +112,7 @@ class CommissionPeriod(Document):
                         filters={
                             "source_doctype": "Sales Invoice",
                             "source_name": inv.name,
-                            "docstatus": ["!=", 2],
+                            "docstatus": 1,
                         },
                         fields=["name"],
                     )
@@ -152,7 +152,7 @@ class CommissionPeriod(Document):
                             filters={
                                 "source_doctype": "Delivery Note",
                                 "source_name": dn_name,
-                                "docstatus": ["!=", 2],
+                                "docstatus": 1,
                             },
                             fields=["name", "source_row"],
                         )
@@ -173,7 +173,7 @@ class CommissionPeriod(Document):
                 filters={
                     "source_doctype": "Sales Invoice",
                     "source_name": inv.name,
-                    "docstatus": ["!=", 2],
+                    "docstatus": 1,
                 },
                 fields=["name"],
             )
@@ -210,7 +210,7 @@ class CommissionPeriod(Document):
                 filters={
                     "source_doctype": "POS Invoice",
                     "source_name": inv.name,
-                    "docstatus": ["!=", 2],
+                    "docstatus": 1,
                 },
                 fields=["name"],
             )
@@ -246,55 +246,16 @@ class CommissionPeriod(Document):
             invoice_refs = []
             for ref in (pe_doc.references or []):
                 if ref.reference_doctype in ("Sales Invoice", "POS Invoice"):
-                    invoice_refs.append(
-                        (ref.name, ref.reference_doctype, ref.reference_name)
-                    )
+                    if flt(ref.allocated_amount) > 0:
+                        invoice_refs.append(
+                            (ref.name, ref.reference_doctype, ref.reference_name)
+                        )
 
             if not invoice_refs:
                 continue
 
-            # Check if any commission entries exist for these invoices
-            # (including Delivery Note commission entries linked to the invoice)
-            has_commission = False
-            for payment_reference, rdt, rname in invoice_refs:
-                ce_list = frappe.get_all(
-                    "Commission Entry",
-                    filters={
-                        "source_doctype": rdt,
-                        "source_name": rname,
-                        "docstatus": ["!=", 2],
-                    },
-                    fields=["name"],
-                )
-                if ce_list:
-                    has_commission = True
-                    break
-                # Also check for Delivery Note commission entries linked to this invoice
-                linked_dns = frappe.get_all(
-                    "Delivery Note Item",
-                    filters={"against_sales_invoice": rname},
-                    fields=["parent"],
-                )
-                for dn in linked_dns:
-                    dn_ce = frappe.get_all(
-                        "Commission Entry",
-                        filters={
-                            "source_doctype": "Delivery Note",
-                            "source_name": dn.parent,
-                            "docstatus": ["!=", 2],
-                        },
-                        fields=["name"],
-                    )
-                    if dn_ce:
-                        has_commission = True
-                        break
-                if has_commission:
-                    break
-
-            if not has_commission:
-                # No commission entry exists for an eligible allocation; flag it.
-                unprocessed_collections.append(pe.name)
-                continue
+            # Per-reference check: evaluate each positive allocation
+            # independently instead of using a Payment Entry-wide flag.
 
             # Check that each commission entry has a collection event for this
             # exact Payment Entry + Payment Entry Reference row.
@@ -304,7 +265,7 @@ class CommissionPeriod(Document):
                     filters={
                         "source_doctype": rdt,
                         "source_name": rname,
-                        "docstatus": ["!=", 2],
+                        "docstatus": 1,
                     },
                     fields=["name"],
                 )
@@ -323,13 +284,17 @@ class CommissionPeriod(Document):
                         filters={
                             "source_doctype": "Delivery Note",
                             "source_name": dn_name,
-                            "docstatus": ["!=", 2],
+                            "docstatus": 1,
                         },
                         fields=["name", "source_row"],
                     )
                     for ce in dn_ce:
                         if getattr(ce, "source_row", None) in item_names:
                             ce_list.append(ce)
+
+                if not ce_list:
+                    unprocessed_collections.append(pe.name)
+                    break
 
                 for ce in ce_list:
                     events = frappe.get_all(
@@ -364,7 +329,7 @@ class CommissionPeriod(Document):
             "Commission Entry",
             filters={
                 "company": company,
-                "docstatus": ["!=", 2],
+                "docstatus": 1,
                 "posting_date": ["between", [period_from, period_to]],
                 "commission_currency": ["!=", "company_currency"],
             },

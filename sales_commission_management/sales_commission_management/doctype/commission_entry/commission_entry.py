@@ -1571,7 +1571,7 @@ def _load_invoice_attribution(doc, required=False):
     # event first, then run complete mandatory validation whenever the snapshot
     # is required or represents an On Payment agreement.
     _allowed_contributor_sources = ("Plan Contributors", "Sales Invoice Sales Team", "No Internal Contributors")
-    _allowed_earning_events = ("On Invoice Submit", "On Payment")
+    _allowed_earning_events = ("On Invoice Submit", "On Payment", "On Delivery")
     _run_mandatory = required or (parsed.get("earning_event") == "On Payment")
     # schema_version
     _sv = parsed.get("schema_version", None)
@@ -4490,7 +4490,7 @@ def lock_referenced_invoices(payment_entry, method=None):
 
 def update_commission_payment_status(
     payment_entry, method=None, extra_invoices=None, emit_collection_events=True,
-    cumulative_cutoff_date=None
+    cumulative_cutoff_entry=None
 ):
     """On Payment Entry submit/cancel, recompute collection eligibility.
 
@@ -4634,10 +4634,19 @@ def update_commission_payment_status(
             if pe.party_type not in (None, "Customer"):
                 continue
             # When replaying historical payments, only include payments
-            # up to the cutoff date for incremental attribution.
-            if cumulative_cutoff_date and getattr(pe, 'posting_date', None):
-                if str(pe.posting_date) > str(cumulative_cutoff_date):
-                    continue
+            # up to the cutoff entry for incremental attribution. Use a
+            # composite key (posting_date, creation, name) so same-day
+            # payments are ordered deterministically.
+            if cumulative_cutoff_entry:
+                _cutoff_pe = frappe.db.get_value(
+                    "Payment Entry", cumulative_cutoff_entry,
+                    ["posting_date", "creation", "name"], as_dict=True,
+                )
+                if _cutoff_pe and getattr(pe, "posting_date", None):
+                    _pe_key = (str(pe.posting_date), str(getattr(pe, "creation", "") or ""), str(pe_name))
+                    _cutoff_key = (str(_cutoff_pe.posting_date), str(_cutoff_pe.creation or ""), str(cumulative_cutoff_entry))
+                    if _pe_key > _cutoff_key:
+                        continue
             allocated_raw = flt(r.allocated_amount)
             if allocated_raw == 0:
                 continue
@@ -6212,7 +6221,7 @@ def replay_payment_allocations_for_delivery_note(doc, method=None):
         # Sort chronologically to ensure correct incremental attribution.
         sorted_pe_names = sorted(
             pe_names,
-            key=lambda n: (frappe.db.get_value("Payment Entry", n, "posting_date") or "", n),
+            key=lambda n: (frappe.db.get_value("Payment Entry", n, "posting_date") or "", frappe.db.get_value("Payment Entry", n, "creation") or "", n),
         )
         for pe_name in sorted_pe_names:
             try:
@@ -6228,7 +6237,7 @@ def replay_payment_allocations_for_delivery_note(doc, method=None):
                     continue
                 update_commission_payment_status(
                     pe, method=None, extra_invoices={invoice}, emit_collection_events=True,
-                    cumulative_cutoff_date=getattr(pe, 'posting_date', None)
+                    cumulative_cutoff_entry=pe_name
                 )
             except Exception:
                 frappe.log_error(
