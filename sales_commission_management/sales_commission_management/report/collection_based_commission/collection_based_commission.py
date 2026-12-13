@@ -225,11 +225,72 @@ def get_data(filters):
         # Customer collection eligibility is separate from commission payout.
         collection_pct = (eligible / earned * 100.0) if earned else 0.0
         payout_pct = (paid / payable * 100.0) if payable else 0.0
+        # Normalize identity rates: when a currency is already the company
+        # currency, the rate is 1.0 regardless of what is stored.
+        comm_rate = (
+            1.0
+            if r.commission_currency == r.company_currency
+            else (r.commission_to_company_rate or 0)
+        )
+        txn_rate = (
+            1.0
+            if r.transaction_currency == r.company_currency
+            else (r.conversion_rate_snapshot or 0)
+        )
+
         earned_company = convert_to_company_currency(
-            r.earned_commission, r.commission_to_company_rate,
+            r.earned_commission, comm_rate,
             r.commission_currency, r.company_currency
         )
+        collection_eligible_company = convert_to_company_currency(
+            r.collection_eligible_amount, comm_rate,
+            r.commission_currency, r.company_currency
+        )
+        payable_company = convert_to_company_currency(
+            r.payable_amount, comm_rate,
+            r.commission_currency, r.company_currency
+        )
+        paid_company = convert_to_company_currency(
+            r.paid_amount, comm_rate,
+            r.commission_currency, r.company_currency
+        )
+        outstanding_company = convert_to_company_currency(
+            r.outstanding_amount, comm_rate,
+            r.commission_currency, r.company_currency
+        )
+
+        earned_transaction = convert_between_company_rates(
+            r.earned_commission, comm_rate, txn_rate,
+            r.commission_currency, r.transaction_currency
+        )
+        collection_eligible_transaction = convert_between_company_rates(
+            r.collection_eligible_amount, comm_rate, txn_rate,
+            r.commission_currency, r.transaction_currency
+        )
+        payable_transaction = convert_between_company_rates(
+            r.payable_amount, comm_rate, txn_rate,
+            r.commission_currency, r.transaction_currency
+        )
+        paid_transaction = convert_between_company_rates(
+            r.paid_amount, comm_rate, txn_rate,
+            r.commission_currency, r.transaction_currency
+        )
+        outstanding_transaction = convert_between_company_rates(
+            r.outstanding_amount, comm_rate, txn_rate,
+            r.commission_currency, r.transaction_currency
+        )
+
         fx_complete = earned_company is not None
+        if filters.get("add_values_in_transaction_currency"):
+            fx_complete = (
+                fx_complete
+                and earned_transaction is not None
+                and collection_eligible_transaction is not None
+                and payable_transaction is not None
+                and paid_transaction is not None
+                and outstanding_transaction is not None
+            )
+
         data.append(
             {
                 "sales_invoice": r.sales_invoice,
@@ -240,61 +301,20 @@ def get_data(filters):
                 "transaction_currency": r.transaction_currency,
                 "currency": r.company_currency,
                 "earned_commission": earned_company,
-                "collection_eligible_amount": convert_to_company_currency(
-                    r.collection_eligible_amount, r.commission_to_company_rate,
-                    r.commission_currency, r.company_currency
-                ),
-                "payable_amount": convert_to_company_currency(
-                    r.payable_amount, r.commission_to_company_rate,
-                    r.commission_currency, r.company_currency
-                ),
-                "paid_amount": convert_to_company_currency(
-                    r.paid_amount, r.commission_to_company_rate,
-                    r.commission_currency, r.company_currency
-                ),
-                "outstanding_amount": convert_to_company_currency(
-                    r.outstanding_amount, r.commission_to_company_rate,
-                    r.commission_currency, r.company_currency
-                ),
+                "collection_eligible_amount": collection_eligible_company,
+                "payable_amount": payable_company,
+                "paid_amount": paid_company,
+                "outstanding_amount": outstanding_company,
                 "fx_status": "Complete" if fx_complete else "Missing FX snapshot",
                 "collection_pct": flt(collection_pct),
                 "payout_pct": flt(payout_pct),
                 "status": r.status,
-                "earned_commission_transaction": convert_between_company_rates(
-                    r.earned_commission,
-                    r.commission_to_company_rate,
-                    r.conversion_rate_snapshot,
-                    r.commission_currency,
-                    r.transaction_currency,
-                ),
-                "collection_eligible_transaction": convert_between_company_rates(
-                    r.collection_eligible_amount,
-                    r.commission_to_company_rate,
-                    r.conversion_rate_snapshot,
-                    r.commission_currency,
-                    r.transaction_currency,
-                ),
-                "payable_transaction": convert_between_company_rates(
-                    r.payable_amount,
-                    r.commission_to_company_rate,
-                    r.conversion_rate_snapshot,
-                    r.commission_currency,
-                    r.transaction_currency,
-                ),
-                "paid_transaction": convert_between_company_rates(
-                    r.paid_amount,
-                    r.commission_to_company_rate,
-                    r.conversion_rate_snapshot,
-                    r.commission_currency,
-                    r.transaction_currency,
-                ),
-                "outstanding_transaction": convert_between_company_rates(
-                    r.outstanding_amount,
-                    r.commission_to_company_rate,
-                    r.conversion_rate_snapshot,
-                    r.commission_currency,
-                    r.transaction_currency,
-                ),
+                "earned_commission_transaction": earned_transaction,
+                "collection_eligible_transaction": collection_eligible_transaction,
+                "payable_transaction": payable_transaction,
+                "paid_transaction": paid_transaction,
+                "outstanding_transaction": outstanding_transaction,
             }
         )
+    return data
     return data
