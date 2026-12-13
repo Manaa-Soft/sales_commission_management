@@ -159,8 +159,8 @@ class TestCommissionSettlement(IntegrationTestCase):
             captured_update.update(update)
 
         with (
-            patch.object(settlement, "_create_settlement_document", return_value=None),
-            patch.object(settlement, "_clear_accrued_liability", return_value=None),
+            patch.object(CommissionSettlement, "_create_settlement_document", return_value=None),
+            patch.object(CommissionSettlement, "_clear_accrued_liability", return_value=None),
             patch.object(frappe.db, "set_value", side_effect=fake_set_value),
         ):
             CommissionSettlement.on_submit(settlement)
