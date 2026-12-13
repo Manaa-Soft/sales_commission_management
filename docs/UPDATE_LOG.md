@@ -1,5 +1,14 @@
 ## 2026-12-13
 
+### P0 fixes round 10 (43794ee)
+- Removed payable=None that overwrote resolved payable account.
+- Guarded payable_debit loop with _is_payroll_bank_entry check.
+- Payroll fail-closed: outer exception handler now re-raises, FX skip replaced with throw.
+- All files compile cleanly.
+- Commit: 43794ee
+
+## 2026-12-13
+
 ### P0 fixes round 9 (52c515e)
 - Fixed UnboundLocalError: payable_debit loop now guarded by _is_payroll_bank_entry.
 - Payroll Bank Entry validation path fully separated from manual JE validation.
