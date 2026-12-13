@@ -1031,6 +1031,13 @@ class CommissionSettlement(Document):
         self.settlement_fx_to_currency = company_currency
         self.settlement_fx_source = "HRMS Salary Structure Assignment"
 
+        # Persist commission-to-salary FX snapshot for audit reproducibility.
+        self.commission_to_salary_rate = commission_to_salary_rate
+        self.salary_currency_amount = amount
+        self.salary_fx_date = fx_date
+        self.salary_fx_source = "HRMS Salary Structure Assignment"
+        self.company_currency_equivalent = flt(amount * (settlement_fx_rate or 1.0), _cp(company_currency))
+
         doc = frappe.get_doc(
             {
                 "doctype": "Additional Salary",
@@ -1046,6 +1053,7 @@ class CommissionSettlement(Document):
                 "ref_doctype": "Commission Settlement",
                 "ref_docname": self.name,
                 "commission_settlement": self.name,
+                "overwrite_salary_structure_amount": 0,
             }
         )
         doc.insert(ignore_permissions=True)
