@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 17 (6013be6)
+- Payroll payable-row validation: account + positive debit required.
+- Fail-closed history reads: prior JE load failures now raise.
+- All files compile cleanly.
+- Commit: 6013be6
+
+## 2026-12-13
+
 ### P0 fixes round 16 (de0c844)
 - Payroll lock fail-closed: removed try/except that swallowed import errors.
 - Mixed-invoice DN snapshot: all-missing guard added, fail-closed on incomplete.
