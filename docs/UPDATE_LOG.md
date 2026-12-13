@@ -1,5 +1,16 @@
 ## 2026-12-13
 
+### P0 fixes round 3 (ebe7a46)
+- Separated Payout vs Recovery validation in commission_payout_event.py (recovery-specific checks only for Recovery events).
+- Removed obsolete hook references (reverse_salary_slip_payout, handle_payroll_entry_completion).
+- Restored process_payroll_bank_entry_for_commission and added to Journal Entry on_submit hook.
+- Legacy Payroll Accrued events excluded from recovery calculations.
+- Incremental prepayment replay attribution via cumulative_cutoff_date parameter.
+- All files compile cleanly.
+- Commit: ebe7a46
+
+## 2026-12-13
+
 ### P0 payroll and period reconciliation fixes (d94a54f)
 - Payroll accrual no longer counted as actual payment (status.py excludes Payroll Accrued from actual_paid).
 - Salary Slip no longer creates Payout event; actual Payout created only at Bank/Cash JE submission with verified evidence.
