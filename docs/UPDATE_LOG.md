@@ -1,5 +1,11 @@
 ## 2026-12-13
 
+### P0 fixes round 21 (current)
+- Attribution module: fail-closed metadata read already applied.
+- All files compile cleanly.
+
+## 2026-12-13
+
 ### P0 fixes round 20 (3390a7f)
 - Payroll lock discovery fail-closed: re-raise on exception.
 - All files compile cleanly.
