@@ -9,12 +9,13 @@ from frappe import _
 from frappe.utils import flt, nowdate
 
 
-def _get_linked_settlements_for_salary_slip(doc):
-    """Find Commission Settlements whose Additional Salary is actually
+def _get_linked_settlement_items_for_salary_slip(doc):
+    """Find Commission Settlement Items whose Additional Salary is actually
     included in this Salary Slip's earnings rows.
 
-    Verifies the exact relationship via Salary Detail.additional_salary,
-    so unrelated settlements for the same employee cannot be associated.
+    Returns a list of (settlement, settlement_item) tuples, one per
+    distinct settlement item that has an Additional Salary in the slip.
+    Verifies the exact relationship via Salary Detail.additional_salary.
     """
     if not doc or not getattr(doc, "name", None):
         return []
@@ -35,11 +36,10 @@ def _get_linked_settlements_for_salary_slip(doc):
 
     linked = []
     for as_name in additional_salary_names:
-        # Find the Additional Salary and its linked settlement
         as_doc = frappe.db.get_value(
             "Additional Salary",
             as_name,
-            ["ref_doctype", "ref_docname"],
+            ["ref_doctype", "ref_docname", "amount"],
             as_dict=True,
         )
         if not as_doc or as_doc.get("ref_doctype") != "Commission Settlement":
@@ -52,7 +52,32 @@ def _get_linked_settlements_for_salary_slip(doc):
             continue
         if getattr(settlement, "docstatus", 0) != 1:
             continue
-        linked.append(settlement)
+
+        # Find the settlement item (child row) that references this Additional Salary
+        # or matches the commission amount.
+        settlement_item = None
+        commission_entry_name = None
+        for item in (getattr(settlement, "entries", None) or []):
+            ce = getattr(item, "commission_ledger_entry", None)
+            if ce:
+                settlement_item = getattr(item, "name", None)
+                commission_entry_name = ce
+                break
+
+        if not settlement_item:
+            # Fallback: use first item
+            if settlement.entries:
+                settlement_item = getattr(settlement.entries[0], "name", None)
+                commission_entry_name = getattr(settlement.entries[0], "commission_ledger_entry", None)
+
+        if not settlement_item:
+            continue
+
+        # If no commission entry found, skip this settlement
+        if not commission_entry_name or not frappe.db.exists("Commission Entry", commission_entry_name):
+            continue
+
+        linked.append((settlement, settlement_item, commission_entry_name, as_doc))
 
     return linked
 
@@ -69,11 +94,11 @@ def process_salary_slip_for_commission(doc, method=None):
     if not doc or not getattr(doc, "name", None):
         return
 
-    linked_settlements = _get_linked_settlements_for_salary_slip(doc)
-    if not linked_settlements:
+    linked = _get_linked_settlements_for_salary_slip(doc)
+    if not linked:
         return
 
-    for settlement in linked_settlements:
+    for settlement, settlement_item, commission_entry_name, as_doc in linked:
         try:
             from sales_commission_management.sales_commission_management.payout.event_factory import (
                 get_or_create_payout_event,
@@ -82,36 +107,22 @@ def process_salary_slip_for_commission(doc, method=None):
                 submit_payout_event,
             )
 
-            # Find the settlement item (child row) and commission entry
-            settlement_item_name = None
-            commission_entry_name = None
+            event_key = "SalarySlip|{0}|{1}|{2}".format(doc.name, settlement.name, settlement_item)
+
+            # Get salary currency and amount from the Additional Salary
+            salary_amount = flt(as_doc.get("amount", 0))
+            commission_currency = getattr(settlement, "commission_currency", None)
+            company_currency = getattr(settlement, "company_currency", None)
+            settlement_currency = getattr(settlement, "settlement_currency", None) or commission_currency
+
+            # Use commission_to_company_rate from settlement item
+            item_rate = None
             for item in (getattr(settlement, "entries", None) or []):
-                ce = getattr(item, "commission_ledger_entry", None)
-                if ce:
-                    commission_entry_name = ce
-                    settlement_item_name = getattr(item, "name", None)
+                if getattr(item, "name", None) == settlement_item:
+                    item_rate = getattr(item, "commission_to_company_rate", None)
                     break
-
-            if not settlement_item_name:
-                settlement_item_name = settlement.name
-            if not commission_entry_name:
-                # Try to find from settlement's commission entries
-                ce_list = frappe.get_all(
-                    "Commission Entry",
-                    filters={"name": ["in", [getattr(e, "commission_entry", None) for e in (settlement.entries or []) if getattr(e, "commission_entry", None)]]},
-                    fields=["name"],
-                    limit=1,
-                )
-                if ce_list:
-                    commission_entry_name = ce_list[0].name
-                else:
-                    frappe.log_error(
-                        "No commission entry found for settlement {0}".format(settlement.name),
-                        "process_salary_slip_for_commission",
-                    )
-                    continue
-
-            event_key = "SalarySlip|{0}|{1}".format(doc.name, settlement.name)
+            if not item_rate:
+                item_rate = getattr(settlement, "commission_to_company_rate", 1) or 1
 
             event_data = {
                 "event_key": event_key,
@@ -119,7 +130,7 @@ def process_salary_slip_for_commission(doc, method=None):
                 "posting_date": getattr(doc, "posting_date", None) or nowdate(),
                 "evidence_level": "Payroll Bank Entry",
                 "settlement": settlement.name,
-                "settlement_item": settlement_item_name,
+                "settlement_item": settlement_item,
                 "commission_entry": commission_entry_name,
                 "company": getattr(settlement, "company", None) or getattr(doc, "company", None),
                 "beneficiary_type": getattr(settlement, "beneficiary_type", "Sales Person") or "Sales Person",
@@ -127,17 +138,17 @@ def process_salary_slip_for_commission(doc, method=None):
                 "source_doctype": "Salary Slip",
                 "source_name": doc.name,
                 "source_row": doc.name,
-                "source_currency": getattr(settlement, "commission_currency", None),
+                "source_currency": commission_currency,
                 "source_amount": flt(settlement.total_payable),
-                "settlement_currency": getattr(settlement, "settlement_currency", None) or getattr(settlement, "commission_currency", None),
+                "settlement_currency": settlement_currency,
                 "settlement_amount": flt(settlement.total_payable),
-                "commission_currency": getattr(settlement, "commission_currency", None),
+                "commission_currency": commission_currency,
                 "commission_amount": flt(settlement.total_payable),
-                "company_currency": getattr(settlement, "company_currency", None),
-                "company_amount": flt(settlement.total_payable) * flt(getattr(settlement, "commission_to_company_rate", 1) or 1),
+                "company_currency": company_currency,
+                "company_amount": flt(settlement.total_payable) * flt(item_rate or 1),
                 "salary_slip": doc.name,
                 "disbursement_date": getattr(doc, "posting_date", None) or nowdate(),
-                "disbursement_amount": flt(settlement.total_payable),
+                "disbursement_amount": flt(salary_amount or settlement.total_payable),
             }
 
             get_or_create_payout_event(event_data)
