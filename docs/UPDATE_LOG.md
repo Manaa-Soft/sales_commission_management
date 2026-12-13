@@ -1,5 +1,14 @@
 ## 2026-12-13
 
+### P0 accounting fixes
+- Delivery Note collection: exact item attribution via source_row filtering.
+- Period reconciliation: On Delivery item-level checks, On Payment period cutoff, removed missing-entry bypass.
+- Payroll traceability: evidence level separated (Payroll Accrued vs Payroll Bank Entry), exact settlement amounts, fail-closed FX.
+- Prepayment replay: replay_payment_allocations_for_delivery_note added to DN on_submit hook.
+- Commit: 2d19df6
+
+## 2026-12-13
+
 ### 23:30 - Fix period reconciliation and Delivery Note collection integration
 - Collection check: include Delivery Note commission entries (via against_sales_invoice) in payment status update.
 - Period reconciliation: On Payment uses actual Payment Entry allocations, On Delivery checks all qualifying DN items.
