@@ -1,5 +1,14 @@
 ## 2026-12-13
 
+### P0 fixes round 6 (3316ebf)
+- Payroll: source_row now uses settlement_item (not JE name) for controller compatibility.
+- Payroll: added Payroll Bank Entry validation path (no Manual Approved Route requirement).
+- Payroll: reversal handler re-raises exceptions to prevent cancellation on failure.
+- All files compile cleanly.
+- Commit: 3316ebf
+
+## 2026-12-13
+
 ### P0 fixes round 5 (bdf441f)
 - Same-day replay: added creation column to locked Payment Entry SELECT.
 - Payroll: implemented reverse_payroll_bank_entry_for_commission for JE cancellation.
