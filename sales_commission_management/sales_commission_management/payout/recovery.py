@@ -203,9 +203,11 @@ def get_commission_recovery_position(commission_entry, for_update=True):
             "commission_currency",
             "company_amount",
             "company_currency",
+            "evidence_level",
         ],
         order_by="posting_date asc, name asc",
     )
+    payout_events = [e for e in (payout_events or []) if (e.get("evidence_level") if isinstance(e, dict) else getattr(e, "evidence_level", None)) != "Payroll Accrued"]
 
     payout_reversals = frappe.get_all(
         "Commission Payout Event",
@@ -220,8 +222,10 @@ def get_commission_recovery_position(commission_entry, for_update=True):
             "commission_amount",
             "company_amount",
             "company_currency",
+            "evidence_level",
         ],
     )
+    payout_reversals = [r for r in (payout_reversals or []) if (r.get("evidence_level") if isinstance(r, dict) else getattr(r, "evidence_level", None)) != "Payroll Accrued"]
 
     reversal_map = {}
     for pr in payout_reversals:

@@ -4489,7 +4489,8 @@ def lock_referenced_invoices(payment_entry, method=None):
 
 
 def update_commission_payment_status(
-    payment_entry, method=None, extra_invoices=None, emit_collection_events=True
+    payment_entry, method=None, extra_invoices=None, emit_collection_events=True,
+    cumulative_cutoff_date=None
 ):
     """On Payment Entry submit/cancel, recompute collection eligibility.
 
@@ -4603,7 +4604,8 @@ def update_commission_payment_status(
                                 docstatus,
                                 payment_type,
                                 party_type,
-                                source_exchange_rate
+                                source_exchange_rate,
+                                posting_date
                             FROM `tabPayment Entry`
                             WHERE name = %s
                             FOR UPDATE NOWAIT
@@ -4631,6 +4633,11 @@ def update_commission_payment_status(
                 continue
             if pe.party_type not in (None, "Customer"):
                 continue
+            # When replaying historical payments, only include payments
+            # up to the cutoff date for incremental attribution.
+            if cumulative_cutoff_date and getattr(pe, 'posting_date', None):
+                if str(pe.posting_date) > str(cumulative_cutoff_date):
+                    continue
             allocated_raw = flt(r.allocated_amount)
             if allocated_raw == 0:
                 continue
@@ -6220,7 +6227,8 @@ def replay_payment_allocations_for_delivery_note(doc, method=None):
                 if not has_positive:
                     continue
                 update_commission_payment_status(
-                    pe, method=None, extra_invoices={invoice}, emit_collection_events=True
+                    pe, method=None, extra_invoices={invoice}, emit_collection_events=True,
+                    cumulative_cutoff_date=getattr(pe, 'posting_date', None)
                 )
             except Exception:
                 frappe.log_error(

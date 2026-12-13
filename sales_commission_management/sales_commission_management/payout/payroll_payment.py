@@ -115,3 +115,136 @@ def process_salary_slip_for_commission(doc, method=None):
 
     # Skip the rest of the event creation (handled at bank entry time).
     return
+
+def process_payroll_bank_entry_for_commission(doc, method=None):
+    """On Bank/Cash Journal Entry submit: find Payroll Entries referenced
+    in the Journal Entry Account rows and create verified Payout events
+    for linked Commission Settlements.
+
+    This creates the actual Payout event only when bank disbursement
+    has been verified, rather than at Salary Slip submission time.
+    """
+    if not doc or not getattr(doc, "name", None):
+        return
+    voucher_type = getattr(doc, "voucher_type", None)
+    if voucher_type not in ("Bank Entry", "Cash Entry"):
+        return
+    if getattr(doc, "docstatus", 0) != 1:
+        return
+
+    company = getattr(doc, "company", None)
+    posting_date = getattr(doc, "posting_date", None) or nowdate()
+
+    # Find Payroll Entry references in Journal Entry Account rows.
+    payroll_entries = set()
+    for row in (getattr(doc, "accounts", None) or []):
+        if getattr(row, "reference_type", None) == "Payroll Entry":
+            pe_name = getattr(row, "reference_name", None)
+            if pe_name and frappe.db.exists("Payroll Entry", pe_name):
+                payroll_entries.add(pe_name)
+
+    if not payroll_entries:
+        return
+
+    for pe_name in payroll_entries:
+        try:
+            pe_doc = frappe.get_doc("Payroll Entry", pe_name)
+            if pe_doc.docstatus != 1:
+                continue
+            if company and getattr(pe_doc, "company", None) != company:
+                continue
+
+            # Find submitted Salary Slips linked to this Payroll Entry.
+            salary_slips = frappe.get_all(
+                "Salary Slip",
+                filters={"payroll_entry": pe_name, "docstatus": 1},
+                fields=["name", "employee"],
+            )
+
+            for ss in salary_slips:
+                ss_name = ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None)
+                employee = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
+                if not ss_name:
+                    continue
+
+                # Reuse the existing linked settlement lookup.
+                linked = _get_linked_settlement_items_for_salary_slip(
+                    frappe.get_doc("Salary Slip", ss_name)
+                )
+                if not linked:
+                    continue
+
+                for info in linked:
+                    settlement = info["settlement"]
+                    try:
+                        from sales_commission_management.sales_commission_management.payout.event_factory import (
+                            get_or_create_payout_event,
+                        )
+                        from sales_commission_management.sales_commission_management.payout.lifecycle import (
+                            submit_payout_event,
+                        )
+
+                        # Check if a verified Payout event already exists.
+                        existing_key = "PayrollBankEntry|{0}|{1}|{2}".format(
+                            doc.name, settlement.name, info["settlement_item"]
+                        )
+                        if frappe.db.exists("Commission Payout Event", {"event_key": existing_key}):
+                            continue
+
+                        amount = info["amount"]
+                        rate = info["commission_to_company_rate"]
+                        comm_currency = info["commission_currency"]
+                        comp_currency = info["company_currency"]
+                        sett_currency = info["settlement_currency"]
+
+                        # Fail closed: require valid rate and company amount.
+                        if not rate or flt(rate) <= 0:
+                            continue
+                        company_amount = flt(amount) * flt(rate)
+                        if company_amount <= 0:
+                            continue
+
+                        event_data = {
+                            "event_key": existing_key,
+                            "event_type": "Payout",
+                            "posting_date": posting_date,
+                            "evidence_level": "Payroll Bank Entry",
+                            "settlement": settlement.name,
+                            "settlement_item": info["settlement_item"],
+                            "commission_entry": info["commission_entry"],
+                            "company": company or getattr(settlement, "company", None),
+                            "beneficiary_type": getattr(settlement, "beneficiary_type", "Sales Person") or "Sales Person",
+                            "beneficiary": getattr(settlement, "beneficiary", None) or getattr(settlement, "sales_person", None),
+                            "source_doctype": "Journal Entry",
+                            "source_name": doc.name,
+                            "source_row": doc.name,
+                            "source_currency": comm_currency,
+                            "source_amount": flt(amount),
+                            "settlement_currency": sett_currency,
+                            "settlement_amount": flt(amount),
+                            "commission_currency": comm_currency,
+                            "commission_amount": flt(amount),
+                            "company_currency": comp_currency,
+                            "company_amount": company_amount,
+                            "salary_slip": ss_name,
+                            "payroll_entry": pe_name,
+                            "disbursement_date": posting_date,
+                            "disbursement_amount": flt(amount),
+                        }
+
+                        get_or_create_payout_event(event_data)
+                        ev_name = frappe.db.get_value(
+                            "Commission Payout Event", {"event_key": existing_key}, "name"
+                        )
+                        if ev_name:
+                            submit_payout_event(ev_name)
+                    except Exception:
+                        frappe.log_error(
+                            frappe.get_traceback(),
+                            "process_payroll_bank_entry_for_commission: failed for {0}".format(settlement.name),
+                        )
+        except Exception:
+            frappe.log_error(
+                frappe.get_traceback(),
+                "process_payroll_bank_entry_for_commission: failed for {0}".format(pe_name),
+            )

@@ -301,7 +301,9 @@ class CommissionPayoutEvent(Document):
                 prec_comp = _currency_precision(self.company_currency or "USD")
                 if not math.isfinite(flt(self.company_amount)) or flt(self.company_amount, prec_comp) <= 0:
                     frappe.throw(_("Payout and Recovery events must have a finite positive company amount."))
-                # Validate recovery amount against outstanding recovery.
+            # Recovery-specific validation.
+            if self.event_type == "Recovery":
+                prec_comp = _currency_precision(self.company_currency or "USD")
                 if self.commission_entry:
                     from sales_commission_management.sales_commission_management.payout.recovery import (
                         get_commission_recovery_position,
