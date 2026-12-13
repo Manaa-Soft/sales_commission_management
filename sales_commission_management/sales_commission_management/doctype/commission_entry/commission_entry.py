@@ -4605,7 +4605,8 @@ def update_commission_payment_status(
                                 payment_type,
                                 party_type,
                                 source_exchange_rate,
-                                posting_date
+                                posting_date,
+                                creation
                             FROM `tabPayment Entry`
                             WHERE name = %s
                             FOR UPDATE NOWAIT

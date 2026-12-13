@@ -248,3 +248,73 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 frappe.get_traceback(),
                 "process_payroll_bank_entry_for_commission: failed for {0}".format(pe_name),
             )
+
+
+def reverse_payroll_bank_entry_for_commission(doc, method=None):
+    """On Bank/Cash Journal Entry cancel: create immutable Payout Reversal
+    events for any Payout events that originated from this Journal Entry.
+    """
+    if not doc or not getattr(doc, "name", None):
+        return
+
+    # Find all submitted Payout events originating from this JE.
+    events = frappe.get_all(
+        "Commission Payout Event",
+        filters={
+            "source_doctype": "Journal Entry",
+            "source_name": doc.name,
+            "event_type": "Payout",
+            "docstatus": 1,
+        },
+        fields=["name", "event_key"],
+    )
+
+    for ev in events:
+        try:
+            orig = frappe.get_doc("Commission Payout Event", ev.name)
+            reversal_key = "PayrollBankEntryReversal|{0}|{1}".format(doc.name, ev.name)
+            if frappe.db.exists("Commission Payout Event", {"event_key": reversal_key}):
+                continue
+
+            from sales_commission_management.sales_commission_management.payout.event_factory import (
+                get_or_create_payout_event,
+            )
+            from sales_commission_management.sales_commission_management.payout.lifecycle import (
+                submit_payout_event,
+            )
+
+            payload = {
+                "event_key": reversal_key,
+                "event_type": "Payout Reversal",
+                "posting_date": getattr(doc, "posting_date", None) or nowdate(),
+                "evidence_level": getattr(orig, "evidence_level", "Payroll Bank Entry"),
+                "settlement": getattr(orig, "settlement", None),
+                "settlement_item": getattr(orig, "settlement_item", None),
+                "commission_entry": getattr(orig, "commission_entry", None),
+                "company": getattr(orig, "company", None),
+                "beneficiary_type": getattr(orig, "beneficiary_type", None),
+                "beneficiary": getattr(orig, "beneficiary", None),
+                "source_doctype": "Journal Entry",
+                "source_name": doc.name,
+                "source_row": doc.name,
+                "source_currency": getattr(orig, "source_currency", None),
+                "source_amount": flt(getattr(orig, "source_amount", 0)),
+                "settlement_currency": getattr(orig, "settlement_currency", None),
+                "settlement_amount": flt(getattr(orig, "settlement_amount", 0)),
+                "commission_currency": getattr(orig, "commission_currency", None),
+                "commission_amount": flt(getattr(orig, "commission_amount", 0)),
+                "company_currency": getattr(orig, "company_currency", None),
+                "company_amount": flt(getattr(orig, "company_amount", 0)),
+                "reversal_of": orig.name,
+            }
+            get_or_create_payout_event(payload)
+            rev_name = frappe.db.get_value(
+                "Commission Payout Event", {"event_key": reversal_key}, "name"
+            )
+            if rev_name:
+                submit_payout_event(rev_name)
+        except Exception:
+            frappe.log_error(
+                frappe.get_traceback(),
+                "reverse_payroll_bank_entry_for_commission: failed for {0}".format(doc.name),
+            )
