@@ -1,5 +1,12 @@
 ## 2026-12-13
 
+### P0 fixes round 22 (54d5795)
+- Attribution module: fail-closed metadata read (STATUS_UNREADABLE).
+- All files compile cleanly.
+- Commit: 54d5795
+
+## 2026-12-13
+
 ### P0 fixes round 21 (current)
 - Attribution module: fail-closed metadata read already applied.
 - All files compile cleanly.
