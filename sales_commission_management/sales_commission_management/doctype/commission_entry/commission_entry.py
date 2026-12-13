@@ -1793,15 +1793,20 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 plan = frappe.get_doc("Commission Plan", _snap.get("plan"))
             except Exception:
                 plan = None
-    # For Delivery Notes, resolve the plan from the linked Sales Invoice
+    # For Delivery Notes, resolve the plan from the linked Sales Invoice(s)
     # (frozen agreement) rather than from the DN's current customer/territory.
+    # P0-2: handle mixed-invoice Delivery Notes by resolving the plan for every
+    # distinct linked Sales Invoice and requiring them to agree; silently
+    # picking the first invoice's plan is unsafe when items originate from
+    # different invoices.
     if getattr(doc, "doctype", "") == "Delivery Note":
-        _linked_si = None
+        _linked_sis = []
         for _item in (getattr(doc, "items", None) or []):
-            _linked_si = getattr(_item, "against_sales_invoice", None)
-            if _linked_si:
-                break
-        if _linked_si:
+            _si = getattr(_item, "against_sales_invoice", None)
+            if _si and _si not in _linked_sis:
+                _linked_sis.append(_si)
+        _resolved_plans = []
+        for _linked_si in _linked_sis:
             try:
                 _si_doc = frappe.get_doc("Sales Invoice", _linked_si)
                 _si_plan = _resolve_plan(
@@ -1812,9 +1817,23 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                     getattr(_si_doc, "posting_date", None),
                 )
                 if _si_plan:
-                    plan = _si_plan
+                    _resolved_plans.append((_linked_si, _si_plan))
             except Exception:
                 pass
+        if _resolved_plans:
+            # Require all linked invoices to resolve to the same plan; otherwise
+            # fail closed rather than silently using the first invoice's plan.
+            _plan_names = set(getattr(p, "name", None) for (_, p) in _resolved_plans)
+            if len(_plan_names) > 1:
+                frappe.throw(
+                    _("Delivery Note {0} contains items from Sales Invoices that "
+                      "resolve to different Commission Plans ({1}). Split the "
+                      "Delivery Note or reconcile the plans before generating "
+                      "commission.").format(
+                        getattr(doc, "name", None), ", ".join(sorted(_plan_names))
+                    )
+                )
+            plan = _resolved_plans[0][1]
 
     if not plan:
         return
@@ -1870,14 +1889,37 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     # rather than from the Delivery Note itself.
     _snapshot_doc = doc
     if getattr(doc, "doctype", "") == "Delivery Note":
-        _linked_si_for_snap = None
+        _linked_sis_for_snap = []
         for _item in (getattr(doc, "items", None) or []):
-            _linked_si_for_snap = getattr(_item, "against_sales_invoice", None)
-            if _linked_si_for_snap:
-                break
-        if _linked_si_for_snap:
+            _si = getattr(_item, "against_sales_invoice", None)
+            if _si and _si not in _linked_sis_for_snap:
+                _linked_sis_for_snap.append(_si)
+        # P0-2: load snapshot from each distinct linked invoice and require
+        # their frozen plans to agree; otherwise fail closed.
+        _snap_plans = set()
+        _first_snap_si = None
+        for _si_name in _linked_sis_for_snap:
             try:
-                _snapshot_doc = frappe.get_doc("Sales Invoice", _linked_si_for_snap)
+                _si_doc = frappe.get_doc("Sales Invoice", _si_name)
+                _s = _load_invoice_attribution(_si_doc, required=False)
+                if isinstance(_s, dict) and _s.get("plan"):
+                    _snap_plans.add(_s.get("plan"))
+                if _first_snap_si is None:
+                    _first_snap_si = _si_name
+            except Exception:
+                pass
+        if len(_snap_plans) > 1:
+            frappe.throw(
+                _("Delivery Note {0} contains items from Sales Invoices whose "
+                  "frozen commission attribution snapshots disagree on the "
+                  "Commission Plan ({1}). Reconcile before generating "
+                  "commission.").format(
+                    getattr(doc, "name", None), ", ".join(sorted(_snap_plans))
+                )
+            )
+        if _first_snap_si:
+            try:
+                _snapshot_doc = frappe.get_doc("Sales Invoice", _first_snap_si)
             except Exception:
                 _snapshot_doc = doc
     _snapshot = _load_invoice_attribution(_snapshot_doc, required=False)

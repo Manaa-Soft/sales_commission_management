@@ -154,12 +154,76 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             if company and getattr(pe_doc, "company", None) != company:
                 continue
 
-            # Find submitted Salary Slips linked to this Payroll Entry.
+            # --- Disbursement allocation (P0-1) ---
+            # Amount actually disbursed for this Payroll Entry through the
+            # current Bank/Cash Journal Entry. Sum the rows that reference the
+            # Payroll Entry; the row amount is the payroll payable debit (money
+            # leaving the bank/payable) for that entry.
+            current_pe_disbursed = 0.0
+            for row in (getattr(doc, "accounts", None) or []):
+                if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
+                    _d = flt(getattr(row, "debit", 0))
+                    _c = flt(getattr(row, "credit", 0))
+                    _row_amt = _d if _d > 0 else _c
+                    current_pe_disbursed += _row_amt
+            if current_pe_disbursed <= 0:
+                # No disbursement amount recorded for this entry; skip to avoid
+                # overstating payout.
+                continue
+
+            # Total payroll net for this Payroll Entry (sum of submitted slips).
             salary_slips = frappe.get_all(
                 "Salary Slip",
                 filters={"payroll_entry": pe_name, "docstatus": 1},
-                fields=["name", "employee"],
+                fields=["name", "employee", "net_pay"],
             )
+            total_pe_net = 0.0
+            for ss in (salary_slips or []):
+                total_pe_net += flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
+            if total_pe_net <= 0:
+                total_pe_net = 0.0
+
+            # Prior disbursed payroll for this PE across OTHER submitted
+            # Bank/Cash Journal Entries (excluding the current document).
+            prior_pe_disbursed = 0.0
+            prior_je_names = frappe.get_all(
+                "Journal Entry",
+                filters={
+                    "company": company,
+                    "docstatus": 1,
+                    "voucher_type": ["in", ("Bank Entry", "Cash Entry")],
+                },
+                fields=["name"],
+            ) if company else frappe.get_all(
+                "Journal Entry",
+                filters={"docstatus": 1, "voucher_type": ["in", ("Bank Entry", "Cash Entry")]},
+                fields=["name"],
+            )
+            for pje in (prior_je_names or []):
+                pje_name = pje.get("name") if isinstance(pje, dict) else getattr(pje, "name", None)
+                if not pje_name or pje_name == doc.name:
+                    continue
+                try:
+                    pje_doc = frappe.get_doc("Journal Entry", pje_name)
+                except Exception:
+                    continue
+                for row in (getattr(pje_doc, "accounts", None) or []):
+                    if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
+                        _d = flt(getattr(row, "debit", 0))
+                        _c = flt(getattr(row, "credit", 0))
+                        _row_amt = _d if _d > 0 else _c
+                        prior_pe_disbursed += _row_amt
+
+            if total_pe_net > 0:
+                fraction_before = min(1.0, prior_pe_disbursed / total_pe_net) if total_pe_net else 0.0
+                fraction_after = min(1.0, (prior_pe_disbursed + current_pe_disbursed) / total_pe_net)
+                incremental_fraction = max(0.0, fraction_after - fraction_before)
+            else:
+                # No payroll net computable; treat this disbursement as full.
+                incremental_fraction = 1.0
+            if incremental_fraction <= 0:
+                # Nothing new disbursed relative to prior state.
+                continue
 
             for ss in salary_slips:
                 ss_name = ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None)
@@ -191,7 +255,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         if frappe.db.exists("Commission Payout Event", {"event_key": existing_key}):
                             continue
 
-                        amount = info["amount"]
+                        item_amount = flt(info["amount"])
                         rate = info["commission_to_company_rate"]
                         comm_currency = info["commission_currency"]
                         comp_currency = info["company_currency"]
@@ -200,6 +264,38 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         # Fail closed: require valid rate and company amount.
                         if not rate or flt(rate) <= 0:
                             frappe.throw(_("Missing or invalid commission-to-company rate for settlement {0}.").format(settlement.name))
+
+                        # Cumulative allocation / overpayment protection:
+                        # how much commission has already been paid out for this
+                        # settlement item across all prior payout events?
+                        already_paid = 0.0
+                        prior_events = frappe.get_all(
+                            "Commission Payout Event",
+                            filters={
+                                "settlement": settlement.name,
+                                "settlement_item": info["settlement_item"],
+                                "event_type": "Payout",
+                                "docstatus": 1,
+                            },
+                            fields=["commission_amount", "disbursement_amount"],
+                        )
+                        for pev in (prior_events or []):
+                            already_paid += flt(
+                                pev.get("commission_amount") if isinstance(pev, dict) else getattr(pev, "commission_amount", 0)
+                            )
+                        remaining = item_amount - already_paid
+                        if remaining <= 0:
+                            # Fully paid already; skip.
+                            continue
+
+                        # Scale the settlement item amount by the incremental
+                        # disbursement fraction, then cap at remaining.
+                        amount = flt(item_amount) * incremental_fraction
+                        if amount > remaining:
+                            amount = remaining
+                        if amount <= 0:
+                            continue
+
                         company_amount = flt(amount) * flt(rate)
                         if company_amount <= 0:
                             continue

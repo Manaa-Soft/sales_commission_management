@@ -188,6 +188,93 @@ class CommissionPeriod(Document):
                 ).format(len(unprocessed))
             )
 
+        # P0-3: Prior-period invoice / current-period delivery.
+        # Delivery Notes posted during the closing period must be reconciled
+        # independently of the Sales Invoices they originate from, so that
+        # invoices posted in an earlier period but delivered in this period are
+        # not missed.
+        period_delivery_notes = frappe.get_all(
+            "Delivery Note",
+            filters={
+                "company": company,
+                "docstatus": 1,
+                "posting_date": ["between", [period_from, period_to]],
+            },
+            fields=["name", "posting_date"],
+        )
+        unprocessed_dns = []
+        for dn_row in (period_delivery_notes or []):
+            dn_name = dn_row.get("name") if isinstance(dn_row, dict) else getattr(dn_row, "name", None)
+            if not dn_name:
+                continue
+            try:
+                dn_doc = frappe.get_doc("Delivery Note", dn_name)
+            except Exception:
+                continue
+            # Distinct linked invoices for this DN.
+            linked_invoices = set()
+            for _it in (getattr(dn_doc, "items", None) or []):
+                _si = getattr(_it, "against_sales_invoice", None)
+                if _si:
+                    linked_invoices.add(_si)
+            if not linked_invoices:
+                # No linked invoice; cannot resolve plan eligibility; skip.
+                continue
+            for _si_name in linked_invoices:
+                try:
+                    _si_doc = frappe.get_doc("Sales Invoice", _si_name)
+                except Exception:
+                    continue
+                plans = get_applicable_commission_plans(
+                    getattr(_si_doc, "customer", None),
+                    getattr(_si_doc, "customer_group", None),
+                    getattr(_si_doc, "territory", None),
+                    company,
+                    getattr(_si_doc, "posting_date", None),
+                )
+                if not plans:
+                    continue
+                winning_plan = plans[0]
+                plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
+                earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
+                if earning_event != "On Delivery":
+                    continue
+                # Require Commission Entry from this DN (item-level).
+                item_names_for_invoice = set()
+                for _it in (getattr(dn_doc, "items", None) or []):
+                    if getattr(_it, "against_sales_invoice", None) == _si_name:
+                        item_names_for_invoice.add(getattr(_it, "name", None))
+                ce_list = frappe.get_all(
+                    "Commission Entry",
+                    filters={
+                        "source_doctype": "Delivery Note",
+                        "source_name": dn_name,
+                        "docstatus": 1,
+                    },
+                    fields=["name", "source_row"],
+                )
+                if item_names_for_invoice:
+                    matched_rows = set(
+                        getattr(ce, "source_row", None) for ce in ce_list
+                        if getattr(ce, "source_row", None) in item_names_for_invoice
+                    )
+                    if not item_names_for_invoice.issubset(matched_rows):
+                        unprocessed_dns.append(dn_name)
+                        break
+                elif not ce_list:
+                    unprocessed_dns.append(dn_name)
+                    break
+            if dn_name in unprocessed_dns:
+                break
+
+        if unprocessed_dns:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} Delivery Note(s) posted in this period have not been "
+                    "processed for commission. Process them before closing."
+                ).format(len(set(unprocessed_dns)))
+            )
+
         # Check POS Invoices (identified via source_doctype/source_name)
         pos_invoices = frappe.get_all(
             "POS Invoice",
@@ -260,6 +347,53 @@ class CommissionPeriod(Document):
             # Check that each commission entry has a collection event for this
             # exact Payment Entry + Payment Entry Reference row.
             for payment_reference, rdt, rname in invoice_refs:
+                # P0-4: Resolve plan eligibility first. Skip invoices without an
+                # applicable plan, and On Delivery plans whose delivery has not
+                # yet occurred, so period closure is not incorrectly blocked.
+                try:
+                    if rdt == "POS Invoice":
+                        _inv_doc = frappe.get_doc("POS Invoice", rname)
+                    else:
+                        _inv_doc = frappe.get_doc("Sales Invoice", rname)
+                except Exception:
+                    _inv_doc = None
+                if _inv_doc is not None:
+                    _plans = get_applicable_commission_plans(
+                        getattr(_inv_doc, "customer", None),
+                        getattr(_inv_doc, "customer_group", None),
+                        getattr(_inv_doc, "territory", None),
+                        company,
+                        getattr(_inv_doc, "posting_date", None),
+                    )
+                    if not _plans:
+                        # No applicable plan: skip this allocation.
+                        continue
+                    _winning = _plans[0]
+                    _plan_doc = _winning if hasattr(_winning, "earning_event") else frappe.get_doc("Commission Plan", _winning.name)
+                    _earning_event = getattr(_plan_doc, "earning_event", None) or "On Invoice Submit"
+                    if _earning_event == "On Delivery":
+                        # Delivery must have occurred in this period with CEs.
+                        _linked_dni = frappe.get_all(
+                            "Delivery Note Item",
+                            filters={"against_sales_invoice": rname},
+                            fields=["parent", "name"],
+                        )
+                        _period_dn_with_ce = False
+                        for _dni in (_linked_dni or []):
+                            try:
+                                _dn = frappe.get_doc("Delivery Note", _dni.parent)
+                            except Exception:
+                                continue
+                            if _dn.docstatus != 1:
+                                continue
+                            if not (period_from <= str(_dn.posting_date) <= period_to):
+                                continue
+                            _period_dn_with_ce = True
+                            break
+                        if not _period_dn_with_ce:
+                            # Delivery not yet occurred in this period; skip.
+                            continue
+
                 ce_list = frappe.get_all(
                     "Commission Entry",
                     filters={
