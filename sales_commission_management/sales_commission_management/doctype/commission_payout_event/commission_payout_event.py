@@ -694,14 +694,17 @@ class CommissionPayoutEvent(Document):
             payable_credit = 0.0
             cash_credit = 0.0
             cash_debit = 0.0
-            for row in (je.accounts or []):
-                acct = getattr(row, "account", None)
-                debit = flt(getattr(row, "debit", 0))
-                credit = flt(getattr(row, "credit", 0))
-                if acct == payable:
-                    payable_debit += debit
-                    payable_credit += credit
-                    party = getattr(row, "party", None)
+            payable = None
+            _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
+            if not _is_payroll_bank_entry:
+                for row in (je.accounts or []):
+                    acct = getattr(row, "account", None)
+                    debit = flt(getattr(row, "debit", 0))
+                    credit = flt(getattr(row, "credit", 0))
+                    if acct == payable:
+                        payable_debit += debit
+                        payable_credit += credit
+                        party = getattr(row, "party", None)
                     party_type = getattr(row, "party_type", None)
                     if not party:
                         frappe.throw(_("Commission payable account row must identify the beneficiary."))
@@ -740,7 +743,7 @@ class CommissionPayoutEvent(Document):
             )
             if payable_credit > tolerance:
                 frappe.throw(_("Commission payable account must be debited, not credited."))
-            if cash_debit > tolerance:
+            if not _is_payroll_bank_entry and cash_debit > tolerance:
                 frappe.throw(_("Cash or bank account must be credited, not debited."))
             # Per-event amount checks are intentionally relaxed here because a
             # single voucher (JE/PE) may cover multiple settlement items.  The
