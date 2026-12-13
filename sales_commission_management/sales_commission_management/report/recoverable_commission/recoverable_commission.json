@@ -1,5 +1,5 @@
 {
- "add_total_row": 1,
+ "add_total_row": 0,
  "columns": [],
  "creation": "2026-01-01 00:00:00.000000",
  "disabled": 0,
@@ -11,18 +11,6 @@
    "fieldtype": "Link",
    "label": "Company",
    "options": "Company",
-   "reqd": 0
-  },
-  {
-   "fieldname": "add_values_in_transaction_currency",
-   "fieldtype": "Check",
-   "label": "Add Columns in Transaction Currency",
-   "reqd": 0
-  },
-  {
-   "fieldname": "show_amount_in_company_currency",
-   "fieldtype": "Check",
-   "label": "Show Amounts in Company Currency",
    "reqd": 0
   }
  ],

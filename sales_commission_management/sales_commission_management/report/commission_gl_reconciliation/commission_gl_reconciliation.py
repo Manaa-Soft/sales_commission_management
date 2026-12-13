@@ -248,11 +248,11 @@ def _batch_accrued_subledger(company, to_date, mode):
         je_lines = frappe.get_all(
             "Journal Entry Account",
             filters={"parent": je},
-            fields=["account", "debit_in_account_currency", "credit_in_account_currency"],
+            fields=["account", "debit", "credit"],
         )
         for line in je_lines or []:
             acct = line.get("account")
-            debit = flt(line.get("debit_in_account_currency"))
+            debit = flt(line.get("debit"))
             if acct and debit and debit > 0:
                 # A reclassification JE debits the accrued liability account.
                 by_account[acct] = by_account.get(acct, 0.0) - debit
@@ -318,11 +318,11 @@ def _batch_accrued_subledger(company, to_date, mode):
             rje_lines = frappe.get_all(
                 "Journal Entry Account",
                 filters={"parent": rje},
-                fields=["account", "debit_in_account_currency"],
+                fields=["account", "debit"],
             )
             for line in rje_lines or []:
                 acct = line.get("account")
-                debit = flt(line.get("debit_in_account_currency"))
+                debit = flt(line.get("debit"))
                 if acct and debit and debit > 0:
                     by_account[acct] = by_account.get(acct, 0.0) - debit
             continue
@@ -349,17 +349,22 @@ def _batch_accrued_subledger(company, to_date, mode):
             amt = getattr(e, "accrued_amount", None)
             if amt is None:
                 continue
-            rate = flt(e.get("commission_to_company_rate") or 0)
             comm = e.get("commission_currency")
             comp = e.get("company_currency") or _company_currency(company)
-            if comm and comp and comm == comp:
-                rate = 1.0 if not rate else rate
-            if not rate or rate <= 0:
-                if comm and comp and comm != comp:
+            if not comm or not comp:
+                frappe.throw(
+                    _("Missing currency metadata for cancellation reversal entry {0}.").format(
+                        e.get("name")
+                    )
+                )
+            rate = flt(e.get("commission_to_company_rate") or 0)
+            if comm == comp:
+                rate = rate if rate and rate > 0 else 1.0
+            else:
+                if not rate or rate <= 0:
                     frappe.throw(
                         _("Missing commission-to-company rate for cancellation reversal entry.")
                     )
-                rate = 1.0
             amt = flt(flt(amt) * rate)
         else:
             amt = flt(amt)
@@ -447,11 +452,11 @@ def _payable_subledger(company, to_date, mode):
             je_lines = frappe.get_all(
                 "Journal Entry Account",
                 filters={"parent": je},
-                fields=["account", "debit_in_account_currency", "credit_in_account_currency"],
+                fields=["account", "debit", "credit"],
             )
             for line in je_lines or []:
                 acct = line.get("account")
-                credit = flt(line.get("credit_in_account_currency"))
+                credit = flt(line.get("credit"))
                 if acct and credit and credit > 0:
                     # A reclassification JE credits the payable account.
                     by_account[acct] = by_account.get(acct, 0.0) + credit
@@ -587,12 +592,12 @@ def _payable_subledger(company, to_date, mode):
                     je_lines = frappe.get_all(
                         "Journal Entry Account",
                         filters={"parent": sett_je},
-                        fields=["account", "credit_in_account_currency"],
+                        fields=["account", "credit"],
                     )
                     # Use the first credited payable account as the source voucher's
                     # payable account; fall back to configured account.
                     for line in je_lines or []:
-                        credit = flt(line.get("credit_in_account_currency"))
+                        credit = flt(line.get("credit"))
                         if credit and credit > 0:
                             acct = line.get("account") or acct
                             break

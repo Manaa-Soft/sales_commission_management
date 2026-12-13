@@ -73,12 +73,6 @@
       "label": "Status",
       "options": "\nAccrued\nPayable\nPartially Paid\nPaid\nReversed\nAdjusted",
       "reqd": 0
-    },
-    {
-      "fieldname": "add_values_in_transaction_currency",
-      "fieldtype": "Check",
-      "label": "Add Columns in Transaction Currency",
-      "reqd": 0
     }
   ],
   "idx": 0,
