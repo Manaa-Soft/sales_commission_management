@@ -1,5 +1,12 @@
 ## 2026-12-13
 
+### Fix: Commission Settlement dashboard (c87d921)
+- Removed invalid Additional Salary internal link (Frapp v17 compat).
+- Added regression tests.
+- Commit: c87d921
+
+## 2026-12-13
+
 ### P0 fixes round 27 (afb325c)
 - App-owned currency conversion in supplier_payment (works across ERPNext v15/v16/develop).
 - All files compile cleanly.
