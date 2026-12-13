@@ -82,6 +82,13 @@ doc_events = {
         ],
         "on_cancel": "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.update_commission_payment_status",
     },
+    "Salary Slip": {
+        "on_submit": "sales_commission_management.sales_commission_management.payout.payroll_payment.process_salary_slip_for_commission",
+        "on_cancel": "sales_commission_management.sales_commission_management.payout.payroll_payment.reverse_salary_slip_payout",
+    },
+    "Payroll Entry": {
+        "on_submit": "sales_commission_management.sales_commission_management.payout.payroll_payment.handle_payroll_entry_completion",
+    },
 }
 
 scheduler_events = {
