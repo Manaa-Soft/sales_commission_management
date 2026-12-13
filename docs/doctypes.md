@@ -375,4 +375,54 @@ Key fields: `commission_entry`, `source_doctype`, `source_document`, `source_row
 
 ## Native-overlap hook
 
-`Commission Settings.block_native_hrms_overlap` gates the `before_submit` hook `neutralize_native_commission` on `Sales Invoice` (and `before_update_after_submit` -> `neutralize_native_commission_on_update`), which zeroes native ERPNext commission fields on the Sales Team to prevent double counting. See `docs/hooks.md`.
+`Commission Settings.block_native_hrms_overlap` gates the `before_submit` hook `neutralize_native_commission` on `Sales Invoice` (and `before_update_after_submit` -> `neutralize_native_commission_on_update`), which zeroes native ERPNext commission fields on the Sales Team to prevent double counting. See `docs/hooks.md`.\n
+## Commission Payout Event (submittable, immutable)
+
+Immutable payout event ledger. Records actual commission disbursements with full FX snapshots and evidence levels.
+
+| Field | Type | Notes |
+|---|---|---|
+| event_key | Data | Deterministic idempotency key |
+| event_type | Select | Payout / Payout Reversal / Recovery / Recovery Reversal / Manual Adjustment |
+| posting_date | Date | Event posting date |
+| evidence_level | Select | Payroll Accrued / Payroll Bank Entry / Bank Reconciled / Manual Evidence / ERP Payment Voucher |
+| settlement | Link → Commission Settlement | Linked settlement |
+| settlement_item | Data | Settlement item row name |
+| commission_entry | Link → Commission Entry | Linked commission entry |
+| company | Link → Company | Company scope |
+| beneficiary_type | Data | Beneficiary type |
+| beneficiary | Data | Beneficiary |
+| source_doctype | Link | Source document type |
+| source_name | Dynamic Link | Source document |
+| source_row | Data | Source row identity |
+| reversal_of | Link → Commission Payout Event | Original event for reversals |
+| recovery_of | Link → Commission Payout Event | Original payout for recoveries |
+| source_currency | Link → Currency | Source currency |
+| source_amount | Currency | Source amount |
+| settlement_currency | Link → Currency | Settlement currency |
+| settlement_amount | Currency | Settlement amount |
+| commission_currency | Link → Currency | Commission currency |
+| commission_amount | Currency | Commission amount |
+| company_currency | Link → Currency | Company currency |
+| company_amount | Currency | Company amount |
+| salary_slip | Link → Salary Slip | Payroll Salary Slip reference |
+| payroll_entry | Link → Payroll Entry | Payroll Entry reference |
+| disbursement_date | Date | Actual disbursement date |
+| disbursement_amount | Currency | Actual disbursed amount |
+| remarks | Small Text | Audit remarks |
+| evidence_attachment | Attach | Supporting evidence file |
+
+## Attribution (module)
+
+Shared historical attribution resolver (`attribution.py`). Provides explicit statuses for frozen Commission Plan attribution snapshots:
+
+| Status | Meaning |
+|---|---|
+| VALID | Frozen snapshot is valid and complete |
+| LEGACY_NO_SNAPSHOT | Legacy document without attribution snapshot |
+| MISSING_REQUIRED | Required attribution snapshot is missing |
+| CORRUPT | Attribution snapshot is malformed |
+| UNREADABLE | Could not read attribution snapshot |
+| AMBIGUOUS | Attribution snapshot is ambiguous |
+
+Used by both commission_entry and commission_period flows for historical eligibility resolution.
