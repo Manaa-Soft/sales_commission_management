@@ -1,5 +1,17 @@
 ## 2026-12-13
 
+### 18:00 - Fix period reconciliation: GL account scoping, collection/recovery checks, settlement overlap
+- GL reconciliation now uses configured commission accounts individually (accrued + payable), not all expense accounts.
+- Removed zero-balance bypass: reconciliation fails when subledger != GL (including zero GL).
+- Commission subledger now uses earned_commission * commission_to_company_rate (company-currency equivalent).
+- Collection check verifies all allocations processed (not just one event per Payment Entry).
+- Recovery check uses Commission Payout Event with Recovery/Recovery Reversal types.
+- Draft settlement check now uses overlapping period ranges (period_from <= target_end AND period_to >= target_start).
+- POS Invoice detection uses source_doctype/source_name (corrected from sales_invoice).
+- Commit: 395482b (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 16:00 - Fix period reconciliation date filters, GL scope, zero-balance bypass
 - Commission Settlement now filters by period_from/period_to (not posting_date).
 - Commission Accrual Batch now filters by accrual_date (not posting_date).
