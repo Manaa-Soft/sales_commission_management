@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 18 (a9a0127)
+- Payroll currency check: salary slip currency must match company currency.
+- Payroll fail-closed on aggregated rows: multiple employees without employee-wise JE rows rejected.
+- All files compile cleanly.
+- Commit: a9a0127
+
+## 2026-12-13
+
 ### P0 fixes round 17 (6013be6)
 - Payroll payable-row validation: account + positive debit required.
 - Fail-closed history reads: prior JE load failures now raise.
