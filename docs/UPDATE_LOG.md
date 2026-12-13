@@ -1,5 +1,16 @@
 ## 2026-12-13
 
+### 22:00 - Fix payroll_payment module: event_key, evidence level, amount, cancellation
+- Added event_key to payout event payload (required by factory).
+- Fixed evidence level: "Payroll Bank Entry" instead of invalid "Payroll Disbursement".
+- Amount now uses settlement.total_payable (commission amount), not employee net_pay.
+- Cancellation now creates Payout Reversal event instead of calling cancel() (which is prohibited).
+- Salary Slip matching verifies employee and submitted settlement via Additional Salary ref_doctype/ref_docname.
+- Payroll Entry hook now queries Salary Slips by payroll_entry (not from employee rows).
+- Commit: 7a6ee76 / 4f11b06 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 23:00 - Fix payroll_payment module: event_key, evidence level, amount, cancellation
 - Added event_key to payout event payload (required by factory).
 - Fixed evidence level: "Payroll Bank Entry" instead of invalid "Payroll Disbursement".
