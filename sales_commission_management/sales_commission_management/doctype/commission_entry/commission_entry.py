@@ -1793,9 +1793,9 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 plan = frappe.get_doc("Commission Plan", _snap.get("plan"))
             except Exception:
                 plan = None
-    # For Delivery Notes, if no plan was resolved from the DN itself, try
-    # the linked Sales Invoice's plan.
-    if not plan and getattr(doc, "doctype", "") == "Delivery Note":
+    # For Delivery Notes, resolve the plan from the linked Sales Invoice
+    # (frozen agreement) rather than from the DN's current customer/territory.
+    if getattr(doc, "doctype", "") == "Delivery Note":
         _linked_si = None
         for _item in (getattr(doc, "items", None) or []):
             _linked_si = getattr(_item, "against_sales_invoice", None)
@@ -1804,15 +1804,17 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         if _linked_si:
             try:
                 _si_doc = frappe.get_doc("Sales Invoice", _linked_si)
-                plan = _resolve_plan(
+                _si_plan = _resolve_plan(
                     getattr(_si_doc, "customer", None),
                     getattr(_si_doc, "customer_group", None),
                     getattr(_si_doc, "territory", None),
                     getattr(_si_doc, "company", None),
                     getattr(_si_doc, "posting_date", None),
                 )
+                if _si_plan:
+                    plan = _si_plan
             except Exception:
-                plan = None
+                pass
 
     if not plan:
         return
@@ -1841,6 +1843,12 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
 
     _is_pos_invoice = getattr(doc, "doctype", "") == "POS Invoice"
     _is_delivery_note = getattr(doc, "doctype", "") == "Delivery Note"
+
+    # Delivery Notes only generate commission for On Delivery plans.
+    # On Invoice Submit and On Payment plans are handled by their own triggers.
+    if _is_delivery_note and earning_event != "On Delivery":
+        return
+
     if earning_event != "On Invoice Submit" and not force and not _is_delivery_note:
         # Freeze the invoice attribution snapshot so payment-time generation
         # uses the original agreement even if the Sales Team is later edited.

@@ -58,12 +58,91 @@ class CommissionPeriod(Document):
             if not plans:
                 continue  # No applicable plan; skip
 
-            # Determine the most restrictive earning event among applicable plans.
-            earning_events = set()
-            for p in plans:
-                plan_doc = frappe.get_doc("Commission Plan", p.name) if not hasattr(p, "earning_event") else p
-                earning_events.add(getattr(plan_doc, "earning_event", None) or "On Invoice Submit")
+            # Use the winning plan (first after precedence sort), not all plans.
+            winning_plan = plans[0]
+            plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
+            earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
 
+            if earning_event == "On Invoice Submit":
+                # Require Commission Entry from Sales Invoice
+                entries = frappe.get_all(
+                    "Commission Entry",
+                    filters={
+                        "source_doctype": "Sales Invoice",
+                        "source_name": inv.name,
+                        "docstatus": ["!=", 2],
+                    },
+                    fields=["name"],
+                )
+                if not entries:
+                    unprocessed.append(inv.name)
+                continue
+
+            if earning_event == "On Payment":
+                # Commission generates on positive payment allocation, not full payment.
+                # Only require Commission Entry if some payment has been received.
+                if flt(inv.outstanding_amount) < flt(inv.grand_total):
+                    entries = frappe.get_all(
+                        "Commission Entry",
+                        filters={
+                            "source_doctype": "Sales Invoice",
+                            "source_name": inv.name,
+                            "docstatus": ["!=", 2],
+                        },
+                        fields=["name"],
+                    )
+                    if not entries:
+                        unprocessed.append(inv.name)
+                continue
+
+            if earning_event == "On Delivery":
+                # Commission generates on Delivery Note submit.
+                # Check if delivered and if so, verify CE exists from DN.
+                if inv.delivery_status == "Fully Delivered":
+                    # Find Delivery Notes linked to this invoice
+                    dns = frappe.get_all(
+                        "Delivery Note",
+                        filters={
+                            "docstatus": 1,
+                        },
+                        fields=["name"],
+                    )
+                    # Filter DNs that reference this invoice
+                    linked_dns = []
+                    for dn in dns:
+                        dn_items = frappe.get_all(
+                            "Delivery Note Item",
+                            filters={
+                                "parent": dn.name,
+                                "against_sales_invoice": inv.name,
+                            },
+                            fields=["name"],
+                            limit=1,
+                        )
+                        if dn_items:
+                            linked_dns.append(dn.name)
+
+                    if linked_dns:
+                        # Check for CE from any linked DN
+                        ce_found = False
+                        for dn_name in linked_dns:
+                            ce_list = frappe.get_all(
+                                "Commission Entry",
+                                filters={
+                                    "source_doctype": "Delivery Note",
+                                    "source_name": dn_name,
+                                    "docstatus": ["!=", 2],
+                                },
+                                fields=["name"],
+                            )
+                            if ce_list:
+                                ce_found = True
+                                break
+                        if not ce_found:
+                            unprocessed.append(inv.name)
+                continue
+
+            # Unknown earning event: conservative, require Commission Entry
             entries = frappe.get_all(
                 "Commission Entry",
                 filters={
@@ -73,26 +152,6 @@ class CommissionPeriod(Document):
                 },
                 fields=["name"],
             )
-
-            # On Invoice Submit: require Commission Entry
-            if "On Invoice Submit" in earning_events:
-                if not entries:
-                    unprocessed.append(inv.name)
-                continue
-
-            # On Payment: only require if invoice is fully paid
-            if "On Payment" in earning_events and "On Delivery" not in earning_events and "On Invoice Submit" not in earning_events:
-                if flt(inv.outstanding_amount) <= 0 and not entries:
-                    unprocessed.append(inv.name)
-                continue
-
-            # On Delivery: only require if delivered
-            if "On Delivery" in earning_events and "On Payment" not in earning_events and "On Invoice Submit" not in earning_events:
-                if inv.delivery_status == "Fully Delivered" and not entries:
-                    unprocessed.append(inv.name)
-                continue
-
-            # Mixed earning events: require Commission Entry (conservative)
             if not entries:
                 unprocessed.append(inv.name)
 
