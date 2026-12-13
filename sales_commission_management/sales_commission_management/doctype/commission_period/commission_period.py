@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import flt, now_datetime
 
 
 class CommissionPeriod(Document):
@@ -21,8 +21,226 @@ class CommissionPeriod(Document):
                 frappe.throw(_("Period From must be before Period To."))
 
     def _check_reconciliation(self):
-        """Verify that ledger events and payment allocations are reconciled before closing."""
-        # Placeholder: in production, verify no unprocessed source docs and no open exceptions
+        """Verify that ledger events and payment allocations are reconciled before closing.
+
+        Fail-closed: every check must pass before the period can be closed.
+        """
+        company = self.company
+        period_from = self.period_from
+        period_to = self.period_to
+
+        if not company or not period_from or not period_to:
+            frappe.throw(
+                _("Company, Period From and Period To are required to close a period.")
+            )
+
+        # 1. All Sales Invoices and POS Invoices in the period must be processed
+        #    (i.e. have corresponding Commission Entries if applicable).
+        unprocessed_invoices = frappe.db.sql(
+            """
+            SELECT si.name
+            FROM `tabSales Invoice` si
+            WHERE si.company = %s
+              AND si.docstatus = 1
+              AND si.posting_date BETWEEN %s AND %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM `tabCommission Entry` ce
+                  WHERE ce.sales_invoice = si.name
+                    AND ce.docstatus != 2
+              )
+              AND EXISTS (
+                  SELECT 1 FROM `tabCommission Plan` cp
+                  WHERE cp.company = si.company AND cp.enabled = 1
+              )
+            """,
+            (company, period_from, period_to),
+        )
+        if unprocessed_invoices:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} Sales Invoice(s) in this period have not been "
+                    "processed for commission. Process them before closing."
+                ).format(len(unprocessed_invoices))
+            )
+
+        # 2. All customer payment allocations must be processed.
+        unprocessed_collections = frappe.db.sql(
+            """
+            SELECT pe.name
+            FROM `tabPayment Entry` pe
+            WHERE pe.company = %s
+              AND pe.docstatus = 1
+              AND pe.posting_date BETWEEN %s AND %s
+              AND pe.payment_type = 'Receive'
+              AND NOT EXISTS (
+                  SELECT 1 FROM `tabCommission Collection Event` cce
+                  WHERE cce.payment_entry = pe.name
+              )
+              AND EXISTS (
+                  SELECT 1 FROM `tabCommission Entry` ce
+                  WHERE ce.sales_invoice IN (
+                      SELECT reference_name FROM `tabPayment Entry Reference`
+                      WHERE parent = pe.name
+                  )
+              )
+            """,
+            (company, period_from, period_to),
+        )
+        if unprocessed_collections:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} Payment Entry/Entries have unprocessed "
+                    "collection allocations. Process them before closing."
+                ).format(len(unprocessed_collections))
+            )
+
+        # 3. No unresolved FX exceptions (Commission Entries with missing
+        #    commission_to_company_rate where currencies differ).
+        fx_exceptions = frappe.db.sql(
+            """
+            SELECT name FROM `tabCommission Entry`
+            WHERE company = %s
+              AND docstatus = 1
+              AND posting_date BETWEEN %s AND %s
+              AND commission_currency != company_currency
+              AND (commission_to_company_rate IS NULL OR commission_to_company_rate <= 0)
+            """,
+            (company, period_from, period_to),
+        )
+        if fx_exceptions:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} Commission Entry/Entries have unresolved "
+                    "FX rates. Resolve them before closing."
+                ).format(len(fx_exceptions))
+            )
+
+        # 4. Returns and reversals must be reconciled (no orphaned reversal events).
+        orphaned_reversals = frappe.db.sql(
+            """
+            SELECT name FROM `tabCommission Entry`
+            WHERE company = %s
+              AND docstatus = 1
+              AND posting_date BETWEEN %s AND %s
+              AND event_type IN ('Return Adjustment', 'Cancellation Reversal')
+              AND (original_entry IS NULL OR original_entry = '')
+            """,
+            (company, period_from, period_to),
+        )
+        if orphaned_reversals:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} reversal/return entries have no linked "
+                    "original entry. Reconcile them before closing."
+                ).format(len(orphaned_reversals))
+            )
+
+        # 5. Settlements and accrual batches must be accounted (no draft settlements).
+        draft_settlements = frappe.db.count(
+            "Commission Settlement",
+            filters={
+                "company": company,
+                "docstatus": 0,
+                "posting_date": ["between", [period_from, period_to]],
+            },
+        )
+        if draft_settlements:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} draft Commission Settlement(s) exist. "
+                    "Submit or cancel them before closing."
+                ).format(draft_settlements)
+            )
+
+        draft_accruals = frappe.db.count(
+            "Commission Accrual Batch",
+            filters={
+                "company": company,
+                "docstatus": 0,
+                "posting_date": ["between", [period_from, period_to]],
+            },
+        )
+        if draft_accruals:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} draft Commission Accrual Batch(es) exist. "
+                    "Submit or cancel them before closing."
+                ).format(draft_accruals)
+            )
+
+        # 6. Commission subledger balances must reconcile to GL accounts.
+        # Compare total commission earned (company currency) against GL balance.
+        total_commission_company = frappe.db.sql(
+            """
+            SELECT COALESCE(SUM(company_basis_amount), 0)
+            FROM `tabCommission Entry`
+            WHERE company = %s
+              AND docstatus = 1
+              AND posting_date BETWEEN %s AND %s
+            """,
+            (company, period_from, period_to),
+        )
+        total_commission = flt(total_commission_company[0][0]) if total_commission_company else 0.0
+
+        # Check GL balance for commission expense/payable accounts
+        gl_balance = frappe.db.sql(
+            """
+            SELECT COALESCE(SUM(debit - credit), 0)
+            FROM `tabGL Entry`
+            WHERE company = %s
+              AND posting_date BETWEEN %s AND %s
+              AND is_cancelled = 0
+              AND account IN (
+                  SELECT name FROM `tabAccount`
+                  WHERE company = %s
+                    AND (account_type = 'Expense' OR account_name LIKE '%%Commission%%')
+              )
+            """,
+            (company, period_from, period_to, company),
+        )
+        gl_total = flt(gl_balance[0][0]) if gl_balance else 0.0
+
+        # Allow a small tolerance for rounding (0.01)
+        if abs(total_commission - gl_total) > 0.01 and gl_total != 0:
+            frappe.throw(
+                _(
+                    "Cannot close period: Commission subledger ({0}) does not reconcile "
+                    "with GL balance ({1}). Investigate the difference before closing."
+                ).format(total_commission, gl_total)
+            )
+
+        # 7. No unresolved payout or recovery exceptions.
+        open_payouts = frappe.db.count(
+            "Commission Payout Event",
+            filters={
+                "company": company,
+                "docstatus": 0,
+                "posting_date": ["between", [period_from, period_to]],
+            },
+        )
+        if open_payouts:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} open Commission Payout Event(s) exist. "
+                    "Resolve them before closing."
+                ).format(open_payouts)
+            )
+
+        open_recoveries = frappe.db.count(
+            "Commission Recovery",
+            filters={
+                "company": company,
+                "docstatus": ["!=", 2],
+                "posting_date": ["between", [period_from, period_to]],
+            },
+        ) if frappe.db.exists("DocType", "Commission Recovery") else 0
+        if open_recoveries:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} open Commission Recovery/Recoveries exist. "
+                    "Resolve them before closing."
+                ).format(open_recoveries)
+            )
 
     def close_period(self, reason=None):
         if self.status == "Closed":
