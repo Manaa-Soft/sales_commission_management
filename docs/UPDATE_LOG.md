@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### P0 fixes round 14 (dacd61d)
+- Payroll: fail-closed on zero/unknown payroll net, net already_paid = payouts - reversals.
+- Mixed-invoice DN: fail-closed on unresolved plans/snapshots.
+- Prior-period delivery: fail-closed on retrieval/resolution, removed short-circuit.
+- Collection: earning-event-aware, On Delivery checks any prior delivery.
+- All files compile cleanly.
+- Commit: dacd61d
+
+## 2026-12-13
+
 ### P0 fixes round 13 (d7b604d)
 - Payroll disbursement allocation: computes actual disbursed amount from JE, scales commission by incremental fraction.
 - Mixed-invoice DN attribution: resolves plan for each linked SI, fail-closed on disagreement.
