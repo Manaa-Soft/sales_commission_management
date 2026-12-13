@@ -1,5 +1,17 @@
 ## 2026-12-13
 
+### 22:00 - Fix On Delivery generation gating and earning-event-aware period reconciliation
+- Delivery Note commission generation now gated on On Delivery plans only (not On Invoice/On Payment).
+- Plan resolution for Delivery Notes uses linked Sales Invoice's plan (frozen attribution).
+- Period reconciliation now distinguishes On Invoice / On Payment / On Delivery earning events.
+- On Payment: only requires Commission Entry if invoice is partially/fully paid.
+- On Delivery: only requires Commission Entry if delivered (checks linked Delivery Notes).
+- Mixed earning events: conservative (requires Commission Entry).
+- Uses winning plan's earning_event (not all applicable plans).
+- Commit: 835e096 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 20:00 - Implement On Delivery commission generation and earning-event-aware period reconciliation (P0)
 - Added Delivery Note hooks (on_submit: generate_commission_entries, on_cancel: reverse_commission_entries).
 - Updated generate_commission_entries to handle Delivery Note source with linked Sales Invoice plan resolution.
