@@ -1,5 +1,16 @@
 ## 2026-12-13
 
+### 16:00 - Fix period reconciliation date filters, GL scope, zero-balance bypass
+- Commission Settlement now filters by period_from/period_to (not posting_date).
+- Commission Accrual Batch now filters by accrual_date (not posting_date).
+- GL reconciliation now uses only configured commission accounts (not all expense accounts).
+- Removed zero-balance bypass: reconciliation fails when subledger != GL (including zero GL).
+- Added POS Invoice check alongside Sales Invoice.
+- Collection check now verifies complete processing (not just event existence).
+- Commit: d6c9784 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 12:00 - Implement Commission Period reconciliation (P0)
 - Replaced placeholder _check_reconciliation() with 7 real checks: unprocessed invoices, unprocessed collections, FX exceptions, orphaned reversals, draft settlements/accruals, GL reconciliation, open payout/recovery exceptions.
 - close_period() now fails on any incomplete reconciliation.
