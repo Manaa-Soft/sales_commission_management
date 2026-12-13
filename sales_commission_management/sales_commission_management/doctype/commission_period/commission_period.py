@@ -63,6 +63,34 @@ class CommissionPeriod(Document):
                 ).format(len(unprocessed_invoices))
             )
 
+        # Check POS Invoices separately
+        unprocessed_pos = frappe.db.sql(
+            """
+            SELECT pi.name
+            FROM `tabPOS Invoice` pi
+            WHERE pi.company = %s
+              AND pi.docstatus = 1
+              AND pi.posting_date BETWEEN %s AND %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM `tabCommission Entry` ce
+                  WHERE ce.sales_invoice = pi.name
+                    AND ce.docstatus != 2
+              )
+              AND EXISTS (
+                  SELECT 1 FROM `tabCommission Plan` cp
+                  WHERE cp.company = pi.company AND cp.enabled = 1
+              )
+            """,
+            (company, period_from, period_to),
+        )
+        if unprocessed_pos:
+            frappe.throw(
+                _(
+                    "Cannot close period: {0} POS Invoice(s) in this period have not been "
+                    "processed for commission. Process them before closing."
+                ).format(len(unprocessed_pos))
+            )
+
         # 2. All customer payment allocations must be processed.
         unprocessed_collections = frappe.db.sql(
             """
@@ -72,16 +100,18 @@ class CommissionPeriod(Document):
               AND pe.docstatus = 1
               AND pe.posting_date BETWEEN %s AND %s
               AND pe.payment_type = 'Receive'
-              AND NOT EXISTS (
-                  SELECT 1 FROM `tabCommission Collection Event` cce
-                  WHERE cce.payment_entry = pe.name
-              )
               AND EXISTS (
                   SELECT 1 FROM `tabCommission Entry` ce
                   WHERE ce.sales_invoice IN (
                       SELECT reference_name FROM `tabPayment Entry Reference`
                       WHERE parent = pe.name
                   )
+                  AND ce.docstatus != 2
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM `tabCommission Collection Event` cce
+                  WHERE cce.payment_entry = pe.name
+                    AND cce.calculation_status = 'Complete'
               )
             """,
             (company, period_from, period_to),
@@ -136,12 +166,14 @@ class CommissionPeriod(Document):
             )
 
         # 5. Settlements and accrual batches must be accounted (no draft settlements).
+        # Commission Settlement uses period_from/period_to, not posting_date.
         draft_settlements = frappe.db.count(
             "Commission Settlement",
             filters={
                 "company": company,
                 "docstatus": 0,
-                "posting_date": ["between", [period_from, period_to]],
+                "period_from": [">=", period_from],
+                "period_to": ["<=", period_to],
             },
         )
         if draft_settlements:
@@ -152,14 +184,15 @@ class CommissionPeriod(Document):
                 ).format(draft_settlements)
             )
 
+        # Commission Accrual Batch uses accrual_date, not posting_date.
         draft_accruals = frappe.db.count(
             "Commission Accrual Batch",
             filters={
                 "company": company,
                 "docstatus": 0,
-                "posting_date": ["between", [period_from, period_to]],
+                "accrual_date": ["between", [period_from, period_to]],
             },
-        )
+        ) if frappe.db.exists("DocType", "Commission Accrual Batch") else 0
         if draft_accruals:
             frappe.throw(
                 _(
@@ -169,7 +202,7 @@ class CommissionPeriod(Document):
             )
 
         # 6. Commission subledger balances must reconcile to GL accounts.
-        # Compare total commission earned (company currency) against GL balance.
+        # Only check configured commission GL accounts, not all expense accounts.
         total_commission_company = frappe.db.sql(
             """
             SELECT COALESCE(SUM(company_basis_amount), 0)
@@ -182,32 +215,38 @@ class CommissionPeriod(Document):
         )
         total_commission = flt(total_commission_company[0][0]) if total_commission_company else 0.0
 
-        # Check GL balance for commission expense/payable accounts
-        gl_balance = frappe.db.sql(
-            """
-            SELECT COALESCE(SUM(debit - credit), 0)
-            FROM `tabGL Entry`
-            WHERE company = %s
-              AND posting_date BETWEEN %s AND %s
-              AND is_cancelled = 0
-              AND account IN (
-                  SELECT name FROM `tabAccount`
-                  WHERE company = %s
-                    AND (account_type = 'Expense' OR account_name LIKE '%%Commission%%')
-              )
-            """,
-            (company, period_from, period_to, company),
-        )
-        gl_total = flt(gl_balance[0][0]) if gl_balance else 0.0
+        # Get commission-specific GL accounts from Commission Settings
+        settings = frappe.get_single("Commission Settings") if frappe.db.exists("DocType", "Commission Settings") else None
+        commission_accounts = []
+        if settings:
+            for field in ("default_commission_payable_account", "default_accrued_liability_account",
+                          "default_commission_expense_account", "default_commission_settlement_clearing_account"):
+                acct = getattr(settings, field, None)
+                if acct:
+                    commission_accounts.append(acct)
 
-        # Allow a small tolerance for rounding (0.01)
-        if abs(total_commission - gl_total) > 0.01 and gl_total != 0:
-            frappe.throw(
-                _(
-                    "Cannot close period: Commission subledger ({0}) does not reconcile "
-                    "with GL balance ({1}). Investigate the difference before closing."
-                ).format(total_commission, gl_total)
+        if commission_accounts:
+            gl_balance = frappe.db.sql(
+                """
+                SELECT COALESCE(SUM(debit - credit), 0)
+                FROM `tabGL Entry`
+                WHERE company = %s
+                  AND posting_date BETWEEN %s AND %s
+                  AND is_cancelled = 0
+                  AND account IN ({})
+                """.format(", ".join(["%s"] * len(commission_accounts))),
+                (company, period_from, period_to) + tuple(commission_accounts),
             )
+            gl_total = flt(gl_balance[0][0]) if gl_balance else 0.0
+
+            # Fail when subledger and GL differ (including zero GL balance).
+            if abs(total_commission - gl_total) > 0.01:
+                frappe.throw(
+                    _(
+                        "Cannot close period: Commission subledger ({0}) does not reconcile "
+                        "with GL balance ({1}). Investigate the difference before closing."
+                    ).format(total_commission, gl_total)
+                )
 
         # 7. No unresolved payout or recovery exceptions.
         open_payouts = frappe.db.count(
@@ -226,14 +265,16 @@ class CommissionPeriod(Document):
                 ).format(open_payouts)
             )
 
-        open_recoveries = frappe.db.count(
-            "Commission Recovery",
-            filters={
-                "company": company,
-                "docstatus": ["!=", 2],
-                "posting_date": ["between", [period_from, period_to]],
-            },
-        ) if frappe.db.exists("DocType", "Commission Recovery") else 0
+        open_recoveries = 0
+        if frappe.db.exists("DocType", "Commission Recovery"):
+            open_recoveries = frappe.db.count(
+                "Commission Recovery",
+                filters={
+                    "company": company,
+                    "docstatus": ["!=", 2],
+                    "posting_date": ["between", [period_from, period_to]],
+                },
+            )
         if open_recoveries:
             frappe.throw(
                 _(

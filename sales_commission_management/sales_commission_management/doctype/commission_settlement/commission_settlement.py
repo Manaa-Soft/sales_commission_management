@@ -418,6 +418,17 @@ class CommissionSettlement(Document):
             update["settlement_fx_to_currency"] = self.settlement_fx_to_currency
         if getattr(self, "settlement_fx_source", None) is not None:
             update["settlement_fx_source"] = self.settlement_fx_source
+        # Persist commission-to-salary FX snapshot fields.
+        for _fx_field in (
+            "commission_to_salary_rate",
+            "salary_currency_amount",
+            "salary_fx_date",
+            "salary_fx_source",
+            "company_currency_equivalent",
+        ):
+            _val = getattr(self, _fx_field, None)
+            if _val is not None:
+                update[_fx_field] = _val
         if getattr(self, "actual_paid_amount", None) is not None:
             update["actual_paid_amount"] = self.actual_paid_amount
         if getattr(self, "outstanding_payout_amount", None) is not None:
