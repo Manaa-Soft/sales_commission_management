@@ -158,8 +158,9 @@ def process_salary_slip_for_commission(doc, method=None):
                 SET salary_slip = %s, disbursement_date = %s, disbursement_amount = %s
                 WHERE source_doctype = 'Salary Slip' AND source_name = %s
                   AND settlement = %s
+                  AND settlement_item = %s
                 """,
-                (doc.name, getattr(doc, "posting_date", None), info["amount"], doc.name, info["settlement"].name),
+                (doc.name, getattr(doc, "posting_date", None), info["amount"], doc.name, info["settlement"].name, info["settlement_item"]),
             )
     except Exception:
         frappe.log_error(

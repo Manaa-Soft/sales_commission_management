@@ -49,7 +49,7 @@ class CommissionPeriod(Document):
                 "docstatus": 1,
                 "posting_date": ["between", [period_from, period_to]],
             },
-            fields=["name", "customer", "customer_group", "territory", "posting_date", "outstanding_amount", "delivery_status"],
+            fields=["name", "customer", "customer_group", "territory", "posting_date", "outstanding_amount", "grand_total", "delivery_status"],
         )
         for inv in invoices:
             plans = get_applicable_commission_plans(
@@ -79,9 +79,30 @@ class CommissionPeriod(Document):
                 continue
 
             if earning_event == "On Payment":
-                # Commission generates on positive payment allocation, not full payment.
-                # Only require Commission Entry if some payment has been received.
-                if flt(inv.outstanding_amount) < flt(inv.grand_total):
+                # Commission generates on positive payment allocation.
+                # Check if any payment has been received (Payment Entry with
+                # positive allocated amount for this invoice).
+                payment_entries = frappe.get_all(
+                    "Payment Entry Reference",
+                    filters={
+                        "reference_doctype": "Sales Invoice",
+                        "reference_name": inv.name,
+                    },
+                    fields=["parent"],
+                )
+                has_payment = False
+                for per in payment_entries:
+                    pe = frappe.get_doc("Payment Entry", per.parent)
+                    if pe.docstatus == 1 and pe.payment_type == "Receive":
+                        for ref in (pe.references or []):
+                            if ref.reference_name == inv.name and flt(ref.allocated_amount) > 0:
+                                has_payment = True
+                                break
+                    if has_payment:
+                        break
+
+                if has_payment:
+                    # Payment received; require Commission Entry
                     entries = frappe.get_all(
                         "Commission Entry",
                         filters={
@@ -97,49 +118,39 @@ class CommissionPeriod(Document):
 
             if earning_event == "On Delivery":
                 # Commission generates on Delivery Note submit.
-                # Check if delivered and if so, verify CE exists from DN.
-                if inv.delivery_status == "Fully Delivered":
-                    # Find Delivery Notes linked to this invoice
-                    dns = frappe.get_all(
-                        "Delivery Note",
-                        filters={
-                            "docstatus": 1,
-                        },
-                        fields=["name"],
-                    )
-                    # Filter DNs that reference this invoice
-                    linked_dns = []
-                    for dn in dns:
-                        dn_items = frappe.get_all(
-                            "Delivery Note Item",
+                # Check every qualifying Delivery Note item linked to this
+                # invoice that was posted in the closing period.
+                linked_dns = frappe.get_all(
+                    "Delivery Note Item",
+                    filters={
+                        "against_sales_invoice": inv.name,
+                    },
+                    fields=["parent"],
+                )
+                dn_names = list(set(dn.parent for dn in linked_dns)) if linked_dns else []
+
+                # Filter to DNs in the closing period
+                period_dns = []
+                for dn_name in dn_names:
+                    dn = frappe.get_doc("Delivery Note", dn_name)
+                    if dn.docstatus == 1 and period_from <= str(dn.posting_date) <= period_to:
+                        period_dns.append(dn_name)
+
+                if period_dns:
+                    # Check for CE from each qualifying DN
+                    for dn_name in period_dns:
+                        ce_list = frappe.get_all(
+                            "Commission Entry",
                             filters={
-                                "parent": dn.name,
-                                "against_sales_invoice": inv.name,
+                                "source_doctype": "Delivery Note",
+                                "source_name": dn_name,
+                                "docstatus": ["!=", 2],
                             },
                             fields=["name"],
-                            limit=1,
                         )
-                        if dn_items:
-                            linked_dns.append(dn.name)
-
-                    if linked_dns:
-                        # Check for CE from any linked DN
-                        ce_found = False
-                        for dn_name in linked_dns:
-                            ce_list = frappe.get_all(
-                                "Commission Entry",
-                                filters={
-                                    "source_doctype": "Delivery Note",
-                                    "source_name": dn_name,
-                                    "docstatus": ["!=", 2],
-                                },
-                                fields=["name"],
-                            )
-                            if ce_list:
-                                ce_found = True
-                                break
-                        if not ce_found:
+                        if not ce_list:
                             unprocessed.append(inv.name)
+                            break
                 continue
 
             # Unknown earning event: conservative, require Commission Entry
@@ -229,6 +240,7 @@ class CommissionPeriod(Document):
                 continue
 
             # Check if any commission entries exist for these invoices
+            # (including Delivery Note commission entries linked to the invoice)
             has_commission = False
             for payment_reference, rdt, rname in invoice_refs:
                 ce_list = frappe.get_all(
@@ -242,6 +254,27 @@ class CommissionPeriod(Document):
                 )
                 if ce_list:
                     has_commission = True
+                    break
+                # Also check for Delivery Note commission entries linked to this invoice
+                linked_dns = frappe.get_all(
+                    "Delivery Note Item",
+                    filters={"against_sales_invoice": rname},
+                    fields=["parent"],
+                )
+                for dn in linked_dns:
+                    dn_ce = frappe.get_all(
+                        "Commission Entry",
+                        filters={
+                            "source_doctype": "Delivery Note",
+                            "source_name": dn.parent,
+                            "docstatus": ["!=", 2],
+                        },
+                        fields=["name"],
+                    )
+                    if dn_ce:
+                        has_commission = True
+                        break
+                if has_commission:
                     break
 
             if not has_commission:
@@ -259,6 +292,24 @@ class CommissionPeriod(Document):
                     },
                     fields=["name"],
                 )
+                # Also include Delivery Note commission entries
+                linked_dns = frappe.get_all(
+                    "Delivery Note Item",
+                    filters={"against_sales_invoice": rname},
+                    fields=["parent"],
+                )
+                for dn in linked_dns:
+                    dn_ce = frappe.get_all(
+                        "Commission Entry",
+                        filters={
+                            "source_doctype": "Delivery Note",
+                            "source_name": dn.parent,
+                            "docstatus": ["!=", 2],
+                        },
+                        fields=["name"],
+                    )
+                    ce_list.extend(dn_ce)
+
                 for ce in ce_list:
                     events = frappe.get_all(
                         "Commission Collection Event",
