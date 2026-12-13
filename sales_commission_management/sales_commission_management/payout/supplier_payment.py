@@ -318,7 +318,7 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     # Settlement amount via ERPNext's conversion helper.
     try:
         settlement_amount = payment_entry.get_allocated_amount_in_transaction_currency(
-            _get_attr(payment_reference, "allocated_amount", 0),
+            flt(_get_attr(payment_reference, "allocated_amount", 0)),
             "Purchase Invoice",
             pi_name,
         )
