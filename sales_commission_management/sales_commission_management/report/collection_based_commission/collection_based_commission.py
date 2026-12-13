@@ -2,7 +2,10 @@
 # For license information, please see license.txt
 
 import frappe
-from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
+from sales_commission_management.sales_commission_management.report_utils import (
+    convert_between_company_rates,
+    convert_to_company_currency,
+)
 from frappe import _
 from frappe.utils import flt
 
@@ -131,35 +134,35 @@ def get_columns(filters=None):
                 "fieldname": "earned_commission_transaction",
                 "label": _("Earned (Transaction)"),
                 "fieldtype": "Currency",
-                "options": "commission_currency",
+                "options": "transaction_currency",
                 "width": 110,
             },
             {
                 "fieldname": "collection_eligible_transaction",
                 "label": _("Collection Eligible (Transaction)"),
                 "fieldtype": "Currency",
-                "options": "commission_currency",
+                "options": "transaction_currency",
                 "width": 120,
             },
             {
                 "fieldname": "payable_transaction",
                 "label": _("Payable (Transaction)"),
                 "fieldtype": "Currency",
-                "options": "commission_currency",
+                "options": "transaction_currency",
                 "width": 110,
             },
             {
                 "fieldname": "paid_transaction",
                 "label": _("Paid (Transaction)"),
                 "fieldtype": "Currency",
-                "options": "commission_currency",
+                "options": "transaction_currency",
                 "width": 120,
             },
             {
                 "fieldname": "outstanding_transaction",
                 "label": _("Outstanding (Transaction)"),
                 "fieldtype": "Currency",
-                "options": "commission_currency",
+                "options": "transaction_currency",
                 "width": 110,
             },
         ])
@@ -236,32 +239,62 @@ def get_data(filters):
                 "company_currency": r.company_currency,
                 "transaction_currency": r.transaction_currency,
                 "currency": r.company_currency,
-                "earned_commission": earned_company if fx_complete else flt(r.earned_commission),
+                "earned_commission": earned_company,
                 "collection_eligible_amount": convert_to_company_currency(
                     r.collection_eligible_amount, r.commission_to_company_rate,
                     r.commission_currency, r.company_currency
-                ) if fx_complete else flt(r.collection_eligible_amount),
+                ),
                 "payable_amount": convert_to_company_currency(
                     r.payable_amount, r.commission_to_company_rate,
                     r.commission_currency, r.company_currency
-                ) if fx_complete else flt(r.payable_amount),
+                ),
                 "paid_amount": convert_to_company_currency(
                     r.paid_amount, r.commission_to_company_rate,
                     r.commission_currency, r.company_currency
-                ) if fx_complete else flt(r.paid_amount),
+                ),
                 "outstanding_amount": convert_to_company_currency(
                     r.outstanding_amount, r.commission_to_company_rate,
                     r.commission_currency, r.company_currency
-                ) if fx_complete else flt(r.outstanding_amount),
+                ),
                 "fx_status": "Complete" if fx_complete else "Missing FX snapshot",
                 "collection_pct": flt(collection_pct),
                 "payout_pct": flt(payout_pct),
                 "status": r.status,
-                "earned_commission_transaction": flt(r.earned_commission),
-                "collection_eligible_transaction": flt(r.collection_eligible_amount),
-                "payable_transaction": flt(r.payable_amount),
-                "paid_transaction": flt(r.paid_amount),
-                "outstanding_transaction": flt(r.outstanding_amount),
+                "earned_commission_transaction": convert_between_company_rates(
+                    r.earned_commission,
+                    r.commission_to_company_rate,
+                    r.conversion_rate_snapshot,
+                    r.commission_currency,
+                    r.transaction_currency,
+                ),
+                "collection_eligible_transaction": convert_between_company_rates(
+                    r.collection_eligible_amount,
+                    r.commission_to_company_rate,
+                    r.conversion_rate_snapshot,
+                    r.commission_currency,
+                    r.transaction_currency,
+                ),
+                "payable_transaction": convert_between_company_rates(
+                    r.payable_amount,
+                    r.commission_to_company_rate,
+                    r.conversion_rate_snapshot,
+                    r.commission_currency,
+                    r.transaction_currency,
+                ),
+                "paid_transaction": convert_between_company_rates(
+                    r.paid_amount,
+                    r.commission_to_company_rate,
+                    r.conversion_rate_snapshot,
+                    r.commission_currency,
+                    r.transaction_currency,
+                ),
+                "outstanding_transaction": convert_between_company_rates(
+                    r.outstanding_amount,
+                    r.commission_to_company_rate,
+                    r.conversion_rate_snapshot,
+                    r.commission_currency,
+                    r.transaction_currency,
+                ),
             }
         )
     return data
