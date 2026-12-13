@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### 23:00 - Fix payroll_payment module: event_key, evidence level, amount, cancellation
+- Added event_key to payout event payload (required by factory).
+- Fixed evidence level: "Payroll Bank Entry" instead of invalid "Payroll Disbursement".
+- Amount now uses settlement.total_payable (commission amount), not employee net_pay.
+- Cancellation now creates Payout Reversal event instead of calling cancel() (which is prohibited).
+- Salary Slip matching verifies employee and submitted settlement.
+- Commit: 7a6ee76 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 22:00 - Fix On Delivery generation gating and earning-event-aware period reconciliation
 - Delivery Note commission generation now gated on On Delivery plans only (not On Invoice/On Payment).
 - Plan resolution for Delivery Notes uses linked Sales Invoice's plan (frozen attribution).
