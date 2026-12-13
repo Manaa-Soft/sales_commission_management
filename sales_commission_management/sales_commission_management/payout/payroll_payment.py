@@ -231,7 +231,11 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         frappe.get_doc("Salary Slip", _ss_name)
                     )
                 except Exception:
-                    _linked = []
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "Payroll settlement lock discovery failed",
+                    )
+                    raise
                 for _info in (_linked or []):
                     _sett = _info.get("settlement") if isinstance(_info, dict) else getattr(_info, "settlement", None)
                     _sett_name = getattr(_sett, "name", None) if _sett is not None else None
