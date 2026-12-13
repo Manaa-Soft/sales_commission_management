@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 9 (52c515e)
+- Fixed UnboundLocalError: payable_debit loop now guarded by _is_payroll_bank_entry.
+- Payroll Bank Entry validation path fully separated from manual JE validation.
+- All files compile cleanly.
+- Commit: 52c515e
+
+## 2026-12-13
+
 ### P0 fixes round 8 (0bfca37)
 - Fixed UnboundLocalError for payable in JE validation (payable only referenced inside guard).
 - Fixed indentation in payable_debit/payable_credit loop.
