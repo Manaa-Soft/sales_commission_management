@@ -94,8 +94,9 @@ class CommissionPeriod(Document):
             )
 
         # 2. All customer payment allocations must be processed.
-        # Reconcile each Payment Entry's allocations using collection events
-        # identified by payment_entry + allocation_operation_id.
+        # Reconcile each Payment Entry's allocations using collection events.
+        # A Payment Entry is unprocessed if it has commission-relevant invoices
+        # but no corresponding collection events for those allocations.
         unprocessed_collections = frappe.db.sql(
             """
             SELECT pe.name
@@ -106,16 +107,17 @@ class CommissionPeriod(Document):
               AND pe.payment_type = 'Receive'
               AND EXISTS (
                   SELECT 1 FROM `tabCommission Entry` ce
-                  WHERE ce.sales_invoice IN (
-                      SELECT reference_name FROM `tabPayment Entry Reference`
-                      WHERE parent = pe.name
-                  )
-                  AND ce.docstatus != 2
+                  WHERE ce.source_doctype IN ('Sales Invoice', 'POS Invoice')
+                    AND ce.source_name IN (
+                        SELECT reference_name FROM `tabPayment Entry Reference`
+                        WHERE parent = pe.name
+                    )
+                    AND ce.docstatus != 2
               )
-              AND NOT EXISTS (
-                  SELECT 1 FROM `tabCommission Collection Event` cce
+              AND (
+                  SELECT COUNT(*) FROM `tabCommission Collection Event` cce
                   WHERE cce.payment_entry = pe.name
-              )
+              ) = 0
             """,
             (company, period_from, period_to),
         )
@@ -170,13 +172,14 @@ class CommissionPeriod(Document):
 
         # 5. Settlements and accrual batches must be accounted (no draft settlements).
         # Commission Settlement uses period_from/period_to, not posting_date.
+        # Check for overlapping periods, not just contained ones.
         draft_settlements = frappe.db.count(
             "Commission Settlement",
             filters={
                 "company": company,
                 "docstatus": 0,
-                "period_from": [">=", period_from],
-                "period_to": ["<=", period_to],
+                "period_from": ["<=", period_to],
+                "period_to": [">=", period_from],
             },
         )
         if draft_settlements:
@@ -207,39 +210,36 @@ class CommissionPeriod(Document):
             )
 
         # 6. Commission subledger balances must reconcile to GL accounts.
-        # Only check configured commission GL accounts, not all expense accounts.
-        total_commission_company = frappe.db.sql(
-            """
-            SELECT COALESCE(SUM(earned_commission * commission_to_company_rate), 0)
-            FROM `tabCommission Entry`
-            WHERE company = %s
-              AND docstatus = 1
-              AND posting_date BETWEEN %s AND %s
-            """,
-            (company, period_from, period_to),
+        # Use the GL Reconciliation report's approach: reconcile accrued and
+        # payable liability accounts individually, not a combined net total.
+        from sales_commission_management.sales_commission_management.report.commission_gl_reconciliation.commission_gl_reconciliation import (
+            _resolve_accounts,
+            _accounting_mode,
+            _batch_accrued_subledger,
+            _payable_subledger,
+            _gl_balance,
+            _settings,
         )
-        total_commission = flt(total_commission_company[0][0]) if total_commission_company else 0.0
 
-        # Get commission-specific GL accounts from Commission Settings
-        settings = frappe.get_single("Commission Settings") if frappe.db.exists("DocType", "Commission Settings") else None
-        commission_accounts = []
-        if settings:
-            for field in ("default_commission_payable_account", "default_accrued_liability_account",
-                          "default_commission_expense_account", "default_commission_settlement_clearing_account"):
-                acct = getattr(settings, field, None)
-                if acct:
-                    commission_accounts.append(acct)
-            # Also check company-specific account mappings
-            if hasattr(settings, "account_mappings") and settings.account_mappings:
-                for mapping in settings.account_mappings:
-                    for field in ("accrued_commission_payable_account", "commission_payable_account",
-                                  "commission_settlement_clearing_account", "commission_expense_account",
-                                  "payroll_commission_expense_account"):
-                        acct = getattr(mapping, field, None)
-                        if acct and acct not in commission_accounts:
-                            commission_accounts.append(acct)
+        settings = _settings()
+        accrued_account, payable_account = _resolve_accounts(settings, company)
+        mode = _accounting_mode(settings)
 
-        if not commission_accounts:
+        accrued_by_acct = _batch_accrued_subledger(company, period_to, mode)
+        payable_by_acct = _payable_subledger(company, period_to, mode)
+
+        # Build set of accounts to reconcile
+        accrued_accounts = set()
+        payable_accounts = set()
+        if accrued_account:
+            accrued_accounts.add(accrued_account)
+        if payable_account:
+            payable_accounts.add(payable_account)
+        accrued_accounts |= set(accrued_by_acct.keys())
+        payable_accounts |= set((payable_by_acct or {}).keys())
+
+        # Fail if no commission accounts are configured
+        if not accrued_accounts and not payable_accounts:
             frappe.throw(
                 _(
                     "Cannot close period: No commission GL accounts are configured in "
@@ -247,27 +247,31 @@ class CommissionPeriod(Document):
                 )
             )
 
-        gl_balance = frappe.db.sql(
-            """
-            SELECT COALESCE(SUM(debit - credit), 0)
-            FROM `tabGL Entry`
-            WHERE company = %s
-              AND posting_date BETWEEN %s AND %s
-              AND is_cancelled = 0
-              AND account IN ({})
-            """.format(", ".join(["%s"] * len(commission_accounts))),
-            (company, period_from, period_to) + tuple(commission_accounts),
-        )
-        gl_total = flt(gl_balance[0][0]) if gl_balance else 0.0
+        # Reconcile each accrued liability account individually
+        for acct in sorted(accrued_accounts):
+            gl = _gl_balance(acct, company, period_to)
+            sub = flt(accrued_by_acct.get(acct, 0.0))
+            if abs(sub - gl) > 0.01:
+                frappe.throw(
+                    _(
+                        "Cannot close period: Accrued commission liability account {0} "
+                        "subledger ({1}) does not reconcile with GL balance ({2}). "
+                        "Investigate the difference before closing."
+                    ).format(acct, sub, gl)
+                )
 
-        # Fail when subledger and GL differ (including zero GL balance).
-        if abs(total_commission - gl_total) > 0.01:
-            frappe.throw(
-                _(
-                    "Cannot close period: Commission subledger ({0}) does not reconcile "
-                    "with GL balance ({1}). Investigate the difference before closing."
-                ).format(total_commission, gl_total)
-            )
+        # Reconcile each payable liability account individually
+        for acct in sorted(payable_accounts):
+            gl = _gl_balance(acct, company, period_to)
+            sub = flt((payable_by_acct or {}).get(acct, 0.0))
+            if abs(sub - gl) > 0.01:
+                frappe.throw(
+                    _(
+                        "Cannot close period: Commission payable account {0} "
+                        "subledger ({1}) does not reconcile with GL balance ({2}). "
+                        "Investigate the difference before closing."
+                    ).format(acct, sub, gl)
+                )
 
         # 7. No unresolved payout or recovery exceptions.
         open_payouts = frappe.db.count(
@@ -286,22 +290,36 @@ class CommissionPeriod(Document):
                 ).format(open_payouts)
             )
 
-        open_recoveries = 0
-        if frappe.db.exists("DocType", "Commission Recovery"):
-            open_recoveries = frappe.db.count(
-                "Commission Recovery",
-                filters={
-                    "company": company,
-                    "docstatus": ["!=", 2],
-                    "posting_date": ["between", [period_from, period_to]],
-                },
-            )
-        if open_recoveries:
+        # Recovery reconciliation: check Commission Payout Events with recovery types
+        recovery_events = frappe.db.count(
+            "Commission Payout Event",
+            filters={
+                "company": company,
+                "docstatus": 1,
+                "event_type": ["in", ["Recovery", "Recovery Reversal"]],
+                "posting_date": ["between", [period_from, period_to]],
+            },
+        )
+        # Recovery events are expected to be fully processed (not open).
+        # Since there's no status field, check for any recovery events that
+        # might need attention by verifying they have proper source references.
+        unreconciled_recoveries = frappe.db.sql(
+            """
+            SELECT name FROM `tabCommission Payout Event`
+            WHERE company = %s
+              AND docstatus = 1
+              AND event_type IN ('Recovery', 'Recovery Reversal')
+              AND posting_date BETWEEN %s AND %s
+              AND (recovery_of IS NULL OR recovery_of = '')
+            """,
+            (company, period_from, period_to),
+        )
+        if unreconciled_recoveries:
             frappe.throw(
                 _(
-                    "Cannot close period: {0} open Commission Recovery/Recoveries exist. "
-                    "Resolve them before closing."
-                ).format(open_recoveries)
+                    "Cannot close period: {0} recovery event(s) have no linked "
+                    "recovery reference. Reconcile them before closing."
+                ).format(len(unreconciled_recoveries))
             )
 
     def close_period(self, reason=None):
