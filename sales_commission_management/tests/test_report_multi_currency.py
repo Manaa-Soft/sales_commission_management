@@ -502,7 +502,7 @@ class TestReportMultiCurrency(unittest.TestCase):
                 "sales_partner": None,
                 "commission_currency": "USD",
                 "company_currency": "YER",
-                "transaction_currency": "USD",
+                "transaction_currency": "EUR",
                 "commission_to_company_rate": 531,
                 "conversion_rate_snapshot": 0,
                 "earned_commission": 52,
