@@ -129,43 +129,55 @@ def get_columns(filters=None):
     ]
 
     if filters.get("add_values_in_transaction_currency"):
-        columns.extend([
-            {
+        # Keep each transaction-currency amount beside its company-currency
+        # counterpart so users can compare the two values without scrolling
+        # to a separate block at the end of the report.
+        transaction_columns = {
+            "earned_commission": {
                 "fieldname": "earned_commission_transaction",
                 "label": _("Earned (Transaction)"),
                 "fieldtype": "Currency",
                 "options": "transaction_currency",
                 "width": 110,
             },
-            {
+            "collection_eligible_amount": {
                 "fieldname": "collection_eligible_transaction",
                 "label": _("Collection Eligible (Transaction)"),
                 "fieldtype": "Currency",
                 "options": "transaction_currency",
                 "width": 120,
             },
-            {
+            "payable_amount": {
                 "fieldname": "payable_transaction",
                 "label": _("Payable (Transaction)"),
                 "fieldtype": "Currency",
                 "options": "transaction_currency",
                 "width": 110,
             },
-            {
+            "paid_amount": {
                 "fieldname": "paid_transaction",
                 "label": _("Paid (Transaction)"),
                 "fieldtype": "Currency",
                 "options": "transaction_currency",
                 "width": 120,
             },
-            {
+            "outstanding_amount": {
                 "fieldname": "outstanding_transaction",
                 "label": _("Outstanding (Transaction)"),
                 "fieldtype": "Currency",
                 "options": "transaction_currency",
                 "width": 110,
             },
-        ])
+        }
+        columns = [
+            item
+            for column in columns
+            for item in (
+                [column, transaction_columns[column["fieldname"]]]
+                if column["fieldname"] in transaction_columns
+                else [column]
+            )
+        ]
 
     return columns
 
@@ -316,5 +328,4 @@ def get_data(filters):
                 "outstanding_transaction": outstanding_transaction,
             }
         )
-    return data
     return data
