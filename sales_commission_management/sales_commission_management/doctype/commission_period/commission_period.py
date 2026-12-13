@@ -5,6 +5,7 @@ from frappe.utils import flt, getdate, now_datetime
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     get_applicable_commission_plans,
+    _load_invoice_attribution,
 )
 
 
@@ -229,20 +230,36 @@ class CommissionPeriod(Document):
                     frappe.throw(
                         _("Could not load Sales Invoice {0} for period reconciliation.").format(_si_name)
                     )
-                plans = get_applicable_commission_plans(
-                    getattr(_si_doc, "customer", None),
-                    getattr(_si_doc, "customer_group", None),
-                    getattr(_si_doc, "territory", None),
-                    company,
-                    getattr(_si_doc, "posting_date", None),
-                )
-                if not plans:
-                    frappe.throw(
-                        _("No applicable Commission Plan for Sales Invoice {0}.").format(_si_name)
+                # Prefer the frozen invoice attribution snapshot for historical
+                # earning-event resolution; a plan may have changed since posting.
+                _si_snap = _load_invoice_attribution(_si_doc, required=False)
+                _hist_earning_event = None
+                if isinstance(_si_snap, dict):
+                    if _si_snap.get("_ambiguous_legacy"):
+                        frappe.throw(
+                            _("Ambiguous historical commission attribution for "
+                              "Sales Invoice {0}.").format(_si_name)
+                        )
+                    if _si_snap.get("plan"):
+                        _hist_earning_event = _si_snap.get("earning_event")
+                if _hist_earning_event is not None:
+                    earning_event = _hist_earning_event or "On Invoice Submit"
+                else:
+                    # Fall back to current plan eligibility for legacy invoices
+                    # without a frozen snapshot.
+                    plans = get_applicable_commission_plans(
+                        getattr(_si_doc, "customer", None),
+                        getattr(_si_doc, "customer_group", None),
+                        getattr(_si_doc, "territory", None),
+                        company,
+                        getattr(_si_doc, "posting_date", None),
                     )
-                winning_plan = plans[0]
-                plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
-                earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
+                    if not plans:
+                        # Genuinely non-commissionable invoice: skip, do not block.
+                        continue
+                    winning_plan = plans[0]
+                    plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
+                    earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
                 if earning_event != "On Delivery":
                     continue
                 # Require Commission Entry from this DN (item-level).
@@ -358,7 +375,8 @@ class CommissionPeriod(Document):
                     else:
                         _inv_doc = frappe.get_doc("Sales Invoice", rname)
                 except Exception:
-                    _inv_doc = None
+                    unprocessed_collections.append(pe.name)
+                    break
                 if _inv_doc is not None:
                     _plans = get_applicable_commission_plans(
                         getattr(_inv_doc, "customer", None),
@@ -381,19 +399,23 @@ class CommissionPeriod(Document):
                             fields=["parent", "name"],
                         )
                         _period_dn_with_ce = False
+                        _dn_load_failed = False
                         for _dni in (_linked_dni or []):
                             try:
                                 _dn = frappe.get_doc("Delivery Note", _dni.parent)
                             except Exception:
-                                continue
+                                _dn_load_failed = True
+                                break
                             if _dn.docstatus != 1:
                                 continue
-                            # Delivery may have occurred in any period; only
-                            # require that a qualifying submitted DN with CEs exists.
+                            # Delivery may have occurred in any period.
                             _period_dn_with_ce = True
                             break
+                        if _dn_load_failed:
+                            unprocessed_collections.append(pe.name)
+                            break
                         if not _period_dn_with_ce:
-                            # No qualifying delivery with CEs yet; skip.
+                            # No qualifying delivery yet; skip.
                             continue
 
                 ce_list = frappe.get_all(
@@ -415,6 +437,13 @@ class CommissionPeriod(Document):
                 for dni in (linked_dni or []):
                     dn_item_map_local.setdefault(dni.parent, set()).add(dni.name)
                 for dn_name, item_names in dn_item_map_local.items():
+                    try:
+                        _dn = frappe.get_doc("Delivery Note", dn_name)
+                    except Exception:
+                        unprocessed_collections.append(pe.name)
+                        break
+                    if getattr(_dn, "docstatus", 0) != 1:
+                        continue
                     dn_ce = frappe.get_all(
                         "Commission Entry",
                         filters={
@@ -424,9 +453,20 @@ class CommissionPeriod(Document):
                         },
                         fields=["name", "source_row"],
                     )
+                    matched = set(
+                        getattr(ce, "source_row", None) for ce in dn_ce
+                        if getattr(ce, "source_row", None) in item_names
+                    )
                     for ce in dn_ce:
                         if getattr(ce, "source_row", None) in item_names:
                             ce_list.append(ce)
+                    # Every qualifying delivered item must have its CE.
+                    if not item_names.issubset(matched):
+                        unprocessed_collections.append(pe.name)
+                        break
+
+                if pe.name in unprocessed_collections:
+                    break
 
                 if not ce_list:
                     unprocessed_collections.append(pe.name)

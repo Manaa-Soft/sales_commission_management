@@ -1909,16 +1909,35 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         _snap_plans = set()
         _first_snap_si = None
         _snap_failures = []
+        _snapshots = {}
+        _any_snapshot = False
+        _ATTR_FIELDS = (
+            "plan", "contributor_source", "contributors",
+            "invoice_partner", "invoice_partner_rate",
+            "invoice_partner_rate_source", "earning_event",
+        )
         for _si_name in _linked_sis_for_snap:
+            _s = None
             try:
                 _si_doc = frappe.get_doc("Sales Invoice", _si_name)
                 _s = _load_invoice_attribution(_si_doc, required=False)
-                if isinstance(_s, dict) and _s.get("plan"):
-                    _snap_plans.add(_s.get("plan"))
-                if _first_snap_si is None:
-                    _first_snap_si = _si_name
             except Exception:
                 _snap_failures.append(_si_name)
+            if not (isinstance(_s, dict) and _s.get("plan")):
+                # Missing / incomplete snapshot is a failure when any linked
+                # invoice carries a snapshot (mixed-invoice case).
+                _snapshots[_si_name] = None
+            else:
+                _snapshots[_si_name] = _s
+                _any_snapshot = True
+                _snap_plans.add(_s.get("plan"))
+            # Prefer an invoice that actually carries a snapshot for the
+            # representative snapshot document.
+            if _first_snap_si is None or (
+                _snapshots.get(_si_name) is not None
+                and _snapshots.get(_first_snap_si) is None
+            ):
+                _first_snap_si = _si_name
         if _snap_failures:
             frappe.throw(
                 _("Delivery Note {0}: could not load frozen attribution for "
@@ -1926,15 +1945,37 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                     getattr(doc, "name", None), ", ".join(_snap_failures)
                 )
             )
-        if _snap_plans and len(_snap_plans) > 1:
+        # Fail closed when snapshots are present for some linked invoices but
+        # missing for others.
+        if _any_snapshot and any(v is None for v in _snapshots.values()):
+            _missing = [k for k, v in _snapshots.items() if v is None]
             frappe.throw(
-                _("Delivery Note {0} contains items from Sales Invoices whose "
-                  "frozen commission attribution snapshots disagree on the "
-                  "Commission Plan ({1}). Reconcile before generating "
-                  "commission.").format(
-                    getattr(doc, "name", None), ", ".join(sorted(_snap_plans))
+                _("Delivery Note {0}: frozen commission attribution snapshot is "
+                  "missing for Sales Invoice(s): {1}.").format(
+                    getattr(doc, "name", None), ", ".join(_missing)
                 )
             )
+        # Compare all attribution fields relevant to commission, not just plan.
+        if _any_snapshot:
+            import json as _json
+            _fingerprints = set()
+            for _s in _snapshots.values():
+                if not isinstance(_s, dict):
+                    continue
+                _fp = _json.dumps(
+                    {f: _s.get(f) for f in _ATTR_FIELDS}, sort_keys=True, default=str
+                )
+                _fingerprints.add(_fp)
+            if len(_fingerprints) > 1:
+                frappe.throw(
+                    _("Delivery Note {0} contains items from Sales Invoices whose "
+                      "frozen commission attribution snapshots disagree on "
+                      "attribution ({1}). Reconcile before generating "
+                      "commission.").format(
+                        getattr(doc, "name", None),
+                        ", ".join(sorted(_snap_plans)) if _snap_plans else "attribution",
+                    )
+                )
         if _first_snap_si:
             try:
                 _snapshot_doc = frappe.get_doc("Sales Invoice", _first_snap_si)
