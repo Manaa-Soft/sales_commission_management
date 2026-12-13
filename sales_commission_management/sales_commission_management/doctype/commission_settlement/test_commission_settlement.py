@@ -122,3 +122,54 @@ class TestCommissionSettlement(IntegrationTestCase):
         additional_salary.submit.assert_called_once_with()
         self.assertEqual(settlement.settlement_document_type, "Additional Salary")
         self.assertEqual(settlement.settlement_document, "HR-ADS-TEST")
+
+    def test_on_submit_persists_fx_snapshot_fields(self):
+        """Verify on_submit update dict includes commission-to-salary FX snapshot."""
+        settlement = frappe._dict(
+            name="CS-FX-TEST",
+            company="Test Company",
+            commission_currency="USD",
+            total_payable=100.0,
+            period_from="2026-12-01",
+            period_to="2026-12-31",
+            employee="HR-EMP-TEST",
+            settlement_document_type=None,
+            settlement_document=None,
+            settlement_journal_entry=None,
+            settlement_fx_rate=None,
+            settlement_fx_date=None,
+            settlement_currency=None,
+            settlement_fx_from_currency=None,
+            settlement_fx_to_currency=None,
+            settlement_fx_source=None,
+            actual_paid_amount=None,
+            outstanding_payout_amount=None,
+            recoverable_amount=None,
+            payout_status=None,
+            commission_to_salary_rate=1.5,
+            salary_currency_amount=150.0,
+            salary_fx_date="2026-12-01",
+            salary_fx_source="HRMS Salary Structure Assignment",
+            company_currency_equivalent=150.0,
+            entries=[],
+        )
+        captured_update = {}
+
+        def fake_set_value(doctype, name, update, update_modified=False):
+            captured_update.update(update)
+
+        with (
+            patch.object(settlement, "_create_settlement_document", return_value=None),
+            patch.object(settlement, "_clear_accrued_liability", return_value=None),
+            patch.object(frappe.db, "set_value", side_effect=fake_set_value),
+        ):
+            CommissionSettlement.on_submit(settlement)
+
+        for field in (
+            "commission_to_salary_rate",
+            "salary_currency_amount",
+            "salary_fx_date",
+            "salary_fx_source",
+            "company_currency_equivalent",
+        ):
+            self.assertIn(field, captured_update, f"{field} must be persisted in on_submit")
