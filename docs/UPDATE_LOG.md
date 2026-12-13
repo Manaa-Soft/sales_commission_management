@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 25 (7b29148)
+- Payroll party type validation: reject invalid party types (Supplier, partial).
+- Aggregated rows only allowed when both party_type and party are empty.
+- All files compile cleanly.
+- Commit: 7b29148
+
+## 2026-12-13
+
 ### P0 fixes round 24 (6ab9d01)
 - Payroll employee party validation for current and prior disbursements.
 - All files compile cleanly.
