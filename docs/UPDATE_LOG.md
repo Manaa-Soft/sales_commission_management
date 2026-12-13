@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### P0 fixes round 15 (72dcbd0)
+- Payroll concurrency locking via lock_commission_settlements.
+- Mixed-invoice DN snapshot validation: all attribution fields compared, fail-closed on missing.
+- Prior-period DN reconciliation uses frozen attribution, fail-closed on retrieval.
+- Collection reconciliation fail-closed: partial CE coverage blocks.
+- All files compile cleanly.
+- Commit: 72dcbd0
+
+## 2026-12-13
+
 ### P0 fixes round 14 (dacd61d)
 - Payroll: fail-closed on zero/unknown payroll net, net already_paid = payouts - reversals.
 - Mixed-invoice DN: fail-closed on unresolved plans/snapshots.
