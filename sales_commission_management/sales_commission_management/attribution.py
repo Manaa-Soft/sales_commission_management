@@ -53,7 +53,9 @@ def resolve_frozen_attribution(source_doctype, source_name, snapshot=None):
         try:
             has_field = frappe.get_meta(source_doctype).has_field("attribution_snapshot")
         except Exception:
-            has_field = False
+            result["status"] = STATUS_UNREADABLE
+            result["message"] = _("Could not read metadata for {0}.").format(source_doctype)
+            return result
         if has_field:
             result["status"] = STATUS_MISSING_REQUIRED
             result["message"] = _("Required attribution snapshot is missing for {0} {1}.").format(
