@@ -199,7 +199,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
 
                         # Fail closed: require valid rate and company amount.
                         if not rate or flt(rate) <= 0:
-                            continue
+                            frappe.throw(_("Missing or invalid commission-to-company rate for settlement {0}.").format(settlement.name))
                         company_amount = flt(amount) * flt(rate)
                         if company_amount <= 0:
                             continue
@@ -249,6 +249,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 frappe.get_traceback(),
                 "process_payroll_bank_entry_for_commission: failed for {0}".format(pe_name),
             )
+            raise
 
 
 def reverse_payroll_bank_entry_for_commission(doc, method=None):

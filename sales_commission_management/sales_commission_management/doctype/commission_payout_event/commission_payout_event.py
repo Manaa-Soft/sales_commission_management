@@ -694,7 +694,6 @@ class CommissionPayoutEvent(Document):
             payable_credit = 0.0
             cash_credit = 0.0
             cash_debit = 0.0
-            payable = None
             _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
             if not _is_payroll_bank_entry:
                 for row in (je.accounts or []):
