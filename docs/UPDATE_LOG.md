@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### 20:00 - Fix collection allocation identity and recovery reference check in period reconciliation
+- Collection check now uses parent/parenttype/parentfield (child table) and payment_reference for exact allocation identity.
+- Recovery check correctly validates Recovery events require recovery_of and Recovery Reversal events require reversal_of.
+- Removed dead Commission Recovery DocType check (recovery events are in Commission Payout Event).
+- Commit: de549b3 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 18:00 - Fix period reconciliation: GL account scoping, collection/recovery checks, settlement overlap
 - GL reconciliation now uses configured commission accounts individually (accrued + payable), not all expense accounts.
 - Removed zero-balance bypass: reconciliation fails when subledger != GL (including zero GL).
