@@ -13,13 +13,14 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 
 def execute(filters=None):
     filters = filters or {}
-    _cols = get_columns()
-    _data = get_data(filters)
-    return _cols, _data
+    columns = get_columns(filters)
+    data = get_data(filters)
+    return columns, data
 
 
-def get_columns():
-    return [
+def get_columns(filters=None):
+    filters = filters or {}
+    columns = [
         {
             "fieldname": "sales_invoice",
             "label": _("Sales Invoice"),
@@ -106,8 +107,64 @@ def get_columns():
             "hidden": 1,
             "width": 80,
         },
-
+        {
+            "fieldname": "transaction_currency",
+            "label": _("Transaction Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+        {
+            "fieldname": "commission_currency",
+            "label": _("Commission Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
     ]
+
+    if filters.get("add_values_in_transaction_currency"):
+        columns.extend([
+            {
+                "fieldname": "earned_commission_transaction",
+                "label": _("Earned (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "commission_currency",
+                "width": 110,
+            },
+            {
+                "fieldname": "collection_eligible_transaction",
+                "label": _("Collection Eligible (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "commission_currency",
+                "width": 120,
+            },
+            {
+                "fieldname": "payable_transaction",
+                "label": _("Payable (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "commission_currency",
+                "width": 110,
+            },
+            {
+                "fieldname": "paid_transaction",
+                "label": _("Paid (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "commission_currency",
+                "width": 120,
+            },
+            {
+                "fieldname": "outstanding_transaction",
+                "label": _("Outstanding (Transaction)"),
+                "fieldtype": "Currency",
+                "options": "commission_currency",
+                "width": 110,
+            },
+        ])
+
+    return columns
 
 
 def get_data(filters):
@@ -143,7 +200,9 @@ def get_data(filters):
             "sales_partner",
             "commission_currency",
             "company_currency",
+            "transaction_currency",
             "commission_to_company_rate",
+            "conversion_rate_snapshot",
             "earned_commission",
             "collection_eligible_amount",
             "payable_amount",
@@ -163,6 +222,11 @@ def get_data(filters):
         # Customer collection eligibility is separate from commission payout.
         collection_pct = (eligible / earned * 100.0) if earned else 0.0
         payout_pct = (paid / payable * 100.0) if payable else 0.0
+        earned_company = convert_to_company_currency(
+            r.earned_commission, r.commission_to_company_rate,
+            r.commission_currency, r.company_currency
+        )
+        fx_complete = earned_company is not None
         data.append(
             {
                 "sales_invoice": r.sales_invoice,
@@ -170,16 +234,34 @@ def get_data(filters):
                 "beneficiary": r.sales_person or r.sales_partner,
                 "commission_currency": r.commission_currency,
                 "company_currency": r.company_currency,
+                "transaction_currency": r.transaction_currency,
                 "currency": r.company_currency,
-                "earned_commission": convert_to_company_currency(r.earned_commission, r.commission_to_company_rate, r.commission_currency, r.company_currency),
-                "collection_eligible_amount": convert_to_company_currency(r.collection_eligible_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
-                "payable_amount": convert_to_company_currency(r.payable_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
-                "paid_amount": convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
-                "outstanding_amount": convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
-                "fx_status": _("Complete") if (r.commission_currency == r.company_currency or flt(r.commission_to_company_rate) > 0) else _("Missing FX snapshot"),
+                "earned_commission": earned_company if fx_complete else flt(r.earned_commission),
+                "collection_eligible_amount": convert_to_company_currency(
+                    r.collection_eligible_amount, r.commission_to_company_rate,
+                    r.commission_currency, r.company_currency
+                ) if fx_complete else flt(r.collection_eligible_amount),
+                "payable_amount": convert_to_company_currency(
+                    r.payable_amount, r.commission_to_company_rate,
+                    r.commission_currency, r.company_currency
+                ) if fx_complete else flt(r.payable_amount),
+                "paid_amount": convert_to_company_currency(
+                    r.paid_amount, r.commission_to_company_rate,
+                    r.commission_currency, r.company_currency
+                ) if fx_complete else flt(r.paid_amount),
+                "outstanding_amount": convert_to_company_currency(
+                    r.outstanding_amount, r.commission_to_company_rate,
+                    r.commission_currency, r.company_currency
+                ) if fx_complete else flt(r.outstanding_amount),
+                "fx_status": "Complete" if fx_complete else "Missing FX snapshot",
                 "collection_pct": flt(collection_pct),
                 "payout_pct": flt(payout_pct),
                 "status": r.status,
+                "earned_commission_transaction": flt(r.earned_commission),
+                "collection_eligible_transaction": flt(r.collection_eligible_amount),
+                "payable_transaction": flt(r.payable_amount),
+                "paid_transaction": flt(r.paid_amount),
+                "outstanding_transaction": flt(r.outstanding_amount),
             }
         )
     return data
