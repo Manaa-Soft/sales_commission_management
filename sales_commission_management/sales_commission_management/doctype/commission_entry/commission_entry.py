@@ -4747,6 +4747,39 @@ def update_commission_payment_status(
         if _or_filters:
             _get_all_kwargs["or_filters"] = _or_filters
         entries = frappe.get_all("Commission Entry", **_get_all_kwargs)
+
+        # Also include Delivery Note commission entries linked to this invoice.
+        if rdt == "Sales Invoice":
+            linked_dns = frappe.get_all(
+                "Delivery Note Item",
+                filters={"against_sales_invoice": invoice},
+                fields=["parent"],
+            )
+            dn_names = list(set(dn.parent for dn in linked_dns)) if linked_dns else []
+            for dn_name in dn_names:
+                dn_entries = frappe.get_all(
+                    "Commission Entry",
+                    filters={"source_doctype": "Delivery Note", "source_name": dn_name, "docstatus": 1},
+                    fields=[
+                        "name",
+                        "earned_commission",
+                        "collection_eligible_amount",
+                        "settled_amount",
+                        "paid_amount",
+                        "status",
+                        "accrual_status",
+                        "collection_status",
+                        "settlement_status",
+                        "commission_currency",
+                        "company_currency",
+                    ],
+                )
+                # Avoid duplicates
+                existing_names = {e.name for e in entries}
+                for de in dn_entries:
+                    if de.name not in existing_names:
+                        entries.append(de)
+
         for e in entries:
             # Lock the entry row and retrieve current values in one locking read.
             locked = frappe.db.sql(
