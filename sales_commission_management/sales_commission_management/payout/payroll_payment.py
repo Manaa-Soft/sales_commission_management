@@ -162,10 +162,15 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             current_pe_disbursed = 0.0
             for row in (getattr(doc, "accounts", None) or []):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
+                    _acct = getattr(row, "account", None)
                     _d = flt(getattr(row, "debit", 0))
-                    _c = flt(getattr(row, "credit", 0))
-                    _row_amt = _d if _d > 0 else _c
-                    current_pe_disbursed += _row_amt
+                    # Fail closed: require matching payable account and positive debit.
+                    # Do not accept credit rows as disbursements.
+                    if _acct != getattr(pe_doc, "payroll_payable_account", None):
+                        continue
+                    if _d <= 0:
+                        continue
+                    current_pe_disbursed += _d
             if current_pe_disbursed <= 0:
                 # No disbursement amount recorded for this entry; skip to avoid
                 # overstating payout.
@@ -206,13 +211,18 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 try:
                     pje_doc = frappe.get_doc("Journal Entry", pje_name)
                 except Exception:
-                    continue
+                    frappe.log_error(frappe.get_traceback(), "process_payroll_bank_entry: failed to load JE {0}".format(pje_name))
+                    raise
                 for row in (getattr(pje_doc, "accounts", None) or []):
                     if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
+                        _acct = getattr(row, "account", None)
                         _d = flt(getattr(row, "debit", 0))
-                        _c = flt(getattr(row, "credit", 0))
-                        _row_amt = _d if _d > 0 else _c
-                        prior_pe_disbursed += _row_amt
+                        # Fail closed: require matching payable account and positive debit.
+                        if _acct != getattr(pe_doc, "payroll_payable_account", None):
+                            continue
+                        if _d <= 0:
+                            continue
+                        prior_pe_disbursed += _d
 
             if total_pe_net <= 0:
                 # Fail closed: cannot compute disbursement fraction without
