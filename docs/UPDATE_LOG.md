@@ -1,5 +1,12 @@
 ## 2026-12-13
 
+### P0 fixes round 20 (3390a7f)
+- Payroll lock discovery fail-closed: re-raise on exception.
+- All files compile cleanly.
+- Commit: 3390a7f
+
+## 2026-12-13
+
 ### P0 fixes round 19 (2192e02)
 - Payroll lock before calculation: locks acquired before historical reads.
 - Employee-wise disbursement: per-employee allocation via JE Account rows.
