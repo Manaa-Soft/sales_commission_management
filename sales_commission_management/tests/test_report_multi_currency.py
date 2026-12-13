@@ -420,6 +420,150 @@ class TestReportMultiCurrency(unittest.TestCase):
         fieldnames_txn = [c.get("fieldname") for c in cols_txn]
         self.assertIn("earned_commission_transaction", fieldnames_txn)
 
+    def test_collection_based_commission_yer_commission_usd_transaction(self):
+        """YER commission / YER company / USD transaction: USD 52 transaction value."""
+        entries = [
+            frappe._dict({
+                "sales_invoice": "SINV-003",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-3",
+                "sales_partner": None,
+                "commission_currency": "YER",
+                "company_currency": "YER",
+                "transaction_currency": "USD",
+                "commission_to_company_rate": 1,
+                "conversion_rate_snapshot": 531,
+                "earned_commission": 27612,
+                "collection_eligible_amount": 27612,
+                "payable_amount": 27612,
+                "paid_amount": 0,
+                "outstanding_amount": 27612,
+                "status": "Payable",
+            }),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_collection_based_commission_data({})
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["earned_commission"], 27612)
+        self.assertEqual(row["earned_commission_transaction"], 52)
+        self.assertEqual(row["fx_status"], "Complete")
+
+    def test_collection_based_commission_usd_commission_yer_transaction(self):
+        """USD commission / YER company / YER transaction: YER 27,612 transaction value."""
+        entries = [
+            frappe._dict({
+                "sales_invoice": "SINV-004",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-4",
+                "sales_partner": None,
+                "commission_currency": "USD",
+                "company_currency": "YER",
+                "transaction_currency": "YER",
+                "commission_to_company_rate": 531,
+                "conversion_rate_snapshot": 1,
+                "earned_commission": 52,
+                "collection_eligible_amount": 52,
+                "payable_amount": 52,
+                "paid_amount": 0,
+                "outstanding_amount": 52,
+                "status": "Payable",
+            }),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_collection_based_commission_data({})
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["earned_commission"], 27612)
+        self.assertEqual(row["earned_commission_transaction"], 27612)
+        self.assertEqual(row["fx_status"], "Complete")
+
+    def test_collection_based_commission_missing_txn_rate(self):
+        """Company conversion succeeds, transaction FX missing, checkbox enabled -> FX incomplete."""
+        entries = [
+            frappe._dict({
+                "sales_invoice": "SINV-005",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-5",
+                "sales_partner": None,
+                "commission_currency": "USD",
+                "company_currency": "YER",
+                "transaction_currency": "USD",
+                "commission_to_company_rate": 531,
+                "conversion_rate_snapshot": 0,
+                "earned_commission": 52,
+                "collection_eligible_amount": 52,
+                "payable_amount": 52,
+                "paid_amount": 0,
+                "outstanding_amount": 52,
+                "status": "Payable",
+            }),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_collection_based_commission_data({"add_values_in_transaction_currency": 1})
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["earned_commission"], 27612)
+        self.assertIsNone(row["earned_commission_transaction"])
+        self.assertEqual(row["fx_status"], "Missing FX snapshot")
+
+    def test_collection_based_commission_txn_columns_enabled_valid(self):
+        """Checkbox enabled with valid rates -> FX Status = Complete."""
+        entries = [
+            frappe._dict({
+                "sales_invoice": "SINV-006",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-6",
+                "sales_partner": None,
+                "commission_currency": "USD",
+                "company_currency": "YER",
+                "transaction_currency": "USD",
+                "commission_to_company_rate": 531,
+                "conversion_rate_snapshot": 531,
+                "earned_commission": 52,
+                "collection_eligible_amount": 52,
+                "payable_amount": 52,
+                "paid_amount": 0,
+                "outstanding_amount": 52,
+                "status": "Payable",
+            }),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_collection_based_commission_data({"add_values_in_transaction_currency": 1})
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["earned_commission"], 27612)
+        self.assertEqual(row["earned_commission_transaction"], 52)
+        self.assertEqual(row["fx_status"], "Complete")
+
 
 if __name__ == "__main__":
     unittest.main()
