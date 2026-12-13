@@ -1,5 +1,17 @@
 ## 2026-12-13
 
+### P0 payroll and period reconciliation fixes (d94a54f)
+- Payroll accrual no longer counted as actual payment (status.py excludes Payroll Accrued from actual_paid).
+- Salary Slip no longer creates Payout event; actual Payout created only at Bank/Cash JE submission with verified evidence.
+- Journal Entry on_submit hook added for payroll bank entry processing.
+- Payout events require positive company_amount (commission_payout_event.py).
+- Prepayment replay now processes payments chronologically.
+- Period reconciliation: one-to-one DN item check (every qualifying DN item must have matching CE).
+- DN collection filtered by source_row for item-level attribution.
+- Commit: d94a54f
+
+## 2026-12-13
+
 ### P0 accounting fixes
 - Delivery Note collection: exact item attribution via source_row filtering.
 - Period reconciliation: On Delivery item-level checks, On Payment period cutoff, removed missing-entry bypass.
