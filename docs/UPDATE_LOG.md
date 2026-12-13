@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### P0 fixes round 4 (05a5d1c)
+- Same-day replay ordering: composite key (posting_date, creation, name) for deterministic cutoff.
+- Period reconciliation: per-allocation positive filter, removed Payment Entry-wide has_commission flag, draft CE check (docstatus=1).
+- Removed undefined reverse_journal_entry_payouts hook from JE before_cancel.
+- On Delivery: added On Delivery to allowed snapshot earning events.
+- All files compile cleanly.
+- Commit: 05a5d1c
+
+## 2026-12-13
+
 ### P0 fixes round 3 (ebe7a46)
 - Separated Payout vs Recovery validation in commission_payout_event.py (recovery-specific checks only for Recovery events).
 - Removed obsolete hook references (reverse_salary_slip_payout, handle_payroll_entry_completion).
