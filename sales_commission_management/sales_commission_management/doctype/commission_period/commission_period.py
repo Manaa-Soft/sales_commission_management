@@ -1,7 +1,11 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, now_datetime
+from frappe.utils import flt, getdate, now_datetime
+
+from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+    get_applicable_commission_plans,
+)
 
 
 class CommissionPeriod(Document):
@@ -34,57 +38,75 @@ class CommissionPeriod(Document):
                 _("Company, Period From and Period To are required to close a period.")
             )
 
-        # 1. All Sales Invoices in the period must be processed
+        # 1. All Sales Invoices and POS Invoices in the period must be processed
         #    (i.e. have corresponding Commission Entries if applicable).
-        unprocessed_invoices = frappe.db.sql(
-            """
-            SELECT si.name
-            FROM `tabSales Invoice` si
-            WHERE si.company = %s
-              AND si.docstatus = 1
-              AND si.posting_date BETWEEN %s AND %s
-              AND NOT EXISTS (
-                  SELECT 1 FROM `tabCommission Entry` ce
-                  WHERE ce.source_doctype = 'Sales Invoice'
-                    AND ce.source_name = si.name
-                    AND ce.docstatus != 2
-              )
-              AND EXISTS (
-                  SELECT 1 FROM `tabCommission Plan` cp
-                  WHERE cp.company = si.company AND cp.enabled = 1
-              )
-            """,
-            (company, period_from, period_to),
+        #    Use the shared plan-eligibility resolver to determine applicability.
+        unprocessed = []
+        invoices = frappe.get_all(
+            "Sales Invoice",
+            filters={
+                "company": company,
+                "docstatus": 1,
+                "posting_date": ["between", [period_from, period_to]],
+            },
+            fields=["name", "customer", "customer_group", "territory", "posting_date"],
         )
-        if unprocessed_invoices:
+        for inv in invoices:
+            plans = get_applicable_commission_plans(
+                inv.customer, inv.customer_group, inv.territory, company, inv.posting_date
+            )
+            if not plans:
+                continue  # No applicable plan; skip
+            # Check if a Commission Entry exists
+            entries = frappe.get_all(
+                "Commission Entry",
+                filters={
+                    "source_doctype": "Sales Invoice",
+                    "source_name": inv.name,
+                    "docstatus": ["!=", 2],
+                },
+                fields=["name"],
+            )
+            if not entries:
+                unprocessed.append(inv.name)
+
+        if unprocessed:
             frappe.throw(
                 _(
                     "Cannot close period: {0} Sales Invoice(s) in this period have not been "
                     "processed for commission. Process them before closing."
-                ).format(len(unprocessed_invoices))
+                ).format(len(unprocessed))
             )
 
-        # Check POS Invoices separately (identified via source_doctype/source_name)
-        unprocessed_pos = frappe.db.sql(
-            """
-            SELECT pi.name
-            FROM `tabPOS Invoice` pi
-            WHERE pi.company = %s
-              AND pi.docstatus = 1
-              AND pi.posting_date BETWEEN %s AND %s
-              AND NOT EXISTS (
-                  SELECT 1 FROM `tabCommission Entry` ce
-                  WHERE ce.source_doctype = 'POS Invoice'
-                    AND ce.source_name = pi.name
-                    AND ce.docstatus != 2
-              )
-              AND EXISTS (
-                  SELECT 1 FROM `tabCommission Plan` cp
-                  WHERE cp.company = pi.company AND cp.enabled = 1
-              )
-            """,
-            (company, period_from, period_to),
+        # Check POS Invoices (identified via source_doctype/source_name)
+        pos_invoices = frappe.get_all(
+            "POS Invoice",
+            filters={
+                "company": company,
+                "docstatus": 1,
+                "posting_date": ["between", [period_from, period_to]],
+            },
+            fields=["name", "customer", "customer_group", "territory", "posting_date"],
         )
+        unprocessed_pos = []
+        for inv in pos_invoices:
+            plans = get_applicable_commission_plans(
+                inv.customer, inv.customer_group, inv.territory, company, inv.posting_date
+            )
+            if not plans:
+                continue
+            entries = frappe.get_all(
+                "Commission Entry",
+                filters={
+                    "source_doctype": "POS Invoice",
+                    "source_name": inv.name,
+                    "docstatus": ["!=", 2],
+                },
+                fields=["name"],
+            )
+            if not entries:
+                unprocessed_pos.append(inv.name)
+
         if unprocessed_pos:
             frappe.throw(
                 _(
@@ -94,85 +116,130 @@ class CommissionPeriod(Document):
             )
 
         # 2. All customer payment allocations must be processed.
-        # Reconcile each Payment Entry's allocations using collection events.
-        # A Payment Entry is unprocessed if it has commission-relevant invoices
-        # but no corresponding collection events for those allocations.
-        unprocessed_collections = frappe.db.sql(
-            """
-            SELECT pe.name
-            FROM `tabPayment Entry` pe
-            WHERE pe.company = %s
-              AND pe.docstatus = 1
-              AND pe.posting_date BETWEEN %s AND %s
-              AND pe.payment_type = 'Receive'
-              AND EXISTS (
-                  SELECT 1 FROM `tabCommission Entry` ce
-                  WHERE ce.source_doctype IN ('Sales Invoice', 'POS Invoice')
-                    AND ce.source_name IN (
-                        SELECT reference_name FROM `tabPayment Entry Reference`
-                        WHERE parent = pe.name
-                    )
-                    AND ce.docstatus != 2
-              )
-              AND (
-                  SELECT COUNT(*) FROM `tabCommission Collection Event` cce
-                  WHERE cce.payment_entry = pe.name
-              ) = 0
-            """,
-            (company, period_from, period_to),
+        # Reconcile each Payment Entry's allocations individually by checking
+        # that every commission-relevant invoice allocation has a matching
+        # collection event.
+        payment_entries = frappe.get_all(
+            "Payment Entry",
+            filters={
+                "company": company,
+                "docstatus": 1,
+                "posting_date": ["between", [period_from, period_to]],
+                "payment_type": "Receive",
+            },
+            fields=["name"],
         )
+        unprocessed_collections = []
+        for pe in payment_entries:
+            pe_doc = frappe.get_doc("Payment Entry", pe.name)
+            # Get invoice references for this payment entry
+            invoice_refs = []
+            for ref in (pe_doc.references or []):
+                if ref.reference_doctype in ("Sales Invoice", "POS Invoice"):
+                    invoice_refs.append((ref.reference_doctype, ref.reference_name))
+
+            if not invoice_refs:
+                continue
+
+            # Check if any commission entries exist for these invoices
+            has_commission = False
+            for rdt, rname in invoice_refs:
+                entries = frappe.get_all(
+                    "Commission Entry",
+                    filters={
+                        "source_doctype": rdt,
+                        "source_name": rname,
+                        "docstatus": ["!=", 2],
+                    },
+                    fields=["name"],
+                )
+                if entries:
+                    has_commission = True
+                    break
+
+            if not has_commission:
+                continue
+
+            # Check that each commission entry has a collection event for this PE
+            for rdt, rname in invoice_refs:
+                ce_list = frappe.get_all(
+                    "Commission Entry",
+                    filters={
+                        "source_doctype": rdt,
+                        "source_name": rname,
+                        "docstatus": ["!=", 2],
+                    },
+                    fields=["name"],
+                )
+                for ce in ce_list:
+                    events = frappe.get_all(
+                        "Commission Collection Event",
+                        filters={
+                            "payment_entry": pe.name,
+                            "commission_entry": ce.name,
+                        },
+                        fields=["name", "allocation_operation_id"],
+                    )
+                    if not events:
+                        unprocessed_collections.append(pe.name)
+                        break
+                if pe.name in unprocessed_collections:
+                    break
+
         if unprocessed_collections:
             frappe.throw(
                 _(
                     "Cannot close period: {0} Payment Entry/Entries have unprocessed "
                     "collection allocations. Process them before closing."
-                ).format(len(unprocessed_collections))
+                ).format(len(set(unprocessed_collections)))
             )
 
         # 3. No unresolved FX exceptions (Commission Entries with missing
         #    commission_to_company_rate where currencies differ).
-        fx_exceptions = frappe.db.sql(
-            """
-            SELECT name FROM `tabCommission Entry`
-            WHERE company = %s
-              AND docstatus = 1
-              AND posting_date BETWEEN %s AND %s
-              AND commission_currency != company_currency
-              AND (commission_to_company_rate IS NULL OR commission_to_company_rate <= 0)
-            """,
-            (company, period_from, period_to),
+        fx_exceptions = frappe.get_all(
+            "Commission Entry",
+            filters={
+                "company": company,
+                "docstatus": ["!=", 2],
+                "posting_date": ["between", [period_from, period_to]],
+                "commission_currency": ["!=", "company_currency"],
+            },
+            fields=["name", "commission_currency", "company_currency", "commission_to_company_rate"],
         )
-        if fx_exceptions:
+        fx_issues = [
+            e for e in fx_exceptions
+            if e.commission_currency != e.company_currency
+            and (not e.commission_to_company_rate or e.commission_to_company_rate <= 0)
+        ]
+        if fx_issues:
             frappe.throw(
                 _(
                     "Cannot close period: {0} Commission Entry/Entries have unresolved "
                     "FX rates. Resolve them before closing."
-                ).format(len(fx_exceptions))
+                ).format(len(fx_issues))
             )
 
         # 4. Returns and reversals must be reconciled (no orphaned reversal events).
-        orphaned_reversals = frappe.db.sql(
-            """
-            SELECT name FROM `tabCommission Entry`
-            WHERE company = %s
-              AND docstatus = 1
-              AND posting_date BETWEEN %s AND %s
-              AND event_type IN ('Return Adjustment', 'Cancellation Reversal')
-              AND (original_entry IS NULL OR original_entry = '')
-            """,
-            (company, period_from, period_to),
+        orphaned_reversals = frappe.get_all(
+            "Commission Entry",
+            filters={
+                "company": company,
+                "docstatus": 1,
+                "posting_date": ["between", [period_from, period_to]],
+                "event_type": ["in", ["Return Adjustment", "Cancellation Reversal"]],
+            },
+            fields=["name", "original_entry"],
         )
-        if orphaned_reversals:
+        orphaned = [e for e in orphaned_reversals if not e.original_entry]
+        if orphaned:
             frappe.throw(
                 _(
                     "Cannot close period: {0} reversal/return entries have no linked "
                     "original entry. Reconcile them before closing."
-                ).format(len(orphaned_reversals))
+                ).format(len(orphaned))
             )
 
         # 5. Settlements and accrual batches must be accounted (no draft settlements).
-        # Commission Settlement uses period_from/period_to, not posting_date.
-        # Check for overlapping periods, not just contained ones.
         draft_settlements = frappe.db.count(
             "Commission Settlement",
             filters={
@@ -190,7 +257,6 @@ class CommissionPeriod(Document):
                 ).format(draft_settlements)
             )
 
-        # Commission Accrual Batch uses accrual_date, not posting_date.
         draft_accruals = 0
         if frappe.db.exists("DocType", "Commission Accrual Batch"):
             draft_accruals = frappe.db.count(
@@ -210,8 +276,6 @@ class CommissionPeriod(Document):
             )
 
         # 6. Commission subledger balances must reconcile to GL accounts.
-        # Use the GL Reconciliation report's approach: reconcile accrued and
-        # payable liability accounts individually, not a combined net total.
         from sales_commission_management.sales_commission_management.report.commission_gl_reconciliation.commission_gl_reconciliation import (
             _resolve_accounts,
             _accounting_mode,
@@ -228,7 +292,6 @@ class CommissionPeriod(Document):
         accrued_by_acct = _batch_accrued_subledger(company, period_to, mode)
         payable_by_acct = _payable_subledger(company, period_to, mode)
 
-        # Build set of accounts to reconcile
         accrued_accounts = set()
         payable_accounts = set()
         if accrued_account:
@@ -238,7 +301,6 @@ class CommissionPeriod(Document):
         accrued_accounts |= set(accrued_by_acct.keys())
         payable_accounts |= set((payable_by_acct or {}).keys())
 
-        # Fail if no commission accounts are configured
         if not accrued_accounts and not payable_accounts:
             frappe.throw(
                 _(
@@ -247,7 +309,6 @@ class CommissionPeriod(Document):
                 )
             )
 
-        # Reconcile each accrued liability account individually
         for acct in sorted(accrued_accounts):
             gl = _gl_balance(acct, company, period_to)
             sub = flt(accrued_by_acct.get(acct, 0.0))
@@ -260,7 +321,6 @@ class CommissionPeriod(Document):
                     ).format(acct, sub, gl)
                 )
 
-        # Reconcile each payable liability account individually
         for acct in sorted(payable_accounts):
             gl = _gl_balance(acct, company, period_to)
             sub = flt((payable_by_acct or {}).get(acct, 0.0))
@@ -290,36 +350,28 @@ class CommissionPeriod(Document):
                 ).format(open_payouts)
             )
 
-        # Recovery reconciliation: check Commission Payout Events with recovery types
-        recovery_events = frappe.db.count(
-            "Commission Payout Event",
-            filters={
-                "company": company,
-                "docstatus": 1,
-                "event_type": ["in", ["Recovery", "Recovery Reversal"]],
-                "posting_date": ["between", [period_from, period_to]],
-            },
-        )
-        # Recovery events are expected to be fully processed (not open).
-        # Since there's no status field, check for any recovery events that
-        # might need attention by verifying they have proper source references.
-        unreconciled_recoveries = frappe.db.sql(
+        # Recovery: check Recovery events require recovery_of, and
+        # Recovery Reversal events require reversal_of.
+        unreconciled_recovery = frappe.db.sql(
             """
             SELECT name FROM `tabCommission Payout Event`
             WHERE company = %s
               AND docstatus = 1
-              AND event_type IN ('Recovery', 'Recovery Reversal')
               AND posting_date BETWEEN %s AND %s
-              AND (recovery_of IS NULL OR recovery_of = '')
+              AND (
+                  (event_type = 'Recovery' AND (recovery_of IS NULL OR recovery_of = ''))
+                  OR
+                  (event_type = 'Recovery Reversal' AND (reversal_of IS NULL OR reversal_of = ''))
+              )
             """,
             (company, period_from, period_to),
         )
-        if unreconciled_recoveries:
+        if unreconciled_recovery:
             frappe.throw(
                 _(
-                    "Cannot close period: {0} recovery event(s) have no linked "
-                    "recovery reference. Reconcile them before closing."
-                ).format(len(unreconciled_recoveries))
+                    "Cannot close period: {0} recovery event(s) have missing references. "
+                    "Reconcile them before closing."
+                ).format(len(unreconciled_recovery))
             )
 
     def close_period(self, reason=None):
