@@ -4,17 +4,14 @@ from frappe import _
 def get_data():
     """Dashboard connections for Commission Settlement.
 
-    Internal links are derived from the child table entries.
+    Internal links are derived from the settlement child-table entries.
+    Additional Salary is an external linked document (its own link field
+    ``commission_settlement``) and is therefore NOT an internal link.
     """
-    import frappe
-
     internal_links = {
         "Commission Entry": ["entries", "commission_ledger_entry"],
         "Sales Invoice": ["entries", "original_source_invoice"],
     }
-    # Conditionally include Additional Salary only when HRMS is installed.
-    if frappe.db.exists("DocType", "Additional Salary"):
-        internal_links["Additional Salary"] = ["commission_settlement"]
 
     return {
         "fieldname": "name",
