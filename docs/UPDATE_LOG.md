@@ -1,5 +1,18 @@
 ## 2026-12-13
 
+### 12:00 - Implement Commission Period reconciliation (P0)
+- Replaced placeholder _check_reconciliation() with 7 real checks: unprocessed invoices, unprocessed collections, FX exceptions, orphaned reversals, draft settlements/accruals, GL reconciliation, open payout/recovery exceptions.
+- close_period() now fails on any incomplete reconciliation.
+- Commit: 3380160 (feature/improvment_commission)
+
+### 13:00 - Persist commission-to-salary FX snapshot (P0)
+- Added 6 fields to Commission Settlement: commission_to_salary_rate, salary_currency_amount, salary_fx_date, salary_fx_source, company_currency_equivalent, salary_fx_section.
+- _create_additional_salary() now persists the exact commission-to-salary rate used.
+- Set overwrite_salary_structure_amount = 0 on Additional Salary creation.
+- Commit: f35b2c8 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 10:00 - Fix Collection Based Commission transaction-currency conversion and fail-closed FX
 - Transaction columns now use commission_currency -> transaction_currency conversion via convert_between_company_rates (not commission currency directly).
 - Company-currency columns return None (not raw amounts) when FX snapshot is incomplete.
