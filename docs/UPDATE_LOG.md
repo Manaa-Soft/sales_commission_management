@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### 23:00 - Fix Delivery Note frozen attribution and payroll_payment module
+- Delivery Note now loads frozen attribution from linked Sales Invoice (not from DN itself).
+- Plan resolution for Delivery Notes uses linked SI's plan.
+- payroll_payment.py rewritten: proper event_key, evidence level, amount, cancellation via reversal, Salary Slip matching, Payroll Entry query.
+- Commit: 894a8d6 / 4f11b06 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 22:00 - Fix payroll_payment module: event_key, evidence level, amount, cancellation
 - Added event_key to payout event payload (required by factory).
 - Fixed evidence level: "Payroll Bank Entry" instead of invalid "Payroll Disbursement".
