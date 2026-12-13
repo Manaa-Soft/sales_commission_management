@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### P0 fixes round 13 (d7b604d)
+- Payroll disbursement allocation: computes actual disbursed amount from JE, scales commission by incremental fraction.
+- Mixed-invoice DN attribution: resolves plan for each linked SI, fail-closed on disagreement.
+- Prior-period delivery reconciliation: independent DN check for current-period DNs.
+- Earning-event-aware collection checks: resolves plan eligibility before requiring CE.
+- All files compile cleanly.
+- Commit: d7b604d
+
+## 2026-12-13
+
 ### P0 fixes round 12 (b2a6cd4)
 - Guarded entire manual JE validation block for Payroll Bank Entry.
 - Beneficiary resolver, payable_debit loop, and cash_debit check now skipped for payroll.
