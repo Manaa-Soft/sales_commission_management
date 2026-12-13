@@ -49,7 +49,7 @@ class CommissionPeriod(Document):
                 "docstatus": 1,
                 "posting_date": ["between", [period_from, period_to]],
             },
-            fields=["name", "customer", "customer_group", "territory", "posting_date"],
+            fields=["name", "customer", "customer_group", "territory", "posting_date", "outstanding_amount", "delivery_status"],
         )
         for inv in invoices:
             plans = get_applicable_commission_plans(
@@ -57,7 +57,13 @@ class CommissionPeriod(Document):
             )
             if not plans:
                 continue  # No applicable plan; skip
-            # Check if a Commission Entry exists
+
+            # Determine the most restrictive earning event among applicable plans.
+            earning_events = set()
+            for p in plans:
+                plan_doc = frappe.get_doc("Commission Plan", p.name) if not hasattr(p, "earning_event") else p
+                earning_events.add(getattr(plan_doc, "earning_event", None) or "On Invoice Submit")
+
             entries = frappe.get_all(
                 "Commission Entry",
                 filters={
@@ -67,6 +73,26 @@ class CommissionPeriod(Document):
                 },
                 fields=["name"],
             )
+
+            # On Invoice Submit: require Commission Entry
+            if "On Invoice Submit" in earning_events:
+                if not entries:
+                    unprocessed.append(inv.name)
+                continue
+
+            # On Payment: only require if invoice is fully paid
+            if "On Payment" in earning_events and "On Delivery" not in earning_events and "On Invoice Submit" not in earning_events:
+                if flt(inv.outstanding_amount) <= 0 and not entries:
+                    unprocessed.append(inv.name)
+                continue
+
+            # On Delivery: only require if delivered
+            if "On Delivery" in earning_events and "On Payment" not in earning_events and "On Invoice Submit" not in earning_events:
+                if inv.delivery_status == "Fully Delivered" and not entries:
+                    unprocessed.append(inv.name)
+                continue
+
+            # Mixed earning events: require Commission Entry (conservative)
             if not entries:
                 unprocessed.append(inv.name)
 

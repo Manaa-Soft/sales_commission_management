@@ -43,6 +43,14 @@ doc_events = {
             "sales_commission_management.sales_commission_management.target_progress.reverse_invoice_target_progress_events",
         ],
     },
+    "Delivery Note": {
+        "on_submit": [
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
+        ],
+        "on_cancel": [
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
+        ],
+    },
     "Payment Entry": {
         "before_submit": "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.lock_referenced_invoices",
         "on_submit": [
