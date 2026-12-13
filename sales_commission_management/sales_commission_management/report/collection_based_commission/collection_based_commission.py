@@ -204,6 +204,8 @@ def get_data(filters):
             flt_filters["sales_person"] = expanded[0]
         else:
             flt_filters["sales_person"] = ["in", expanded]
+    if filters.get("sales_partner"):
+        flt_filters["sales_partner"] = filters["sales_partner"]
 
     rows = frappe.get_list(
         "Commission Entry",

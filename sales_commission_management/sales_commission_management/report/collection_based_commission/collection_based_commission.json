@@ -33,6 +33,13 @@
    "reqd": 0
   },
   {
+   "fieldname": "sales_partner",
+   "fieldtype": "Link",
+   "label": "Sales Partner",
+   "options": "Sales Partner",
+   "reqd": 0
+  },
+  {
    "fieldname": "add_values_in_transaction_currency",
    "fieldtype": "Check",
    "label": "Add Columns in Transaction Currency",
