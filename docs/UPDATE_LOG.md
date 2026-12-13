@@ -1,5 +1,14 @@
 ## 2026-12-13
 
+### P0 fixes round 16 (de0c844)
+- Payroll lock fail-closed: removed try/except that swallowed import errors.
+- Mixed-invoice DN snapshot: all-missing guard added, fail-closed on incomplete.
+- Audit review report added to docs/ROUND15_AUDIT_REVIEW.md.
+- All files compile cleanly.
+- Commit: de0c844
+
+## 2026-12-13
+
 ### P0 fixes round 15 (72dcbd0)
 - Payroll concurrency locking via lock_commission_settlements.
 - Mixed-invoice DN snapshot validation: all attribution fields compared, fail-closed on missing.
