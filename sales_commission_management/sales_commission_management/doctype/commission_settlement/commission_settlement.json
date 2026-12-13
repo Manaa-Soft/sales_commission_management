@@ -22,6 +22,7 @@
   "period_to",
   "column_break_3",
   "commission_currency",
+  "company_currency",
   "settlement_currency",
   "section_fx",
   "settlement_fx_from_currency",
@@ -30,6 +31,12 @@
   "settlement_fx_rate",
   "settlement_fx_date",
   "settlement_fx_source",
+  "salary_fx_section",
+  "commission_to_salary_rate",
+  "salary_currency_amount",
+  "salary_fx_date",
+  "salary_fx_source",
+  "company_currency_equivalent",
   "settlement_fx_override_reason",
   "section_method",
   "settlement_method",
@@ -162,6 +169,13 @@
    "fieldtype": "Link",
    "label": "Commission Currency",
    "options": "Currency"
+  },
+  {
+   "fieldname": "company_currency",
+   "fieldtype": "Link",
+   "label": "Company Currency",
+   "options": "Currency",
+   "read_only": 1
   },
   {
    "fieldname": "settlement_currency",

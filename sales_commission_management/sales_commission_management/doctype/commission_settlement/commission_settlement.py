@@ -418,6 +418,8 @@ class CommissionSettlement(Document):
             update["settlement_fx_to_currency"] = self.settlement_fx_to_currency
         if getattr(self, "settlement_fx_source", None) is not None:
             update["settlement_fx_source"] = self.settlement_fx_source
+        if getattr(self, "company_currency", None) is not None:
+            update["company_currency"] = self.company_currency
         # Persist commission-to-salary FX snapshot fields.
         for _fx_field in (
             "commission_to_salary_rate",
@@ -994,6 +996,7 @@ class CommissionSettlement(Document):
         # Convert amount to salary currency if needed.
         amount = flt(self.total_payable)
         company_currency = _company_currency(self.company)
+        self.company_currency = company_currency
         commission_to_salary_rate = 1.0
         if salary_currency and self.commission_currency and salary_currency != self.commission_currency:
             from erpnext.setup.utils import get_exchange_rate
