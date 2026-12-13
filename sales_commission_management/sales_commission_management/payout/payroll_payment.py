@@ -203,19 +203,27 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                                 )
                             )
                         _emp = _party
-                    elif len(_distinct_employees) > 1:
+                    elif not _party_type and not _party:
+                        # Aggregated row (no party info). Allowed only for a
+                        # single employee.
+                        if len(_distinct_employees) > 1:
+                            frappe.throw(
+                                _("Journal Entry row for Payroll Entry {0} does not "
+                                  "identify an individual employee, but multiple "
+                                  "employees exist.").format(pe_name)
+                            )
+                        if len(_distinct_employees) == 1:
+                            _emp = next(iter(_distinct_employees))
+                    else:
+                        # Partially populated or non-Employee party (e.g. Supplier).
+                        # Reject unconditionally.
                         frappe.throw(
-                            _("Journal Entry row for Payroll Entry {0} does not "
-                              "identify an individual employee, but multiple "
-                              "employees exist.").format(pe_name)
+                            _("Journal Entry row for Payroll Entry {0} has invalid "
+                              "party attribution (party_type={1}, party={2}).").format(
+                                pe_name, _party_type, _party
+                            )
                         )
-                    elif len(_distinct_employees) == 1:
-                        _emp = next(iter(_distinct_employees))
                     if _emp:
-                        current_disbursed_by_employee[_emp] = current_disbursed_by_employee.get(_emp, 0.0) + _d
-                    elif len(_distinct_employees) == 1:
-                        # Aggregated row for single employee.
-                        _emp = next(iter(_distinct_employees))
                         current_disbursed_by_employee[_emp] = current_disbursed_by_employee.get(_emp, 0.0) + _d
             if current_pe_disbursed <= 0:
                 # No disbursement amount recorded for this entry; skip to avoid
