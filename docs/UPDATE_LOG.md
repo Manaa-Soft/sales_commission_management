@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 12 (b2a6cd4)
+- Guarded entire manual JE validation block for Payroll Bank Entry.
+- Beneficiary resolver, payable_debit loop, and cash_debit check now skipped for payroll.
+- All files compile cleanly.
+- Commit: b2a6cd4
+
+## 2026-12-13
+
 ### P0 fixes round 11 (1daed6e)
 - Restored manual JE validation structure: payable guard without breaking if-else.
 - Payroll Bank Entry skips payable/account/beneficiary checks.
