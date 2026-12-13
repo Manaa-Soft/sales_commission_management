@@ -132,19 +132,21 @@ class CommissionPeriod(Document):
         unprocessed_collections = []
         for pe in payment_entries:
             pe_doc = frappe.get_doc("Payment Entry", pe.name)
-            # Get invoice references for this payment entry
+            # Preserve reference-row identity for each allocation.
             invoice_refs = []
             for ref in (pe_doc.references or []):
                 if ref.reference_doctype in ("Sales Invoice", "POS Invoice"):
-                    invoice_refs.append((ref.reference_doctype, ref.reference_name))
+                    invoice_refs.append(
+                        (ref.name, ref.reference_doctype, ref.reference_name)
+                    )
 
             if not invoice_refs:
                 continue
 
             # Check if any commission entries exist for these invoices
             has_commission = False
-            for rdt, rname in invoice_refs:
-                entries = frappe.get_all(
+            for payment_reference, rdt, rname in invoice_refs:
+                ce_list = frappe.get_all(
                     "Commission Entry",
                     filters={
                         "source_doctype": rdt,
@@ -153,15 +155,16 @@ class CommissionPeriod(Document):
                     },
                     fields=["name"],
                 )
-                if entries:
+                if ce_list:
                     has_commission = True
                     break
 
             if not has_commission:
                 continue
 
-            # Check that each commission entry has a collection event for this PE
-            for rdt, rname in invoice_refs:
+            # Check that each commission entry has a collection event for this
+            # exact Payment Entry + Payment Entry Reference row.
+            for payment_reference, rdt, rname in invoice_refs:
                 ce_list = frappe.get_all(
                     "Commission Entry",
                     filters={
@@ -175,10 +178,14 @@ class CommissionPeriod(Document):
                     events = frappe.get_all(
                         "Commission Collection Event",
                         filters={
+                            "parent": ce.name,
+                            "parenttype": "Commission Entry",
+                            "parentfield": "collection_events",
                             "payment_entry": pe.name,
-                            "commission_entry": ce.name,
+                            "payment_reference": payment_reference,
                         },
                         fields=["name", "allocation_operation_id"],
+                        limit_page_length=1,
                     )
                     if not events:
                         unprocessed_collections.append(pe.name)
