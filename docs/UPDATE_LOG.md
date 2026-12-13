@@ -1,5 +1,12 @@
 ## 2026-12-13
 
+### P0 fixes round 23 (f3e1390)
+- Per-employee payroll disbursement allocation.
+- All files compile cleanly.
+- Commit: f3e1390
+
+## 2026-12-13
+
 ### P0 fixes round 22 (54d5795)
 - Attribution module: fail-closed metadata read (STATUS_UNREADABLE).
 - All files compile cleanly.
