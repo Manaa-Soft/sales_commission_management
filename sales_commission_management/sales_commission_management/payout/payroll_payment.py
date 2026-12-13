@@ -252,14 +252,14 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                     for info in (linked or [])
                 } - {None})
                 if _linked_sett_names:
-                    try:
-                        from sales_commission_management.sales_commission_management.payout.supplier_payment import (
-                            lock_commission_settlements,
-                        )
-                    except Exception:
-                        lock_commission_settlements = None
-                    if lock_commission_settlements is not None:
-                        lock_commission_settlements(_linked_sett_names)
+                    # Fail closed: locking is mandatory for shared settlement
+                    # allocation identity. A missing lock helper must abort the
+                    # disbursement rather than silently proceeding unlocked.
+                    from sales_commission_management.sales_commission_management.payout.supplier_payment import (
+                        lock_commission_settlements,
+                    )
+
+                    lock_commission_settlements(_linked_sett_names)
 
                 for info in linked:
                     settlement = info["settlement"]

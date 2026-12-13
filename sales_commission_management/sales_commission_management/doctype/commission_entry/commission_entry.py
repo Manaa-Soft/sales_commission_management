@@ -1946,8 +1946,16 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 )
             )
         # Fail closed when snapshots are present for some linked invoices but
-        # missing for others.
-        if _any_snapshot and any(v is None for v in _snapshots.values()):
+        # missing for others, OR when a mixed-invoice Delivery Note has no
+        # frozen attribution at all (all linked invoices missing snapshots).
+        # The previous guard only rejected partial absence, allowing an
+        # entirely snapshot-less mixed-invoice DN to bypass frozen attribution.
+        _all_missing_snapshots = (
+            (not _any_snapshot) and len(_linked_sis_for_snap) > 1
+        )
+        if (_any_snapshot or _all_missing_snapshots) and any(
+            v is None for v in _snapshots.values()
+        ):
             _missing = [k for k, v in _snapshots.items() if v is None]
             frappe.throw(
                 _("Delivery Note {0}: frozen commission attribution snapshot is "
