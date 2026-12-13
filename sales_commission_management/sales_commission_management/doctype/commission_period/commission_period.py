@@ -157,8 +157,12 @@ class CommissionPeriod(Document):
                             fields=["name", "source_row"],
                         )
                         if item_names_for_invoice:
-                            ce_list = [ce for ce in ce_list if getattr(ce, "source_row", None) in item_names_for_invoice]
-                        if not ce_list:
+                            matched_rows = set(getattr(ce, "source_row", None) for ce in ce_list if getattr(ce, "source_row", None) in item_names_for_invoice)
+                            # One-to-one: every qualifying DN item must have a CE.
+                            if not item_names_for_invoice.issubset(matched_rows):
+                                unprocessed.append(inv.name)
+                                break
+                        elif not ce_list:
                             unprocessed.append(inv.name)
                             break
                 continue
@@ -304,23 +308,28 @@ class CommissionPeriod(Document):
                     },
                     fields=["name"],
                 )
-                # Also include Delivery Note commission entries
-                linked_dns = frappe.get_all(
+                # Also include Delivery Note commission entries (item-level)
+                linked_dni = frappe.get_all(
                     "Delivery Note Item",
                     filters={"against_sales_invoice": rname},
-                    fields=["parent"],
+                    fields=["parent", "name"],
                 )
-                for dn in linked_dns:
+                dn_item_map_local = {}
+                for dni in (linked_dni or []):
+                    dn_item_map_local.setdefault(dni.parent, set()).add(dni.name)
+                for dn_name, item_names in dn_item_map_local.items():
                     dn_ce = frappe.get_all(
                         "Commission Entry",
                         filters={
                             "source_doctype": "Delivery Note",
-                            "source_name": dn.parent,
+                            "source_name": dn_name,
                             "docstatus": ["!=", 2],
                         },
-                        fields=["name"],
+                        fields=["name", "source_row"],
                     )
-                    ce_list.extend(dn_ce)
+                    for ce in dn_ce:
+                        if getattr(ce, "source_row", None) in item_names:
+                            ce_list.append(ce)
 
                 for ce in ce_list:
                     events = frappe.get_all(

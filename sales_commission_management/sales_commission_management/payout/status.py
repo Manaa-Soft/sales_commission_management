@@ -113,6 +113,14 @@ def _sum_events(events, event_type):
             et = e.get("event_type")
         if et != event_type:
             continue
+        # Payroll Accrued events represent payroll calculation, not actual
+        # bank disbursement. Exclude them from actual_paid totals.
+        if event_type == _PAYOUT:
+            ev_level = getattr(e, "evidence_level", None)
+            if ev_level is None and isinstance(e, dict):
+                ev_level = e.get("evidence_level")
+            if ev_level == "Payroll Accrued":
+                continue
         amt = None
         if isinstance(e, dict):
             amt = e.get("commission_amount")
@@ -477,7 +485,7 @@ def calculate_commission_entry_payout_projection(commission_entry, for_update=Tr
         filters={"commission_entry": name, "docstatus": 1},
         fields=[
             "name", "event_type", "commission_amount", "commission_currency",
-            "reversal_of", "recovery_of",
+            "evidence_level", "reversal_of", "recovery_of",
         ],
         order_by="posting_date asc, name asc",
     ) or []
@@ -497,7 +505,11 @@ def calculate_commission_entry_payout_projection(commission_entry, for_update=Tr
         et = e.get("event_type") if isinstance(e, dict) else getattr(e, "event_type", None)
         amt = e.get("commission_amount") if isinstance(e, dict) else getattr(e, "commission_amount", None)
         amt = flt(amt or 0, precision)
+        ev_level = e.get("evidence_level") if isinstance(e, dict) else getattr(e, "evidence_level", None)
         if et == "Payout":
+            # Skip payroll accrual events (not actual disbursement).
+            if ev_level == "Payroll Accrued":
+                continue
             payout_total += amt
         elif et == "Payout Reversal":
             reversal_total += amt

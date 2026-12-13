@@ -6202,7 +6202,12 @@ def replay_payment_allocations_for_delivery_note(doc, method=None):
             fields=["parent"],
         )
         pe_names = set(pr.parent for pr in (payment_refs or []))
-        for pe_name in pe_names:
+        # Sort chronologically to ensure correct incremental attribution.
+        sorted_pe_names = sorted(
+            pe_names,
+            key=lambda n: (frappe.db.get_value("Payment Entry", n, "posting_date") or "", n),
+        )
+        for pe_name in sorted_pe_names:
             try:
                 pe = frappe.get_doc("Payment Entry", pe_name)
                 if pe.docstatus != 1 or pe.payment_type != "Receive":
