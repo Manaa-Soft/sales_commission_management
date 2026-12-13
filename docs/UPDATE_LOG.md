@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### P0 fixes round 19 (2192e02)
+- Payroll lock before calculation: locks acquired before historical reads.
+- Employee-wise disbursement: per-employee allocation via JE Account rows.
+- Attribution module: shared resolver with explicit status enum.
+- Hooks cleanup: removed Salary Slip on_submit hook.
+- All files compile cleanly.
+- Commit: 2192e02
+
+## 2026-12-13
+
 ### P0 fixes round 18 (a9a0127)
 - Payroll currency check: salary slip currency must match company currency.
 - Payroll fail-closed on aggregated rows: multiple employees without employee-wise JE rows rejected.
