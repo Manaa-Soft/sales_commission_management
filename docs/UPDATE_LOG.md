@@ -1,5 +1,22 @@
 ## 2026-12-13
 
+### 20:00 - Implement On Delivery commission generation and earning-event-aware period reconciliation (P0)
+- Added Delivery Note hooks (on_submit: generate_commission_entries, on_cancel: reverse_commission_entries).
+- Updated generate_commission_entries to handle Delivery Note source with linked Sales Invoice plan resolution.
+- Period reconciliation now distinguishes On Invoice / On Payment / On Delivery earning events.
+- On Payment: only requires Commission Entry if invoice is fully paid.
+- On Delivery: only requires Commission Entry if delivered.
+- Mixed earning events: conservative (requires Commission Entry).
+- Commit: 351dce8 (feature/improvment_commission)
+
+### 21:00 - Add payroll-to-commission payout traceability (P0)
+- Added Salary Slip and Payroll Entry hooks.
+- Created payroll_payment.py module: process_salary_slip_for_commission, reverse_salary_slip_payout, handle_payroll_entry_completion.
+- Added 5 fields to Commission Payout Event: salary_slip, payroll_entry, disbursement_date, disbursement_amount, section_payroll.
+- Commit: 904dd84 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 20:00 - Fix collection allocation identity and recovery reference check in period reconciliation
 - Collection check now uses parent/parenttype/parentfield (child table) and payment_reference for exact allocation identity.
 - Recovery check correctly validates Recovery events require recovery_of and Recovery Reversal events require reversal_of.
