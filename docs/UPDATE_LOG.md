@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### 23:30 - Fix payroll_payment per-item processing and period reconciliation
+- payroll_payment.py rewritten for per-settlement-item processing with proper event_key, evidence level, amount, and disbursement amounts.
+- Uses commission_ledger_entry from settlement items (not commission_entry).
+- Cancellation creates Payout Reversal events (not direct cancel).
+- Payroll Entry hook queries Salary Slips by payroll_entry.
+- Period reconciliation: earning-event-aware checks, collection allocation identity, recovery reference validation.
+- Commit: cee08d1 / 835e096 / de549b3 (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 23:00 - Fix Delivery Note frozen attribution and payroll_payment module
 - Delivery Note now loads frozen attribution from linked Sales Invoice (not from DN itself).
 - Plan resolution for Delivery Notes uses linked SI's plan.
