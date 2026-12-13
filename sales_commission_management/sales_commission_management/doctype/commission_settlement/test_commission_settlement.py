@@ -158,11 +158,11 @@ class TestCommissionSettlement(IntegrationTestCase):
         def fake_set_value(doctype, name, update, update_modified=False):
             captured_update.update(update)
 
-        with (
-            patch.object(CommissionSettlement, "_create_settlement_document", return_value=None),
-            patch.object(CommissionSettlement, "_clear_accrued_liability", return_value=None),
-            patch.object(frappe.db, "set_value", side_effect=fake_set_value),
-        ):
+        # Prevent _create_settlement_document and _clear_accrued_liability from running
+        settlement._create_settlement_document = lambda: None
+        settlement._clear_accrued_liability = lambda: None
+
+        with patch.object(frappe.db, "set_value", side_effect=fake_set_value):
             CommissionSettlement.on_submit(settlement)
 
         for field in (
