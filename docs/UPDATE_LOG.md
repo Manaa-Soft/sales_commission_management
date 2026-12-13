@@ -1,5 +1,15 @@
 ## 2026-12-13
 
+### P0 fixes round 5 (bdf441f)
+- Same-day replay: added creation column to locked Payment Entry SELECT.
+- Payroll: implemented reverse_payroll_bank_entry_for_commission for JE cancellation.
+- Payroll: added JE before_cancel hook for reversal.
+- Period reconciliation: per-allocation positive filter, draft CE fix.
+- All files compile cleanly.
+- Commit: bdf441f
+
+## 2026-12-13
+
 ### P0 fixes round 4 (05a5d1c)
 - Same-day replay ordering: composite key (posting_date, creation, name) for deterministic cutoff.
 - Period reconciliation: per-allocation positive filter, removed Payment Entry-wide has_commission flag, draft CE check (docstatus=1).
