@@ -176,6 +176,28 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 # overstating payout.
                 continue
 
+            # Fail closed: if there are multiple salary slips (employees) but
+            # the JE rows do not identify individual employees (no party), we
+            # cannot attribute disbursement per employee. Reject.
+            _distinct_employees = set()
+            for ss in (salary_slips or []):
+                _emp = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
+                if _emp:
+                    _distinct_employees.add(_emp)
+            if len(_distinct_employees) > 1:
+                _has_employee_party = False
+                for row in (getattr(doc, "accounts", None) or []):
+                    if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
+                        if getattr(row, "party_type", None) == "Employee" and getattr(row, "party", None):
+                            _has_employee_party = True
+                            break
+                if not _has_employee_party:
+                    frappe.throw(
+                        _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
+                          "multiple employees but Journal Entry does not identify "
+                          "individual employees.").format(pe_name)
+                    )
+
             # Total payroll net for this Payroll Entry (sum of submitted slips).
             salary_slips = frappe.get_all(
                 "Salary Slip",
@@ -184,7 +206,16 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             )
             total_pe_net = 0.0
             for ss in (salary_slips or []):
-                total_pe_net += flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
+                _ss_net = flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
+                _ss_curr = ss.get("currency") if isinstance(ss, dict) else getattr(ss, "currency", None)
+                # Fail closed: require currency match with company currency.
+                if _ss_curr and company and _ss_curr != frappe.get_cached_value("Company", company, "default_currency"):
+                    frappe.throw(
+                        _("Salary Slip {0} currency ({1}) does not match company currency.").format(
+                            ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None), _ss_curr
+                        )
+                    )
+                total_pe_net += _ss_net
             if total_pe_net <= 0:
                 total_pe_net = 0.0
 
