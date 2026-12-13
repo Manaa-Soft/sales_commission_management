@@ -176,6 +176,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             # Per-employee disbursement tracking.
             current_disbursed_by_employee = {}
             current_pe_disbursed = 0.0
+            current_disbursed_by_employee = {}
             _referencing_rows = []
             for row in (getattr(doc, "accounts", None) or []):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
@@ -190,8 +191,26 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         continue
                     _referencing_rows.append(row)
                     current_pe_disbursed += _d
-                    # Track per-employee.
-                    _emp = _party if _party_type == "Employee" and _party else None
+                    # Track per-employee with validation.
+                    _emp = None
+                    if _party_type == "Employee" and _party:
+                        _valid_employees = {ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None) for ss in (salary_slips or [])}
+                        if _party not in _valid_employees:
+                            frappe.throw(
+                                _("Journal Entry row party {0} does not belong to "
+                                  "the submitted Salary Slips of Payroll Entry {1}.").format(
+                                    _party, pe_name
+                                )
+                            )
+                        _emp = _party
+                    elif len(_distinct_employees) > 1:
+                        frappe.throw(
+                            _("Journal Entry row for Payroll Entry {0} does not "
+                              "identify an individual employee, but multiple "
+                              "employees exist.").format(pe_name)
+                        )
+                    elif len(_distinct_employees) == 1:
+                        _emp = next(iter(_distinct_employees))
                     if _emp:
                         current_disbursed_by_employee[_emp] = current_disbursed_by_employee.get(_emp, 0.0) + _d
                     elif len(_distinct_employees) == 1:
@@ -305,11 +324,19 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         if _d <= 0:
                             continue
                         prior_pe_disbursed += _d
-                        _emp = _party if _party_type == "Employee" and _party else None
-                        if _emp is None and len(_distinct_employees) == 1:
+                        _emp = None
+                        if _party_type == "Employee" and _party:
+                            _valid_employees = {ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None) for ss in (salary_slips or [])}
+                            if _party not in _valid_employees:
+                                continue
+                            _emp = _party
+                        elif len(_distinct_employees) == 1:
                             _emp = next(iter(_distinct_employees))
-                        if _emp:
-                            prior_disbursed_by_employee[_emp] = prior_disbursed_by_employee.get(_emp, 0.0) + _d
+                        else:
+                            continue
+                        if _emp is None:
+                            continue
+                        prior_disbursed_by_employee[_emp] = prior_disbursed_by_employee.get(_emp, 0.0) + _d
 
             if total_pe_net <= 0:
                 # Fail closed: cannot compute disbursement fraction without
