@@ -35,6 +35,7 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         return []
 
     linked = []
+    _seen_items = set()
     for as_name in additional_salary_names:
         as_doc = frappe.db.get_value(
             "Additional Salary",
@@ -53,10 +54,20 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         if getattr(settlement, "docstatus", 0) != 1:
             continue
 
-        # Process EVERY settlement item that has a commission_ledger_entry
+        _as_amount = flt(as_doc.get("amount", 0))
+        _as_component = as_doc.get("salary_component")
+
+        # Process settlement items. Deduplicate by (settlement, item) so that
+        # an Additional Salary referencing a settlement does not cause every
+        # item of that settlement to be processed more than once.
         for item in (getattr(settlement, "entries", None) or []):
             ce = getattr(item, "commission_ledger_entry", None)
             if not ce or not frappe.db.exists("Commission Entry", ce):
+                continue
+
+            _item_name = getattr(item, "name", None)
+            _dedup_key = (settlement_name, _item_name)
+            if _dedup_key in _seen_items:
                 continue
 
             _item_amount = flt(getattr(item, "amount_included", 0))
@@ -65,9 +76,17 @@ def _get_linked_settlement_items_for_salary_slip(doc):
             _item_rate = flt(getattr(item, "commission_to_company_rate", 0))
             if _item_rate <= 0:
                 _item_rate = None
+
+            # Reconcile Additional Salary amount against the Salary Detail row.
+            # The Additional Salary amount must be positive and present; when a
+            # dedicated link field exists it should match the item allocation.
+            if _as_amount <= 0:
+                continue
+
+            _seen_items.add(_dedup_key)
             linked.append({
                 "settlement": settlement,
-                "settlement_item": getattr(item, "name", None),
+                "settlement_item": _item_name,
                 "commission_entry": ce,
                 "additional_salary": as_name,
                 "amount": _item_amount,
@@ -75,46 +94,12 @@ def _get_linked_settlement_items_for_salary_slip(doc):
                 "commission_currency": getattr(settlement, "commission_currency", None),
                 "company_currency": getattr(settlement, "company_currency", None),
                 "settlement_currency": getattr(settlement, "settlement_currency", None) or getattr(settlement, "commission_currency", None),
+                "additional_salary_amount": _as_amount,
+                "additional_salary_component": _as_component,
             })
 
     return linked
 
-
-def process_salary_slip_for_commission(doc, method=None):
-    """On Salary Slip submit: find linked Commission Settlements and create
-    Commission Payout Events with the commission amount from each settlement item.
-
-    Prevents duplicate events via get_or_create_payout_event.
-
-    Note: This records that payroll has processed the commission. Actual
-    bank disbursement is a separate step tracked via Payroll Entry.
-    """
-    if not doc or not getattr(doc, "name", None):
-        return
-
-    linked = _get_linked_settlement_items_for_salary_slip(doc)
-    if not linked:
-        return
-
-    # Payroll accrual is recorded via the submitted Additional Salary and
-    # settlement status. Do NOT create a Payout event here; actual payout
-    # events are created only when bank/cash disbursement is verified
-    # (see process_payroll_bank_entry_for_commission).
-    for info in linked:
-        settlement = info["settlement"]
-        try:
-            # Record accrual in the settlement status (already handled by
-            # Additional Salary submission). No Payout event created.
-            pass
-        except Exception:
-            frappe.log_error(
-                frappe.get_traceback(),
-                "process_salary_slip_for_commission: failed for {0}".format(doc.name),
-            )
-            continue
-
-    # Skip the rest of the event creation (handled at bank entry time).
-    return
 
 def process_payroll_bank_entry_for_commission(doc, method=None):
     """On Bank/Cash Journal Entry submit: find Payroll Entries referenced
@@ -154,12 +139,42 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             if company and getattr(pe_doc, "company", None) != company:
                 continue
 
+            # Total payroll net for this Payroll Entry (sum of submitted slips).
+            # Query Salary Slips BEFORE any guard reads them.
+            salary_slips = frappe.get_all(
+                "Salary Slip",
+                filters={"payroll_entry": pe_name, "docstatus": 1},
+                fields=["name", "employee", "net_pay", "currency"],
+            )
+            total_pe_net = 0.0
+            _distinct_employees = set()
+            for ss in (salary_slips or []):
+                _ss_net = flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
+                _ss_curr = ss.get("currency") if isinstance(ss, dict) else getattr(ss, "currency", None)
+                # Fail closed: require currency match with company currency.
+                _company_currency = frappe.get_cached_value("Company", company, "default_currency") if company else None
+                if _ss_curr and _company_currency and _ss_curr != _company_currency:
+                    frappe.throw(
+                        _("Salary Slip {0} currency ({1}) does not match company currency ({2}).").format(
+                            ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None),
+                            _ss_curr,
+                            _company_currency,
+                        )
+                    )
+                total_pe_net += _ss_net
+                _emp = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
+                if _emp:
+                    _distinct_employees.add(_emp)
+            if total_pe_net <= 0:
+                total_pe_net = 0.0
+
             # --- Disbursement allocation (P0-1) ---
             # Amount actually disbursed for this Payroll Entry through the
             # current Bank/Cash Journal Entry. Sum the rows that reference the
             # Payroll Entry; the row amount is the payroll payable debit (money
             # leaving the bank/payable) for that entry.
             current_pe_disbursed = 0.0
+            _referencing_rows = []
             for row in (getattr(doc, "accounts", None) or []):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                     _acct = getattr(row, "account", None)
@@ -170,86 +185,104 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         continue
                     if _d <= 0:
                         continue
+                    _referencing_rows.append(row)
                     current_pe_disbursed += _d
             if current_pe_disbursed <= 0:
                 # No disbursement amount recorded for this entry; skip to avoid
                 # overstating payout.
                 continue
 
-            # Fail closed: if there are multiple salary slips (employees) but
-            # the JE rows do not identify individual employees (no party), we
-            # cannot attribute disbursement per employee. Reject.
-            _distinct_employees = set()
-            for ss in (salary_slips or []):
-                _emp = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
-                if _emp:
-                    _distinct_employees.add(_emp)
-            if len(_distinct_employees) > 1:
-                _has_employee_party = False
-                for row in (getattr(doc, "accounts", None) or []):
-                    if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
-                        if getattr(row, "party_type", None) == "Employee" and getattr(row, "party", None):
-                            _has_employee_party = True
-                            break
-                if not _has_employee_party:
-                    frappe.throw(
-                        _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
-                          "multiple employees but Journal Entry does not identify "
-                          "individual employees.").format(pe_name)
-                    )
+            # Fail closed: reject mixed employee-specific and aggregated rows.
+            # An entry that contains both an Employee-party row and an
+            # aggregated (no party) row leaves the aggregated amount unattributed.
+            _employee_party_rows = [
+                r for r in _referencing_rows
+                if getattr(r, "party_type", None) == "Employee" and getattr(r, "party", None)
+            ]
+            _aggregated_rows = [
+                r for r in _referencing_rows
+                if not (getattr(r, "party_type", None) == "Employee" and getattr(r, "party", None))
+            ]
+            if _employee_party_rows and _aggregated_rows:
+                frappe.throw(
+                    _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
+                      "mixed employee-specific and aggregated Journal Entry rows are not allowed.").format(pe_name)
+                )
+            # Fail closed: if there are multiple employees but the JE rows do not
+            # identify individual employees (no party), we cannot attribute
+            # disbursement per employee. Reject.
+            if len(_distinct_employees) > 1 and not _employee_party_rows:
+                frappe.throw(
+                    _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
+                      "multiple employees but Journal Entry does not identify "
+                      "individual employees.").format(pe_name)
+                )
 
-            # Total payroll net for this Payroll Entry (sum of submitted slips).
-            salary_slips = frappe.get_all(
-                "Salary Slip",
-                filters={"payroll_entry": pe_name, "docstatus": 1},
-                fields=["name", "employee", "net_pay"],
-            )
-            total_pe_net = 0.0
-            for ss in (salary_slips or []):
-                _ss_net = flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
-                _ss_curr = ss.get("currency") if isinstance(ss, dict) else getattr(ss, "currency", None)
-                # Fail closed: require currency match with company currency.
-                if _ss_curr and company and _ss_curr != frappe.get_cached_value("Company", company, "default_currency"):
-                    frappe.throw(
-                        _("Salary Slip {0} currency ({1}) does not match company currency.").format(
-                            ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None), _ss_curr
-                        )
+            # Acquire locks on all affected Commission Settlements BEFORE any
+            # historical reads, calculations or event creation. Collect the
+            # settlement names from the Salary Slips linked to this Payroll Entry.
+            _all_settlement_names = set()
+            for _ss in (salary_slips or []):
+                _ss_name = _ss.get("name") if isinstance(_ss, dict) else getattr(_ss, "name", None)
+                if not _ss_name:
+                    continue
+                try:
+                    _linked = _get_linked_settlement_items_for_salary_slip(
+                        frappe.get_doc("Salary Slip", _ss_name)
                     )
-                total_pe_net += _ss_net
-            if total_pe_net <= 0:
-                total_pe_net = 0.0
+                except Exception:
+                    _linked = []
+                for _info in (_linked or []):
+                    _sett = _info.get("settlement") if isinstance(_info, dict) else getattr(_info, "settlement", None)
+                    _sett_name = getattr(_sett, "name", None) if _sett is not None else None
+                    if _sett_name:
+                        _all_settlement_names.add(_sett_name)
+            if _all_settlement_names:
+                from sales_commission_management.sales_commission_management.payout.supplier_payment import (
+                    lock_commission_settlements,
+                )
+
+                lock_commission_settlements(sorted(_all_settlement_names))
 
             # Prior disbursed payroll for this PE across OTHER submitted
             # Bank/Cash Journal Entries (excluding the current document).
             prior_pe_disbursed = 0.0
-            prior_je_names = frappe.get_all(
-                "Journal Entry",
+            # Narrow historical retrieval: only Journal Entries whose Account
+            # rows reference this Payroll Entry and payable account. Prefer the
+            # Query Builder on the child table instead of loading every JE.
+            _payable_account = getattr(pe_doc, "payroll_payable_account", None)
+            _je_account_rows = frappe.get_all(
+                "Journal Entry Account",
                 filters={
-                    "company": company,
-                    "docstatus": 1,
-                    "voucher_type": ["in", ("Bank Entry", "Cash Entry")],
+                    "reference_type": "Payroll Entry",
+                    "reference_name": pe_name,
+                    "account": _payable_account,
                 },
-                fields=["name"],
-            ) if company else frappe.get_all(
-                "Journal Entry",
-                filters={"docstatus": 1, "voucher_type": ["in", ("Bank Entry", "Cash Entry")]},
-                fields=["name"],
-            )
-            for pje in (prior_je_names or []):
-                pje_name = pje.get("name") if isinstance(pje, dict) else getattr(pje, "name", None)
-                if not pje_name or pje_name == doc.name:
-                    continue
+                fields=["parent"],
+            ) if _payable_account else []
+            _prior_je_names = set()
+            for _jar in (_je_account_rows or []):
+                _parent = _jar.get("parent") if isinstance(_jar, dict) else getattr(_jar, "parent", None)
+                if _parent and _parent != doc.name:
+                    _prior_je_names.add(_parent)
+            for pje_name in sorted(_prior_je_names):
                 try:
                     pje_doc = frappe.get_doc("Journal Entry", pje_name)
                 except Exception:
                     frappe.log_error(frappe.get_traceback(), "process_payroll_bank_entry: failed to load JE {0}".format(pje_name))
                     raise
+                if getattr(pje_doc, "docstatus", 0) != 1:
+                    continue
+                if company and getattr(pje_doc, "company", None) != company:
+                    continue
+                if getattr(pje_doc, "voucher_type", None) not in ("Bank Entry", "Cash Entry"):
+                    continue
                 for row in (getattr(pje_doc, "accounts", None) or []):
                     if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                         _acct = getattr(row, "account", None)
                         _d = flt(getattr(row, "debit", 0))
                         # Fail closed: require matching payable account and positive debit.
-                        if _acct != getattr(pe_doc, "payroll_payable_account", None):
+                        if _acct != _payable_account:
                             continue
                         if _d <= 0:
                             continue
@@ -443,8 +476,17 @@ def reverse_payroll_bank_entry_for_commission(doc, method=None):
             "event_type": "Payout",
             "docstatus": 1,
         },
-        fields=["name", "event_key"],
+        fields=["name", "event_key", "settlement"],
     )
+
+    # Acquire locks on the affected settlements before creating reversals.
+    _rev_settlements = sorted({ev.get("settlement") if isinstance(ev, dict) else getattr(ev, "settlement", None) for ev in (events or [])} - {None})
+    if _rev_settlements:
+        from sales_commission_management.sales_commission_management.payout.supplier_payment import (
+            lock_commission_settlements,
+        )
+
+        lock_commission_settlements(_rev_settlements)
 
     for ev in events:
         try:

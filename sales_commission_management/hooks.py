@@ -84,9 +84,6 @@ doc_events = {
         ],
         "on_cancel": "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.update_commission_payment_status",
     },
-    "Salary Slip": {
-        "on_submit": "sales_commission_management.sales_commission_management.payout.payroll_payment.process_salary_slip_for_commission",
-    },
 }
 
 scheduler_events = {
