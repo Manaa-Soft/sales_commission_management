@@ -1,5 +1,12 @@
 ## 2026-12-13
 
+### P0 fixes round 27 (afb325c)
+- App-owned currency conversion in supplier_payment (works across ERPNext v15/v16/develop).
+- All files compile cleanly.
+- Commit: afb325c
+
+## 2026-12-13
+
 ### P0 fixes round 26 (e911c5a)
 - supplier_payment passes flt(allocated_amount) to ERPNext helper.
 - All files compile cleanly.
