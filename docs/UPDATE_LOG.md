@@ -1,5 +1,12 @@
 ## 2026-12-13
 
+### 23:30 - Fix period reconciliation and Delivery Note collection integration
+- Collection check: include Delivery Note commission entries (via against_sales_invoice) in payment status update.
+- Period reconciliation: On Payment uses actual Payment Entry allocations, On Delivery checks all qualifying DN items.
+- Commit: bc148cb (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 23:30 - Fix period reconciliation: On Payment uses actual payment allocations, On Delivery checks all qualifying DN items, collection includes DN commission entries
 - On Payment: checks actual Payment Entry allocations (positive allocated amount), not outstanding < grand_total.
 - On Delivery: checks every qualifying Delivery Note item posted in closing period, not just any linked DN.
