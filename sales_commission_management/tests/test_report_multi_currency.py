@@ -17,6 +17,9 @@ from sales_commission_management.sales_commission_management.report.commission_b
 from sales_commission_management.sales_commission_management.report.sales_person_performance.sales_person_performance import (
     get_data as get_sales_person_performance_data,
 )
+from sales_commission_management.sales_commission_management.report.collection_based_commission.collection_based_commission import (
+    get_data as get_collection_based_commission_data,
+)
 
 
 class TestReportMultiCurrency(unittest.TestCase):
@@ -331,6 +334,91 @@ class TestReportMultiCurrency(unittest.TestCase):
         self.assertIsNone(rows[0]["earned_commission_company"])
         self.assertEqual(rows[0]["earned_commission_transaction"], 52)
         self.assertEqual(rows[0]["fx_status"], "Missing FX snapshot")
+
+    def test_collection_based_commission_usd_commission_yer_company(self):
+        """USD commission / YER company: company columns show converted YER, transaction shows USD."""
+        entries = [
+            frappe._dict({
+                "sales_invoice": "SINV-001",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-1",
+                "sales_partner": None,
+                "commission_currency": "USD",
+                "company_currency": "YER",
+                "transaction_currency": "USD",
+                "commission_to_company_rate": 531,
+                "conversion_rate_snapshot": 531,
+                "earned_commission": 52,
+                "collection_eligible_amount": 52,
+                "payable_amount": 52,
+                "paid_amount": 0,
+                "outstanding_amount": 52,
+                "status": "Payable",
+            }),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_collection_based_commission_data({})
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["earned_commission"], 52 * 531)
+        self.assertEqual(row["earned_commission_transaction"], 52)
+        self.assertEqual(row["fx_status"], "Complete")
+
+    def test_collection_based_commission_missing_company_rate(self):
+        """Missing commission-to-company rate: company columns None, FX incomplete."""
+        entries = [
+            frappe._dict({
+                "sales_invoice": "SINV-002",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-2",
+                "sales_partner": None,
+                "commission_currency": "USD",
+                "company_currency": "YER",
+                "transaction_currency": "USD",
+                "commission_to_company_rate": 0,
+                "conversion_rate_snapshot": 531,
+                "earned_commission": 52,
+                "collection_eligible_amount": 52,
+                "payable_amount": 52,
+                "paid_amount": 0,
+                "outstanding_amount": 52,
+                "status": "Payable",
+            }),
+        ]
+
+        def fake_get_list(doctype, *args, **kwargs):
+            if doctype == "Commission Entry":
+                return entries
+            raise AssertionError(f"Unexpected doctype: {doctype}")
+
+        with patch("frappe.get_list", side_effect=fake_get_list):
+            rows = get_collection_based_commission_data({})
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertIsNone(row["earned_commission"])
+        self.assertEqual(row["earned_commission_transaction"], 52)
+        self.assertEqual(row["fx_status"], "Missing FX snapshot")
+
+    def test_collection_based_commission_transaction_columns_disabled(self):
+        """Transaction columns absent when filter not enabled (structural check)."""
+        # This is a column-level check; verify get_columns respects the filter
+        from sales_commission_management.sales_commission_management.report.collection_based_commission.collection_based_commission import get_columns
+
+        cols_default = get_columns({})
+        fieldnames_default = [c.get("fieldname") for c in cols_default]
+        self.assertNotIn("earned_commission_transaction", fieldnames_default)
+
+        cols_txn = get_columns({"add_values_in_transaction_currency": 1})
+        fieldnames_txn = [c.get("fieldname") for c in cols_txn]
+        self.assertIn("earned_commission_transaction", fieldnames_txn)
 
 
 if __name__ == "__main__":
