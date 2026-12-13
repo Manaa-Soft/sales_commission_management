@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### 23:30 - Fix period reconciliation: On Payment uses actual payment allocations, On Delivery checks all qualifying DN items, collection includes DN commission entries
+- On Payment: checks actual Payment Entry allocations (positive allocated amount), not outstanding < grand_total.
+- On Delivery: checks every qualifying Delivery Note item posted in closing period, not just any linked DN.
+- Collection: includes Delivery Note commission entries in the check, not just Sales/POS Invoice entries.
+- Commit: b6f572b (feature/improvment_commission)
+
+## 2026-12-13
+
 ### 23:30 - Fix payroll_payment per-item processing and period reconciliation
 - payroll_payment.py rewritten for per-settlement-item processing with proper event_key, evidence level, amount, and disbursement amounts.
 - Uses commission_ledger_entry from settlement items (not commission_entry).
