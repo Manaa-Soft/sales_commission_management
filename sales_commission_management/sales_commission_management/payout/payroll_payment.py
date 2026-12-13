@@ -217,7 +217,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                             "beneficiary": getattr(settlement, "beneficiary", None) or getattr(settlement, "sales_person", None),
                             "source_doctype": "Journal Entry",
                             "source_name": doc.name,
-                            "source_row": doc.name,
+                            "source_row": info["settlement_item"],
                             "source_currency": comm_currency,
                             "source_amount": flt(amount),
                             "settlement_currency": sett_currency,
@@ -296,7 +296,7 @@ def reverse_payroll_bank_entry_for_commission(doc, method=None):
                 "beneficiary": getattr(orig, "beneficiary", None),
                 "source_doctype": "Journal Entry",
                 "source_name": doc.name,
-                "source_row": doc.name,
+                "source_row": getattr(orig, "source_row", None) or getattr(orig, "settlement_item", None),
                 "source_currency": getattr(orig, "source_currency", None),
                 "source_amount": flt(getattr(orig, "source_amount", 0)),
                 "settlement_currency": getattr(orig, "settlement_currency", None),
@@ -318,3 +318,4 @@ def reverse_payroll_bank_entry_for_commission(doc, method=None):
                 frappe.get_traceback(),
                 "reverse_payroll_bank_entry_for_commission: failed for {0}".format(doc.name),
             )
+            raise

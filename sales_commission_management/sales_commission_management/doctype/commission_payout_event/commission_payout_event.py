@@ -620,7 +620,10 @@ class CommissionPayoutEvent(Document):
             if self.posting_date and getattr(je, "posting_date", None) and str(je.posting_date) != str(self.posting_date):
                 frappe.throw(_("Journal Entry date does not match posting date."))
             # Manual Approved Route enforcement for Journal Entry evidence.
-            if self.settlement:
+            # Payroll Bank Entry evidence uses a separate validation path
+            # that does not require Manual Approved Route settlement.
+            _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
+            if self.settlement and not _is_payroll_bank_entry:
                 sett = frappe.get_doc("Commission Settlement", self.settlement)
                 if getattr(sett, "settlement_method", None) != "Manual Approved Route":
                     frappe.throw(_("Journal Entry manual payout requires a Manual Approved Route settlement."))
