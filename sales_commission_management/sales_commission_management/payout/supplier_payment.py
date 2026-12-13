@@ -280,6 +280,38 @@ def get_supplier_settlement_for_reference(payment_entry, payment_reference):
     return settlement
 
 
+
+def _get_allocated_amount_in_reference_currency(
+    payment_entry, allocated_amount, reference_currency, reference_conversion_rate
+):
+    """Convert Payment Entry allocation to reference transaction currency.
+
+    Mirrors ERPNext Payment Entry conversion behavior without relying on
+    its version-dependent method signature. Works across ERPNext v15, v16
+    and develop.
+    """
+    allocated_amount = flt(allocated_amount)
+    if not _is_finite_positive(allocated_amount):
+        frappe.throw(_("Allocated amount must be positive and finite."))
+
+    party_currency = _get_attr(payment_entry, "party_account_currency", None)
+    if not party_currency or not reference_currency:
+        frappe.throw(_("Missing payment or reference currency."))
+
+    # Same currency: no conversion is necessary.
+    if party_currency == reference_currency:
+        return allocated_amount
+
+    # Normalize the database value before division.
+    exchange_rate = flt(reference_conversion_rate)
+    if not _is_finite_positive(exchange_rate):
+        frappe.throw(
+            _("Purchase Invoice has a missing or invalid conversion rate.")
+        )
+
+    return flt(allocated_amount / exchange_rate, 6)
+
+
 def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     """Resolve all currency amounts for a supplier payment reference.
 
@@ -308,25 +340,21 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     if source_amount <= 0:
         frappe.throw(_("Allocated amount must be positive."))
 
-    # Settlement currency from the linked Purchase Invoice.
-    # Propagate DB/permission errors instead of masking them as "missing".
-    pi_currency = frappe.db.get_value("Purchase Invoice", pi_name, "currency")
-    if not pi_currency:
+    # Settlement currency and conversion rate from the linked Purchase Invoice.
+    pi_details = frappe.db.get_value(
+        "Purchase Invoice", pi_name, ["currency", "conversion_rate"], as_dict=True
+    )
+    if not pi_details or not pi_details.currency:
         frappe.throw(_("Missing settlement (invoice) currency."))
-    settlement_currency = pi_currency
+    settlement_currency = pi_details.currency
 
-    # Settlement amount via ERPNext's conversion helper.
-    try:
-        settlement_amount = payment_entry.get_allocated_amount_in_transaction_currency(
-            flt(_get_attr(payment_reference, "allocated_amount", 0)),
-            "Purchase Invoice",
-            pi_name,
-        )
-    except Exception as exc:
-        frappe.throw(
-            _("Could not resolve settlement amount: {0}").format(str(exc))
-        )
-    settlement_amount = flt(settlement_amount)
+    # Settlement amount via app-owned conversion (works across ERPNext v15/v16/develop).
+    settlement_amount = _get_allocated_amount_in_reference_currency(
+        payment_entry=payment_entry,
+        allocated_amount=source_amount,
+        reference_currency=pi_details.currency,
+        reference_conversion_rate=pi_details.conversion_rate,
+    )
     if settlement_amount <= 0:
         frappe.throw(_("Settlement amount must be positive."))
 
@@ -379,7 +407,7 @@ def resolve_supplier_payment_currencies(payment_entry, payment_reference):
     # Resolve the linked Purchase Invoice's saved conversion_rate first: it is
     # the authoritative rate for that document and must never be silently
     # replaced by a fresh lookup or a stale snapshot.
-    pi_conversion_rate = frappe.db.get_value("Purchase Invoice", pi_name, "conversion_rate")
+    pi_conversion_rate = pi_details.conversion_rate
 
     fx_source_label = None
     settlement_fx_rate = None
