@@ -694,16 +694,14 @@ class CommissionPayoutEvent(Document):
             payable_credit = 0.0
             cash_credit = 0.0
             cash_debit = 0.0
-            _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
-            if not _is_payroll_bank_entry:
-                for row in (je.accounts or []):
-                    acct = getattr(row, "account", None)
-                    debit = flt(getattr(row, "debit", 0))
-                    credit = flt(getattr(row, "credit", 0))
-                    if acct == payable:
-                        payable_debit += debit
-                        payable_credit += credit
-                        party = getattr(row, "party", None)
+            for row in (je.accounts or []):
+                acct = getattr(row, "account", None)
+                debit = flt(getattr(row, "debit", 0))
+                credit = flt(getattr(row, "credit", 0))
+                if acct == payable:
+                    payable_debit += debit
+                    payable_credit += credit
+                    party = getattr(row, "party", None)
                     party_type = getattr(row, "party_type", None)
                     if not party:
                         frappe.throw(_("Commission payable account row must identify the beneficiary."))
