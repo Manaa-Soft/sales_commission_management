@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 8 (0bfca37)
+- Fixed UnboundLocalError for payable in JE validation (payable only referenced inside guard).
+- Fixed indentation in payable_debit/payable_credit loop.
+- All files compile cleanly.
+- Commit: 0bfca37
+
+## 2026-12-13
+
 ### P0 fixes round 7 (c30f23a)
 - Payroll JE validation: skip payable account and cash/bank checks for Payroll Bank Entry.
 - Payroll: fail-closed error handling (re-raise exceptions).
