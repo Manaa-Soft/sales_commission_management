@@ -653,31 +653,33 @@ class CommissionPayoutEvent(Document):
             # The complete voucher is reconciled once in the manual payout
             # workflow against the full allocation set. Only structural checks
             # remain at controller level.
-            from sales_commission_management.sales_commission_management.payout.manual_payment import _resolve_payable_account
-            payable = _resolve_payable_account(self.company)
-            if not payable:
-                frappe.throw(_("Commission payable account does not exist."))
-            _payable_company = frappe.get_cached_value("Account", payable, "company")
-            if not _payable_company:
-                frappe.throw(_("Commission payable account company could not be resolved."))
-            if _payable_company != self.company:
-                frappe.throw(_("Commission payable account does not belong to the company."))
             account_names = [getattr(r, "account", None) for r in (je.accounts or [])]
-            if payable not in account_names:
-                frappe.throw(_("Journal Entry does not include the commission payable account."))
-            has_cash_bank = False
-            for acct in account_names:
-                try:
-                    acct_type = frappe.get_cached_value("Account", acct, "account_type")
-                    acct_company = frappe.get_cached_value("Account", acct, "company")
-                except Exception:
-                    acct_type = None
-                    acct_company = None
-                if self.company and acct_type in ("Cash", "Bank") and acct_company == self.company:
-                    has_cash_bank = True
-                    break
-            if not has_cash_bank:
-                frappe.throw(_("Journal Entry must include a cash or bank account."))
+            _is_payroll_bank_entry = (self.evidence_level == "Payroll Bank Entry")
+            if not _is_payroll_bank_entry:
+                from sales_commission_management.sales_commission_management.payout.manual_payment import _resolve_payable_account
+                payable = _resolve_payable_account(self.company)
+                if not payable:
+                    frappe.throw(_("Commission payable account does not exist."))
+                _payable_company = frappe.get_cached_value("Account", payable, "company")
+                if not _payable_company:
+                    frappe.throw(_("Commission payable account company could not be resolved."))
+                if _payable_company != self.company:
+                    frappe.throw(_("Commission payable account does not belong to the company."))
+                if payable not in account_names:
+                    frappe.throw(_("Journal Entry does not include the commission payable account."))
+                has_cash_bank = False
+                for acct in account_names:
+                    try:
+                        acct_type = frappe.get_cached_value("Account", acct, "account_type")
+                        acct_company = frappe.get_cached_value("Account", acct, "company")
+                    except Exception:
+                        acct_type = None
+                        acct_company = None
+                    if self.company and acct_type in ("Cash", "Bank") and acct_company == self.company:
+                        has_cash_bank = True
+                        break
+                if not has_cash_bank:
+                    frappe.throw(_("Journal Entry must include a cash or bank account."))
             from sales_commission_management.sales_commission_management.payout.manual_payment import (
                 resolve_commission_accounting_beneficiary,
             )

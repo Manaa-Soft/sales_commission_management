@@ -243,6 +243,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                             frappe.get_traceback(),
                             "process_payroll_bank_entry_for_commission: failed for {0}".format(settlement.name),
                         )
+                        raise
         except Exception:
             frappe.log_error(
                 frappe.get_traceback(),
