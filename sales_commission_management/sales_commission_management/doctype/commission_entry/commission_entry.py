@@ -1866,7 +1866,21 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     # Prefer the frozen plan recorded in the invoice attribution snapshot when
     # present, so a later change to the plan's beneficiary type cannot alter
     # the original invoice agreement.
-    _snapshot = _load_invoice_attribution(doc, required=False)
+    # For Delivery Notes, load attribution from the originating Sales Invoice
+    # rather than from the Delivery Note itself.
+    _snapshot_doc = doc
+    if getattr(doc, "doctype", "") == "Delivery Note":
+        _linked_si_for_snap = None
+        for _item in (getattr(doc, "items", None) or []):
+            _linked_si_for_snap = getattr(_item, "against_sales_invoice", None)
+            if _linked_si_for_snap:
+                break
+        if _linked_si_for_snap:
+            try:
+                _snapshot_doc = frappe.get_doc("Sales Invoice", _linked_si_for_snap)
+            except Exception:
+                _snapshot_doc = doc
+    _snapshot = _load_invoice_attribution(_snapshot_doc, required=False)
     _requires_snapshot = (earning_event == "On Payment") or bool(
         _snapshot and _snapshot.get("earning_event") == "On Payment"
     )
