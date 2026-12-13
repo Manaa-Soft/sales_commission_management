@@ -173,20 +173,31 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             # current Bank/Cash Journal Entry. Sum the rows that reference the
             # Payroll Entry; the row amount is the payroll payable debit (money
             # leaving the bank/payable) for that entry.
+            # Per-employee disbursement tracking.
+            current_disbursed_by_employee = {}
             current_pe_disbursed = 0.0
             _referencing_rows = []
             for row in (getattr(doc, "accounts", None) or []):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                     _acct = getattr(row, "account", None)
                     _d = flt(getattr(row, "debit", 0))
+                    _party = getattr(row, "party", None)
+                    _party_type = getattr(row, "party_type", None)
                     # Fail closed: require matching payable account and positive debit.
-                    # Do not accept credit rows as disbursements.
                     if _acct != getattr(pe_doc, "payroll_payable_account", None):
                         continue
                     if _d <= 0:
                         continue
                     _referencing_rows.append(row)
                     current_pe_disbursed += _d
+                    # Track per-employee.
+                    _emp = _party if _party_type == "Employee" and _party else None
+                    if _emp:
+                        current_disbursed_by_employee[_emp] = current_disbursed_by_employee.get(_emp, 0.0) + _d
+                    elif len(_distinct_employees) == 1:
+                        # Aggregated row for single employee.
+                        _emp = next(iter(_distinct_employees))
+                        current_disbursed_by_employee[_emp] = current_disbursed_by_employee.get(_emp, 0.0) + _d
             if current_pe_disbursed <= 0:
                 # No disbursement amount recorded for this entry; skip to avoid
                 # overstating payout.
@@ -251,6 +262,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             # Prior disbursed payroll for this PE across OTHER submitted
             # Bank/Cash Journal Entries (excluding the current document).
             prior_pe_disbursed = 0.0
+            prior_disbursed_by_employee = {}
             # Narrow historical retrieval: only Journal Entries whose Account
             # rows reference this Payroll Entry and payable account. Prefer the
             # Query Builder on the child table instead of loading every JE.
@@ -285,12 +297,19 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                     if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                         _acct = getattr(row, "account", None)
                         _d = flt(getattr(row, "debit", 0))
+                        _party = getattr(row, "party", None)
+                        _party_type = getattr(row, "party_type", None)
                         # Fail closed: require matching payable account and positive debit.
                         if _acct != _payable_account:
                             continue
                         if _d <= 0:
                             continue
                         prior_pe_disbursed += _d
+                        _emp = _party if _party_type == "Employee" and _party else None
+                        if _emp is None and len(_distinct_employees) == 1:
+                            _emp = next(iter(_distinct_employees))
+                        if _emp:
+                            prior_disbursed_by_employee[_emp] = prior_disbursed_by_employee.get(_emp, 0.0) + _d
 
             if total_pe_net <= 0:
                 # Fail closed: cannot compute disbursement fraction without
@@ -299,11 +318,27 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                     _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
                       "total payroll net is zero or unavailable.").format(pe_name)
                 )
-            fraction_before = min(1.0, prior_pe_disbursed / total_pe_net)
-            fraction_after = min(1.0, (prior_pe_disbursed + current_pe_disbursed) / total_pe_net)
-            incremental_fraction = max(0.0, fraction_after - fraction_before)
-            if incremental_fraction <= 0:
-                # Nothing new disbursed relative to prior state.
+            # Per-employee net pay from salary slips.
+            net_pay_by_employee = {}
+            for ss in (salary_slips or []):
+                _emp = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
+                _net = flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
+                if _emp:
+                    net_pay_by_employee[_emp] = net_pay_by_employee.get(_emp, 0.0) + _net
+
+            # Per-employee incremental fraction.
+            fractions_by_employee = {}
+            for _emp, _net in net_pay_by_employee.items():
+                if _net <= 0:
+                    continue
+                _prior = prior_disbursed_by_employee.get(_emp, 0.0)
+                _current = current_disbursed_by_employee.get(_emp, 0.0)
+                _before = min(1.0, _prior / _net)
+                _after = min(1.0, (_prior + _current) / _net)
+                fractions_by_employee[_emp] = max(0.0, _after - _before)
+
+            # If no per-employee fractions computed, skip.
+            if not fractions_by_employee:
                 continue
 
             for ss in salary_slips:
@@ -402,6 +437,21 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         remaining = item_amount - already_paid
                         if remaining <= 0:
                             # Fully paid already; skip.
+                            continue
+
+                        # Determine the employee for this settlement item.
+                        _item_employee = None
+                        for ss in (salary_slips or []):
+                            _ss_name = ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None)
+                            if _ss_name and _ss_name == getattr(info, "salary_slip", None):
+                                _item_employee = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
+                                break
+                        if not _item_employee:
+                            _item_employee = getattr(settlement, "employee", None)
+
+                        # Use per-employee fraction.
+                        incremental_fraction = fractions_by_employee.get(_item_employee, 0.0)
+                        if incremental_fraction <= 0:
                             continue
 
                         # Scale the settlement item amount by the incremental
