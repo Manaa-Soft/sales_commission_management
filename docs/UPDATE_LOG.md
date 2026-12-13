@@ -1,3 +1,12 @@
+## 2026-12-13
+
+### 10:00 - Fix Collection Based Commission transaction-currency conversion and fail-closed FX
+- Transaction columns now use commission_currency -> transaction_currency conversion via convert_between_company_rates (not commission currency directly).
+- Company-currency columns return None (not raw amounts) when FX snapshot is incomplete.
+- Transaction columns also return None when conversion rates are missing.
+- Added fail-closed handling for missing FX snapshots.
+- Commit: dda8789 (feature/improvment_commission)
+
 ## 2026-12-12
 
 ### 17:00 - Add hidden currency columns to all reports for multi-currency rendering
