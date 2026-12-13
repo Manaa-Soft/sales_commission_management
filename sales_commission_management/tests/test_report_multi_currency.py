@@ -408,17 +408,35 @@ class TestReportMultiCurrency(unittest.TestCase):
         self.assertEqual(row["fx_status"], "Missing FX snapshot")
 
     def test_collection_based_commission_transaction_columns_disabled(self):
-        """Transaction columns absent when filter not enabled (structural check)."""
-        # This is a column-level check; verify get_columns respects the filter
+        """Transaction columns are optional and adjacent to their company amounts."""
         from sales_commission_management.sales_commission_management.report.collection_based_commission.collection_based_commission import get_columns
 
         cols_default = get_columns({})
         fieldnames_default = [c.get("fieldname") for c in cols_default]
-        self.assertNotIn("earned_commission_transaction", fieldnames_default)
+        transaction_fields = {
+            "earned_commission_transaction",
+            "collection_eligible_transaction",
+            "payable_transaction",
+            "paid_transaction",
+            "outstanding_transaction",
+        }
+        self.assertTrue(transaction_fields.isdisjoint(fieldnames_default))
 
         cols_txn = get_columns({"add_values_in_transaction_currency": 1})
         fieldnames_txn = [c.get("fieldname") for c in cols_txn]
-        self.assertIn("earned_commission_transaction", fieldnames_txn)
+        adjacent_pairs = [
+            ("earned_commission", "earned_commission_transaction"),
+            ("collection_eligible_amount", "collection_eligible_transaction"),
+            ("payable_amount", "payable_transaction"),
+            ("paid_amount", "paid_transaction"),
+            ("outstanding_amount", "outstanding_transaction"),
+        ]
+        for company_field, transaction_field in adjacent_pairs:
+            self.assertEqual(
+                fieldnames_txn.index(transaction_field),
+                fieldnames_txn.index(company_field) + 1,
+                f"{transaction_field} must appear immediately after {company_field}",
+            )
 
     def test_collection_based_commission_yer_commission_usd_transaction(self):
         """YER commission / YER company / USD transaction: USD 52 transaction value."""
