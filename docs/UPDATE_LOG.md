@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 7 (c30f23a)
+- Payroll JE validation: skip payable account and cash/bank checks for Payroll Bank Entry.
+- Payroll: fail-closed error handling (re-raise exceptions).
+- All files compile cleanly.
+- Commit: c30f23a
+
+## 2026-12-13
+
 ### P0 fixes round 6 (3316ebf)
 - Payroll: source_row now uses settlement_item (not JE name) for controller compatibility.
 - Payroll: added Payroll Bank Entry validation path (no Manual Approved Route requirement).
