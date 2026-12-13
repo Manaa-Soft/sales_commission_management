@@ -1,5 +1,13 @@
 ## 2026-12-13
 
+### P0 fixes round 11 (1daed6e)
+- Restored manual JE validation structure: payable guard without breaking if-else.
+- Payroll Bank Entry skips payable/account/beneficiary checks.
+- All files compile cleanly.
+- Commit: 1daed6e
+
+## 2026-12-13
+
 ### P0 fixes round 10 (43794ee)
 - Removed payable=None that overwrote resolved payable account.
 - Guarded payable_debit loop with _is_payroll_bank_entry check.
