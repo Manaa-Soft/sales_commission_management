@@ -93,10 +93,14 @@ class CommissionPeriod(Document):
                 has_payment = False
                 for per in payment_entries:
                     pe = frappe.get_doc("Payment Entry", per.parent)
-                    if pe.docstatus == 1 and pe.payment_type == "Receive":
-                        for ref in (pe.references or []):
-                            if ref.reference_name == inv.name and flt(ref.allocated_amount) > 0:
-                                has_payment = True
+                    # Only consider payments posted within the closing period.
+                    if period_from <= str(pe.posting_date) <= period_to:
+                        if pe.docstatus == 1 and pe.payment_type == "Receive":
+                            for ref in (pe.references or []):
+                                if ref.reference_name == inv.name and flt(ref.allocated_amount) > 0:
+                                    has_payment = True
+                                    break
+                            if has_payment:
                                 break
                     if has_payment:
                         break
@@ -120,14 +124,17 @@ class CommissionPeriod(Document):
                 # Commission generates on Delivery Note submit.
                 # Check every qualifying Delivery Note item linked to this
                 # invoice that was posted in the closing period.
-                linked_dns = frappe.get_all(
+                linked_dni = frappe.get_all(
                     "Delivery Note Item",
                     filters={
                         "against_sales_invoice": inv.name,
                     },
-                    fields=["parent"],
+                    fields=["parent", "name"],
                 )
-                dn_names = list(set(dn.parent for dn in linked_dns)) if linked_dns else []
+                dn_item_map = {}
+                for dni in (linked_dni or []):
+                    dn_item_map.setdefault(dni.parent, set()).add(dni.name)
+                dn_names = list(dn_item_map.keys())
 
                 # Filter to DNs in the closing period
                 period_dns = []
@@ -137,8 +144,9 @@ class CommissionPeriod(Document):
                         period_dns.append(dn_name)
 
                 if period_dns:
-                    # Check for CE from each qualifying DN
+                    # Check for CE from each qualifying DN item (item-level)
                     for dn_name in period_dns:
+                        item_names_for_invoice = dn_item_map.get(dn_name, set())
                         ce_list = frappe.get_all(
                             "Commission Entry",
                             filters={
@@ -146,8 +154,10 @@ class CommissionPeriod(Document):
                                 "source_name": dn_name,
                                 "docstatus": ["!=", 2],
                             },
-                            fields=["name"],
+                            fields=["name", "source_row"],
                         )
+                        if item_names_for_invoice:
+                            ce_list = [ce for ce in ce_list if getattr(ce, "source_row", None) in item_names_for_invoice]
                         if not ce_list:
                             unprocessed.append(inv.name)
                             break
@@ -278,6 +288,8 @@ class CommissionPeriod(Document):
                     break
 
             if not has_commission:
+                # No commission entry exists for an eligible allocation; flag it.
+                unprocessed_collections.append(pe.name)
                 continue
 
             # Check that each commission entry has a collection event for this

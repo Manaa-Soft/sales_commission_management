@@ -4750,13 +4750,17 @@ def update_commission_payment_status(
 
         # Also include Delivery Note commission entries linked to this invoice.
         if rdt == "Sales Invoice":
-            linked_dns = frappe.get_all(
+            linked_dni = frappe.get_all(
                 "Delivery Note Item",
                 filters={"against_sales_invoice": invoice},
-                fields=["parent"],
+                fields=["parent", "name"],
             )
-            dn_names = list(set(dn.parent for dn in linked_dns)) if linked_dns else []
+            dn_item_map = {}
+            for dni in (linked_dni or []):
+                dn_item_map.setdefault(dni.parent, set()).add(dni.name)
+            dn_names = list(dn_item_map.keys())
             for dn_name in dn_names:
+                item_names_for_invoice = dn_item_map.get(dn_name, set())
                 dn_entries = frappe.get_all(
                     "Commission Entry",
                     filters={"source_doctype": "Delivery Note", "source_name": dn_name, "docstatus": 1},
@@ -4772,11 +4776,19 @@ def update_commission_payment_status(
                         "settlement_status",
                         "commission_currency",
                         "company_currency",
+                        "source_row",
                     ],
                 )
+                filtered_entries = []
+                for de in dn_entries:
+                    if item_names_for_invoice and getattr(de, "source_row", None):
+                        if de.source_row in item_names_for_invoice:
+                            filtered_entries.append(de)
+                    else:
+                        filtered_entries.append(de)
                 # Avoid duplicates
                 existing_names = {e.name for e in entries}
-                for de in dn_entries:
+                for de in filtered_entries:
                     if de.name not in existing_names:
                         entries.append(de)
 
@@ -6159,3 +6171,54 @@ get_ambiguous_attribution_audit = audit_ambiguous_attribution_snapshots
 list_ambiguous_attribution_snapshots = audit_ambiguous_attribution_snapshots
 audit_ambiguous_legacy_snapshots = audit_ambiguous_attribution_snapshots
 
+def replay_payment_allocations_for_delivery_note(doc, method=None):
+    """After a Delivery Note is submitted and commission entries are created,
+    replay any earlier Payment Entry allocations that referenced the
+    originating Sales Invoice. This ensures that prepayments made before
+    delivery unlock collection eligibility on the newly created commission
+    entries.
+    """
+    if not doc or not getattr(doc, "name", None):
+        return
+    if getattr(doc, "doctype", "") != "Delivery Note":
+        return
+
+    originating_invoices = set()
+    for item in (getattr(doc, "items", None) or []):
+        si = getattr(item, "against_sales_invoice", None)
+        if si:
+            originating_invoices.add(si)
+
+    if not originating_invoices:
+        return
+
+    for invoice in originating_invoices:
+        payment_refs = frappe.get_all(
+            "Payment Entry Reference",
+            filters={
+                "reference_doctype": "Sales Invoice",
+                "reference_name": invoice,
+            },
+            fields=["parent"],
+        )
+        pe_names = set(pr.parent for pr in (payment_refs or []))
+        for pe_name in pe_names:
+            try:
+                pe = frappe.get_doc("Payment Entry", pe_name)
+                if pe.docstatus != 1 or pe.payment_type != "Receive":
+                    continue
+                has_positive = False
+                for ref in (pe.references or []):
+                    if ref.reference_name == invoice and flt(ref.allocated_amount) > 0:
+                        has_positive = True
+                        break
+                if not has_positive:
+                    continue
+                update_commission_payment_status(
+                    pe, method=None, extra_invoices={invoice}, emit_collection_events=True
+                )
+            except Exception:
+                frappe.log_error(
+                    frappe.get_traceback(),
+                    "replay_payment_allocations_for_delivery_note: failed for {0}".format(pe_name),
+                )

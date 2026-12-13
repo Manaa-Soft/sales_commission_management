@@ -59,13 +59,19 @@ def _get_linked_settlement_items_for_salary_slip(doc):
             if not ce or not frappe.db.exists("Commission Entry", ce):
                 continue
 
+            _item_amount = flt(getattr(item, "amount_included", 0))
+            if _item_amount <= 0:
+                continue
+            _item_rate = flt(getattr(item, "commission_to_company_rate", 0))
+            if _item_rate <= 0:
+                _item_rate = None
             linked.append({
                 "settlement": settlement,
                 "settlement_item": getattr(item, "name", None),
                 "commission_entry": ce,
                 "additional_salary": as_name,
-                "amount": flt(getattr(item, "amount_included", 0)) or flt(as_doc.get("amount", 0)),
-                "commission_to_company_rate": flt(getattr(item, "commission_to_company_rate", 0)) or 1.0,
+                "amount": _item_amount,
+                "commission_to_company_rate": _item_rate,
                 "commission_currency": getattr(settlement, "commission_currency", None),
                 "company_currency": getattr(settlement, "company_currency", None),
                 "settlement_currency": getattr(settlement, "settlement_currency", None) or getattr(settlement, "commission_currency", None),
@@ -110,11 +116,15 @@ def process_salary_slip_for_commission(doc, method=None):
             comp_currency = info["company_currency"]
             sett_currency = info["settlement_currency"]
 
+            # Fail closed: require a valid commission-to-company rate.
+            if flt(rate) <= 0:
+                rate = None
+
             event_data = {
                 "event_key": event_key,
                 "event_type": "Payout",
                 "posting_date": getattr(doc, "posting_date", None) or nowdate(),
-                "evidence_level": "Payroll Bank Entry",
+                "evidence_level": "Payroll Accrued",
                 "settlement": settlement.name,
                 "settlement_item": info["settlement_item"],
                 "commission_entry": info["commission_entry"],
@@ -131,7 +141,7 @@ def process_salary_slip_for_commission(doc, method=None):
                 "commission_currency": comm_currency,
                 "commission_amount": flt(amount),
                 "company_currency": comp_currency,
-                "company_amount": flt(amount) * flt(rate or 1),
+                "company_amount": (flt(amount) * flt(rate)) if rate else None,
                 "salary_slip": doc.name,
                 "disbursement_date": getattr(doc, "posting_date", None) or nowdate(),
                 "disbursement_amount": flt(amount),
@@ -242,8 +252,8 @@ def reverse_salary_slip_payout(doc, method=None):
 
 def handle_payroll_entry_completion(doc, method=None):
     """On Payroll Entry submit: update linked payout events with payroll
-    entry reference. This records that payroll was processed, but does not
-    by itself prove bank disbursement.
+    entry reference and upgrade evidence level only when a verified
+    bank/cash Journal Entry is linked to the Payroll Entry.
     """
     if not doc or not getattr(doc, "name", None):
         return
@@ -261,13 +271,25 @@ def handle_payroll_entry_completion(doc, method=None):
 
     for ss in salary_slips:
         try:
+            # Check for a linked submitted bank/cash Journal Entry.
+            bank_entry = frappe.db.get_value(
+                "Journal Entry Account",
+                {"reference_type": "Payroll Entry", "reference_name": doc.name},
+                "parent",
+            )
+            evidence_level = "Payroll Accrued"
+            if bank_entry:
+                je_status = frappe.db.get_value("Journal Entry", bank_entry, "docstatus")
+                voucher_type = frappe.db.get_value("Journal Entry", bank_entry, "voucher_type")
+                if je_status == 1 and voucher_type in ("Bank Entry", "Cash Entry"):
+                    evidence_level = "Payroll Bank Entry"
             frappe.db.sql(
                 """
                 UPDATE `tabCommission Payout Event`
-                SET payroll_entry = %s, disbursement_date = %s
+                SET payroll_entry = %s, disbursement_date = %s, evidence_level = %s
                 WHERE source_doctype = 'Salary Slip' AND source_name = %s
                 """,
-                (doc.name, getattr(doc, "posting_date", None), ss.name),
+                (doc.name, getattr(doc, "posting_date", None), evidence_level, ss.name),
             )
         except Exception:
             frappe.log_error(

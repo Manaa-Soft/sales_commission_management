@@ -46,6 +46,7 @@ doc_events = {
     "Delivery Note": {
         "on_submit": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.replay_payment_allocations_for_delivery_note",
         ],
         "on_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
