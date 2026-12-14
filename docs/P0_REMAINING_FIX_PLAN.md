@@ -100,8 +100,8 @@ et_pay or live plan for post-cutover historical docs.
 - [x] Plan document created.
 - [x] Step 1 (core): HRMS payable adapter + payroll denominator/withheld-scope wiring + adapter unit test skeleton (bench verification pending).
 - [~] Step 1 payroll denominator + withholding (core + correction applied: JE-linkage withheld classification, schema tightening, tests updated; bench/HRMS integration tests pending).
-- [~] Step 2 Additional Salary exact allocation (core implemented: allocation doctype + Stage A/Stage B + reconciliation; bench tests pending).
-- [ ] Step 3 payroll tests/hardening.
+- [~] Step 2 Additional Salary exact allocation (core implemented; real Salary Slip + JE lifecycles and T1-T4 separate-transaction MariaDB concurrency pass on manaa-soft develop bench; v15/v16 matrix still pending under Step 1/Step 7).
+- [x] Step 3 payroll tests/hardening (develop scope: adapter/JE-party/fraction regression pins + locking-read hardening for cancel-guard, already-paid netting, and reversal re-query; bench modules 18+25+9 OK and T1-T4 concurrency PASS. v15/v16 CI matrix remains Step 7).
 - [ ] Step 4 plan versioning + resolver hardening.
 - [ ] Step 5 DN per-item generation.
 - [ ] Step 6 period reconciliation integration.

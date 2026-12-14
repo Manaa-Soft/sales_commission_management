@@ -330,3 +330,129 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
              patch.object(hrms_payroll_adapter.frappe, "get_cached_value", return_value="YER"):
             with self.assertRaises(frappe.ValidationError):
                 hrms_payroll_adapter.get_hrms_payable_by_employee(pe, for_withheld_salaries=False, salary_slip_names=["SS-1"])
+
+
+class TestHRMSPayrollAdapterStep3(unittest.TestCase):
+    """Step 3 pins: deduction-side inclusion rules, ambiguity, currency, loan gating."""
+
+    def _run_payable(self, slips, details, statistical=(), installed=("hrms",), missing_cols=(), scope_names=None):
+        pe = SimpleNamespace(name="PE-1", company="C1", start_date="2026-01-01", end_date="2026-01-31")
+
+        def fake_has_column(doctype, fieldname):
+            if (doctype, fieldname) in missing_cols:
+                return False
+            cols = {
+                "Salary Slip": {"employee", "payroll_entry", "docstatus", "start_date", "end_date", "status", "currency", "total_loan_repayment", "salary_structure", "salary_withholding_cycle"},
+                "Salary Detail": {"salary_component", "amount", "parentfield", "parent", "do_not_include_in_total", "do_not_include_in_accounts"},
+                "Salary Component": {"statistical_component"},
+            }
+            return fieldname in cols.get(doctype, set())
+
+        def fake_get_value(doctype, name, fieldname=None, **kwargs):
+            if doctype == "Salary Component" and fieldname == "statistical_component":
+                return 1 if name in statistical else 0
+            if doctype == "Company":
+                return "YER"
+            return None
+
+        component_names = {d.get("salary_component") for d in details} | set(statistical)
+
+        def fake_exists(doctype, name=None):
+            if doctype == "Salary Component":
+                return name in component_names
+            return False
+
+        def fake_get_all(doctype, filters=None, fields=None, pluck=None):
+            if doctype == "Salary Slip":
+                return slips
+            if doctype == "Salary Detail":
+                return details
+            return []
+
+        if scope_names is None:
+            scope_names = [s["name"] for s in slips]
+
+        with patch.object(hrms_payroll_adapter, "_has_column", side_effect=fake_has_column), \
+             patch.object(hrms_payroll_adapter.frappe.db, "get_value", side_effect=fake_get_value), \
+             patch.object(hrms_payroll_adapter.frappe.db, "exists", side_effect=fake_exists), \
+             patch.object(hrms_payroll_adapter.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(hrms_payroll_adapter.frappe, "get_cached_value", return_value="YER"), \
+             patch.object(hrms_payroll_adapter.frappe, "get_installed_apps", return_value=list(installed)):
+            return hrms_payroll_adapter.get_hrms_payable_by_employee(
+                pe, for_withheld_salaries=False, salary_slip_names=list(scope_names)
+            )
+
+    def _slip(self, name="SS-1", employee="EMP-1", currency="YER", loan=0):
+        return {
+            "name": name,
+            "employee": employee,
+            "currency": currency,
+            "status": "Submitted",
+            "salary_structure": "SS",
+            "total_loan_repayment": loan,
+            "salary_withholding_cycle": None,
+        }
+
+    def _detail(self, parentfield, component, amount, total_flag=0, accounts_flag=0, parent="SS-1"):
+        return {
+            "parent": parent,
+            "parentfield": parentfield,
+            "salary_component": component,
+            "amount": amount,
+            "do_not_include_in_total": total_flag,
+            "do_not_include_in_accounts": accounts_flag,
+        }
+
+    def test_deduction_inclusion_and_statistical_rules(self):
+        slips = [self._slip()]
+        details = [
+            self._detail("earnings", "Basic", 1000),
+            self._detail("deductions", "TaxStat", 200),
+            self._detail("deductions", "BenefitDed", 300, total_flag=1, accounts_flag=1),
+            self._detail("deductions", "AcctDed", 50, total_flag=1, accounts_flag=0),
+        ]
+        res = self._run_payable(slips, details, statistical=("TaxStat",))
+        # 1000 - 50 (statistical and fully-excluded deductions do not count).
+        self.assertAlmostEqual(res["by_employee"]["EMP-1"]["expected_payable"], 950.0, places=6)
+
+    def test_multiple_slips_same_employee_fails_closed(self):
+        slips = [self._slip("SS-1"), self._slip("SS-2")]
+        details = [self._detail("earnings", "Basic", 1000, parent="SS-1")]
+        with self.assertRaises(frappe.ValidationError):
+            self._run_payable(slips, details)
+
+    def test_slip_currency_mismatch_fails_closed(self):
+        slips = [self._slip(currency="USD")]
+        details = [self._detail("earnings", "Basic", 1000)]
+        with self.assertRaises(frappe.ValidationError):
+            self._run_payable(slips, details)
+
+    def test_missing_inclusion_flag_fields_fails_closed(self):
+        slips = [self._slip()]
+        details = [self._detail("earnings", "Basic", 1000)]
+        with self.assertRaises(frappe.ValidationError):
+            self._run_payable(
+                slips, details, missing_cols={("Salary Detail", "do_not_include_in_total")}
+            )
+
+    def test_loan_repayment_ignored_when_lending_not_installed(self):
+        slips = [self._slip(loan=500)]
+        details = [self._detail("earnings", "Basic", 1000)]
+        res = self._run_payable(slips, details, installed=("hrms",))
+        self.assertAlmostEqual(res["by_employee"]["EMP-1"]["expected_payable"], 1000.0, places=6)
+        self.assertAlmostEqual(res["by_employee"]["EMP-1"]["total_loan_repayment"], 0.0, places=6)
+
+    def test_scope_names_missing_slip_fails_closed(self):
+        slips = [self._slip()]
+        details = [self._detail("earnings", "Basic", 1000)]
+        with self.assertRaises(frappe.ValidationError):
+            self._run_payable(slips, details, scope_names=["SS-MISSING"])
+
+    def test_negative_expected_payable_returned_at_adapter_level(self):
+        slips = [self._slip()]
+        details = [
+            self._detail("earnings", "Basic", 100),
+            self._detail("deductions", "Tax", 250),
+        ]
+        res = self._run_payable(slips, details)
+        self.assertAlmostEqual(res["by_employee"]["EMP-1"]["expected_payable"], -150.0, places=6)

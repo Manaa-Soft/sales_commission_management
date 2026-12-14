@@ -374,12 +374,19 @@ def release_salary_slip_commission_allocations(doc, method=None):
     )
     if not alloc_names:
         return
-    # Lock and validate.
+    # Lock and validate. Locking reads (FOR UPDATE) are deliberate: plain
+    # SELECTs run under the transaction's REPEATABLE READ snapshot and can
+    # miss a payout event committed by a concurrent transaction while this
+    # transaction waited for the allocation lock (payout-vs-cancel race).
+    # FOR UPDATE reads observe the latest committed state. Allocation rows
+    # are locked in the same deterministic order used by bank-entry
+    # processing to avoid lock-ordering deadlocks.
     allocs = frappe.db.sql(
         """
         SELECT name, commission_settlement, settlement_item, additional_salary, salary_slip, salary_detail
         FROM `tabCommission Salary Allocation`
         WHERE salary_slip = %s
+        ORDER BY allocation_sequence asc, creation asc, name asc
         FOR UPDATE
         """,
         (doc.name,),
@@ -387,15 +394,17 @@ def release_salary_slip_commission_allocations(doc, method=None):
     )
     for alloc in allocs:
         # Fail closed if any paid payout event exists for this settlement item.
-        paid_exists = frappe.db.exists(
-            "Commission Payout Event",
-            {
-                "settlement": alloc.get("commission_settlement"),
-                "settlement_item": alloc.get("settlement_item"),
-                "event_type": "Payout",
-            },
+        paid_rows = frappe.db.sql(
+            """
+            SELECT name
+            FROM `tabCommission Payout Event`
+            WHERE settlement = %s AND settlement_item = %s AND event_type = 'Payout'
+            FOR UPDATE
+            """,
+            (alloc.get("commission_settlement"), alloc.get("settlement_item")),
+            as_dict=True,
         )
-        if paid_exists:
+        if paid_rows:
             frappe.throw(
                 _("Cannot release commission allocation {0}: payout event already exists for settlement item {1}. Use reversal flow.").format(
                     alloc.get("name"), alloc.get("settlement_item")
@@ -458,6 +467,72 @@ def _resolve_payroll_je_party(pe_name, row, salary_slips, distinct_employees):
             pe_name, _party_type, _party
         )
     )
+
+
+def _compute_incremental_fractions_by_employee(
+    expected_payable_by_employee,
+    prior_disbursed_by_employee,
+    current_disbursed_by_employee,
+    *,
+    payroll_entry_name=None,
+):
+    """Per-employee incremental disbursement fractions.
+
+    F_e = min(1, (P_before,e + P_current,e) / N_e) - min(1, P_before,e / N_e),
+    clamped to [0, 1], where N_e is the HRMS bank-entry payable for the
+    employee. N_e <= 0 fails closed only when the employee has actual
+    disbursement in this Payroll Entry (prior or current); unrelated
+    zero-payable employees are skipped.
+    """
+    fractions = {}
+    for _emp, _net in (expected_payable_by_employee or {}).items():
+        _net = flt(_net)
+        if _net <= 0:
+            if flt((current_disbursed_by_employee or {}).get(_emp, 0.0)) > 0 or flt(
+                (prior_disbursed_by_employee or {}).get(_emp, 0.0)
+            ) > 0:
+                frappe.throw(
+                    _("Cannot reconcile payroll disbursement for employee {0} in Payroll Entry {1}: "
+                      "HRMS expected payable is zero or unavailable.").format(_emp, payroll_entry_name)
+                )
+            continue
+        _prior = flt((prior_disbursed_by_employee or {}).get(_emp, 0.0))
+        _current = flt((current_disbursed_by_employee or {}).get(_emp, 0.0))
+        _before = min(1.0, _prior / _net)
+        _after = min(1.0, (_prior + _current) / _net)
+        fractions[_emp] = max(0.0, _after - _before)
+    return fractions
+
+
+def _get_net_paid_commission_amount(settlement_name, settlement_item):
+    """Net submitted Payout minus Payout Reversal amount (commission currency).
+
+    Uses a locking (FOR UPDATE) read so that, once the caller holds the
+    settlement/allocation locks, this observes the latest committed payout
+    events rather than a stale REPEATABLE READ snapshot (same pattern as
+    supplier_payment._previously_paid_for_item). Negative nets (reversal
+    inconsistency) are clamped to zero, preserving prior payroll behavior.
+    """
+    rows = frappe.db.sql(
+        """
+        SELECT event_type, commission_amount
+        FROM `tabCommission Payout Event`
+        WHERE settlement = %s AND settlement_item = %s AND docstatus = 1
+          AND event_type IN ('Payout', 'Payout Reversal')
+        FOR UPDATE
+        """,
+        (settlement_name, settlement_item),
+        as_dict=True,
+    )
+    paid = 0.0
+    for row in (rows or []):
+        event_type = row.get("event_type") if isinstance(row, dict) else getattr(row, "event_type", None)
+        amount = flt(row.get("commission_amount") if isinstance(row, dict) else getattr(row, "commission_amount", 0))
+        if event_type == "Payout":
+            paid += amount
+        elif event_type == "Payout Reversal":
+            paid -= amount
+    return max(0.0, paid)
 
 
 def process_payroll_bank_entry_for_commission(doc, method=None):
@@ -722,24 +797,12 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 )
 
             # Per-employee incremental fraction.
-            fractions_by_employee = {}
-            for _emp, _net in expected_payable_by_employee.items():
-                _net = flt(_net)
-                if _net <= 0:
-                    # Only fail closed when this employee is actually affected by
-                    # current disbursement/allocation context; unrelated zero-payable
-                    # employees should not block the whole PE.
-                    if flt(current_disbursed_by_employee.get(_emp, 0.0)) > 0 or flt(prior_disbursed_by_employee.get(_emp, 0.0)) > 0:
-                        frappe.throw(
-                            _("Cannot reconcile payroll disbursement for employee {0} in Payroll Entry {1}: "
-                              "HRMS expected payable is zero or unavailable.").format(_emp, pe_name)
-                        )
-                    continue
-                _prior = flt(prior_disbursed_by_employee.get(_emp, 0.0))
-                _current = flt(current_disbursed_by_employee.get(_emp, 0.0))
-                _before = min(1.0, _prior / _net)
-                _after = min(1.0, (_prior + _current) / _net)
-                fractions_by_employee[_emp] = max(0.0, _after - _before)
+            fractions_by_employee = _compute_incremental_fractions_by_employee(
+                expected_payable_by_employee,
+                prior_disbursed_by_employee,
+                current_disbursed_by_employee,
+                payroll_entry_name=pe_name,
+            )
 
             # If no per-employee fractions computed, skip.
             if not fractions_by_employee:
@@ -789,37 +852,12 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
 
                         # Cumulative allocation / overpayment protection:
                         # net paid = submitted Payouts - submitted Payout Reversals.
-                        already_paid = 0.0
-                        prior_payouts = frappe.get_all(
-                            "Commission Payout Event",
-                            filters={
-                                "settlement": settlement.name,
-                                "settlement_item": info["settlement_item"],
-                                "event_type": "Payout",
-                                "docstatus": 1,
-                            },
-                            fields=["name", "commission_amount"],
+                        # Locking read: settlement/allocation locks are already
+                        # held, so this observes payouts committed by concurrent
+                        # transactions that waited on those locks.
+                        already_paid = _get_net_paid_commission_amount(
+                            settlement.name, info["settlement_item"]
                         )
-                        for pev in (prior_payouts or []):
-                            already_paid += flt(
-                                pev.get("commission_amount") if isinstance(pev, dict) else getattr(pev, "commission_amount", 0)
-                            )
-                        prior_reversals = frappe.get_all(
-                            "Commission Payout Event",
-                            filters={
-                                "settlement": settlement.name,
-                                "settlement_item": info["settlement_item"],
-                                "event_type": "Payout Reversal",
-                                "docstatus": 1,
-                            },
-                            fields=["commission_amount", "reversal_of"],
-                        )
-                        for rev in (prior_reversals or []):
-                            already_paid -= flt(
-                                rev.get("commission_amount") if isinstance(rev, dict) else getattr(rev, "commission_amount", 0)
-                            )
-                        if already_paid < 0:
-                            already_paid = 0.0
                         remaining = item_amount - already_paid
                         if remaining <= 0:
                             # Fully paid already; skip.
@@ -938,11 +976,25 @@ def reverse_payroll_bank_entry_for_commission(doc, method=None):
         lock_commission_settlements(_rev_settlements)
 
     # 3. Re-query the submitted Payout events after locking so that any
-    # concurrent change is observed under the lock.
-    events = frappe.get_all(
-        "Commission Payout Event",
-        filters=_event_filters,
-        fields=["name", "event_key", "settlement"],
+    # concurrent change is observed under the lock. This must be a locking
+    # (FOR UPDATE) read: a plain SELECT would reuse the transaction snapshot
+    # from before the settlement lock was acquired and could miss events
+    # committed while waiting for that lock, defeating the consistency
+    # check in step 4.
+    events = frappe.db.sql(
+        """
+        SELECT name, event_key, settlement
+        FROM `tabCommission Payout Event`
+        WHERE source_doctype = %s AND source_name = %s AND event_type = %s AND docstatus = %s
+        FOR UPDATE
+        """,
+        (
+            _event_filters["source_doctype"],
+            _event_filters["source_name"],
+            _event_filters["event_type"],
+            _event_filters["docstatus"],
+        ),
+        as_dict=True,
     )
 
     # 4. Validate that the re-queried events are consistent with the lock.

@@ -123,28 +123,46 @@ class TestSalaryAllocationMapping(unittest.TestCase):
             with self.assertRaises(frappe.ValidationError):
                 payroll_payment.reserve_salary_slip_commission_allocations(slip)
 
+    def _release_sql(self, allocs, payout_rows):
+        captured = []
+
+        def fake_sql(query, params=None, **kwargs):
+            captured.append((query, params))
+            if "tabCommission Payout Event" in query:
+                return payout_rows
+            return allocs
+
+        return fake_sql, captured
+
     def test_release_blocked_when_paid_payout_event_exists(self):
+        # Step 3: payout-exists check must be a locking (FOR UPDATE) read so a
+        # payout committed by a concurrent transaction while this transaction
+        # waited on the allocation lock is observed (no stale snapshot miss).
         slip = SimpleNamespace(name="SS-1")
         allocs = [{"name": "CSA-1", "commission_settlement": "CS-1", "settlement_item": "ROW-1", "additional_salary": "AS-1", "salary_slip": "SS-1", "salary_detail": "SD-1"}]
-        def fake_exists(doctype, filters=None):
-            if doctype == "Commission Payout Event":
-                assert filters["event_type"] == "Payout"
-                assert filters["settlement"] == "CS-1"
-                assert filters["settlement_item"] == "ROW-1"
-                return True
-            return False
+        fake_sql, captured = self._release_sql(allocs, [{"name": "CPE-1"}])
         with patch.object(payroll_payment.frappe, "get_all", return_value=["CSA-1"]), \
-             patch.object(payroll_payment.frappe.db, "sql", return_value=allocs), \
-             patch.object(payroll_payment.frappe.db, "exists", side_effect=fake_exists):
+             patch.object(payroll_payment.frappe.db, "sql", side_effect=fake_sql):
             with self.assertRaises(frappe.ValidationError):
                 payroll_payment.release_salary_slip_commission_allocations(slip)
+        payout_queries = [(q, p) for q, p in captured if "tabCommission Payout Event" in q]
+        self.assertTrue(payout_queries, "release must check payout events via a locking read")
+        self.assertTrue(all("FOR UPDATE" in q for q, _ in payout_queries))
+        self.assertTrue(any("Payout" in q and "CS-1" in p and "ROW-1" in p for q, p in payout_queries))
+        alloc_queries = [q for q, _ in captured if "tabCommission Salary Allocation" in q]
+        self.assertTrue(alloc_queries)
+        self.assertIn("ORDER BY", alloc_queries[0])
+        self.assertIn("FOR UPDATE", alloc_queries[0])
 
     def test_release_clears_when_no_paid_payout_event(self):
         slip = SimpleNamespace(name="SS-1")
         allocs = [{"name": "CSA-1", "commission_settlement": "CS-1", "settlement_item": "ROW-1", "additional_salary": "AS-1", "salary_slip": "SS-1", "salary_detail": "SD-1"}]
+        fake_sql, captured = self._release_sql(allocs, [])
         with patch.object(payroll_payment.frappe, "get_all", return_value=["CSA-1"]), \
-             patch.object(payroll_payment.frappe.db, "sql", return_value=allocs), \
-             patch.object(payroll_payment.frappe.db, "exists", return_value=False), \
+             patch.object(payroll_payment.frappe.db, "sql", side_effect=fake_sql), \
              patch.object(payroll_payment.frappe.db, "set_value") as set_value:
             payroll_payment.release_salary_slip_commission_allocations(slip)
         self.assertEqual(set_value.call_args.args[2]["status"], "Allocated")
+        payout_queries = [q for q, _ in captured if "tabCommission Payout Event" in q]
+        self.assertTrue(payout_queries)
+        self.assertTrue(all("FOR UPDATE" in q for q in payout_queries))
