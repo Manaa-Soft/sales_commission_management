@@ -94,15 +94,15 @@ class TestCommissionSettlement(IntegrationTestCase):
         )
 
     def test_additional_salary_is_created_as_non_overwrite_earning(self):
-        settlement = frappe._dict(
-            employee="HR-EMP-TEST",
-            company="Test Company",
-            commission_currency="YER",
-            total_payable=19985.13,
-            period_from="2026-12-01",
-            period_to="2026-12-31",
-            name="CS-TEST-COMPONENT",
-        )
+        settlement = CommissionSettlement.__new__(CommissionSettlement)
+        settlement.employee = "HR-EMP-TEST"
+        settlement.company = "Test Company"
+        settlement.commission_currency = "YER"
+        settlement.total_payable = 19985.13
+        settlement.period_from = "2026-12-01"
+        settlement.period_to = "2026-12-31"
+        settlement.name = "CS-TEST-COMPONENT"
+        settlement.entries = [frappe._dict(name="ROW-1", amount_included=19985.13, commission_ledger_entry="CE-1")]
         additional_salary = Mock()
         additional_salary.name = "HR-ADS-TEST"
         captured_payload = {}
