@@ -103,6 +103,62 @@ class TestSupplierPaymentAllocation(IntegrationTestCase):
                 items=items,
             )
 
+    def test_string_typed_amounts_and_rates_are_coerced(self):
+        items = [{"item": "A", "settlement_amount": "100", "previously_paid": "0"}]
+        res = allocate_supplier_payment_across_items(
+            payment_allocation="60",
+            source_allocation="60",
+            target_exchange_rate="1",
+            settlement_fx_rate="1",
+            items=items,
+        )
+        self.assertEqual(len(res), 1)
+        self.assertAlmostEqual(res[0]["settlement_amount"], 60, places=2)
+
+    def test_nan_and_inf_rates_rejected(self):
+        items = [{"item": "A", "settlement_amount": 100, "previously_paid": 0}]
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                allocate_supplier_payment_across_items(
+                    payment_allocation=10,
+                    source_allocation=10,
+                    target_exchange_rate=bad,
+                    settlement_fx_rate=1,
+                    items=items,
+                )
+            with self.assertRaises(ValueError):
+                allocate_supplier_payment_across_items(
+                    payment_allocation=10,
+                    source_allocation=10,
+                    target_exchange_rate=1,
+                    settlement_fx_rate=bad,
+                    items=items,
+                )
+
+    def test_negative_and_non_numeric_rates_rejected(self):
+        items = [{"item": "A", "settlement_amount": 100, "previously_paid": 0}]
+        for bad in (-1, "not-a-number", None):
+            with self.assertRaises(ValueError):
+                allocate_supplier_payment_across_items(
+                    payment_allocation=10,
+                    source_allocation=10,
+                    target_exchange_rate=bad,
+                    settlement_fx_rate=1,
+                    items=items,
+                )
+
+    def test_same_currency_rate_one_does_not_divide(self):
+        items = [{"item": "A", "settlement_amount": 100, "previously_paid": 0}]
+        res = allocate_supplier_payment_across_items(
+            payment_allocation=100,
+            source_allocation=100,
+            target_exchange_rate=1,
+            settlement_fx_rate=1,
+            items=items,
+        )
+        self.assertAlmostEqual(res[0]["settlement_amount"], 100, places=2)
+        self.assertAlmostEqual(res[0]["company_amount"], 100, places=2)
+
     def test_multi_currency_minor_unit_reconciles(self):
         items = [
             {"item": "A", "settlement_amount": 0.02, "previously_paid": 0},
@@ -344,6 +400,9 @@ class TestSupplierPaymentCurrencyResolution(IntegrationTestCase):
                 "posting_date": "2026-01-01",
                 "paid_to_account_currency": "USD",
                 "paid_from_account_currency": "USD",
+                # Real Payment Entries fetch this from the party account;
+                # the conversion helper depends on it.
+                "party_account_currency": "USD",
                 "source_exchange_rate": 1,
                 "target_exchange_rate": 1,
             }
@@ -365,16 +424,21 @@ class TestSupplierPaymentCurrencyResolution(IntegrationTestCase):
 
     @staticmethod
     def _pi_lookup(currency="EUR", conversion_rate=1.25, posting_date="2026-01-01"):
+        values = {
+            "currency": currency,
+            "conversion_rate": conversion_rate,
+            "posting_date": posting_date,
+        }
+
         def _get_value(doctype, name, fields, *args, **kwargs):
             if doctype != "Purchase Invoice" or name != "FAKE-PI-FX":
                 return None
-            if fields == "currency":
-                return currency
-            if fields == "conversion_rate":
-                return conversion_rate
-            if fields == "posting_date":
-                return posting_date
-            return None
+            if isinstance(fields, (list, tuple)):
+                # Production reads several fields in one as_dict call.
+                if kwargs.get("as_dict"):
+                    return frappe._dict({f: values.get(f) for f in fields})
+                return tuple(values.get(f) for f in fields)
+            return values.get(fields)
 
         return _get_value
 
@@ -436,6 +500,48 @@ class TestSupplierPaymentCurrencyResolution(IntegrationTestCase):
         self.assertEqual(persisted["settlement_fx_to_currency"], "USD")
         self.assertEqual(persisted["settlement_fx_rate"], 1.0)
 
+    def test_pi_conversion_rate_used_without_erpnext_helper(self):
+        # Link currency differs from company currency, but the Purchase
+        # Invoice carries a saved rate: use it and never call ERPNext's
+        # exchange-rate helper.
+        settlement = self._settlement(settlement_currency="EUR")
+        with mock.patch.object(
+            sp_mod, "get_supplier_settlement_for_reference", return_value=settlement
+        ), mock.patch.object(
+            sp_mod, "_company_currency", return_value="USD"
+        ), mock.patch.object(
+            frappe.db, "get_value", side_effect=self._pi_lookup(currency="EUR", conversion_rate=1.25)
+        ), mock.patch(
+            "erpnext.setup.utils.get_exchange_rate"
+        ) as erp_rate, mock.patch(
+            "frappe.db.set_value"
+        ), mock.patch(
+            "frappe.clear_cache"
+        ):
+            resolved = resolve_supplier_payment_currencies(
+                self._payment_entry(), self._reference()
+            )
+        self.assertAlmostEqual(resolved["settlement_fx_rate"], 1.25, places=6)
+        erp_rate.assert_not_called()
+
+    def test_string_typed_pi_rate_is_coerced(self):
+        settlement = self._settlement(settlement_currency="EUR")
+        with mock.patch.object(
+            sp_mod, "get_supplier_settlement_for_reference", return_value=settlement
+        ), mock.patch.object(
+            sp_mod, "_company_currency", return_value="USD"
+        ), mock.patch.object(
+            frappe.db, "get_value", side_effect=self._pi_lookup(currency="EUR", conversion_rate="1.25")
+        ), mock.patch(
+            "frappe.db.set_value"
+        ), mock.patch(
+            "frappe.clear_cache"
+        ):
+            resolved = resolve_supplier_payment_currencies(
+                self._payment_entry(), self._reference()
+            )
+        self.assertAlmostEqual(resolved["settlement_fx_rate"], 1.25, places=6)
+
     def test_unresolvable_foreign_pair_fails_closed(self):
         # Settlement currency differs from company currency, the linked invoice
         # rate is unusable, no Currency Exchange record exists, and the stored
@@ -465,7 +571,10 @@ class TestSupplierPaymentCurrencyResolution(IntegrationTestCase):
                 resolve_supplier_payment_currencies(
                     self._payment_entry(), self._reference()
                 )
-        self.assertIn("Invalid or missing settlement FX rate", str(ctx.exception))
+        # The app-owned conversion helper rejects the unusable Purchase
+        # Invoice rate before the settlement FX snapshot logic runs; either
+        # way resolution must fail closed (never rate 1 / unrelated pair).
+        self.assertIn("conversion rate", str(ctx.exception))
 
 
 # ---------------------------------------------------------------------------

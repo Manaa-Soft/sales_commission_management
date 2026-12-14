@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### P0 Step 7: supplier payment regression cleanup + CI matrix
+- Root-caused the pre-existing bench failures (no production code changed): test_recovery's `mock_sql` had a narrow signature and rejected extra kwargs passed by Frappe internals (`get_doc("System Settings")` -> `debug=`), so `flt(x, precision)` swallowed the TypeError and returned 0; test_supplier_payment's `_pi_lookup` only answered single string fieldnames while production reads Purchase Invoice currency+conversion_rate in one `as_dict` call, and the fake Payment Entry lacked the real `party_account_currency` field. Fixed the mocks/fixtures and aligned the unresolvable-pair assertion with the conversion helper's fail-closed message. test_recovery 18 OK, test_supplier_payment 30 OK.
+- Added supplier regression coverage (+6, module now 36 OK): string-typed allocation amounts and rates, NaN/inf target and settlement rates rejected, negative/non-numeric/None rates rejected, same-currency rate 1 performs no division, Purchase Invoice saved conversion_rate used without invoking `erpnext.setup.utils.get_exchange_rate`, string-typed PI rate coerced.
+- Added `.github/workflows/ci.yml` matrix: Frappe/ERPNext/HRMS version-15 (py3.10) and version-16 (py3.11) on MariaDB 10.6 + Redis 7, installing the app from the checkout and running the app's unit modules. NOT yet executed (no remote Actions run from this environment); branch protection/required checks are repository settings and still unconfigured.
+- Note: the bench test-env `flt(x, precision)` quirk (see Step 5) is caused by tests patching global `frappe` functions with narrow mocks, not by production behavior.
+
+## 2026-12-14
+
 ### P0 Step 5 review corrections + real Delivery Note lifecycle
 - Fixed-Per-Invoice guard now keyed by (originating Sales Invoice, rule) instead of rule alone: two invoices sharing one plan version and rule each earn their own fixed amount. Unit test added.
 - Commission Plan Version immutability hardened: DocType permissions no longer grant cancel/amend/delete; controller `before_cancel` always blocks submitted versions; `on_trash` blocks both submitted and cancelled records (only drafts deletable). Corrections are new versions, never amendments. Unit tests added.

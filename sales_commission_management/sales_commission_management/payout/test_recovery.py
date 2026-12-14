@@ -177,8 +177,11 @@ class TestRecoveryPosition(IntegrationTestCase):
                 return True
             return False
 
-        # Mock frappe.db.sql (locking read)
-        def mock_sql(query, params, as_dict=False):
+        # Mock frappe.db.sql (locking read). Accept **kwargs: Frappe internals
+        # (e.g. get_doc("System Settings") reached via flt precision) issue
+        # SQL with extra keyword arguments; a narrow signature made flt()
+        # silently return 0 via its exception fallback.
+        def mock_sql(query, params=None, as_dict=False, **kwargs):
             if "FOR UPDATE" in query:
                 return [{
                     "name": ce_name,
@@ -368,7 +371,7 @@ class TestRecoveryPosition(IntegrationTestCase):
                 return True
             return False
 
-        def mock_sql(query, params, as_dict=False):
+        def mock_sql(query, params=None, as_dict=False, **kwargs):
             if "FOR UPDATE" in query:
                 return [{
                     "name": ce_name,
