@@ -1,5 +1,12 @@
 ## 2026-12-14
 
+### P0 Step 1 correction: withheld JE classification by HRMS linkage (not mutable status)
+- Fixed payout/hrms_payroll_adapter.py scope classification to use actual HRMS withholding evidence (Salary Withholding Cycle.journal_entry for the JE, resolved to Salary Slips via salary_withholding_cycle) instead of mutable Salary Slip status.
+- Supports mixed Payroll Entries (withheld + normal employees) when HRMS creates separate bank entries: normal JE scope excludes structurally withheld slips; withheld JE scope includes only slips linked to that JE.
+- Tightened adapter schema guards: require do_not_include_in_total/do_not_include_in_accounts, require known Salary Slip currency, validate Salary Component readability/statistical flag, and subtract loan repayment only when Lending app is installed + field exists.
+- Updated payout/payroll_payment.py to consume JE-linkage scope slip names; updated adapter tests (mixed PE normal/withheld by JE linkage, historical withheld JE remains withheld after status change). py_compile passed.
+## 2026-12-14
+
 ### P0 Step 1 (core): HRMS payroll payable denominator + withholding scope (app-owned)
 - Added payout/hrms_payroll_adapter.py: computes HRMS-correct expected payable per employee from Salary Detail inclusion rules (excludes statistical components, respects do_not_include_in_total/accounts), subtracts 	otal_loan_repayment once per Salary Slip, and classifies normal vs withheld payroll scope (fail closed on mixed/unknown status).
 - Updated payout/payroll_payment.py to use adapter expected payable (N_e) instead of Salary Slip.net_pay for per-employee incremental disbursement fraction; scoped slips/prior JE counting by normal-vs-withheld; kept strict party resolution, mixed-row guard, deterministic settlement locks, and idempotent payout events.

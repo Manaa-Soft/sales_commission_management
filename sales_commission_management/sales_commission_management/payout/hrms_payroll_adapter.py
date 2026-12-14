@@ -24,22 +24,33 @@ def _has_column(doctype: str, fieldname: str) -> bool:
 
 def _is_statistical_component(component: str | None, cache: dict[str, bool]) -> bool:
     if not component:
-        return False
+        frappe.throw(_("Salary Detail row is missing Salary Component; cannot compute HRMS payable safely."))
     if component in cache:
         return cache[component]
+    if not _has_column("Salary Component", "statistical_component"):
+        frappe.throw(
+            _("Salary Component is missing field 'statistical_component'; cannot compute HRMS payable safely.")
+        )
     try:
-        val = frappe.db.get_value("Salary Component", component, "statistical_component", cache=True)
+        # Single read: also proves component exists/readable.
+        val = frappe.db.get_value("Salary Component", component, "statistical_component")
     except Exception:
-        # Fail closed: cannot prove component is not statistical.
         frappe.throw(
             _("Cannot determine whether Salary Component {0} is statistical.").format(component)
         )
+    if val is None and not frappe.db.exists("Salary Component", component):
+        frappe.throw(_("Salary Component {0} not found; cannot compute HRMS payable safely.").format(component))
     result = bool(val)
     cache[component] = result
     return result
 
 
-def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bool = False) -> dict:
+def get_hrms_payable_by_employee(
+    payroll_entry_doc,
+    *,
+    for_withheld_salaries: bool = False,
+    salary_slip_names: list[str] | None = None,
+) -> dict:
     """Return HRMS-correct payable amounts per employee for a Payroll Entry.
 
     Mirrors HRMS develop make_bank_entry/get_salary_slip_details logic:
@@ -48,6 +59,10 @@ def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bo
     - exclude statistical components
     - earnings add, deductions subtract
     - subtract total_loan_repayment once per salary slip (when field exists)
+
+    `salary_slip_names`, when provided, is the authoritative scope (e.g. normal
+    vs withheld JE scope resolved by withholding-cycle linkage). Do not rely on
+    mutable Salary Slip.status for historical JE classification.
 
     Returns:
         {
@@ -74,7 +89,7 @@ def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bo
         frappe.throw(_("Cannot determine company currency for Payroll Entry {0}.").format(payroll_entry_doc.name))
 
     # Schema guards (fail closed when required fields are missing).
-    required_slip_fields = ["employee", "payroll_entry", "docstatus", "start_date", "end_date", "status", "currency"]
+    required_slip_fields = ["employee", "payroll_entry", "docstatus", "start_date", "end_date", "currency"]
     for f in required_slip_fields:
         if not _has_column("Salary Slip", f):
             frappe.throw(
@@ -86,9 +101,24 @@ def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bo
                 _("Salary Detail is missing required field '{0}'; cannot compute HRMS payable safely.").format(f)
             )
 
+    # HRMS calculation depends on these inclusion flags; missing schema means
+    # we cannot mirror HRMS safely.
     has_do_not_include_in_total = _has_column("Salary Detail", "do_not_include_in_total")
     has_do_not_include_in_accounts = _has_column("Salary Detail", "do_not_include_in_accounts")
-    has_total_loan_repayment = _has_column("Salary Slip", "total_loan_repayment")
+    if not has_do_not_include_in_total or not has_do_not_include_in_accounts:
+        frappe.throw(
+            _("Salary Detail is missing inclusion-flag fields required by HRMS payable calculation "
+              "(do_not_include_in_total/do_not_include_in_accounts).")
+        )
+
+    # Loan repayment only when Lending app is installed and field exists (mirror HRMS).
+    has_total_loan_repayment = False
+    try:
+        installed = frappe.get_installed_apps() or []
+    except Exception:
+        installed = []
+    if "lending" in installed:
+        has_total_loan_repayment = _has_column("Salary Slip", "total_loan_repayment")
 
     # Fetch submitted salary slips for this Payroll Entry.
     slip_filters = {
@@ -101,22 +131,31 @@ def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bo
     if getattr(payroll_entry_doc, "end_date", None):
         slip_filters["end_date"] = ["<=", payroll_entry_doc.end_date]
 
-    slip_fields = ["name", "employee", "currency", "status", "salary_structure"]
+    slip_fields = ["name", "employee", "currency", "status", "salary_structure", "salary_withholding_cycle"] if _has_column("Salary Slip", "salary_withholding_cycle") else ["name", "employee", "currency", "status", "salary_structure"]
     if has_total_loan_repayment:
         slip_fields.append("total_loan_repayment")
 
     salary_slips = frappe.get_all("Salary Slip", filters=slip_filters, fields=slip_fields)
 
-    # Apply withheld/normal separation explicitly.
-    filtered_slips = []
-    for ss in (salary_slips or []):
-        status = (ss.get("status") if isinstance(ss, dict) else getattr(ss, "status", None)) or ""
-        is_withheld = str(status).strip().lower() == "withheld"
-        if for_withheld_salaries and is_withheld:
-            filtered_slips.append(ss)
-        elif (not for_withheld_salaries) and (not is_withheld):
-            filtered_slips.append(ss)
-    salary_slips = filtered_slips
+    if salary_slip_names is not None:
+        allowed = {n for n in (salary_slip_names or []) if n}
+        salary_slips = [ss for ss in (salary_slips or []) if ss.get("name") in allowed]
+        missing = allowed - {ss.get("name") for ss in (salary_slips or [])}
+        if missing:
+            frappe.throw(
+                _("Salary Slip(s) {0} not found in submitted Payroll Entry {1} scope.").format(
+                    ", ".join(sorted(missing)), payroll_entry_doc.name
+                )
+            )
+    else:
+        # Fallback: structural withholding linkage (not mutable status).
+        pe_slip_names = {ss.get("name") for ss in (salary_slips or []) if ss.get("name")}
+        all_withheld = _get_all_withheld_cycle_slips_for_pe(payroll_entry_doc.name)
+        if for_withheld_salaries:
+            allowed = pe_slip_names & all_withheld
+        else:
+            allowed = pe_slip_names - all_withheld
+        salary_slips = [ss for ss in (salary_slips or []) if ss.get("name") in allowed]
 
     # Validate currency and one-slip-per-employee assumption.
     slips_by_employee: dict[str, list[dict]] = {}
@@ -127,7 +166,11 @@ def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bo
         curr = ss.get("currency")
         if not name or not emp:
             frappe.throw(_("Salary Slip {0} is missing employee/name.").format(name or "<unknown>"))
-        if curr and curr != company_currency:
+        if not curr:
+            frappe.throw(
+                _("Salary Slip {0} is missing currency; cannot compute HRMS payable safely.").format(name)
+            )
+        if curr != company_currency:
             frappe.throw(
                 _("Salary Slip {0} currency ({1}) does not match company currency ({2}).").format(
                     name, curr, company_currency
@@ -229,44 +272,130 @@ def get_hrms_payable_by_employee(payroll_entry_doc, *, for_withheld_salaries: bo
     }
 
 
-def classify_bank_entry_payroll_scope(doc, payroll_entry_doc, salary_slips) -> dict:
+def _get_withholding_cycle_slips_for_je(je_name: str, pe_name: str) -> set[str]:
+    """Return Salary Slip names paid by this JE via Salary Withholding Cycle linkage.
+
+    Positive evidence only: submitted Salary Withholding Cycle rows whose
+    journal_entry equals this JE, resolved to Salary Slips through
+    salary_withholding_cycle.
+    """
+    if not je_name or not pe_name:
+        return set()
+    if not frappe.db.exists("DocType", "Salary Withholding Cycle"):
+        return set()
+    if not _has_column("Salary Withholding Cycle", "journal_entry"):
+        return set()
+    if not _has_column("Salary Slip", "salary_withholding_cycle"):
+        return set()
+
+    cycles = frappe.get_all(
+        "Salary Withholding Cycle",
+        filters={"journal_entry": je_name, "docstatus": 1},
+        pluck="name",
+    )
+    if not cycles:
+        return set()
+
+    slips = frappe.get_all(
+        "Salary Slip",
+        filters={
+            "payroll_entry": pe_name,
+            "docstatus": 1,
+            "salary_withholding_cycle": ["in", list(cycles)],
+        },
+        pluck="name",
+    )
+    return set(slips or [])
+
+
+def _get_all_withheld_cycle_slips_for_pe(pe_name: str) -> set[str]:
+    """Return Salary Slip names that belong to any withholding cycle for this PE.
+
+    Uses structural linkage (Salary Slip.salary_withholding_cycle set), not
+    mutable slip status.
+    """
+    if not pe_name:
+        return set()
+    if not _has_column("Salary Slip", "salary_withholding_cycle"):
+        return set()
+    rows = frappe.get_all(
+        "Salary Slip",
+        filters={"payroll_entry": pe_name, "docstatus": 1},
+        fields=["name", "salary_withholding_cycle"],
+    )
+    out = set()
+    for r in (rows or []):
+        cycle = r.get("salary_withholding_cycle") if isinstance(r, dict) else getattr(r, "salary_withholding_cycle", None)
+        name = r.get("name") if isinstance(r, dict) else getattr(r, "name", None)
+        if cycle and name:
+            out.add(name)
+    return out
+
+
+def classify_bank_entry_payroll_scope(doc, payroll_entry_doc, salary_slips=None) -> dict:
     """Classify whether this Bank/Cash JE is normal or withheld payroll disbursement.
 
-    Fail closed when evidence is ambiguous.
+    Uses actual HRMS withholding linkage (Salary Withholding Cycle.journal_entry),
+    NOT mutable Salary Slip.status.
 
-    Rules:
-    - Mixed withheld + non-withheld slips in same PE scope => fail closed.
-    - All withheld => withheld scope (slip status is explicit HRMS evidence).
-    - All non-withheld => normal scope.
-    - Empty/unknown => fail closed.
-
-    Returns: {"scope": "normal"|"withheld", "reason": str}
+    Returns:
+        {
+            "scope": "normal"|"withheld",
+            "reason": str,
+            "salary_slip_names": [<slip names in scope for this JE>],
+        }
     """
-    statuses = set()
-    for ss in (salary_slips or []):
-        status = (ss.get("status") if isinstance(ss, dict) else getattr(ss, "status", None)) or ""
-        statuses.add(str(status).strip().lower())
+    je_name = getattr(doc, "name", None)
+    pe_name = getattr(payroll_entry_doc, "name", None)
+    if not je_name or not pe_name:
+        frappe.throw(_("Journal Entry and Payroll Entry are required for payroll scope classification."))
 
-    has_withheld = "withheld" in statuses
-    has_non_withheld = any(s and s != "withheld" for s in statuses)
-
-    if has_withheld and has_non_withheld:
-        frappe.throw(
-            _("Payroll Entry {0} contains both withheld and non-withheld Salary Slips; "
-              "cannot classify bank entry safely.").format(getattr(payroll_entry_doc, "name", None))
-        )
-
-    if has_withheld:
-        # Slip status is explicit HRMS evidence of withholding. The JE is already
-        # known to reference this Payroll Entry's payable account; do not guess
-        # "normal" when slips are withheld.
-        return {"scope": "withheld", "reason": "all_salary_slips_withheld"}
-
-    if has_non_withheld:
-        return {"scope": "normal", "reason": "non_withheld_salary_slips"}
-
-    frappe.throw(
-        _("Cannot classify payroll bank entry scope for Payroll Entry {0}: Salary Slip statuses are missing.").format(
-            getattr(payroll_entry_doc, "name", None)
-        )
+    pe_slips = frappe.get_all(
+        "Salary Slip",
+        filters={"payroll_entry": pe_name, "docstatus": 1},
+        fields=["name", "salary_withholding_cycle"],
     )
+    pe_slip_names = {r.get("name") for r in (pe_slips or []) if r.get("name")}
+    if not pe_slip_names:
+        frappe.throw(_("No submitted Salary Slips found for Payroll Entry {0}.").format(pe_name))
+
+    # Positive withheld evidence for THIS JE.
+    withheld_for_this_je = _get_withholding_cycle_slips_for_je(je_name, pe_name)
+    # Structural withheld slips (have withholding cycle) for the PE.
+    all_withheld_structural = _get_all_withheld_cycle_slips_for_pe(pe_name)
+
+    if withheld_for_this_je:
+        # This JE is a withholding release JE for the linked slips.
+        # Do not include slips linked to a different withholding JE.
+        unknown = withheld_for_this_je - pe_slip_names
+        if unknown:
+            frappe.throw(
+                _("Withholding cycle linkage for Journal Entry {0} references Salary Slips outside Payroll Entry {1}.").format(
+                    je_name, pe_name
+                )
+            )
+        return {
+            "scope": "withheld",
+            "reason": "salary_withholding_cycle_journal_entry_linkage",
+            "salary_slip_names": sorted(withheld_for_this_je),
+        }
+
+    # Not a withholding release JE. Normal scope = PE slips that are not
+    # structurally withheld (no salary_withholding_cycle). Slips that have a
+    # withholding cycle belong to their own withholding release JE.
+    normal_slips = sorted(pe_slip_names - all_withheld_structural)
+    if not normal_slips:
+        # All slips are structurally withheld, but this JE is not linked as a
+        # withholding release JE. Fail closed.
+        frappe.throw(
+            _("Journal Entry {0} is not linked as a withholding release for Payroll Entry {1}, "
+              "and no normal (non-withheld) Salary Slips are available for this Payroll Entry.").format(
+                je_name, pe_name
+            )
+        )
+
+    return {
+        "scope": "normal",
+        "reason": "non_withholding_release_je_for_payroll_entry",
+        "salary_slip_names": normal_slips,
+    }

@@ -1,6 +1,6 @@
 ﻿# P0 Remaining Fix Plan (Sales Commission Management)
 
-**Branch:** eature/improvment_commission  
+**Branch:** eature/improvment_commission  
 **Status:** Active execution plan (start step-by-step)  
 **Scope:** sales_commission_management app only (no ERPNext/HRMS/Frappe core patches)
 
@@ -8,7 +8,7 @@
 - Reviewer-corrected assessment (this thread) + local code inspection.
 - Local source refs read: sales_commission_management code, hrms-develop/hrms/payroll/doctype/payroll_entry/payroll_entry.py (make_bank_entry, get_salary_slip_details, process_loan_repayments_for_bank_entry, set_accounting_entries_for_bank_entry).
 - Baseline pushed commit at plan creation: ed0b484 (PE allocation currency conversion fix).
-- Frappe skills applied: rappe-app-dev, rappe-code-review (fail closed, preserve invariants, no partial commits, no silent corruption).
+- Frappe skills applied: rappe-app-dev, rappe-code-review (fail closed, preserve invariants, no partial commits, no silent corruption).
 
 ## Already implemented (preserve, do not rewrite)
 - Payroll: per-employee disbursement maps + incremental fraction, shared strict _resolve_payroll_je_party() (current+historical), mixed employee-specific/aggregated-row rejection, deterministic settlement locking before prior JE/payout-history reads, reversal lock + re-read + settlement-set consistency check.
@@ -74,7 +74,7 @@ et_pay; separate withheld vs normal disbursements by explicit evidence.
 - No migration backfill claiming historical agreement for old invoices.
 
 ## Step 5 - DN per-item generation
-- Per DN item resolve originating SI via gainst_sales_invoice + si_detail (traceability); fail closed if missing/ambiguous.
+- Per DN item resolve originating SI via gainst_sales_invoice + si_detail (traceability); fail closed if missing/ambiguous.
 - Load frozen attribution/version per originating SI; compute on DN item delivered qty/amount with item-level SI cost/snapshot basis; no representative whole-DN snapshot.
 - Generate only when frozen plan earning_event is On Delivery; mixed plans allowed per-item.
 - SO-before-SI: default fail closed unless invoice linkage + frozen SI attribution exist (no fallback to DN current customer/plan).
@@ -94,12 +94,12 @@ et_pay; separate withheld vs normal disbursements by explicit evidence.
 - Fail closed on ambiguity/missing evidence/currency mismatch/unresolvable historical attribution.
 - No silent fallback to 
 et_pay or live plan for post-cutover historical docs.
-- Update docs/UPDATE_LOG.md for every code change (newest-first, date/time) and push to eature/improvment_commission.
+- Update docs/UPDATE_LOG.md for every code change (newest-first, date/time) and push to eature/improvment_commission.
 
 ## Progress log
 - [x] Plan document created.
 - [x] Step 1 (core): HRMS payable adapter + payroll denominator/withheld-scope wiring + adapter unit test skeleton (bench verification pending).
-- [~] Step 1 payroll denominator + withholding (core done; bench/HRMS integration tests pending).
+- [~] Step 1 payroll denominator + withholding (core + correction applied: JE-linkage withheld classification, schema tightening, tests updated; bench/HRMS integration tests pending).
 - [ ] Step 2 Additional Salary exact allocation.
 - [ ] Step 3 payroll tests/hardening.
 - [ ] Step 4 plan versioning + resolver hardening.

@@ -208,23 +208,23 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             scope_info = classify_bank_entry_payroll_scope(doc, pe_doc, salary_slips)
             scope = scope_info.get("scope")
             for_withheld_salaries = scope == "withheld"
+            scope_slip_names = set(scope_info.get("salary_slip_names") or [])
 
-            # Filter slips to the classified scope.
-            scoped_salary_slips = []
-            for ss in (salary_slips or []):
-                status = str((ss.get("status") if isinstance(ss, dict) else getattr(ss, "status", None)) or "").strip().lower()
-                is_withheld = status == "withheld"
-                if for_withheld_salaries and is_withheld:
-                    scoped_salary_slips.append(ss)
-                elif (not for_withheld_salaries) and (not is_withheld):
-                    scoped_salary_slips.append(ss)
-            salary_slips = scoped_salary_slips
+            # Filter slips to the classified scope (JE-linkage based, not mutable status).
+            salary_slips = [
+                ss for ss in (salary_slips or [])
+                if (ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None)) in scope_slip_names
+            ]
 
             if not salary_slips:
                 continue
 
             # HRMS-correct expected payable per employee (NOT net_pay).
-            payable_info = get_hrms_payable_by_employee(pe_doc, for_withheld_salaries=for_withheld_salaries)
+            payable_info = get_hrms_payable_by_employee(
+                pe_doc,
+                for_withheld_salaries=for_withheld_salaries,
+                salary_slip_names=sorted(scope_slip_names),
+            )
             expected_payable_by_employee = {
                 emp: flt((info or {}).get("expected_payable"))
                 for emp, info in (payable_info.get("by_employee") or {}).items()
