@@ -1,0 +1,310 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import frappe
+
+from sales_commission_management.sales_commission_management import plan_versioning
+from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+    commission_entry as ce,
+)
+
+
+def _config(plan_name="CP-A", earning_event="On Delivery", rate=10.0, beneficiary_type="Sales Person"):
+    return {
+        "plan": plan_name,
+        "header": {
+            "company": "C1",
+            "valid_from": "2026-01-01",
+            "valid_to": None,
+            "applies_to": "All",
+            "beneficiary_type": beneficiary_type,
+            "commission_period": "Per Invoice",
+            "slab_calculation_method": "Progressive",
+            "earning_event": earning_event,
+            "payout_basis": "Accrued",
+            "hold_days": 0,
+            "target_metric": "Net Sales",
+            "stacking_policy": "No Stacking",
+            "commission_currency_policy": "Company Currency",
+        },
+        "rules": [
+            {
+                "name": "RULE-1",
+                "idx": 1,
+                "enabled": 1,
+                "match_type": "All Items",
+                "item_code": None,
+                "item_group": None,
+                "priority": 0,
+                "basis": "Net Total",
+                "calculation_basis": "Net Total",
+                "calculation_method": "Percentage",
+                "rate_percentage": rate,
+                "fixed_amount": 0,
+                "use_slabs": 0,
+            }
+        ],
+        "slabs": [],
+        "contributors": [],
+    }
+
+
+class TestFrozenPlanNamespace(unittest.TestCase):
+    def test_namespace_carries_header_and_rule_objects(self):
+        ns = plan_versioning.plan_namespace_from_config(_config(rate=7.5))
+        self.assertEqual(ns.name, "CP-A")
+        self.assertEqual(ns.earning_event, "On Delivery")
+        self.assertEqual(ns.beneficiary_type, "Sales Person")
+        self.assertEqual(len(ns.rules), 1)
+        self.assertEqual(ns.rules[0].rate_percentage, 7.5)
+        self.assertEqual(ns.rules[0].match_type, "All Items")
+
+    def test_get_plan_version_config_parses_snapshot(self):
+        raw = json.dumps(_config())
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=raw):
+            cfg = plan_versioning.get_plan_version_config("CPV-1")
+        self.assertEqual(cfg["plan"], "CP-A")
+
+    def test_get_plan_version_config_missing_returns_none(self):
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=None):
+            self.assertIsNone(plan_versioning.get_plan_version_config("NOPE"))
+
+
+class TestResolveDNItemOrigin(unittest.TestCase):
+    def test_linked_item_resolves(self):
+        item = SimpleNamespace(name="DNR-1", against_sales_invoice="SI-1", si_detail="SIROW-1")
+        self.assertEqual(ce._resolve_dn_item_origin(item), ("SI-1", "SIROW-1"))
+
+    def test_missing_invoice_link_throws(self):
+        item = SimpleNamespace(name="DNR-1", against_sales_invoice=None, si_detail=None)
+        with self.assertRaises(frappe.ValidationError):
+            ce._resolve_dn_item_origin(item)
+
+    def test_missing_si_detail_throws(self):
+        item = SimpleNamespace(name="DNR-1", against_sales_invoice="SI-1", si_detail=None)
+        with self.assertRaises(frappe.ValidationError):
+            ce._resolve_dn_item_origin(item)
+
+
+class TestProrateFrozenCost(unittest.TestCase):
+    def _cost(self, amount=1000):
+        return {
+            "resolution_status": "Resolved",
+            "amount_company": amount,
+            "currency": "YER",
+            "source": "frozen_snapshot",
+            "inputs": {"row": "SIROW-1"},
+        }
+
+    def test_prorates_by_stock_qty(self):
+        dn_item = SimpleNamespace(name="DNR-1", qty=4, stock_qty=4)
+        with patch.object(frappe, "get_system_settings", return_value=None), patch.object(
+            ce.frappe.db, "get_value", return_value={"qty": 10, "stock_qty": 10}
+        ):
+            out = ce._prorate_frozen_cost(self._cost(), dn_item, "SIROW-1", "YER")
+        self.assertEqual(out["amount_company"], 400.0)
+        self.assertEqual(out["resolution_status"], "Resolved")
+
+    def test_falls_back_to_qty_when_stock_qty_missing(self):
+        dn_item = SimpleNamespace(name="DNR-1", qty=2, stock_qty=None)
+        with patch.object(frappe, "get_system_settings", return_value=None), patch.object(
+            ce.frappe.db, "get_value", return_value={"qty": 10, "stock_qty": None}
+        ):
+            out = ce._prorate_frozen_cost(self._cost(500), dn_item, "SIROW-1", "YER")
+        self.assertEqual(out["amount_company"], 100.0)
+
+    def test_missing_si_row_throws(self):
+        dn_item = SimpleNamespace(name="DNR-1", qty=2, stock_qty=2)
+        with patch.object(ce.frappe.db, "get_value", return_value=None):
+            with self.assertRaises(frappe.ValidationError):
+                ce._prorate_frozen_cost(self._cost(), dn_item, "SIROW-1", "YER")
+
+    def test_missing_snapshot_throws(self):
+        dn_item = SimpleNamespace(name="DNR-1", qty=2, stock_qty=2)
+        with self.assertRaises(frappe.ValidationError):
+            ce._prorate_frozen_cost(None, dn_item, "SIROW-1", "YER")
+
+    def test_unresolved_snapshot_passes_through_unchanged(self):
+        dn_item = SimpleNamespace(name="DNR-1", qty=2, stock_qty=2)
+        cost = {"resolution_status": "Unresolved", "amount_company": None, "currency": "YER"}
+        out = ce._prorate_frozen_cost(cost, dn_item, "SIROW-1", "YER")
+        self.assertEqual(out["resolution_status"], "Unresolved")
+
+
+class TestInsertEntryIdentityOverride(unittest.TestCase):
+    def test_fixed_per_invoice_identity_uses_si_triple(self):
+        captured = {}
+        doc = SimpleNamespace(doctype="Delivery Note", name="DN-1", posting_date="2026-12-14", company="C1")
+        plan = SimpleNamespace(name="CP-A", commission_currency_policy="Company Currency")
+        rule = SimpleNamespace(name="RULE-1", rate_percentage=0, fixed_amount=50)
+        item = SimpleNamespace(name="DNR-1", item_code="ITEM-A", item_group=None)
+
+        def fake_get_value(doctype, filters=None, fieldname=None, **kw):
+            captured["filters"] = filters
+            return "CE-EXISTING"
+
+        with patch.object(ce.frappe, "get_cached_value", return_value=None), \
+             patch.object(ce.frappe.db, "get_value", side_effect=fake_get_value):
+            result = ce._insert_entry(
+                doc, plan, rule, item, "Sales Person", "SP-1", "INTERNAL_SALES",
+                "Net Total", 1000, 1000, 2, "Nos", 50, 1.0, "YER", "YER", 1.0,
+                event_identity={"doctype": "Sales Invoice", "name": "SI-1", "row": "FixedPerInvoice|RULE-1"},
+                original_invoice_override="SI-1",
+            )
+        self.assertEqual(result, "CE-EXISTING")
+        ev_key = captured["filters"]["event_key"]
+        self.assertTrue(ev_key.startswith("Sales Invoice|SI-1|FixedPerInvoice|RULE-1|"), ev_key)
+
+
+def _dn_item(name, si, si_detail, qty=2, amount=1000):
+    return SimpleNamespace(
+        name=name,
+        against_sales_invoice=si,
+        si_detail=si_detail,
+        item_code="ITEM-A",
+        item_group="All Item Groups",
+        qty=qty,
+        stock_qty=qty,
+        uom="Nos",
+        stock_uom="Nos",
+        rate=500,
+        net_amount=amount,
+        base_net_amount=amount,
+        grant_commission=1,
+    )
+
+
+def _snapshot(plan_name, earning_event="On Delivery", contributors=None):
+    return {
+        "schema_version": 6,
+        "plan": plan_name,
+        "plan_version": "CPV-" + plan_name,
+        "plan_version_hash": "hash-" + plan_name,
+        "earning_event": earning_event,
+        "contributor_source": "Sales Invoice Sales Team",
+        "contributors": contributors
+        if contributors is not None
+        else [
+            {
+                "sales_person": "SP-1",
+                "sales_partner": None,
+                "contributor_type": "Sales Person",
+                "allocated_percentage": 100,
+                "pool_code": "INTERNAL_SALES",
+                "employee": None,
+            }
+        ],
+        "invoice_partner": None,
+        "invoice_partner_rate": 0,
+        "invoice_partner_rate_source": "Sales Invoice",
+        "cost_snapshots": {},
+    }
+
+
+class TestProcessDeliveryNoteRouting(unittest.TestCase):
+    def _run_dn(self, items, resolver_side_effect, config_side_effect):
+        doc = SimpleNamespace(
+            doctype="Delivery Note",
+            name="DN-1",
+            company="C1",
+            posting_date="2026-12-14",
+            currency="YER",
+            conversion_rate=1,
+            items=items,
+            customer="CUST-1",
+            customer_group=None,
+            territory=None,
+        )
+        inserts = []
+
+        def fake_insert(*args, **kwargs):
+            inserts.append((args, kwargs))
+            return "CE-NEW"
+
+        def fake_get_doc(doctype, name=None, **kw):
+            return SimpleNamespace(
+                doctype=doctype, name=name, company="C1", customer="CUST-1",
+                customer_group=None, territory=None, posting_date="2026-12-01",
+                sales_team=[], items=[],
+            )
+
+        patches = [
+            # Bench run-tests quirk: get_system_settings returns a namespace
+            # without .get, making flt(x, precision) silently 0. Stubbing to
+            # None selects Frappe's legacy banker's rounding fallback.
+            patch.object(frappe, "get_system_settings", return_value=None),
+            patch.object(ce, "_insert_entry", side_effect=fake_insert),
+            patch.object(ce, "resolve_frozen_attribution", side_effect=resolver_side_effect),
+            patch.object(ce, "get_plan_version_config", side_effect=config_side_effect),
+            patch.object(ce.frappe, "get_doc", side_effect=fake_get_doc),
+            patch.object(ce, "_is_sales_person_group", return_value=False),
+            patch.object(ce, "_company_currency", return_value="YER"),
+            patch.object(ce, "_resolve_commission_currency", return_value=("YER", 1.0)),
+            patch.object(ce, "_plan_target_value", return_value=0),
+            patch.object(ce, "_plan_cumulative_metric", return_value=0),
+            patch.object(ce, "_plan_quantity_target_uom", return_value=None),
+            patch.object(ce, "_target_metric_current_delta", return_value=0.0),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            ce.process_delivery_note(doc)
+        finally:
+            for p in patches:
+                p.stop()
+        return inserts
+
+    def test_mixed_plans_generate_per_item(self):
+        configs = {"CPV-CP-A": _config("CP-A", rate=10.0), "CPV-CP-B": _config("CP-B", rate=20.0)}
+        snaps = {"SI-1": _snapshot("CP-A"), "SI-2": _snapshot("CP-B")}
+
+        def resolver(doctype, name, **kw):
+            return {"status": "VALID", "plan": snaps[name]["plan"], "plan_version": snaps[name]["plan_version"], "snapshot": snaps[name], "message": ""}
+
+        items = [_dn_item("DNR-1", "SI-1", "SIROW-1", amount=1000), _dn_item("DNR-2", "SI-2", "SIROW-2", amount=500)]
+        inserts = self._run_dn(items, resolver, lambda v: configs[v])
+        self.assertEqual(len(inserts), 2)
+        amounts = {args[1].name: args[12] for args, _ in inserts}
+        self.assertAlmostEqual(amounts["CP-A"], 100.0)
+        self.assertAlmostEqual(amounts["CP-B"], 100.0)
+
+    def test_on_payment_invoice_item_is_skipped(self):
+        configs = {"CPV-CP-A": _config("CP-A", rate=10.0), "CPV-CP-B": _config("CP-B", earning_event="On Payment", rate=20.0)}
+        snaps = {"SI-1": _snapshot("CP-A"), "SI-2": _snapshot("CP-B", earning_event="On Payment")}
+
+        def resolver(doctype, name, **kw):
+            return {"status": "VALID", "plan": snaps[name]["plan"], "plan_version": snaps[name]["plan_version"], "snapshot": snaps[name], "message": ""}
+
+        items = [_dn_item("DNR-1", "SI-1", "SIROW-1", amount=1000), _dn_item("DNR-2", "SI-2", "SIROW-2", amount=500)]
+        inserts = self._run_dn(items, resolver, lambda v: configs[v])
+        self.assertEqual(len(inserts), 1)
+        self.assertEqual(inserts[0][0][1].name, "CP-A")
+
+    def test_unlinked_item_throws(self):
+        items = [_dn_item("DNR-1", None, None, amount=1000)]
+        with self.assertRaises(frappe.ValidationError):
+            self._run_dn(items, lambda *a, **kw: {}, lambda v: None)
+
+    def test_blocking_resolver_status_throws(self):
+        def resolver(doctype, name, **kw):
+            return {"status": "CORRUPT", "plan": "CP-A", "plan_version": "CPV-CP-A", "snapshot": _snapshot("CP-A"), "message": "hash mismatch"}
+
+        items = [_dn_item("DNR-1", "SI-1", "SIROW-1", amount=1000)]
+        with self.assertRaises(frappe.ValidationError):
+            self._run_dn(items, resolver, lambda v: _config("CP-A"))
+
+
+class TestDNReturnRouting(unittest.TestCase):
+    def test_generate_routes_dn_return_to_dn_handler(self):
+        doc = SimpleNamespace(
+            doctype="Delivery Note", name="DN-R1", is_return=1, return_against="DN-1",
+            items=[], company="C1", customer="CUST-1", posting_date="2026-12-14",
+        )
+        with patch.object(ce, "_source_enabled", return_value=True), \
+             patch.object(ce, "handle_delivery_note_return") as dn_handler, \
+             patch.object(ce, "handle_return_invoice") as si_handler:
+            ce.generate_commission_entries(doc)
+        dn_handler.assert_called_once()
+        si_handler.assert_not_called()

@@ -3,8 +3,14 @@ import math
 import frappe
 from frappe import _
 from sales_commission_management.sales_commission_management.utils import currency_precision as _cp
+from sales_commission_management.sales_commission_management.attribution import (
+    resolve_frozen_attribution,
+)
 from sales_commission_management.sales_commission_management.plan_versioning import (
+    PlanVersionValidationError,
+    get_plan_version_config,
     get_snapshot_required_from,
+    plan_namespace_from_config,
     resolve_snapshot_plan_version,
     validate_plan_version_reference,
 )
@@ -906,6 +912,8 @@ def _insert_entry(
     supplier_override_present=False,
     cost_snapshot=None,
     cost_result=None,
+    event_identity=None,
+    original_invoice_override=None,
 ):
     """Persist a Commission Entry with idempotency key."""
     item_code = getattr(item, "item_code", None)
@@ -997,16 +1005,32 @@ def _insert_entry(
             )
 
     _source_doctype = getattr(doc, "doctype", "Sales Invoice")
-    ev_key = _event_key(
-        _source_doctype,
-        doc.name,
-        source_row,
-        plan.name,
-        pool_code,
-        beneficiary_type,
-        beneficiary,
-        event_type,
-    )
+    if event_identity:
+        # Caller-supplied earning identity (P0 Step 5 DN Fixed-Per-Invoice):
+        # the event key follows the originating invoice, not the DN row, so
+        # partial deliveries cannot re-earn the same fixed amount. The
+        # Commission Entry's own source fields still trace to the DN.
+        ev_key = _event_key(
+            event_identity.get("doctype"),
+            event_identity.get("name"),
+            event_identity.get("row"),
+            plan.name,
+            pool_code,
+            beneficiary_type,
+            beneficiary,
+            event_type,
+        )
+    else:
+        ev_key = _event_key(
+            _source_doctype,
+            doc.name,
+            source_row,
+            plan.name,
+            pool_code,
+            beneficiary_type,
+            beneficiary,
+            event_type,
+        )
 
     # idempotency: return existing (non-cancelled) entry name if already present
     existing = frappe.db.get_value(
@@ -1043,7 +1067,7 @@ def _insert_entry(
             "source_doctype": _source_doctype,
             "source_name": doc.name,
             "source_row": source_row,
-            "original_invoice": doc.name if _source_doctype == "Sales Invoice" else None,
+            "original_invoice": original_invoice_override or (doc.name if _source_doctype == "Sales Invoice" else None),
             "plan": plan.name,
             "rule": getattr(rule, "name", None),
             "pool_code": pool_code,
@@ -1807,13 +1831,930 @@ def _load_invoice_attribution(doc, required=False):
     return parsed
 
 
+def _resolve_dn_item_origin(dn_item):
+    """Return (sales_invoice, si_detail) for a Delivery Note item.
+
+    P0 Step 5: DN commission is generated only from a linked invoice row.
+    Items delivered before invoicing (SO-before-SI) have no frozen invoice
+    agreement to earn from, so they fail closed instead of falling back to
+    the Delivery Note's current customer/plan.
+    """
+    si_name = getattr(dn_item, "against_sales_invoice", None)
+    si_detail = getattr(dn_item, "si_detail", None)
+    if not si_name or not si_detail:
+        frappe.throw(
+            _(
+                "Delivery Note item {0} is not linked to a Sales Invoice row "
+                "(against_sales_invoice/si_detail missing); commission cannot "
+                "be generated without frozen invoice attribution. Split the "
+                "Delivery Note or link the item to its invoice."
+            ).format(getattr(dn_item, "name", None) or getattr(dn_item, "parent", ""))
+        )
+    return si_name, si_detail
+
+
+def _prorate_frozen_cost(cost_snapshot, dn_item, si_detail, company_currency=None):
+    """Prorate a frozen SI-row cost snapshot to a DN item's delivered qty.
+
+    The frozen amount covers the full invoiced row quantity; DN items may
+    deliver part of that row, across one or several Delivery Notes. Missing
+    or malformed snapshots fail closed (never live COGS). Unresolved/Error
+    snapshots pass through unchanged so the caller's require_frozen path
+    fails closed with its standard message.
+    """
+    normalized = _normalize_cost_snapshot(cost_snapshot, expected_currency=company_currency)
+    if normalized is None:
+        frappe.throw(
+            _(
+                "Delivery Note {0}: missing or malformed frozen cost snapshot "
+                "for Sales Invoice row {1}; Gross Profit commission cannot "
+                "be generated from live cost."
+            ).format(
+                getattr(dn_item, "parent", None) or getattr(dn_item, "name", None),
+                si_detail,
+            )
+        )
+    if normalized.get("resolution_status") != "Resolved":
+        return normalized
+    si_row = frappe.db.get_value(
+        "Sales Invoice Item", si_detail, ["qty", "stock_qty"], as_dict=True
+    )
+    if not si_row:
+        frappe.throw(
+            _("Sales Invoice row {0} not found; cannot prorate frozen cost.").format(si_detail)
+        )
+    si_qty = flt(si_row.get("stock_qty")) or flt(si_row.get("qty"))
+    dn_qty = flt(getattr(dn_item, "stock_qty", None)) or flt(getattr(dn_item, "qty", 0))
+    if si_qty <= 0:
+        frappe.throw(
+            _(
+                "Cannot prorate frozen cost for Sales Invoice row {0}: "
+                "invoiced quantity is not positive."
+            ).format(si_detail)
+        )
+    ratio = dn_qty / si_qty
+    prorated = dict(normalized)
+    prorated["amount_company"] = flt(normalized.get("amount_company") * ratio, 6)
+    inputs = dict(normalized.get("inputs") or {})
+    inputs["dn_proration"] = {"dn_qty": dn_qty, "si_qty": si_qty, "ratio": flt(ratio, 6)}
+    prorated["inputs"] = inputs
+    return prorated
+
+
+def _build_dn_item_context(si_name, delivery_note):
+    """Load the frozen attribution/plan context for one originating invoice.
+
+    VALID snapshots execute the frozen Plan Version config. Pre-cutover
+    LEGACY snapshots with a plan use the live plan named in the snapshot;
+    LEGACY documents without any snapshot use the live invoice attribution
+    (pre-existing legacy behavior, pre-cutover only).
+    """
+    res = resolve_frozen_attribution("Sales Invoice", si_name)
+    status = res.get("status")
+    if status not in ("VALID", "LEGACY_NO_SNAPSHOT"):
+        frappe.throw(
+            _(
+                "Delivery Note {0}: frozen attribution for Sales Invoice {1} "
+                "is {2} ({3})."
+            ).format(
+                getattr(delivery_note, "name", None),
+                si_name,
+                status,
+                res.get("message") or "",
+            )
+        )
+    snapshot = res.get("snapshot") if isinstance(res.get("snapshot"), dict) else {}
+    if snapshot.get("_ambiguous_legacy"):
+        frappe.throw(
+            _(
+                "Commission attribution snapshot for {0} is ambiguous. "
+                "Review and resolve the historical attribution before "
+                "generating commission entries."
+            ).format(si_name)
+        )
+
+    plan_version = res.get("plan_version")
+    frozen_plan = None
+    live_plan = None
+    si_doc = None
+    if status == "VALID":
+        try:
+            config = get_plan_version_config(plan_version)
+        except PlanVersionValidationError as ex:
+            frappe.throw(
+                _(
+                    "Delivery Note {0}: frozen plan version for Sales Invoice "
+                    "{1} is invalid: {2}"
+                ).format(getattr(delivery_note, "name", None), si_name, str(ex))
+            )
+        if not config:
+            frappe.throw(
+                _(
+                    "Delivery Note {0}: frozen plan version {1} config is "
+                    "missing for Sales Invoice {2}."
+                ).format(getattr(delivery_note, "name", None), plan_version, si_name)
+            )
+        frozen_plan = plan_namespace_from_config(config)
+        try:
+            live_plan = frappe.get_doc("Commission Plan", frozen_plan.name)
+        except Exception:
+            live_plan = None
+        # Fixed-currency policy value lives only on the live plan today.
+        if live_plan is not None and getattr(live_plan, "commission_currency", None):
+            frozen_plan.commission_currency = live_plan.commission_currency
+    elif snapshot.get("plan"):
+        try:
+            frozen_plan = frappe.get_doc("Commission Plan", snapshot["plan"])
+        except Exception as ex:
+            frappe.throw(
+                _(
+                    "Frozen Commission Plan {0} could not be loaded for {1}: {2}"
+                ).format(snapshot["plan"], si_name, str(ex))
+            )
+        live_plan = frozen_plan
+    else:
+        si_doc = frappe.get_doc("Sales Invoice", si_name)
+        if cint(getattr(si_doc, "docstatus", 0)) != 1:
+            frappe.throw(
+                _(
+                    "Delivery Note {0}: originating Sales Invoice {1} is not "
+                    "submitted."
+                ).format(getattr(delivery_note, "name", None), si_name)
+            )
+        frozen_plan = _resolve_plan(
+            getattr(si_doc, "customer", None),
+            getattr(si_doc, "customer_group", None),
+            getattr(si_doc, "territory", None),
+            getattr(si_doc, "company", None),
+            getattr(si_doc, "posting_date", None),
+        )
+        if not frozen_plan:
+            frappe.throw(
+                _(
+                    "Delivery Note {0}: could not resolve Commission Plan for "
+                    "Sales Invoice {1}."
+                ).format(getattr(delivery_note, "name", None), si_name)
+            )
+        live_plan = frozen_plan
+
+    earning_event = (
+        snapshot.get("earning_event")
+        or getattr(frozen_plan, "earning_event", None)
+        or "On Invoice Submit"
+    )
+    _plan_bt = getattr(frozen_plan, "beneficiary_type", "Sales Person") or "Sales Person"
+    allow_internal = _plan_bt in ("Sales Person", "Both")
+    allow_external = _plan_bt in ("Sales Partner", "Both")
+
+    contributor_source = (
+        snapshot.get("contributor_source")
+        or getattr(frozen_plan, "contributor_source", None)
+        or ""
+    )
+    if contributor_source not in (
+        "Plan Contributors",
+        "Sales Invoice Sales Team",
+        "No Internal Contributors",
+    ):
+        contributor_source = "Sales Invoice Sales Team"
+
+    reps_raw = []
+    if snapshot.get("contributors") is not None:
+        reps_raw = list(snapshot.get("contributors") or [])
+    elif contributor_source == "Plan Contributors":
+        for pc in (getattr(frozen_plan, "contributors", None) or []):
+            reps_raw.append(
+                {
+                    "sales_person": getattr(pc, "sales_person", None),
+                    "sales_partner": getattr(pc, "sales_partner", None),
+                    "contributor_type": getattr(pc, "contributor_type", "Sales Person") or "Sales Person",
+                    "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
+                    "commission_rate": flt(getattr(pc, "commission_rate", 0)),
+                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "employee": None,
+                    "_from_plan": True,
+                }
+            )
+    elif contributor_source == "Sales Invoice Sales Team":
+        if si_doc is None:
+            si_doc = frappe.get_doc("Sales Invoice", si_name)
+        _team = si_doc.get("sales_team") if hasattr(si_doc, "get") else getattr(si_doc, "sales_team", None)
+        for st in (_team or []):
+            reps_raw.append(
+                {
+                    "sales_person": getattr(st, "sales_person", None),
+                    "sales_partner": None,
+                    "contributor_type": "Sales Person",
+                    "allocated_percentage": flt(getattr(st, "allocated_percentage", 0)),
+                    "commission_rate": flt(getattr(st, "commission_rate", 0)),
+                    "pool_code": "INTERNAL_SALES",
+                    "_from_plan": False,
+                }
+            )
+
+    def _rep_value(rep, fieldname):
+        if isinstance(rep, dict):
+            return rep.get(fieldname)
+        return getattr(rep, fieldname, None)
+
+    plan_partner_beneficiaries = set()
+    for _rep in reps_raw:
+        if (_rep_value(_rep, "contributor_type") or "Sales Person") == "Sales Partner":
+            _partner_name = _rep_value(_rep, "sales_partner")
+            if _partner_name:
+                plan_partner_beneficiaries.add(_partner_name)
+
+    contributors = []
+    for _rep in reps_raw:
+        _ctype = _rep_value(_rep, "contributor_type") or "Sales Person"
+        if _ctype == "Sales Partner":
+            continue
+        if _ctype == "Sales Person" and not allow_internal:
+            continue
+        if _ctype == "Sales Person" and _is_sales_person_group(_rep_value(_rep, "sales_person")):
+            frappe.logger("sales_commission_management").warning(
+                "Excluded group sales person '%s' from commission generation for %s",
+                _rep_value(_rep, "sales_person"),
+                si_name,
+            )
+            continue
+        contributors.append(_rep)
+
+    external_partner = None
+    partner_rate = None
+    partner_rate_source = None
+    partner_supplier = None
+    partner_supplier_present = False
+    if "invoice_partner" in snapshot:
+        external_partner = snapshot.get("invoice_partner")
+        if "invoice_partner_rate" in snapshot:
+            partner_rate = flt(snapshot.get("invoice_partner_rate"))
+            partner_rate_source = snapshot.get("invoice_partner_rate_source")
+        if "invoice_partner_supplier" in snapshot:
+            partner_supplier = snapshot.get("invoice_partner_supplier")
+            partner_supplier_present = True
+    elif not snapshot:
+        if si_doc is None:
+            si_doc = frappe.get_doc("Sales Invoice", si_name)
+        external_partner = getattr(si_doc, "sales_partner", None)
+        partner_rate = getattr(si_doc, "commission_rate", None)
+        if partner_rate is not None:
+            partner_rate_source = "Sales Invoice"
+            if external_partner:
+                try:
+                    _master_rate = frappe.get_cached_value(
+                        "Sales Partner", external_partner, "commission_rate"
+                    )
+                except Exception:
+                    _master_rate = None
+                if _master_rate is not None and flt(partner_rate) == flt(_master_rate):
+                    partner_rate_source = "Sales Partner Master"
+        elif external_partner:
+            partner_rate = flt(
+                frappe.get_cached_value("Sales Partner", external_partner, "commission_rate") or 0
+            )
+            partner_rate_source = "Sales Partner Master"
+    if partner_rate is None:
+        partner_rate = 0.0
+    partner_rate = flt(partner_rate)
+    if partner_rate_source is None and external_partner and partner_rate:
+        partner_rate_source = "Sales Partner Master"
+
+    return {
+        "si_name": si_name,
+        "status": status,
+        "snapshot": snapshot,
+        "plan_version": plan_version,
+        "plan_name": getattr(frozen_plan, "name", None) or snapshot.get("plan"),
+        "frozen_plan": frozen_plan,
+        "live_plan": live_plan,
+        "earning_event": earning_event,
+        "contributor_source": contributor_source,
+        "contributors": contributors,
+        "allow_internal": allow_internal,
+        "allow_external": allow_external,
+        "external_partner": external_partner,
+        "partner_rate": partner_rate,
+        "partner_rate_source": partner_rate_source,
+        "partner_supplier": partner_supplier,
+        "partner_supplier_present": partner_supplier_present,
+        "plan_partner_beneficiaries": plan_partner_beneficiaries,
+    }
+
+
+def _dn_group_state(states, ctx, delivery_note):
+    """Per-(plan, version) slab/target/currency state for DN generation."""
+    key = (ctx.get("plan_name"), ctx.get("plan_version"))
+    if key in states:
+        return states[key]
+    plan = ctx["frozen_plan"]
+    live_plan = ctx.get("live_plan") or plan
+    _validate_plan_target_consistency(plan)
+    company_currency = _company_currency(delivery_note.company)
+    txn_currency = getattr(delivery_note, "currency", None) or company_currency
+    exchange_rate = flt(getattr(delivery_note, "conversion_rate", 1)) or 1.0
+    commission_currency, commission_to_company_rate = _resolve_commission_currency(
+        plan, delivery_note, company_currency, txn_currency, exchange_rate
+    )
+    state = {
+        "plan": plan,
+        "slabs": getattr(plan, "slabs", None) or [],
+        "slab_method": getattr(plan, "slab_calculation_method", None) or "Progressive",
+        # Targets are excluded from the frozen config by design; attainment
+        # denominators come from the live plan, as in SI generation.
+        "target_value": _plan_target_value(live_plan),
+        "db_cumulative": _plan_cumulative_metric(
+            live_plan, delivery_note.company, getattr(delivery_note, "posting_date", None)
+        ),
+        "running": [0.0],
+        "fixed_applied": set(),
+        "company_currency": company_currency,
+        "txn_currency": txn_currency,
+        "exchange_rate": exchange_rate,
+        "commission_currency": commission_currency,
+        "commission_to_company_rate": commission_to_company_rate,
+        "quantity_uom": _plan_quantity_target_uom(live_plan),
+    }
+    states[key] = state
+    return state
+
+
+def process_delivery_note_item(
+    delivery_note,
+    dn_item,
+    originating_sales_invoice,
+    frozen_attribution,
+    frozen_plan,
+    _state=None,
+):
+    """Generate commission for one DN item from its invoice's frozen agreement.
+
+    ``frozen_attribution`` is the context built by ``_build_dn_item_context``
+    for the originating invoice; ``frozen_plan`` is its plan (Plan Version
+    namespace for VALID snapshots, live plan doc for LEGACY). Items whose
+    frozen earning event is not On Delivery earn nothing here.
+    """
+    ctx = frozen_attribution
+    _origin_si, si_detail = _resolve_dn_item_origin(dn_item)
+    if _origin_si != originating_sales_invoice:
+        frappe.throw(
+            _(
+                "Delivery Note item {0} links to Sales Invoice {1}, not {2}."
+            ).format(getattr(dn_item, "name", None), _origin_si, originating_sales_invoice)
+        )
+    if ctx.get("earning_event") != "On Delivery":
+        return
+
+    states = _state if _state is not None else {}
+    state = _dn_group_state(states, ctx, delivery_note)
+    plan = frozen_plan
+    company_currency = state["company_currency"]
+    txn_currency = state["txn_currency"]
+    exchange_rate = state["exchange_rate"]
+    commission_currency = state["commission_currency"]
+    commission_to_company_rate = state["commission_to_company_rate"]
+    slabs = state["slabs"]
+    slab_method = state["slab_method"]
+
+    rule = _match_rule(plan, dn_item.item_code, dn_item.item_group)
+    if not rule:
+        return
+    if getattr(rule, "exclude_if_grant_commission_zero", 1) and not getattr(
+        dn_item, "grant_commission", 1
+    ):
+        return
+    if (
+        not getattr(rule, "include_free_items", 0)
+        and flt(getattr(dn_item, "rate", None) or getattr(dn_item, "price_list_rate", None) or 0) == 0
+    ):
+        if flt(dn_item.net_amount) == 0:
+            return
+
+    _basis_static = (
+        getattr(rule, "basis", None)
+        or getattr(rule, "calculation_basis", None)
+        or "Net Total"
+    )
+    _needs_gp_cost = (_basis_static == "Gross Profit") or (
+        getattr(plan, "target_metric", None) == "Gross Profit"
+    )
+    _prorated_cost = None
+    _cost_result = None
+    if _needs_gp_cost:
+        _raw_cost = (ctx["snapshot"].get("cost_snapshots") or {}).get(si_detail)
+        _prorated_cost = _prorate_frozen_cost(
+            _raw_cost, dn_item, si_detail, company_currency
+        )
+        _cost_result = _resolve_cost_for_item(
+            dn_item,
+            delivery_note,
+            company_currency,
+            cost_snapshot=_prorated_cost,
+            require_frozen=True,
+            allow_live=False,
+        )
+
+    basis_name, basis_company, basis_txn, source_qty, source_uom, _cost_result = _calculate_basis(
+        dn_item,
+        rule,
+        delivery_note,
+        target_uom=state["quantity_uom"],
+        cost_snapshot=_prorated_cost,
+        require_frozen_cost=_needs_gp_cost,
+        allow_live_cost=False,
+        cost_result=_cost_result,
+    )
+    if basis_company <= 0:
+        return
+
+    _item_target_delta = _target_metric_current_delta(
+        plan,
+        dn_item,
+        delivery_note,
+        source_qty,
+        target_uom=state["quantity_uom"],
+        cost_snapshot=_prorated_cost,
+        require_frozen_cost=_needs_gp_cost,
+        allow_live_cost=False,
+        cost_result=_cost_result,
+    )
+
+    calc_method = getattr(rule, "calculation_method", None) or "Percentage"
+    item_commission = 0.0
+    _selected_slab_rate_val = 0.0
+    _prev_att_item = 0.0
+    _after_att_item = 0.0
+    _fixed_identity = None
+
+    if calc_method == "Fixed Per Unit":
+        item_commission = flt(getattr(rule, "fixed_amount", 0)) * flt(dn_item.qty)
+    elif calc_method == "Fixed Per Line":
+        item_commission = flt(getattr(rule, "fixed_amount", 0))
+    elif calc_method == "Fixed Per Invoice":
+        _fixed_identity = {
+            "doctype": "Sales Invoice",
+            "name": originating_sales_invoice,
+            "row": "FixedPerInvoice|{0}".format(getattr(rule, "name", None) or ""),
+        }
+        if getattr(rule, "name", None) not in state["fixed_applied"]:
+            item_commission = flt(getattr(rule, "fixed_amount", 0))
+            state["fixed_applied"].add(getattr(rule, "name", None))
+    elif getattr(rule, "use_slabs", 0) and slabs:
+        _prev_att = 0.0
+        _after_att = 0.0
+        if state["target_value"] and state["target_value"] > 0:
+            _prev_att = (
+                (state["db_cumulative"] + state["running"][0]) / state["target_value"] * 100.0
+            )
+            _after_att = (
+                (state["db_cumulative"] + state["running"][0] + _item_target_delta)
+                / state["target_value"]
+                * 100.0
+            )
+        _prev_att_item = _prev_att
+        _after_att_item = _after_att
+        _selected_slab_rate_val = _selected_slab_rate(slabs, slab_method, _after_att)
+        item_commission = _calculate_slab_amount(
+            basis_company,
+            slabs,
+            slab_method,
+            attainment_pct=_after_att,
+            prev_attainment_pct=_prev_att,
+            target_value=state["target_value"],
+        )
+    else:
+        rate = flt(getattr(rule, "rate_percentage", 0))
+        if rate == 0 and not flt(getattr(rule, "fixed_amount", 0)):
+            if getattr(rule, "basis", None) in ("Net Total", "Gross Profit", "Net Profit"):
+                return
+        item_commission = basis_company * (rate / 100.0)
+        if flt(getattr(rule, "fixed_amount", 0)):
+            item_commission += flt(getattr(rule, "fixed_amount", 0)) * flt(dn_item.qty)
+
+    _is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
+    if item_commission <= 0 and not getattr(rule, "allow_negative_basis", 0):
+        if not _is_quantity_target:
+            return
+    if not (item_commission <= 0 and _is_quantity_target):
+        item_commission = _apply_floor_cap(item_commission, rule)
+    if commission_to_company_rate and commission_to_company_rate != 1.0:
+        item_commission = flt(item_commission) / commission_to_company_rate
+
+    state["running"][0] += flt(_item_target_delta)
+
+    _effective_external = ctx["external_partner"] if ctx["allow_external"] else None
+    if not ctx["contributors"] and not _effective_external:
+        return
+
+    for rep in ctx["contributors"]:
+        def _rep_get(fieldname, _rep=rep):
+            return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
+
+        split_share = (flt(_rep_get("allocated_percentage") or 0)) / 100.0
+        if split_share <= 0:
+            continue
+        if not ctx["allow_internal"]:
+            continue
+        rep_commission = item_commission * split_share
+        if rep_commission <= 0 and not _is_quantity_target:
+            continue
+        beneficiary = _rep_get("sales_person")
+        if not beneficiary:
+            continue
+        _insert_entry(
+            delivery_note,
+            plan,
+            rule,
+            dn_item,
+            "Sales Person",
+            beneficiary,
+            _rep_get("pool_code") or "INTERNAL_SALES",
+            basis_name,
+            basis_company,
+            basis_txn,
+            source_qty,
+            source_uom,
+            rep_commission,
+            split_share,
+            company_currency,
+            txn_currency,
+            exchange_rate,
+            commission_currency=commission_currency,
+            commission_to_company_rate=commission_to_company_rate,
+            selected_slab_rate=_selected_slab_rate_val,
+            attainment_before_pct=_prev_att_item,
+            attainment_after_pct=_after_att_item,
+            employee_override=_rep_get("employee"),
+            employee_override_present=isinstance(rep, dict) and "employee" in rep,
+            cost_snapshot=_prorated_cost,
+            cost_result=_cost_result,
+            event_identity=_fixed_identity,
+            original_invoice_override=originating_sales_invoice,
+        )
+
+    # Independent external Sales Partner pass for this item (per-invoice
+    # frozen partner/rate from the originating SI snapshot).
+    if (
+        ctx["allow_external"]
+        and ctx["external_partner"]
+        and ctx["external_partner"] not in ctx["plan_partner_beneficiaries"]
+        and flt(ctx["partner_rate"]) > 0
+    ):
+        partner_commission = basis_company * (flt(ctx["partner_rate"]) / 100.0)
+        if commission_to_company_rate and commission_to_company_rate != 1.0:
+            partner_commission = flt(partner_commission) / commission_to_company_rate
+        partner_commission = _apply_floor_cap(partner_commission, rule)
+        if partner_commission > 0:
+            _insert_entry(
+                delivery_note,
+                plan,
+                rule,
+                dn_item,
+                "Sales Partner",
+                ctx["external_partner"],
+                "EXTERNAL_PARTNER",
+                basis_name,
+                basis_company,
+                basis_txn,
+                source_qty,
+                source_uom,
+                partner_commission,
+                1.0,
+                company_currency,
+                txn_currency,
+                exchange_rate,
+                commission_currency=commission_currency,
+                commission_to_company_rate=commission_to_company_rate,
+                selected_slab_rate=0.0,
+                attainment_before_pct=0.0,
+                attainment_after_pct=0.0,
+                commission_rate_override=flt(ctx["partner_rate"]),
+                commission_rate_source=ctx["partner_rate_source"] or "Sales Partner Master",
+                supplier_override=ctx["partner_supplier"],
+                supplier_override_present=ctx["partner_supplier_present"],
+                cost_snapshot=_prorated_cost,
+                cost_result=_cost_result,
+                event_identity=_fixed_identity,
+                original_invoice_override=originating_sales_invoice,
+            )
+
+
+def process_delivery_note(doc):
+    """P0 Step 5: per-item DN generation from originating SI frozen agreements."""
+    items = getattr(doc, "items", None) or []
+    if not items:
+        return
+    contexts = {}
+    states = {}
+    for dn_item in items:
+        si_name, _si_detail = _resolve_dn_item_origin(dn_item)
+        if si_name not in contexts:
+            contexts[si_name] = _build_dn_item_context(si_name, doc)
+        ctx = contexts[si_name]
+        process_delivery_note_item(
+            doc, dn_item, si_name, ctx, ctx["frozen_plan"], _state=states
+        )
+
+
+def handle_delivery_note_return(doc, method=None):
+    """Proportional clawback for Delivery Note returns (P0 Step 5).
+
+    Mirrors the Sales Invoice return clawback shape but matches DN-sourced
+    entries by ``dn_detail`` row and quantities in stock UOM. Fixed-Per-
+    Invoice DN entries reverse once, only when the original DN is fully
+    returned (cumulatively, across submitted return DNs).
+    """
+    original_name = getattr(doc, "return_against", None)
+    if not original_name:
+        return
+    if _entries_exist(doc.name, "Delivery Note"):
+        return
+
+    frappe.db.sql(
+        "SELECT name FROM `tabDelivery Note` WHERE name = %s FOR UPDATE",
+        (original_name,),
+    )
+    original_doc = frappe.get_doc("Delivery Note", original_name)
+    if original_doc.docstatus != 1:
+        frappe.throw(_("Original Delivery Note must be submitted."))
+    if original_doc.company != doc.company:
+        frappe.throw(_("Return and original Delivery Note must have the same company."))
+    if getattr(original_doc, "customer", None) != getattr(doc, "customer", None):
+        frappe.throw(_("Return and original Delivery Note must have the same customer."))
+
+    original_items = {row.name: row for row in (original_doc.items or [])}
+
+    returned_by_row = {}
+    for item in (doc.items or []):
+        orig_row = getattr(item, "dn_detail", None)
+        if not orig_row:
+            frappe.throw(
+                _(
+                    "Delivery Note return {0} item {1} is missing its dn_detail "
+                    "link; commission clawback cannot be matched."
+                ).format(doc.name, getattr(item, "name", ""))
+            )
+        if orig_row not in original_items:
+            frappe.throw(
+                _(
+                    "Delivery Note return {0} item {1} references unknown "
+                    "original row {2}."
+                ).format(doc.name, getattr(item, "name", ""), orig_row)
+            )
+        rq = abs(flt(getattr(item, "stock_qty", None)) or flt(getattr(item, "qty", 0)))
+        returned_by_row[orig_row] = returned_by_row.get(orig_row, 0) + rq
+
+    prior_by_row = {}
+    if original_items:
+        _prior_rows = frappe.db.sql(
+            """
+            SELECT dni.dn_detail AS dn_detail, SUM(dni.stock_qty) AS qty
+            FROM `tabDelivery Note Item` dni
+            INNER JOIN `tabDelivery Note` dn ON dn.name = dni.parent
+            WHERE dn.is_return = 1 AND dn.docstatus = 1 AND dn.name != %s
+              AND dni.dn_detail IN %s
+            GROUP BY dni.dn_detail
+            """,
+            (doc.name, tuple(original_items.keys())),
+            as_dict=True,
+        )
+        for _r in (_prior_rows or []):
+            prior_by_row[_r.get("dn_detail")] = abs(flt(_r.get("qty")))
+
+    def _orig_stock_qty(row):
+        return abs(flt(getattr(row, "stock_qty", None)) or flt(getattr(row, "qty", 0)))
+
+    cumulative_by_row = {
+        name: prior_by_row.get(name, 0.0) + returned_by_row.get(name, 0.0)
+        for name in original_items
+    }
+    fully_returned = bool(original_items) and all(
+        cumulative_by_row.get(name, 0.0) >= _orig_stock_qty(row) - 1e-6
+        for name, row in original_items.items()
+        if _orig_stock_qty(row) > 0
+    )
+
+    original_entries = frappe.get_all(
+        "Commission Entry",
+        filters={"source_doctype": "Delivery Note", "source_name": original_name, "docstatus": 1},
+        fields=[
+            "earned_commission",
+            "commission_basis_amount",
+            "company_basis_amount",
+            "plan",
+            "pool_code",
+            "beneficiary_type",
+            "sales_person",
+            "sales_partner",
+            "item_code",
+            "source_row",
+            "source_qty",
+            "paid_amount",
+            "settled_amount",
+            "calculation_snapshot",
+            "commission_basis",
+            "fixed_amount_snapshot",
+            "transaction_currency",
+            "company_currency",
+            "commission_currency",
+            "conversion_rate_snapshot",
+            "commission_to_company_rate",
+            "target_net_sales_company_amount",
+            "target_cogs_company_amount",
+            "target_gross_profit_company_amount",
+            "beneficiary_allocation_pct",
+            "original_invoice",
+            "accrued_amount",
+        ],
+    )
+    if not original_entries:
+        return
+
+    from sales_commission_management.sales_commission_management.doctype.commission_accrual_batch.commission_accrual_batch import (
+        _accrued_for_entry,
+    )
+
+    for orig in original_entries:
+        snapshot = frappe.parse_json(orig.calculation_snapshot or "{}") or {}
+        calc_method = snapshot.get("calculation_method") or "Percentage"
+        history = _active_return_financial_totals(orig.name)
+
+        if calc_method == "Fixed Per Invoice":
+            if not fully_returned:
+                continue
+            if history.get("commission", 0.0) > 0:
+                continue
+            _orig_item = original_items.get(orig.source_row)
+            effective_qty = (
+                _orig_stock_qty(_orig_item)
+                if _orig_item
+                else abs(flt(orig.source_qty))
+            )
+            ratio = 1.0
+        else:
+            orig_item = original_items.get(orig.source_row)
+            if not orig_item:
+                frappe.throw(
+                    _("Missing original Delivery Note row for entry {0}.").format(orig.name)
+                )
+            original_qty = _orig_stock_qty(orig_item)
+            if original_qty <= 0:
+                frappe.throw(
+                    _("Cannot determine original quantity for entry {0}.").format(orig.name)
+                )
+            this_returned = returned_by_row.get(orig.source_row, 0.0)
+            if this_returned <= 0:
+                continue
+            already_returned = history.get("qty", 0.0)
+            remaining_qty = max(0.0, original_qty - already_returned)
+            if remaining_qty <= 0:
+                continue
+            if this_returned > remaining_qty + 0.0001:
+                frappe.throw(
+                    _(
+                        "Return quantity {0} exceeds remaining returnable quantity {1} "
+                        "for item {2} in entry {3}."
+                    ).format(this_returned, remaining_qty, orig.item_code, orig.name)
+                )
+            effective_qty = min(this_returned, remaining_qty)
+            if calc_method == "Fixed Per Line":
+                if cumulative_by_row.get(orig.source_row, 0.0) < original_qty - 0.0001:
+                    continue
+                _remaining_comm = max(
+                    0.0, abs(flt(orig.earned_commission)) - history.get("commission", 0.0)
+                )
+                if _remaining_comm <= 0.005:
+                    continue
+                ratio = (
+                    _remaining_comm / abs(flt(orig.earned_commission))
+                    if flt(orig.earned_commission)
+                    else 0.0
+                )
+            else:
+                # DN entries are linear in delivered quantity (including the
+                # prorated frozen-cost GP basis), so a quantity ratio is the
+                # exact proportional clawback.
+                ratio = effective_qty / original_qty if original_qty else 0.0
+
+        # Cumulative caps against prior clawbacks (mirror SI handler).
+        _orig_comm_abs = abs(flt(orig.earned_commission))
+        _remaining_comm_limit = max(
+            0.0, _orig_comm_abs - history.get("commission", 0.0)
+        )
+        if _orig_comm_abs and abs(flt(orig.earned_commission) * ratio) > _remaining_comm_limit + 0.0001:
+            ratio = _remaining_comm_limit / _orig_comm_abs if _orig_comm_abs else 0.0
+        ratio = min(1.0, max(0.0, ratio))
+        if ratio <= 0:
+            continue
+
+        clawback_commission = -1 * flt(orig.earned_commission) * ratio
+        clawback_basis = -1 * flt(orig.commission_basis_amount) * ratio
+        clawback_company_basis = -1 * flt(orig.company_basis_amount) * ratio
+        _orig_accrued = _accrued_for_entry(orig.name)
+        _remaining_accrued = max(
+            0.0, abs(_orig_accrued) - history.get("accrued", 0.0)
+        )
+        clawback_accrued = -1 * min(abs(_orig_accrued) * ratio, _remaining_accrued)
+
+        ev_key = _event_key(
+            "Delivery Note",
+            doc.name,
+            orig.get("name"),
+            orig.get("plan"),
+            orig.get("pool_code"),
+            orig.beneficiary_type,
+            orig.sales_person or orig.sales_partner,
+            "Return Adjustment",
+        )
+        existing = frappe.db.get_value(
+            "Commission Entry", {"event_key": ev_key, "docstatus": ["!=", 2]}, "name"
+        )
+        if existing:
+            continue
+        _validate_commission_fx_snapshot(orig)
+
+        alloc_pct = flt(_get_original_split_share(orig, snapshot) * 100.0, 6)
+        if not alloc_pct:
+            _cb = abs(flt(getattr(orig, "company_basis_amount", 0)))
+            _cba = abs(flt(getattr(orig, "commission_basis_amount", 0)))
+            alloc_pct = flt((_cba / _cb * 100.0) if _cb else 100.0, 6)
+
+        def _neg_scaled(value):
+            return flt(-abs(flt(value)) * ratio, 6) if value is not None else None
+
+        entry = frappe.get_doc(
+            {
+                "doctype": "Commission Entry",
+                "event_key": ev_key,
+                "event_type": "Return Adjustment",
+                "company": doc.company,
+                "posting_date": doc.posting_date,
+                "source_doctype": "Delivery Note",
+                "source_name": doc.name,
+                "original_invoice": getattr(orig, "original_invoice", None),
+                # CE.return_invoice links Sales Invoice; DN returns leave it
+                # unset and trace via source_doctype/source_name + remarks.
+                "return_invoice": None,
+                "plan": orig.plan,
+                "pool_code": orig.pool_code,
+                "beneficiary_type": orig.beneficiary_type,
+                "sales_person": orig.sales_person,
+                "sales_partner": orig.sales_partner,
+                "source_row": getattr(orig, "source_row", None),
+                "source_qty": flt(-abs(effective_qty), 6),
+                "original_entry": orig.name,
+                "item_code": orig.item_code,
+                "commission_basis": orig.commission_basis,
+                "company_basis_amount": flt(clawback_company_basis, 2),
+                "commission_basis_amount": flt(clawback_basis, 2),
+                "target_net_sales_company_amount": _neg_scaled(
+                    getattr(orig, "target_net_sales_company_amount", None)
+                ),
+                "target_cogs_company_amount": _neg_scaled(
+                    getattr(orig, "target_cogs_company_amount", None)
+                ),
+                "target_gross_profit_company_amount": _neg_scaled(
+                    getattr(orig, "target_gross_profit_company_amount", None)
+                ),
+                "beneficiary_allocation_pct": alloc_pct,
+                "transaction_currency": orig.transaction_currency,
+                "company_currency": orig.company_currency,
+                "conversion_rate_snapshot": orig.conversion_rate_snapshot,
+                "commission_currency": orig.get("commission_currency"),
+                "commission_to_company_rate": flt(orig.commission_to_company_rate),
+                "earned_delta": flt(clawback_commission, 6),
+                "sales_invoice": None,
+                "exchange_rate": orig.conversion_rate_snapshot,
+                "earned_commission": flt(clawback_commission, 2),
+                "collection_eligible_amount": flt(clawback_commission, 2),
+                "payable_amount": flt(clawback_commission, 2),
+                "accrued_amount": flt(clawback_accrued, 2),
+                "paid_amount": 0,
+                "settled_amount": 0,
+                "outstanding_amount": flt(clawback_commission, 2),
+                "status": "Reversed",
+                "remarks": "Clawback for Delivery Note return {0} against {1}".format(
+                    doc.name, original_name
+                ),
+            }
+        )
+        try:
+            entry.insert(ignore_permissions=True)
+        except frappe.DuplicateEntryError:
+            continue
+        entry.submit()
+
+
 def generate_commission_entries(doc, method=None, force=False, payment_entry=None, on_payment_generation=False):
     """Triggered on Sales Invoice / POS Invoice on_submit. Creates Commission Entry records."""
     on_payment_generation = bool(on_payment_generation or payment_entry is not None)
     if not _source_enabled(doc):
         return
     if _is_return(doc):
-        handle_return_invoice(doc, method)
+        if getattr(doc, "doctype", "") == "Delivery Note":
+            handle_delivery_note_return(doc, method)
+        else:
+            handle_return_invoice(doc, method)
         return
 
     # Entry-level idempotency (F-31): do NOT abort the whole document when
@@ -1822,6 +2763,12 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     # duplicates.
     # native commission overlap guard
     _native_overlap_guard(doc)
+
+    # P0 Step 5: Delivery Notes generate per item from each originating
+    # invoice's frozen attribution/version (mixed invoices/plans allowed).
+    if getattr(doc, "doctype", "") == "Delivery Note":
+        process_delivery_note(doc)
+        return
 
     plan = _resolve_plan(
         getattr(doc, "customer", None),

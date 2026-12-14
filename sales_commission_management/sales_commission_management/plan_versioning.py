@@ -208,6 +208,64 @@ def freeze_commission_plan_version(plan):
     return version_doc.name
 
 
+def get_plan_version_config(plan_version_name):
+    """Return the parsed frozen config dict for a plan version, or None.
+
+    Raises PlanVersionValidationError(UNREADABLE/CORRUPT) when the stored
+    config cannot be read or parsed; returns None only when the version
+    record/config does not exist.
+    """
+    if not plan_version_name:
+        return None
+    try:
+        raw = frappe.db.get_value(
+            "Commission Plan Version", plan_version_name, "config_snapshot"
+        )
+    except Exception as ex:
+        raise PlanVersionValidationError(
+            _("Could not read Commission Plan Version {0}: {1}").format(plan_version_name, ex),
+            status="UNREADABLE",
+        )
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception as ex:
+        raise PlanVersionValidationError(
+            _("Commission Plan Version {0} config is not valid JSON: {1}").format(
+                plan_version_name, ex
+            ),
+            status="CORRUPT",
+        )
+    if not isinstance(parsed, dict):
+        raise PlanVersionValidationError(
+            _("Commission Plan Version {0} config is not an object.").format(plan_version_name),
+            status="CORRUPT",
+        )
+    return parsed
+
+
+def plan_namespace_from_config(config):
+    """Build a plan-like object from a frozen config snapshot.
+
+    Uses frappe._dict so both attribute access (``plan.rules``) and
+    ``plan.get(...)`` work exactly as they do for a Commission Plan deck.
+    Frozen configs intentionally carry no ``targets`` (goals, not calc
+    agreement); the attribute reads as an empty list.
+    """
+    namespace = frappe._dict()
+    namespace.name = (config or {}).get("plan")
+    for key, value in ((config or {}).get("header") or {}).items():
+        namespace[key] = value
+    for table in ("rules", "slabs", "contributors"):
+        rows = []
+        for row in (config or {}).get(table) or []:
+            rows.append(frappe._dict(row) if isinstance(row, dict) else row)
+        namespace[table] = rows
+    namespace.targets = []
+    return namespace
+
+
 def resolve_effective_plan_version(plan_name, on_date):
     """Latest submitted version effective at ``on_date``, or None."""
     if not plan_name or not on_date:
