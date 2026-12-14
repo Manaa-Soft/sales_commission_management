@@ -18,6 +18,8 @@
   "section_scope",
   "company",
   "commission_plan",
+  "plan_version",
+  "attribution_id",
   "commission_target_row_id",
   "beneficiary_type",
   "sales_person",
@@ -133,6 +135,21 @@
    "reqd": 1,
    "read_only": 1,
    "in_standard_filter": 1
+  },
+  {
+   "fieldname": "plan_version",
+   "fieldtype": "Link",
+   "label": "Plan Version",
+   "options": "Commission Plan Version",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "attribution_id",
+   "fieldtype": "Data",
+   "label": "Attribution ID",
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "commission_target_row_id",

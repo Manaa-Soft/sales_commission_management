@@ -358,6 +358,34 @@ def _resolve_source_attribution(doc, plan=None):
     contributor source or invoice sales team. Never treats Sales Partner commission
     rate as an allocated share percentage.
     """
+    v7_snapshot = _load_v7_item_snapshot(doc)
+    if v7_snapshot:
+        # Aggregate the frozen components for invoice-level consumers
+        # (collection target progress). A Sales Person appearing in several
+        # stack groups is counted once, never summed across groups.
+        sp_out = {}
+        for row in (v7_snapshot.get("items") or {}).values():
+            if row.get("resolution_status") != "Resolved":
+                continue
+            for component in row.get("components") or []:
+                for contributor in component.get("contributors") or []:
+                    sp = (contributor.get("sales_person") or "").strip()
+                    if sp and sp not in sp_out:
+                        sp_out[sp] = _pct_or_none(contributor.get("allocated_percentage"))
+        partner = ((v7_snapshot.get("invoice") or {}).get("sales_partner") or "").strip()
+        partner_info = None
+        if partner:
+            partner_info = {
+                "sales_partner": partner,
+                "allocated_percentage": None,
+                "allocation_source": "snapshot_partner_presence",
+            }
+        return {
+            "sales_person_allocations": sp_out,
+            "partner_info": partner_info,
+            "source": "snapshot_v7",
+        }
+
     snapshot = _load_invoice_attribution_snapshot(doc)
     # Ambiguous legacy snapshots are flagged for review. Do not silently
     # reinterpret them as authoritative invoice Sales Team allocations, and
@@ -762,7 +790,166 @@ def _build_invoice_event_payload(doc, item, target, plan_name, allocation_pct, m
     return payload
 
 
+def _load_v7_item_snapshot(doc):
+    """Return the v7 item attribution snapshot, or None for legacy documents."""
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        load_item_attribution_snapshot,
+    )
+
+    return load_item_attribution_snapshot(doc)
+
+
+def _attribution_from_v7_component(component, snapshot, include_partner=True):
+    """Map one frozen v7 component to the target-progress attribution shape."""
+    sp_out = {}
+    for contributor in (component.get("contributors") or []):
+        sp = (contributor.get("sales_person") or "").strip()
+        if not sp:
+            continue
+        pct = _pct_or_none(contributor.get("allocated_percentage"))
+        if sp in sp_out:
+            prev = sp_out[sp]
+            sp_out[sp] = None if (prev is None or pct is None) else flt(prev) + flt(pct)
+        else:
+            sp_out[sp] = pct
+    partner_info = None
+    if include_partner:
+        partner = ((snapshot.get("invoice") or {}).get("sales_partner") or "").strip()
+        if partner:
+            partner_info = {
+                "sales_partner": partner,
+                "allocated_percentage": None,
+                "allocation_source": "snapshot_partner_presence",
+            }
+    return {
+        "sales_person_allocations": sp_out,
+        "partner_info": partner_info,
+        "source": "snapshot_v7",
+        "plan_version": component.get("plan_version"),
+        "attribution_id": component.get("attribution_id"),
+    }
+
+
+def _collect_target_events_for_attribution(
+    doc,
+    item,
+    plan,
+    targets,
+    attribution,
+    *,
+    sign=1,
+    event_type="Invoice Credit",
+    source_event_key_prefix=None,
+):
+    """Build target progress events for one item under one frozen attribution."""
+    sp_allocs = attribution.get("sales_person_allocations") or {}
+    partner_info = attribution.get("partner_info")
+    events = []
+    for target in targets:
+        if (target.get("target_metric") or "") == "Collected Net Sales":
+            # Collection progress is generated only from allocation events.
+            continue
+        if not _item_matches_scope(target, item):
+            continue
+        # metric is on target; no CE/rule dependency
+        allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
+        if not matched_sources:
+            continue
+        # For Full Value, credit is full value per target (allocation snapshot kept for audit)
+        credit_method = (target.get("target_credit_method") or "Full Value")
+        if credit_method == "Allocated Share":
+            if allocation_pct is None:
+                # Genuine allocation percentage required; do not substitute commission rate.
+                effective_pct = 0.0
+                missing_alloc_reason = "missing_genuine_allocation_percentage"
+            else:
+                effective_pct = flt(allocation_pct)
+                missing_alloc_reason = None
+        else:
+            effective_pct = 100.0
+            missing_alloc_reason = None
+        payload = _build_invoice_event_payload(
+            doc, item, target, plan.name, effective_pct, matched_sources,
+            sign=sign, event_type=event_type,
+            source_event_key=None, reverses_event=None,
+        )
+        if missing_alloc_reason:
+            payload["calculation_status"] = "Incomplete"
+            snap = {}
+            try:
+                snap = json.loads(payload.get("calculation_snapshot") or "{}")
+            except Exception:
+                snap = {}
+            snap["allocation_reason"] = missing_alloc_reason
+            payload["calculation_snapshot"] = _safe_json(snap)
+            # Preserve source evidence; null only credited/derived values.
+            payload["credited_amount"] = None
+            payload["credited_quantity"] = None
+            payload["company_currency_amount"] = None
+        # make source_event_key stable across retries but distinct per event type family
+        if source_event_key_prefix:
+            payload["source_event_key"] = build_progress_event_key({
+                "prefix": source_event_key_prefix,
+                "source_doctype": payload["source_doctype"],
+                "source_document": payload["source_document"],
+                "source_row": payload["source_row"],
+                "target_row_id": payload["commission_target_row_id"],
+            })
+            identity = {
+                "company": payload["company"] or "",
+                "plan": payload["commission_plan"] or "",
+                "target_row_id": payload["commission_target_row_id"] or "",
+                "target_beneficiary_type": payload["beneficiary_type"] or "",
+                "target_beneficiary": _target_beneficiary({"beneficiary_type": payload["beneficiary_type"], "sales_person": payload.get("sales_person"), "sales_partner": payload.get("sales_partner")}),
+                "source_doctype": payload["source_doctype"],
+                "source_document": payload["source_document"],
+                "source_row": payload["source_row"] or "",
+                "event_type": payload["event_type"],
+                "source_event_key": payload["source_event_key"],
+            }
+            payload["event_key"] = build_progress_event_key(identity)
+        payload["plan_version"] = attribution.get("plan_version")
+        payload["attribution_id"] = attribution.get("attribution_id")
+        events.append(payload)
+    return events
+
+
 def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source_event_key_prefix=None):
+    v7_snapshot = _load_v7_item_snapshot(doc)
+    if v7_snapshot:
+        events = []
+        for item in (doc.get("items") or []):
+            if not getattr(item, "item_code", None):
+                continue
+            row = (v7_snapshot.get("items") or {}).get(getattr(item, "name", None)) or {}
+            if row.get("resolution_status") != "Resolved":
+                continue
+            components = row.get("components") or []
+            has_partner_component = any(
+                (c.get("beneficiary_type") or "") == "Sales Partner" for c in components
+            )
+            for component in components:
+                plan, targets = _load_plan_targets(component.get("plan"), raise_on_error=True)
+                if not plan or not targets:
+                    continue
+                attribution = _attribution_from_v7_component(
+                    component,
+                    v7_snapshot,
+                    include_partner=(
+                        (component.get("beneficiary_type") or "") == "Sales Partner"
+                        or not has_partner_component
+                    ),
+                )
+                _throw_if_ambiguous_attribution(attribution, doc)
+                events.extend(
+                    _collect_target_events_for_attribution(
+                        doc, item, plan, targets, attribution,
+                        sign=sign, event_type=event_type,
+                        source_event_key_prefix=source_event_key_prefix,
+                    )
+                )
+        return events
+
     plans = _resolve_active_plans_for_doc(doc)
     if not plans:
         return []
@@ -774,78 +961,17 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
             continue
         attribution = _resolve_source_attribution(doc, plan=plan)
         _throw_if_ambiguous_attribution(attribution, doc)
-        sp_allocs = attribution.get("sales_person_allocations") or {}
-        partner_info = attribution.get("partner_info")
         for item in (doc.get("items") or []):
-            item_code = getattr(item, "item_code", None)
-            if not item_code:
+            if not getattr(item, "item_code", None):
                 continue
-            for target in targets:
-                if (target.get("target_metric") or "") == "Collected Net Sales":
-                    # Collection progress is generated only from allocation events.
-                    continue
-                if not _item_matches_scope(target, item):
-                    continue
-                # metric is on target; no CE/rule dependency
-                allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
-                if not matched_sources:
-                    continue
-                # For Full Value, credit is full value per target (allocation snapshot kept for audit)
-                credit_method = (target.get("target_credit_method") or "Full Value")
-                if credit_method == "Allocated Share":
-                    if allocation_pct is None:
-                        # Genuine allocation percentage required; do not substitute commission rate.
-                        effective_pct = 0.0
-                        missing_alloc_reason = "missing_genuine_allocation_percentage"
-                    else:
-                        effective_pct = flt(allocation_pct)
-                        missing_alloc_reason = None
-                else:
-                    effective_pct = 100.0
-                    missing_alloc_reason = None
-                payload = _build_invoice_event_payload(
-                    doc, item, target, plan.name, effective_pct, matched_sources,
+            events.extend(
+                _collect_target_events_for_attribution(
+                    doc, item, plan, targets, attribution,
                     sign=sign, event_type=event_type,
-                    source_event_key=None, reverses_event=None,
+                    source_event_key_prefix=source_event_key_prefix,
                 )
-                if missing_alloc_reason:
-                    payload["calculation_status"] = "Incomplete"
-                    snap = {}
-                    try:
-                        snap = json.loads(payload.get("calculation_snapshot") or "{}")
-                    except Exception:
-                        snap = {}
-                    snap["allocation_reason"] = missing_alloc_reason
-                    payload["calculation_snapshot"] = _safe_json(snap)
-                    # Preserve source evidence; null only credited/derived values.
-                    payload["credited_amount"] = None
-                    payload["credited_quantity"] = None
-                    payload["company_currency_amount"] = None
-                # make source_event_key stable across retries but distinct per event type family
-                if source_event_key_prefix:
-                    payload["source_event_key"] = build_progress_event_key({
-                        "prefix": source_event_key_prefix,
-                        "source_doctype": payload["source_doctype"],
-                        "source_document": payload["source_document"],
-                        "source_row": payload["source_row"],
-                        "target_row_id": payload["commission_target_row_id"],
-                    })
-                    identity = {
-                        "company": payload["company"] or "",
-                        "plan": payload["commission_plan"] or "",
-                        "target_row_id": payload["commission_target_row_id"] or "",
-                        "target_beneficiary_type": payload["beneficiary_type"] or "",
-                        "target_beneficiary": _target_beneficiary({"beneficiary_type": payload["beneficiary_type"], "sales_person": payload.get("sales_person"), "sales_partner": payload.get("sales_partner")}),
-                        "source_doctype": payload["source_doctype"],
-                        "source_document": payload["source_document"],
-                        "source_row": payload["source_row"] or "",
-                        "event_type": payload["event_type"],
-                        "source_event_key": payload["source_event_key"],
-                    }
-                    payload["event_key"] = build_progress_event_key(identity)
-                events.append(payload)
+            )
     return events
-
 
 def _is_return(doc) -> bool:
     return bool(getattr(doc, "is_return", False) or getattr(doc, "return_against", None))

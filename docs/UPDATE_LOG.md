@@ -1,5 +1,15 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 4a: v7-aware target progress
+- Commission Target Progress Event gained `plan_version` (Link) and `attribution_id` (indexed Data) fields.
+- target_progress now handles v7 invoices without falling into the legacy loader: `_iter_invoice_target_events` branches on the v7 item snapshot and builds events per item component (each with its own frozen plan/version/attribution), while the v6 code path is unchanged. The per-target block was extracted into `_collect_target_events_for_attribution()` shared by both paths.
+- Partner targets are booked once per item: the external partner attribution is attached only to the EXTERNAL_PARTNER component (or to the single component when no partner component exists), never to both internal and partner components.
+- Collection target progress resolves v7 attribution by aggregating frozen components (a Sales Person in several stack groups counted once) instead of rejecting the snapshot.
+- Tests/evidence (manaa-soft bench): new tests/test_target_progress_v7.py 4 OK (per-component events with distinct attribution, NO_MATCH skipped, partner target booked once, Collected Net Sales skipped). Full v7 acceptance probe now runs WITH the real target rows and passes 15/15: SI submit creates target progress events for both plans carrying plan_version/attribution id, payment produces the six expected entries, idempotent reprocess, collection events for all six, rollback clean. Regressions: target performance reporting 8, target progress lock 3, item attribution 82, dn per item 23, plan versioning 48, period 12, commission entry 22, payroll 25 - all OK.
+- Still open (Stage 4b): per-target denominators (target value/UOM/period independence) and per-component collection attribution; partner target allocation percentage remains presence-only.
+
+## 2026-12-14
+
 ### v7 acceptance on real data + partner identity fix
 - Fixed external partner attribution identity: the component stores the real Commission Rule name, but its `attribution_id` was hashed with the literal "EXTERNAL_PARTNER", so snapshot validation re-derived a different id and blocked v7 invoice submission whenever a Sales Partner was present. The id now hashes the stored rule name; unit test asserts the identity is re-derivable from the component fields.
 - Acceptance run on manaa-soft as a rollback probe (no site copy is possible without MariaDB root; a savepoint means no v7 snapshot or entry is committed) with a fresh Sales Invoice (items 01111 + S-C-1, 50/50 Sales Team, Sales Partner Sadeq at 10) and a real Payment Entry: v7 snapshot written with both rows resolving different plans (Tialas F1 / Cadiar F1), no entries at invoice submit, then exactly 6 entries at payment - Tialas F1 7738.37 to Manaa, 7738.37 to Faissal, 7738.37 to Sadeq; Cadiar F1 2103.89 / 2103.89 / 4207.78 - matching the reviewer's expected table; each entry carries plan version and attribution id; reprocessing the payment created no duplicates; collection events recorded for all six; rollback restored the flag and left nothing behind.
