@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### v7 acceptance on real data + partner identity fix
+- Fixed external partner attribution identity: the component stores the real Commission Rule name, but its `attribution_id` was hashed with the literal "EXTERNAL_PARTNER", so snapshot validation re-derived a different id and blocked v7 invoice submission whenever a Sales Partner was present. The id now hashes the stored rule name; unit test asserts the identity is re-derivable from the component fields.
+- Acceptance run on manaa-soft as a rollback probe (no site copy is possible without MariaDB root; a savepoint means no v7 snapshot or entry is committed) with a fresh Sales Invoice (items 01111 + S-C-1, 50/50 Sales Team, Sales Partner Sadeq at 10) and a real Payment Entry: v7 snapshot written with both rows resolving different plans (Tialas F1 / Cadiar F1), no entries at invoice submit, then exactly 6 entries at payment - Tialas F1 7738.37 to Manaa, 7738.37 to Faissal, 7738.37 to Sadeq; Cadiar F1 2103.89 / 2103.89 / 4207.78 - matching the reviewer's expected table; each entry carries plan version and attribution id; reprocessing the payment created no duplicates; collection events recorded for all six; rollback restored the flag and left nothing behind.
+- Blocker found for Stage 4: `target_progress` still resolves invoice-level attribution and rejects v7 snapshots, so a v7 invoice with a targeted plan cannot submit. The acceptance fixture removed target rows inside the rolled-back transaction only. This must be fixed (per-item/per-component target progress) before enabling the flag.
+- Tests: test_item_attribution 82 OK, dn_per_item 23, plan_versioning 48, commission_entry 22, payroll 25.
+
+## 2026-12-14
+
 ### Legacy cross-plan item guard (no silent commission loss while v7 is off)
 - The legacy single-plan loop now fails closed when an item matches no rule of the resolved plan but does match a rule of another applicable plan (`_plans_matching_item_other_than` + `_assert_item_not_owned_by_other_plan`): the document names the item and the other plan(s) instead of silently generating nothing. Only runs on the no-match path, so normal invoices are unaffected.
 - Found and fixed the recurring frappe._dict trap in the new helper: `hasattr(row, "rules")` is always True for get_all rows, so the plan is always loaded by name.

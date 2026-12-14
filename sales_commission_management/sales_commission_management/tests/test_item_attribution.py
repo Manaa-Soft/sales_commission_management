@@ -1060,6 +1060,14 @@ class TestExternalPartnerV7(unittest.TestCase):
         partner_comp = [c for c in res["items"]["ROW-1"]["components"] if c["stack_group"] == "EXTERNAL_PARTNER"][0]
         self.assertEqual(partner_comp["partner"], "PARTNER-1")
         self.assertEqual(partner_comp["partner_rate"], 5.0)
+        # Identity must be re-derivable from the stored component fields.
+        self.assertEqual(
+            partner_comp["attribution_id"],
+            ia.build_attribution_id(
+                "Sales Invoice", "SI-1", "ROW-1", partner_comp["plan"],
+                partner_comp["plan_version"], partner_comp["rule"], "EXTERNAL_PARTNER",
+            ),
+        )
 
 
 class TestExternalPartnerHardening(unittest.TestCase):

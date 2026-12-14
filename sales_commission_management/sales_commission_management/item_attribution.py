@@ -410,7 +410,9 @@ def _build_external_partner_component(doc, row_name, winners):
             row_name,
             _get(plan, "name"),
             version_name,
-            "EXTERNAL_PARTNER",
+            # Must be the component's stored rule: validation re-derives the
+            # identity from the component fields.
+            _get(rule, "name"),
             "EXTERNAL_PARTNER",
         ),
         "plan": _get(plan, "name"),
