@@ -3,6 +3,11 @@ import math
 import frappe
 from frappe import _
 from sales_commission_management.sales_commission_management.utils import currency_precision as _cp
+from sales_commission_management.sales_commission_management.plan_versioning import (
+    get_snapshot_required_from,
+    resolve_snapshot_plan_version,
+    validate_plan_version_reference,
+)
 from frappe.model.document import Document
 from frappe.utils import cint, flt, getdate
 
@@ -1471,9 +1476,17 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
             "Failed to build frozen COGS snapshots for {0}: {1}".format(getattr(doc, "name", ""), str(_ex)),
             "Commission Attribution",
         )
+    # P0 Step 4: stamp the immutable plan version effective at invoice time.
+    # Post-cutover this fails closed when no effective version exists; the
+    # live plan is never silently substituted for a frozen agreement.
+    _plan_version_info = None
+    if plan is not None and getattr(plan, "name", None):
+        _plan_version_info = resolve_snapshot_plan_version(
+            plan.name, getattr(doc, "posting_date", None)
+        )
     snapshot = frappe.as_json(
         {
-            "schema_version": 5,
+            "schema_version": 6,
             "contributor_source": contributor_source,
             "contributors": contributors,
             "invoice_partner": invoice_partner,
@@ -1482,6 +1495,8 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
             "invoice_partner_supplier": _invoice_partner_supplier,
             "invoice_partner_supplier_mapping_frozen": 1 if invoice_partner else 0,
             "plan": getattr(plan, "name", None),
+            "plan_version": _plan_version_info.get("name") if _plan_version_info else None,
+            "plan_version_hash": _plan_version_info.get("config_hash") if _plan_version_info else None,
             "earning_event": getattr(plan, "earning_event", None) or "On Invoice Submit",
             "cost_snapshots": cost_snapshots,
         }
@@ -1578,7 +1593,7 @@ def _load_invoice_attribution(doc, required=False):
     if _sv is None:
         if _run_mandatory:
             frappe.throw(_("Commission attribution snapshot for {0} is missing schema_version.").format(getattr(doc, "name", None)))
-    elif _sv not in (2, 3, 4, 5):
+    elif _sv not in (2, 3, 4, 5, 6):
         if _run_mandatory:
             frappe.throw(_("Unsupported commission attribution snapshot schema_version {0} for {1}.").format(_sv, getattr(doc, "name", None)))
     # earning_event
@@ -1754,6 +1769,41 @@ def _load_invoice_attribution(doc, required=False):
                 )
         if not parsed.get("plan"):
             frappe.throw(_("Commission attribution snapshot for {0} is missing plan.").format(getattr(doc, "name", None)))
+        # P0 Step 4: validate the frozen plan-version reference. A present
+        # reference must exist, belong to the snapshot plan, be submitted,
+        # match the stamped hash, and be effective at invoice posting;
+        # anything else fails closed instead of using the live plan.
+        _plan_version_ref = parsed.get("plan_version")
+        if _plan_version_ref:
+            try:
+                validate_plan_version_reference(
+                    plan_name=parsed.get("plan"),
+                    plan_version=_plan_version_ref,
+                    plan_version_hash=parsed.get("plan_version_hash"),
+                    on_date=getattr(doc, "posting_date", None),
+                )
+            except Exception as ex:
+                frappe.throw(
+                    _("Commission attribution snapshot plan version is invalid for {0}: {1}").format(
+                        getattr(doc, "name", None), str(ex)
+                    )
+                )
+        else:
+            # Missing reference is only acceptable for pre-cutover legacy
+            # documents (posted before the explicit snapshot cutover).
+            _cutover = get_snapshot_required_from()
+            _doc_date = getattr(doc, "posting_date", None)
+            _is_post_cutover = (
+                _cutover is None
+                or _doc_date is None
+                or getdate(_doc_date) >= getdate(_cutover)
+            )
+            if _is_post_cutover:
+                frappe.throw(
+                    _("Commission attribution snapshot for {0} is missing plan_version.").format(
+                        getattr(doc, "name", None)
+                    )
+                )
     return parsed
 
 

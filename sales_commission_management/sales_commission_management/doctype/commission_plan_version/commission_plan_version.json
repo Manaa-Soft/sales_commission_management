@@ -1,0 +1,156 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-14 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "commission_plan",
+  "version_no",
+  "effective_from",
+  "effective_to",
+  "section_freeze",
+  "config_hash",
+  "calc_version",
+  "schema_version",
+  "approved_by",
+  "approved_on",
+  "column_break_1",
+  "config_snapshot"
+ ],
+ "fields": [
+  {
+   "default": "CPV-.YYYY.-.####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Naming Series",
+   "options": "CPV-.YYYY.-.####"
+  },
+  {
+   "fieldname": "commission_plan",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Commission Plan",
+   "options": "Commission Plan",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "version_no",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Version No",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "effective_from",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Effective From",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "effective_to",
+   "fieldtype": "Date",
+   "label": "Effective To",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_freeze",
+   "fieldtype": "Section Break",
+   "label": "Frozen Configuration"
+  },
+  {
+   "fieldname": "config_hash",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Config Hash",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "calc_version",
+   "fieldtype": "Data",
+   "label": "Calc Version",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "schema_version",
+   "fieldtype": "Int",
+   "label": "Schema Version",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "config_snapshot",
+   "fieldtype": "Long Text",
+   "label": "Config Snapshot (JSON)",
+   "read_only": 1,
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-14 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Commission Management",
+ "name": "Commission Plan Version",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Commission Manager",
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

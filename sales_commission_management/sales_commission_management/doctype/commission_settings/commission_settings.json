@@ -20,6 +20,7 @@
   "section_policy",
   "block_native_hrms_overlap",
   "allow_manual_adjustments",
+  "snapshot_required_from",
   "column_break_3",
   "rounding_policy",
   "default_cost_center",
@@ -118,6 +119,12 @@
    "fieldtype": "Check",
    "label": "Allow Manual Adjustments",
    "default": "1"
+  },
+  {
+   "fieldname": "snapshot_required_from",
+   "fieldtype": "Date",
+   "label": "Attribution Snapshot Required From",
+   "description": "Invoices posted on/after this date must carry a valid Commission Plan Version reference. Earlier documents follow legacy policy. Set automatically by migration; never backfills historical agreements."
   },
   {
    "fieldname": "column_break_3",

@@ -9,6 +9,9 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     _validate_plan_target_consistency,
 )
+from sales_commission_management.sales_commission_management.plan_versioning import (
+    freeze_commission_plan_version,
+)
 
 
 _ALLOWED_CONTRIBUTOR_SOURCES = (
@@ -76,6 +79,12 @@ class CommissionPlan(Document):
         self._validate_target_rows()
         # Enforce a single plan-wide target configuration (metric, period, UOM).
         _validate_plan_target_consistency(self)
+
+    def on_update(self):
+        # P0 Step 4: freeze an immutable Commission Plan Version whenever the
+        # calculation config changed (idempotent when the hash is unchanged),
+        # so generation never silently depends on the live editable plan.
+        freeze_commission_plan_version(self)
 
     def on_trash(self):
         self._validate_no_progress_events_for_plan_targets()
