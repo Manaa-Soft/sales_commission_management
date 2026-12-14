@@ -144,6 +144,64 @@ class TestEnsureDNItemsLinked(unittest.TestCase):
             self._ensure(self._dn([self._unlinked()]), None)
 
 
+class TestDNComponentReconciliation(unittest.TestCase):
+    def _dn(self):
+        return SimpleNamespace(
+            name="DN-1",
+            items=[SimpleNamespace(name="DNROW-1", against_sales_invoice="SI-1", si_detail="SIROW-1")],
+        )
+
+    def _si(self):
+        return SimpleNamespace(doctype="Sales Invoice", name="SI-1", posting_date="2026-12-14")
+
+    def _snap(self):
+        return {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {
+                "SIROW-1": {
+                    "resolution_status": "Resolved",
+                    "components": [
+                        {"attribution_id": "A1", "earning_event": "On Delivery"},
+                        {"attribution_id": "A2", "earning_event": "On Delivery"},
+                        {"attribution_id": "A3", "earning_event": "On Payment"},
+                    ],
+                }
+            },
+        }
+
+    def _run(self, ce_rows, snapshot=None):
+        with patch(
+            "sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot",
+            return_value=self._snap() if snapshot is None else snapshot,
+        ):
+            return cp._dn_components_reconciled(self._dn(), self._si(), ce_rows)
+
+    def test_missing_one_required_component_is_unreconciled(self):
+        self.assertFalse(self._run([{"source_row": "DNROW-1", "attribution_id": "A1"}]))
+
+    def test_all_required_components_present(self):
+        rows = [
+            {"source_row": "DNROW-1", "attribution_id": "A1"},
+            {"source_row": "DNROW-1", "attribution_id": "A2"},
+        ]
+        self.assertTrue(self._run(rows))
+
+    def test_on_payment_component_not_required_for_delivery(self):
+        rows = [
+            {"source_row": "DNROW-1", "attribution_id": "A1"},
+            {"source_row": "DNROW-1", "attribution_id": "A2"},
+        ]
+        self.assertTrue(self._run(rows))
+
+    def test_legacy_without_v7_returns_none(self):
+        with patch(
+            "sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot",
+            return_value=None,
+        ):
+            self.assertIsNone(cp._dn_components_reconciled(self._dn(), self._si(), []))
+
+
 class TestV7PeriodMarker(unittest.TestCase):
     def test_v7_snapshot_returns_item_level_marker(self):
         result = {

@@ -674,24 +674,83 @@ def _conversion_factor_item_to_uom(item_code, from_uom, to_uom):
     return None
 
 
-def _plan_quantity_target_uom(plan):
-    """Return the single target UOM used by a Quantity plan.
+def _target_matches_item(target, item):
+    """True when the target's item/item-group scope covers the item."""
+    target_item = getattr(target, "item_code", None)
+    target_group = getattr(target, "item_group", None)
+    if target_item:
+        return target_item == getattr(item, "item_code", None)
+    if target_group:
+        item_group = getattr(item, "item_group", None)
+        path = _item_group_path(item_group) if item_group else []
+        return target_group in (path or [])
+    return True
 
-    Returns None for non-Quantity plans. Enforces that all Quantity targets
-    in the plan share one target UOM (plan-wide policy). Raises when mixed.
+
+def _target_scope_rank(target):
+    """Lower is more specific: item > deeper item group > unscoped."""
+    if getattr(target, "item_code", None):
+        return 0
+    if getattr(target, "item_group", None):
+        return 1
+    return 2
+
+
+def _resolve_target_for_item(plan, item):
+    """Most specific target row matching the item and the plan's metric.
+
+    Returns None when no target applies. Never guesses across metrics: rows
+    with a different metric than the plan-level one are skipped (legacy
+    aggregation behaviour).
+    """
+    if not plan or item is None:
+        return None
+    plan_metric = getattr(plan, "target_metric", None)
+    best = None
+    best_rank = None
+    for target in getattr(plan, "targets", None) or []:
+        target_metric = getattr(target, "target_metric", None)
+        if plan_metric and target_metric and target_metric != plan_metric:
+            continue
+        if not _target_matches_item(target, item):
+            continue
+        rank = _target_scope_rank(target)
+        if best_rank is None or rank < best_rank:
+            best, best_rank = target, rank
+    return best
+
+
+def _plan_quantity_target_uom(plan, item=None):
+    """Return the target UOM used by a Quantity plan.
+
+    Returns None for non-Quantity plans. With an item, the most specific
+    matching target supplies its own UOM (target independence). Without an
+    item, all Quantity targets must share one UOM (legacy plan-wide policy).
     """
     if not plan or getattr(plan, "target_metric", None) != "Quantity":
         return None
+    if item is not None:
+        target = _resolve_target_for_item(plan, item)
+        if target is not None and getattr(target, "target_uom", None):
+            return getattr(target, "target_uom")
     uoms = set()
+    unscoped_with_uom = False
     for t in getattr(plan, "targets", None) or []:
         u = getattr(t, "target_uom", None)
         if u:
             uoms.add(u)
+            if not (getattr(t, "item_code", None) or getattr(t, "item_group", None)):
+                unscoped_with_uom = True
     if len(uoms) > 1:
+        if not unscoped_with_uom:
+            # Every target carrying a UOM is item/item-group scoped: each item
+            # resolves its own target UOM, so no plan-wide value is defined.
+            return None
         frappe.throw(
             _(
                 "Commission Plan {0} has Quantity targets with mixed target UOMs "
-                "({1}). A plan must use a single target UOM."
+                "({1}). Scope the targets by item or item group, or use a single "
+                "target UOM."
             ).format(getattr(plan, "name", None), ", ".join(sorted(uoms)))
         )
     if len(uoms) == 1:
@@ -2318,14 +2377,20 @@ def _compute_component_amounts(
 
     ``state`` carries the plan-group calculation context (slabs, target
     value, cumulative metric, running metric, fixed-per-invoice set,
-    quantity UOM, commission conversion rate). Returns None when the
-    component earns nothing.
+    quantity UOM, commission conversion rate). The item's own matching target
+    row overrides the plan-wide target value/UOM when one exists. Returns
+    None when the component earns nothing.
     """
+    # Target independence: an item matching a specific target row uses that
+    # row's own denominator and UOM instead of the plan-wide aggregate.
+    _item_target_uom = _plan_quantity_target_uom(plan, item=item) or state.get("quantity_uom")
+    _item_target_value = _plan_target_value(plan, item=item)
+
     basis_name, basis_company, basis_txn, source_qty, source_uom, cost_result = _calculate_basis(
         item,
         rule,
         doc,
-        target_uom=state.get("quantity_uom"),
+        target_uom=_item_target_uom,
         cost_snapshot=cost_snapshot,
         require_frozen_cost=require_frozen_cost,
         allow_live_cost=not require_frozen_cost,
@@ -2339,7 +2404,7 @@ def _compute_component_amounts(
         item,
         doc,
         source_qty,
-        target_uom=state.get("quantity_uom"),
+        target_uom=_item_target_uom,
         cost_snapshot=cost_snapshot,
         require_frozen_cost=require_frozen_cost,
         allow_live_cost=not require_frozen_cost,
@@ -2393,13 +2458,13 @@ def _compute_component_amounts(
                 ),
                 "Commission Slab Basis Mismatch",
             )
-        if state["target_value"] and state["target_value"] > 0:
+        if _item_target_value and _item_target_value > 0:
             prev_att = (
-                (state["db_cumulative"] + state["running"][0]) / state["target_value"] * 100.0
+                (state["db_cumulative"] + state["running"][0]) / _item_target_value * 100.0
             )
             after_att = (
                 (state["db_cumulative"] + state["running"][0] + target_delta)
-                / state["target_value"]
+                / _item_target_value
                 * 100.0
             )
         selected_slab_rate = _selected_slab_rate(state["slabs"], state["slab_method"], after_att)
@@ -2409,7 +2474,7 @@ def _compute_component_amounts(
             state["slab_method"],
             attainment_pct=after_att,
             prev_attainment_pct=prev_att,
-            target_value=state["target_value"],
+            target_value=_item_target_value,
         )
     else:
         rate = flt(getattr(rule, "rate_percentage", 0))
@@ -7051,14 +7116,18 @@ def _target_metric_current_delta(
     return 0.0
 
 
-def _plan_target_value(plan):
-    """Sum target values from plan's targets child table.
+def _plan_target_value(plan, item=None):
+    """Target value for slab attainment.
 
-    Only targets whose metric matches the plan's slab attainment metric
-    (``plan.target_metric``) are aggregated, so mixed-metric plans do not
-    combine incompatible units. When no plan-level metric is set, all targets
-    are summed (legacy behaviour).
+    With an item, the most specific matching target row provides its own
+    denominator (target independence). Without an item, target values are
+    summed across rows matching the plan's metric (legacy behaviour), so
+    mixed-metric plans do not combine incompatible units.
     """
+    if item is not None:
+        target = _resolve_target_for_item(plan, item)
+        if target is not None:
+            return flt(getattr(target, "target_value", 0))
     plan_metric = getattr(plan, "target_metric", None)
     total = 0.0
     for t in getattr(plan, "targets", None) or []:

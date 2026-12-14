@@ -1348,6 +1348,88 @@ class TestLegacyCrossPlanGuard(unittest.TestCase):
             ce._assert_item_not_owned_by_other_plan(self._doc(), SimpleNamespace(name="CP-A"), self._item())
 
 
+class TestPerItemTargetResolution(unittest.TestCase):
+    def _plan(self):
+        return SimpleNamespace(
+            name="CP-A",
+            target_metric="Quantity",
+            targets=[
+                SimpleNamespace(name="T-ALL", item_code=None, item_group=None, target_metric="Quantity", target_value=9999, target_uom="Nos", period_type="Monthly"),
+                SimpleNamespace(name="T-GRP", item_code=None, item_group="Products", target_metric="Quantity", target_value=500, target_uom="Box", period_type="Quarterly"),
+                SimpleNamespace(name="T-ITEM", item_code="01111", item_group=None, target_metric="Quantity", target_value=100, target_uom="500 بذرة", period_type="Yearly"),
+            ],
+        )
+
+    def _item(self, code="01111", group="Products"):
+        return SimpleNamespace(name="ROW-1", item_code=code, item_group=group)
+
+    def test_most_specific_target_wins(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]):
+            target = ce._resolve_target_for_item(self._plan(), self._item())
+        self.assertEqual(target.name, "T-ITEM")
+
+    def test_item_group_target_used_when_no_item_target(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]):
+            target = ce._resolve_target_for_item(self._plan(), self._item(code="S-C-1"))
+        self.assertEqual(target.name, "T-GRP")
+
+    def test_target_value_is_per_item(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]):
+            self.assertEqual(ce._plan_target_value(self._plan(), item=self._item()), 100.0)
+            self.assertEqual(ce._plan_target_value(self._plan(), item=self._item(code="S-C-1")), 500.0)
+            # No item context keeps the legacy plan-wide aggregation.
+            self.assertEqual(ce._plan_target_value(self._plan()), 10599.0)
+
+    def test_quantity_uom_is_per_item(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]):
+            self.assertEqual(ce._plan_quantity_target_uom(self._plan(), item=self._item()), "500 بذرة")
+            self.assertEqual(ce._plan_quantity_target_uom(self._plan(), item=self._item(code="S-C-1")), "Box")
+
+    def test_component_attainment_uses_item_target_value(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        plan = self._plan()
+        item = self._item()
+        rule = SimpleNamespace(
+            name="R-1", calculation_method="Percentage", rate_percentage=10,
+            basis="Net Total", fixed_amount=0, allow_negative_basis=0,
+            use_slabs=1,
+        )
+        state = {
+            "slabs": [SimpleNamespace(min_attainment=0, max_attainment=0, rate_percentage=10, enabled=1)],
+            "slab_method": "Progressive", "target_value": 9999, "db_cumulative": 0,
+            "running": [0.0], "fixed_applied": set(), "quantity_uom": "Nos",
+            "commission_to_company_rate": 1.0,
+        }
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]), \
+             patch.object(ce, "_calculate_basis", return_value=("Net Total", 100.0, 100.0, 1.0, "Nos", None)), \
+             patch.object(ce, "_target_metric_current_delta", return_value=100.0), \
+             patch.object(ce, "_calculate_slab_amount", return_value=10.0), \
+             patch.object(ce, "_selected_slab_rate", return_value=10.0), \
+             patch.object(ce, "_apply_floor_cap", side_effect=lambda a, r: a):
+            calc = ce._compute_component_amounts(frappe._dict(doctype="Sales Invoice", name="SI-1"), item, plan, rule, state)
+        # 100 target metric / 100 target value = 100% attainment, not 1%.
+        self.assertAlmostEqual(calc["after_att"], 100.0, places=6)
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so

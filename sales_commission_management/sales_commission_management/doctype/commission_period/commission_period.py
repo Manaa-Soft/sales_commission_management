@@ -136,6 +136,39 @@ def _v7_missing_components(invoice, source_doctype=None, on_payment_due=None):
     return missing
 
 
+def _dn_components_reconciled(dn_doc, si_doc, ce_rows):
+    """Component-level Delivery Note reconciliation for v7 originating invoices.
+
+    Returns True/False when the originating invoice has a v7 snapshot, or None
+    for legacy invoices (callers keep their row-level logic). Every frozen
+    On Delivery component of the delivered invoice rows must have its own
+    submitted DN Commission Entry, identified by
+    (Delivery Note item row, attribution id): one entry per item is not enough
+    when an item carries several stack groups.
+    """
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        load_item_attribution_snapshot,
+    )
+
+    snapshot = load_item_attribution_snapshot(si_doc)
+    if not snapshot:
+        return None
+    expected = set()
+    for item in (getattr(dn_doc, "items", None) or []):
+        if getattr(item, "against_sales_invoice", None) != getattr(si_doc, "name", None):
+            continue
+        row = (snapshot.get("items") or {}).get(getattr(item, "si_detail", None)) or {}
+        if row.get("resolution_status") != "Resolved":
+            continue
+        for component in row.get("components") or []:
+            if component.get("earning_event") == "On Delivery":
+                expected.add((getattr(item, "name", None), component.get("attribution_id")))
+    actual = {
+        (r.get("source_row"), r.get("attribution_id")) for r in (ce_rows or [])
+    }
+    return expected.issubset(actual)
+
+
 def _ensure_dn_items_linked(dn_doc):
     """Block period close for post-cutover DNs with unlinked items.
 
@@ -423,9 +456,15 @@ class CommissionPeriod(Document):
                         "source_name": dn_name,
                         "docstatus": 1,
                     },
-                    fields=["name", "source_row"],
+                    fields=["name", "source_row", "attribution_id"],
                 )
-                if item_names_for_invoice:
+                # v7 invoices reconcile every expected component, not just one
+                # entry per DN item; legacy keeps the row-level check.
+                _components_ok = _dn_components_reconciled(dn_doc, _si_doc, ce_list)
+                if _components_ok is not None:
+                    if not _components_ok:
+                        unprocessed_dns.append(dn_name)
+                elif item_names_for_invoice:
                     matched_rows = set(
                         getattr(ce, "source_row", None) for ce in ce_list
                         if getattr(ce, "source_row", None) in item_names_for_invoice
@@ -606,8 +645,13 @@ class CommissionPeriod(Document):
                             "source_name": dn_name,
                             "docstatus": 1,
                         },
-                        fields=["name", "source_row"],
+                        fields=["name", "source_row", "attribution_id"],
                     )
+                    # v7: every expected On Delivery component must exist.
+                    _components_ok = _dn_components_reconciled(_dn, _inv_doc, dn_ce)
+                    if _components_ok is not None and not _components_ok:
+                        unprocessed_collections.append(pe.name)
+                        break
                     matched = set(
                         getattr(ce, "source_row", None) for ce in dn_ce
                         if getattr(ce, "source_row", None) in item_names
@@ -616,7 +660,7 @@ class CommissionPeriod(Document):
                         if getattr(ce, "source_row", None) in item_names:
                             ce_list.append(ce)
                     # Every qualifying delivered item must have its CE.
-                    if not item_names.issubset(matched):
+                    if _components_ok is None and not item_names.issubset(matched):
                         unprocessed_collections.append(pe.name)
                         break
 
