@@ -1,5 +1,12 @@
 ## 2026-12-14
 
+### P0 Step 2 (core): Additional Salary exact allocation mapping (fail-closed)
+- Added Commission Salary Allocation doctype (app-owned) mapping Additional Salary + Commission Settlement + Settlement Item (+ Commission Entry) to exact commission/salary amounts/currencies/rate, with resolved Salary Slip/Salary Detail row identity.
+- Commission Settlement._create_additional_salary() now builds deterministic per-item salary allocations (last-row remainder; sum == Additional Salary amount) and creates allocation rows (Stage A) before submitting the Additional Salary.
+- payout/payroll_payment.py now requires allocation rows for commission-settlement Additional Salaries: resolves exact Salary Detail row by dditional_salary ref (fail closed on missing/ambiguous), reconciles allocation salary total == Additional Salary amount == Salary Detail amount, reconciles commission amounts/rate/currency to settlement items, locks allocation rows (FOR UPDATE), stores slip/detail resolution idempotently, and rejects duplicate cross-slip consumption.
+- Compile checks passed. Runtime bench/HRMS integration + migration/concurrency tests pending.
+## 2026-12-14
+
 ### P0 Step 1 correction 5: fail closed when Lending installed but loan-repayment field missing
 - payout/hrms_payroll_adapter.py: when lending app is installed, require Salary Slip.total_loan_repayment; raise ValidationError if missing (no silent omission from HRMS payable denominator).
 - Added adapter unit test for this case. py_compile passed.

@@ -9,13 +9,58 @@ from frappe import _
 from frappe.utils import flt, nowdate
 
 
-def _get_linked_settlement_items_for_salary_slip(doc):
-    """Find Commission Settlement Items whose Additional Salary is actually
-    included in this Salary Slip's earnings rows.
+def _currency_precision(currency):
+    try:
+        from frappe.utils import get_currency_precision
 
-    Returns a list of dicts, one per distinct settlement item that has an
-    Additional Salary in the slip. Each dict contains the settlement,
-    settlement_item, commission_entry, and additional_salary info.
+        return get_currency_precision(currency) or 2
+    except Exception:
+        return 2
+
+
+def _resolve_salary_detail_row_for_additional_salary(doc, additional_salary_name):
+    """Return the exact Salary Detail earning row for an Additional Salary.
+
+    Fail closed if missing or ambiguous.
+    """
+    matches = []
+    for row in (getattr(doc, "earnings", None) or []):
+        if getattr(row, "additional_salary", None) == additional_salary_name:
+            matches.append(row)
+    if not matches:
+        frappe.throw(
+            _("Salary Slip {0} is missing Salary Detail row for Additional Salary {1}.").format(
+                getattr(doc, "name", None), additional_salary_name
+            )
+        )
+    if len(matches) > 1:
+        frappe.throw(
+            _("Salary Slip {0} has ambiguous Salary Detail rows for Additional Salary {1}.").format(
+                getattr(doc, "name", None), additional_salary_name
+            )
+        )
+    row = matches[0]
+    row_name = getattr(row, "name", None)
+    if not row_name:
+        frappe.throw(
+            _("Salary Slip {0} Salary Detail row for Additional Salary {1} is missing row identity.").format(
+                getattr(doc, "name", None), additional_salary_name
+            )
+        )
+    return row
+
+
+def _get_linked_settlement_items_for_salary_slip(doc):
+    """Find Commission Settlement allocations actually included in this Salary Slip.
+
+    Stage B (P0 Step 2): exact allocation mapping is required.
+    - resolve exact Salary Detail row by additional_salary reference
+    - load Commission Salary Allocation rows for the Additional Salary
+    - reconcile sum(salary_amount) == Additional Salary.amount == Salary Detail.amount
+    - reconcile commission amounts/rates/currencies against settlement items
+    - lock allocation rows and store slip/detail identity (idempotent on same slip)
+
+    Positive Additional Salary amount alone is not proof.
     """
     if not doc or not getattr(doc, "name", None):
         return []
@@ -25,11 +70,13 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         return []
 
     # Collect Additional Salary document names from the Salary Slip's earnings.
-    additional_salary_names = set()
+    additional_salary_names = []
+    seen_as = set()
     for row in (getattr(doc, "earnings", None) or []):
         as_name = getattr(row, "additional_salary", None)
-        if as_name:
-            additional_salary_names.add(as_name)
+        if as_name and as_name not in seen_as:
+            seen_as.add(as_name)
+            additional_salary_names.append(as_name)
 
     if not additional_salary_names:
         return []
@@ -40,7 +87,7 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         as_doc = frappe.db.get_value(
             "Additional Salary",
             as_name,
-            ["ref_doctype", "ref_docname", "amount", "salary_component"],
+            ["name", "ref_doctype", "ref_docname", "amount", "salary_component", "currency", "employee", "docstatus"],
             as_dict=True,
         )
         if not as_doc or as_doc.get("ref_doctype") != "Commission Settlement":
@@ -53,51 +100,195 @@ def _get_linked_settlement_items_for_salary_slip(doc):
             continue
         if getattr(settlement, "docstatus", 0) != 1:
             continue
+        if as_doc.get("employee") and as_doc.get("employee") != employee:
+            frappe.throw(
+                _("Additional Salary {0} employee ({1}) does not match Salary Slip employee ({2}).").format(
+                    as_name, as_doc.get("employee"), employee
+                )
+            )
+
+        # Exact Salary Detail row identity (required proof).
+        sd_row = _resolve_salary_detail_row_for_additional_salary(doc, as_name)
+        sd_amount = flt(getattr(sd_row, "amount", 0))
+        sd_component = getattr(sd_row, "salary_component", None)
+        sd_row_name = getattr(sd_row, "name", None)
 
         _as_amount = flt(as_doc.get("amount", 0))
         _as_component = as_doc.get("salary_component")
+        _as_currency = as_doc.get("currency")
+        if _as_amount <= 0:
+            frappe.throw(_("Additional Salary {0} has invalid amount.").format(as_name))
+        if sd_amount <= 0:
+            frappe.throw(_("Salary Slip {0} Salary Detail row for Additional Salary {1} has invalid amount.").format(
+                getattr(doc, "name", None), as_name
+            ))
+        if _as_component and sd_component and _as_component != sd_component:
+            frappe.throw(
+                _("Salary component mismatch for Additional Salary {0} (AS: {1}, Salary Detail: {2}).").format(
+                    as_name, _as_component, sd_component
+                )
+            )
 
-        # Process settlement items. Deduplicate by (settlement, item) so that
-        # an Additional Salary referencing a settlement does not cause every
-        # item of that settlement to be processed more than once.
-        for item in (getattr(settlement, "entries", None) or []):
+        # Allocation rows are required (Stage A). Fail closed when missing.
+        if not frappe.db.exists("DocType", "Commission Salary Allocation"):
+            frappe.throw(
+                _("Commission Salary Allocation DocType is missing; cannot prove Additional Salary allocation for {0}.").format(as_name)
+            )
+
+        alloc_names = frappe.get_all(
+            "Commission Salary Allocation",
+            filters={"additional_salary": as_name, "commission_settlement": settlement_name},
+            pluck="name",
+            order_by="creation asc, name asc",
+        )
+        if not alloc_names:
+            frappe.throw(
+                _("No Commission Salary Allocation rows found for Additional Salary {0} (Settlement {1}).").format(
+                    as_name, settlement_name
+                )
+            )
+
+        # Lock allocation rows to prevent concurrent double-consumption.
+        locked_allocs = frappe.db.sql(
+            """
+            SELECT name, commission_settlement, settlement_item, commission_ledger_entry, additional_salary,
+                   employee, company, commission_amount, commission_currency, salary_amount, salary_currency,
+                   commission_to_salary_rate, salary_slip, salary_detail, salary_component, status
+            FROM `tabCommission Salary Allocation`
+            WHERE additional_salary = %s AND commission_settlement = %s
+            ORDER BY creation asc, name asc
+            FOR UPDATE
+            """,
+            (as_name, settlement_name),
+            as_dict=True,
+        )
+        if not locked_allocs:
+            frappe.throw(
+                _("No Commission Salary Allocation rows found for Additional Salary {0} (Settlement {1}).").format(
+                    as_name, settlement_name
+                )
+            )
+
+        salary_currency = _as_currency or locked_allocs[0].get("salary_currency")
+        salary_precision = _currency_precision(salary_currency)
+        as_precision = _currency_precision(_as_currency)
+
+        # Reconcile allocation total to AS amount and Salary Detail amount.
+        alloc_salary_total = flt(sum(flt(r.get("salary_amount", 0), salary_precision) for r in locked_allocs), salary_precision)
+        if abs(alloc_salary_total - flt(_as_amount, as_precision)) > (1.0 / (10 ** max(salary_precision, as_precision))):
+            frappe.throw(
+                _("Allocation salary total ({0}) does not match Additional Salary amount ({1}) for {2}.").format(
+                    alloc_salary_total, _as_amount, as_name
+                )
+            )
+        if abs(alloc_salary_total - flt(sd_amount, salary_precision)) > (1.0 / (10 ** salary_precision)):
+            frappe.throw(
+                _("Allocation salary total ({0}) does not match Salary Detail amount ({1}) for Additional Salary {2} on Salary Slip {3}.").format(
+                    alloc_salary_total, sd_amount, as_name, getattr(doc, "name", None)
+                )
+            )
+
+        settlement_items_by_name = {getattr(item, "name", None): item for item in (getattr(settlement, "entries", None) or [])}
+        seen_alloc_items = set()
+
+        for alloc in locked_allocs:
+            item_name = alloc.get("settlement_item")
+            if not item_name:
+                frappe.throw(_("Commission Salary Allocation {0} is missing settlement item.").format(alloc.get("name")))
+            if item_name in seen_alloc_items:
+                frappe.throw(_("Duplicate allocation row for settlement item {0} in Additional Salary {1}.").format(item_name, as_name))
+            seen_alloc_items.add(item_name)
+
+            item = settlement_items_by_name.get(item_name)
+            if not item:
+                frappe.throw(
+                    _("Settlement item {0} referenced by allocation {1} was not found in settlement {2}.").format(
+                        item_name, alloc.get("name"), settlement_name
+                    )
+                )
+
             ce = getattr(item, "commission_ledger_entry", None)
             if not ce or not frappe.db.exists("Commission Entry", ce):
-                continue
+                frappe.throw(_("Settlement item {0} is missing a valid Commission Entry.").format(item_name))
+            if alloc.get("commission_ledger_entry") and alloc.get("commission_ledger_entry") != ce:
+                frappe.throw(
+                    _("Allocation {0} Commission Entry mismatch for settlement item {1}.").format(alloc.get("name"), item_name)
+                )
 
-            _item_name = getattr(item, "name", None)
-            _dedup_key = (settlement_name, _item_name)
+            # Reconcile commission-currency allocation to settlement item amount.
+            commission_currency = alloc.get("commission_currency") or getattr(settlement, "commission_currency", None)
+            commission_precision = _currency_precision(commission_currency)
+            alloc_commission_amount = flt(alloc.get("commission_amount", 0), commission_precision)
+            item_amount = flt(getattr(item, "amount_included", 0), commission_precision)
+            if alloc_commission_amount <= 0 or item_amount <= 0:
+                continue
+            if abs(alloc_commission_amount - item_amount) > (1.0 / (10 ** commission_precision)):
+                frappe.throw(
+                    _("Allocation {0} commission amount ({1}) does not match settlement item {2} amount ({3}).").format(
+                        alloc.get("name"), alloc_commission_amount, item_name, item_amount
+                    )
+                )
+
+            # Reconcile frozen rate / salary amount.
+            rate = flt(alloc.get("commission_to_salary_rate", 0))
+            if rate <= 0:
+                frappe.throw(_("Allocation {0} is missing commission-to-salary rate.").format(alloc.get("name")))
+            expected_salary = flt(alloc_commission_amount * rate, salary_precision)
+            alloc_salary = flt(alloc.get("salary_amount", 0), salary_precision)
+            # allow last-row rounding remainder by checking per-row within tolerance and total by exact reconciliation above
+            if abs(alloc_salary - expected_salary) > max(0.02, (1.0 / (10 ** salary_precision))):
+                # total already reconciled; only fail if wildly off
+                frappe.throw(
+                    _("Allocation {0} salary amount ({1}) is inconsistent with commission amount/rate (expected {2}).").format(
+                        alloc.get("name"), alloc_salary, expected_salary
+                    )
+                )
+
+            # Idempotent resolution / duplicate consumption guard.
+            existing_slip = alloc.get("salary_slip")
+            existing_detail = alloc.get("salary_detail")
+            if existing_slip and existing_detail:
+                if existing_slip != getattr(doc, "name", None) or existing_detail != sd_row_name:
+                    frappe.throw(
+                        _("Allocation {0} is already resolved to a different Salary Slip/Detail ({1} / {2}).").format(
+                            alloc.get("name"), existing_slip, existing_detail
+                        )
+                    )
+            else:
+                frappe.db.set_value(
+                    "Commission Salary Allocation",
+                    alloc.get("name"),
+                    {
+                        "salary_slip": getattr(doc, "name", None),
+                        "salary_detail": sd_row_name,
+                        "salary_component": _as_component or sd_component,
+                        "status": "Resolved",
+                    },
+                    update_modified=False,
+                )
+
+            _dedup_key = (settlement_name, item_name)
             if _dedup_key in _seen_items:
                 continue
-
-            _item_amount = flt(getattr(item, "amount_included", 0))
-            if _item_amount <= 0:
-                continue
-            _item_rate = flt(getattr(item, "commission_to_company_rate", 0))
-            if _item_rate <= 0:
-                _item_rate = None
-
-            # Reconcile Additional Salary amount against the Salary Detail row.
-            # The Additional Salary amount must be positive and present; when a
-            # dedicated link field exists it should match the item allocation.
-            if _as_amount <= 0:
-                continue
-
             _seen_items.add(_dedup_key)
+
             linked.append({
                 "settlement": settlement,
-                "settlement_item": _item_name,
+                "settlement_item": item_name,
                 "commission_entry": ce,
                 "additional_salary": as_name,
                 "salary_slip": getattr(doc, "name", None),
                 "employee": employee,
-                "amount": _item_amount,
-                "commission_to_company_rate": _item_rate,
-                "commission_currency": getattr(settlement, "commission_currency", None),
+                "amount": alloc_commission_amount,
+                "commission_to_company_rate": flt(getattr(item, "commission_to_company_rate", 0)) or None,
+                "commission_currency": commission_currency,
                 "company_currency": getattr(settlement, "company_currency", None),
                 "settlement_currency": getattr(settlement, "settlement_currency", None) or getattr(settlement, "commission_currency", None),
                 "additional_salary_amount": _as_amount,
-                "additional_salary_component": _as_component,
+                "additional_salary_component": _as_component or sd_component,
+                "salary_detail": sd_row_name,
+                "salary_amount": alloc_salary,
+                "salary_currency": salary_currency,
             })
 
     return linked

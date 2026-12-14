@@ -100,7 +100,7 @@ et_pay or live plan for post-cutover historical docs.
 - [x] Plan document created.
 - [x] Step 1 (core): HRMS payable adapter + payroll denominator/withheld-scope wiring + adapter unit test skeleton (bench verification pending).
 - [~] Step 1 payroll denominator + withholding (core + correction applied: JE-linkage withheld classification, schema tightening, tests updated; bench/HRMS integration tests pending).
-- [ ] Step 2 Additional Salary exact allocation.
+- [~] Step 2 Additional Salary exact allocation (core implemented: allocation doctype + Stage A/Stage B + reconciliation; bench tests pending).
 - [ ] Step 3 payroll tests/hardening.
 - [ ] Step 4 plan versioning + resolver hardening.
 - [ ] Step 5 DN per-item generation.

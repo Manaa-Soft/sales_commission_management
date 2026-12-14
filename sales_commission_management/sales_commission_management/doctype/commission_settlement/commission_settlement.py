@@ -1052,6 +1052,14 @@ class CommissionSettlement(Document):
         self.salary_fx_source = "HRMS Salary Structure Assignment"
         self.company_currency_equivalent = flt(amount * (settlement_fx_rate or 1.0), _cp(company_currency))
 
+        # Stage A (P0 Step 2): deterministic per-item allocation mapping.
+        # Sum of allocated salary amounts MUST equal the Additional Salary amount.
+        alloc_rows = self._build_salary_allocations(
+            salary_amount_total=amount,
+            salary_currency=salary_currency,
+            commission_to_salary_rate=commission_to_salary_rate,
+        )
+
         doc = frappe.get_doc(
             {
                 "doctype": "Additional Salary",
@@ -1067,13 +1075,154 @@ class CommissionSettlement(Document):
                 "ref_doctype": "Commission Settlement",
                 "ref_docname": self.name,
                 "commission_settlement": self.name,
-                "overwrite_salary_structure_amount": 0,
             }
         )
         doc.insert(ignore_permissions=True)
+        # Create allocation rows before submit so mapping exists atomically with AS.
+        self._create_salary_allocations(
+            additional_salary_name=doc.name,
+            salary_component=salary_component,
+            alloc_rows=alloc_rows,
+        )
         doc.submit()
         self.settlement_document_type = "Additional Salary"
         self.settlement_document = doc.name
+
+    def _build_salary_allocations(self, *, salary_amount_total, salary_currency, commission_to_salary_rate):
+        """Build deterministic per-item salary allocations (Stage A).
+
+        Rules:
+        - one allocation row per included settlement item (amount_included > 0)
+        - commission_amount = item.amount_included (commission currency)
+        - salary_amount allocated deterministically; last row gets remainder
+        - sum(salary_amount) == salary_amount_total (salary currency precision)
+        """
+        commission_currency = self.commission_currency
+        commission_precision = _cp(commission_currency)
+        salary_precision = _cp(salary_currency)
+        rate = flt(commission_to_salary_rate)
+        if not rate or rate <= 0:
+            frappe.throw(_("Invalid commission-to-salary rate for allocation."))
+
+        items = []
+        for row in (self.entries or []):
+            amt = flt(getattr(row, "amount_included", 0), commission_precision)
+            if amt <= 0:
+                continue
+            if not getattr(row, "name", None):
+                frappe.throw(_("Settlement item is missing row name; cannot create salary allocation mapping."))
+            if not getattr(row, "commission_ledger_entry", None):
+                frappe.throw(_("Settlement item {0} is missing Commission Entry; cannot create salary allocation mapping.").format(row.name))
+            items.append(row)
+
+        if not items:
+            frappe.throw(_("No eligible settlement items found for Additional Salary allocation."))
+
+        total_commission = flt(sum(flt(r.amount_included, commission_precision) for r in items), commission_precision)
+        # total_commission must reconcile with settlement total payable (commission currency)
+        if abs(total_commission - flt(self.total_payable, commission_precision)) > (1.0 / (10 ** commission_precision)):
+            frappe.throw(
+                _("Settlement item total ({0}) does not match total payable ({1}); cannot create salary allocation mapping.").format(
+                    total_commission, flt(self.total_payable, commission_precision)
+                )
+            )
+
+        alloc_rows = []
+        running_salary = 0.0
+        for idx, row in enumerate(items):
+            commission_amount = flt(row.amount_included, commission_precision)
+            if idx == len(items) - 1:
+                salary_amount = flt(flt(salary_amount_total, salary_precision) - flt(running_salary, salary_precision), salary_precision)
+            else:
+                salary_amount = flt(commission_amount * rate, salary_precision)
+                running_salary = flt(running_salary + salary_amount, salary_precision)
+
+            if salary_amount < 0:
+                frappe.throw(_("Negative salary allocation computed for settlement item {0}.").format(row.name))
+
+            alloc_rows.append({
+                "commission_settlement": self.name,
+                "settlement_item": row.name,
+                "commission_ledger_entry": row.commission_ledger_entry,
+                "employee": self.employee,
+                "company": self.company,
+                "commission_amount": commission_amount,
+                "commission_currency": commission_currency,
+                "salary_amount": salary_amount,
+                "salary_currency": salary_currency,
+                "commission_to_salary_rate": rate,
+            })
+
+        total_salary_alloc = flt(sum(flt(r["salary_amount"], salary_precision) for r in alloc_rows), salary_precision)
+        if abs(total_salary_alloc - flt(salary_amount_total, salary_precision)) > (1.0 / (10 ** salary_precision)):
+            frappe.throw(
+                _("Salary allocation total ({0}) does not match Additional Salary amount ({1}).").format(
+                    total_salary_alloc, flt(salary_amount_total, salary_precision)
+                )
+            )
+
+        return alloc_rows
+
+    def _create_salary_allocations(self, *, additional_salary_name, salary_component, alloc_rows):
+        """Create Commission Salary Allocation rows (Stage A). Fail closed on duplicates."""
+        if not frappe.db.exists("DocType", "Commission Salary Allocation"):
+            frappe.throw(
+                _("Commission Salary Allocation DocType is missing. Run migrations/update for Sales Commission Management.")
+            )
+
+        # Duplicate prevention (idempotency / race guard)
+        existing = frappe.get_all(
+            "Commission Salary Allocation",
+            filters={"commission_settlement": self.name},
+            pluck="name",
+            limit=1,
+        )
+        if existing:
+            frappe.throw(
+                _("Salary allocations already exist for Commission Settlement {0}.").format(self.name)
+            )
+
+        seen_items = set()
+        for row in alloc_rows:
+            item_name = row.get("settlement_item")
+            if item_name in seen_items:
+                frappe.throw(_("Duplicate settlement item {0} in salary allocation build.").format(item_name))
+            seen_items.add(item_name)
+
+            # Also guard by additional_salary + settlement_item uniqueness
+            existing_item = frappe.get_all(
+                "Commission Salary Allocation",
+                filters={
+                    "additional_salary": additional_salary_name,
+                    "settlement_item": item_name,
+                },
+                pluck="name",
+                limit=1,
+            )
+            if existing_item:
+                frappe.throw(
+                    _("Salary allocation already exists for Additional Salary {0} and settlement item {1}.").format(
+                        additional_salary_name, item_name
+                    )
+                )
+
+            doc = frappe.get_doc({
+                "doctype": "Commission Salary Allocation",
+                "commission_settlement": row["commission_settlement"],
+                "settlement_item": row["settlement_item"],
+                "commission_ledger_entry": row.get("commission_ledger_entry"),
+                "additional_salary": additional_salary_name,
+                "employee": row.get("employee"),
+                "company": row.get("company"),
+                "commission_amount": row["commission_amount"],
+                "commission_currency": row["commission_currency"],
+                "salary_amount": row["salary_amount"],
+                "salary_currency": row["salary_currency"],
+                "commission_to_salary_rate": row["commission_to_salary_rate"],
+                "salary_component": salary_component,
+                "status": "Allocated",
+            })
+            doc.insert(ignore_permissions=True)
 
     def _create_purchase_invoice(self):
         if not self.supplier:
