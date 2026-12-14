@@ -1,5 +1,10 @@
 ## 2026-12-14
 
+### P0 Step 1 correction 3: restore adapter tests + fail-closed missing withholding schema
+- Restored overwritten payout/test_hrms_payroll_adapter.py (was accidentally replaced with path string) and added query-contract + mixed-PE/historical/draft-parent/missing-schema test coverage.
+- Changed withholding-schema-missing paths in payout/hrms_payroll_adapter.py to fail closed (validation error) instead of returning empty evidence that could misclassify slips as normal.
+## 2026-12-14
+
 ### P0 Step 1 correction 2: withholding cycle query uses parent Salary Withholding (child-table safe)
 - Fixed payout/hrms_payroll_adapter.py withholding-cycle lookup to join Salary Withholding Cycle (child table, no docstatus) to parent Salary Withholding and validate Salary Withholding.docstatus == 1 + parenttype/parentfield.
 - Structural withheld-slip exclusion now ignores cycles whose parent withholding is not submitted/valid.

@@ -281,13 +281,15 @@ def _get_valid_withholding_cycles_for_je(je_name: str) -> list[str]:
     if not je_name:
         return []
     if not frappe.db.exists("DocType", "Salary Withholding Cycle"):
-        return []
+        frappe.throw(_("Salary Withholding Cycle DocType is missing; cannot classify payroll withholding scope safely."))
     if not frappe.db.exists("DocType", "Salary Withholding"):
-        return []
+        frappe.throw(_("Salary Withholding DocType is missing; cannot classify payroll withholding scope safely."))
     if not _has_column("Salary Withholding Cycle", "journal_entry"):
-        return []
+        frappe.throw(_("Salary Withholding Cycle is missing 'journal_entry' field; cannot classify payroll withholding scope safely."))
     if not _has_column("Salary Withholding Cycle", "parent"):
-        return []
+        frappe.throw(_("Salary Withholding Cycle is missing 'parent' field; cannot classify payroll withholding scope safely."))
+    if not _has_column("Salary Slip", "salary_withholding_cycle"):
+        frappe.throw(_("Salary Slip is missing 'salary_withholding_cycle' field; cannot classify payroll withholding scope safely."))
 
     swc = frappe.qb.DocType("Salary Withholding Cycle")
     sw = frappe.qb.DocType("Salary Withholding")
@@ -311,14 +313,11 @@ def _get_valid_withholding_cycles_for_cycles(cycle_names: list[str]) -> set[str]
     if not cycle_names:
         return set()
     if not frappe.db.exists("DocType", "Salary Withholding Cycle"):
-        return set()
+        frappe.throw(_("Salary Withholding Cycle DocType is missing; cannot validate withholding evidence safely."))
     if not frappe.db.exists("DocType", "Salary Withholding"):
-        return set()
+        frappe.throw(_("Salary Withholding DocType is missing; cannot validate withholding evidence safely."))
     if not _has_column("Salary Withholding Cycle", "parent"):
-        # Cannot validate parent; fail closed.
-        frappe.throw(
-            _("Cannot validate Salary Withholding Cycle parent linkage; unsupported schema.")
-        )
+        frappe.throw(_("Salary Withholding Cycle is missing 'parent' field; cannot validate withholding evidence safely."))
 
     swc = frappe.qb.DocType("Salary Withholding Cycle")
     sw = frappe.qb.DocType("Salary Withholding")
@@ -347,7 +346,7 @@ def _get_withholding_cycle_slips_for_je(je_name: str, pe_name: str) -> set[str]:
     if not je_name or not pe_name:
         return set()
     if not _has_column("Salary Slip", "salary_withholding_cycle"):
-        return set()
+        frappe.throw(_("Salary Slip is missing 'salary_withholding_cycle' field; cannot classify payroll withholding scope safely."))
 
     cycles = _get_valid_withholding_cycles_for_je(je_name)
     if not cycles:
@@ -375,7 +374,7 @@ def _get_all_withheld_cycle_slips_for_pe(pe_name: str) -> set[str]:
     if not pe_name:
         return set()
     if not _has_column("Salary Slip", "salary_withholding_cycle"):
-        return set()
+        frappe.throw(_("Salary Slip is missing 'salary_withholding_cycle' field; cannot validate withholding evidence safely."))
     rows = frappe.get_all(
         "Salary Slip",
         filters={"payroll_entry": pe_name, "docstatus": 1},
