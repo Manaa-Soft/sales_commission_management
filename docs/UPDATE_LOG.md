@@ -1,5 +1,10 @@
 ## 2026-12-14
 
+### P0 Step 1 correction 5: fail closed when Lending installed but loan-repayment field missing
+- payout/hrms_payroll_adapter.py: when lending app is installed, require Salary Slip.total_loan_repayment; raise ValidationError if missing (no silent omission from HRMS payable denominator).
+- Added adapter unit test for this case. py_compile passed.
+## 2026-12-14
+
 ### P0 Step 1 correction 4: strengthen withholding-query tests + move schema guard before classifier query
 - Strengthened payout/test_hrms_payroll_adapter.py query-contract test to assert actual join/ON and parent-side Salary Withholding.docstatus == 1 (doctype-aware fake fields; no child-docstatus false positive).
 - Added classifier-level test proving missing Salary Slip.salary_withholding_cycle fails closed **before** first Salary Slip query.

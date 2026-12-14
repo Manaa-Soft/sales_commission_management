@@ -118,7 +118,11 @@ def get_hrms_payable_by_employee(
     except Exception:
         installed = []
     if "lending" in installed:
-        has_total_loan_repayment = _has_column("Salary Slip", "total_loan_repayment")
+        if not _has_column("Salary Slip", "total_loan_repayment"):
+            frappe.throw(
+                _("Lending app is installed but Salary Slip is missing 'total_loan_repayment'; cannot compute HRMS payable safely.")
+            )
+        has_total_loan_repayment = True
 
     # Fetch submitted salary slips for this Payroll Entry.
     slip_filters = {

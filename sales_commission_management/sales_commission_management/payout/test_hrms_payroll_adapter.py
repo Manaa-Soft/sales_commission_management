@@ -266,6 +266,24 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
         self.assertAlmostEqual(res["by_employee"]["EMP-1"]["expected_payable"], 760.0, places=6)
         self.assertAlmostEqual(res["total"], 760.0, places=6)
 
+    def test_get_hrms_payable_fails_closed_when_lending_installed_but_loan_field_missing(self):
+        pe = SimpleNamespace(name="PE-1", company="C1", start_date="2026-01-01", end_date="2026-01-31")
+
+        def fake_has_column(doctype, fieldname):
+            cols = {
+                "Salary Slip": {"employee", "payroll_entry", "docstatus", "start_date", "end_date", "status", "currency", "salary_structure", "salary_withholding_cycle"},
+                # total_loan_repayment intentionally missing
+                "Salary Detail": {"salary_component", "amount", "parentfield", "parent", "do_not_include_in_total", "do_not_include_in_accounts"},
+                "Salary Component": {"statistical_component"},
+            }
+            return fieldname in cols.get(doctype, set())
+
+        with patch.object(hrms_payroll_adapter, "_has_column", side_effect=fake_has_column), \
+             patch.object(hrms_payroll_adapter.frappe, "get_cached_value", return_value="YER"), \
+             patch.object(hrms_payroll_adapter.frappe, "get_installed_apps", return_value=["lending", "hrms"]):
+            with self.assertRaises(frappe.ValidationError):
+                hrms_payroll_adapter.get_hrms_payable_by_employee(pe, for_withheld_salaries=False, salary_slip_names=["SS-1"])
+
     def test_get_hrms_payable_requires_currency(self):
         pe = SimpleNamespace(name="PE-1", company="C1", start_date="2026-01-01", end_date="2026-01-31")
 
