@@ -1,4 +1,4 @@
-"""Item-level multi-plan commission attribution (Stage 1 resolver).
+"""Item-level multi-plan commission attribution.
 
 A Sales Invoice item may participate in several independent incentive
 components. This module resolves, per item row, the winning rule of each
@@ -14,8 +14,11 @@ Customer Group > Territory > All), plan priority (desc), rule specificity
 (Item > deeper Item Group > All Items), rule priority (desc). A full tie
 raises instead of depending on database ordering.
 
-Stage 1 only resolves and returns components; generation paths are wired in
-later stages.
+Stage 2 resolves against the immutable Commission Plan Version effective at
+the invoice posting date (never the live plan for post-cutover documents) and
+builds/validates the item-level attribution snapshot (schema v7). The legacy
+invoice snapshot (v6) keeps its own reader and is never backfilled. Generation
+paths are wired in later stages.
 """
 
 import hashlib
@@ -23,10 +26,13 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate
+from frappe.utils import cint, flt, getdate
 
 from sales_commission_management.sales_commission_management.plan_versioning import (
+    PlanVersionValidationError,
+    get_plan_version_config,
     get_snapshot_required_from,
+    plan_namespace_from_config,
     resolve_effective_plan_version,
 )
 
@@ -35,6 +41,10 @@ STACK_BASE = "BASE"
 STATUS_RESOLVED = "Resolved"
 STATUS_NO_MATCH = "NO_MATCH"
 
+# Invoice attribution schema for the item-level snapshot. Independent of the
+# Commission Plan Version configuration schema (plan_versioning).
+ITEM_ATTRIBUTION_SCHEMA_VERSION = 7
+
 _SCOPE_RANK = {
     "Specific Customer": 0,
     "Customer Group": 1,
@@ -42,6 +52,17 @@ _SCOPE_RANK = {
     "All": 3,
 }
 _MATCH_RANK = {"Item": 0, "Item Group": 1, "All Items": 2}
+
+_COMPONENT_REQUIRED_FIELDS = (
+    "attribution_id",
+    "plan",
+    "plan_version",
+    "rule",
+    "stack_group",
+    "earning_event",
+    "beneficiary_type",
+    "contributors",
+)
 
 
 def _get(obj, fieldname, default=None):
@@ -66,6 +87,13 @@ def _item_group_path(item_group):
         current = parent
     path.reverse()
     return path
+
+
+def _is_post_cutover(doc_date, cutover):
+    """True when the document must carry frozen attribution evidence."""
+    if cutover is None or doc_date is None:
+        return True
+    return doc_date >= getdate(cutover)
 
 
 def resolve_stack_group(plan, rule):
@@ -127,23 +155,9 @@ def _scope_rank(plan):
     return _SCOPE_RANK.get(_get(plan, "applies_to"), 9)
 
 
-def _normalize_candidate_plans(doc, plans):
-    if plans is None:
-        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
-            get_applicable_commission_plans,
-        )
-
-        raw = get_applicable_commission_plans(
-            _get(doc, "customer"),
-            _get(doc, "customer_group"),
-            _get(doc, "territory"),
-            _get(doc, "company"),
-            _get(doc, "posting_date"),
-        )
-    else:
-        raw = list(plans or [])
+def _normalize_injected_plans(raw):
     normalized = []
-    for candidate in raw:
+    for candidate in raw or []:
         if isinstance(candidate, dict):
             # frappe._dict returns None for missing attribute keys, so
             # hasattr() cannot distinguish a full plan payload from a
@@ -162,6 +176,144 @@ def _normalize_candidate_plans(doc, plans):
     return normalized
 
 
+def _load_live_applicable_plans(doc):
+    from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+        get_applicable_commission_plans,
+    )
+
+    raw = get_applicable_commission_plans(
+        _get(doc, "customer"),
+        _get(doc, "customer_group"),
+        _get(doc, "territory"),
+        _get(doc, "company"),
+        _get(doc, "posting_date"),
+    )
+    return _normalize_injected_plans(raw)
+
+
+def _matches_scope(config, doc):
+    scope = _get(config, "applies_to") or "All"
+    if scope == "Specific Customer":
+        return _get(config, "customer") == _get(doc, "customer")
+    if scope == "Customer Group":
+        return _get(config, "customer_group") == _get(doc, "customer_group")
+    if scope == "Territory":
+        return _get(config, "territory") == _get(doc, "territory")
+    if scope == "All":
+        return True
+    return False
+
+
+def _version_row_value(row, fieldname, default=None):
+    if isinstance(row, dict):
+        return row.get(fieldname, default)
+    return getattr(row, fieldname, default)
+
+
+def _discover_frozen_candidates(doc, doc_date, cutover, version_rows, config_loader):
+    """Resolve the Plan Version effective at the invoice date per plan.
+
+    Historical eligibility comes from the frozen configuration (company,
+    enabled, applies_to scope, validity), never from today's plan settings.
+    Pre-cutover documents without versions keep the legacy live-plan path.
+    """
+    if version_rows is not None:
+        rows = list(version_rows)
+    else:
+        rows = frappe.get_all(
+            "Commission Plan Version",
+            filters={
+                "docstatus": 1,
+                "effective_from": ["<=", doc_date] if doc_date else ["is", "set"],
+            },
+            fields=[
+                "name",
+                "commission_plan",
+                "version_no",
+                "config_hash",
+                "effective_from",
+                "effective_to",
+            ],
+            order_by="effective_from desc, version_no desc",
+        )
+
+    candidates = []
+    seen_plans = set()
+    for row in rows or []:
+        plan_name = _version_row_value(row, "commission_plan")
+        if not plan_name or plan_name in seen_plans:
+            continue
+        effective_to = _version_row_value(row, "effective_to")
+        if doc_date and effective_to and getdate(effective_to) < doc_date:
+            continue
+        seen_plans.add(plan_name)
+        try:
+            config = config_loader(_version_row_value(row, "name"))
+        except PlanVersionValidationError as ex:
+            frappe.throw(
+                _("Cannot use frozen Commission Plan Version {0}: {1}").format(
+                    _version_row_value(row, "name"), str(ex)
+                )
+            )
+        if not config:
+            frappe.throw(
+                _("Commission Plan Version {0} has no frozen configuration.").format(
+                    _version_row_value(row, "name")
+                )
+            )
+        import hashlib as _hl
+
+        canonical = json.dumps(config, sort_keys=True, separators=(",", ":"), default=str)
+        if _hl.sha256(canonical.encode("utf-8")).hexdigest() != _version_row_value(row, "config_hash"):
+            frappe.throw(
+                _(
+                    "Commission Plan Version {0} configuration does not match its "
+                    "recorded hash."
+                ).format(_version_row_value(row, "name"))
+            )
+        namespace = plan_namespace_from_config(config)
+        if _get(namespace, "company") and _get(namespace, "company") != _get(doc, "company"):
+            continue
+        enabled = _get(namespace, "enabled")
+        if enabled is not None and not cint(enabled):
+            continue
+        if not _matches_scope(namespace, doc):
+            continue
+        valid_from = _get(namespace, "valid_from")
+        valid_to = _get(namespace, "valid_to")
+        if doc_date and valid_from and doc_date < getdate(valid_from):
+            continue
+        if doc_date and valid_to and doc_date > getdate(valid_to):
+            continue
+        candidates.append({"config": namespace, "version": row})
+
+    if not candidates and doc_date is not None and not _is_post_cutover(doc_date, cutover):
+        # Legacy pre-cutover policy: no versions existed yet.
+        for plan in _load_live_applicable_plans(doc):
+            candidates.append({"config": plan, "version": None})
+    return candidates
+
+
+def _assert_no_unversioned_entitlement(doc, live_plans, resolved_plan_names, group_path_resolver):
+    """Fail closed when a live plan would earn but has no effective version."""
+    for item in (_get(doc, "items") or []):
+        group_path = (
+            group_path_resolver(_get(item, "item_group")) if _get(item, "item_group") else []
+        )
+        for plan in live_plans or []:
+            if _get(plan, "name") in resolved_plan_names:
+                continue
+            if get_matching_rules(plan, _get(item, "item_code"), _get(item, "item_group"), group_path):
+                frappe.throw(
+                    _(
+                        "No effective Commission Plan Version for {0} on {1}; "
+                        "cannot prove the commission agreement for item row {2}."
+                    ).format(
+                        _get(plan, "name"), _get(doc, "posting_date"), _get(item, "name")
+                    )
+                )
+
+
 def build_attribution_id(
     source_doctype, source_name, source_row, plan, plan_version, rule, stack_group
 ):
@@ -177,32 +329,121 @@ def build_attribution_id(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _employee_for(sales_person):
+    if not sales_person:
+        return None
+    try:
+        return frappe.get_cached_value("Sales Person", sales_person, "employee")
+    except Exception:
+        return None
+
+
+def _freeze_contributors(doc, plan):
+    """Freeze contributor and split-credit allocation for a component."""
+    source = _get(plan, "contributor_source") or "Sales Invoice Sales Team"
+    rows = []
+    if source == "No Internal Contributors":
+        return source, rows
+    if source == "Plan Contributors":
+        for pc in (_get(plan, "contributors") or []):
+            sp = _get(pc, "sales_person")
+            rows.append(
+                {
+                    "sales_person": sp,
+                    "employee": _employee_for(sp),
+                    "allocated_percentage": flt(_get(pc, "split_percentage", 100.0)),
+                    "pool_code": _get(pc, "pool_code") or "INTERNAL_SALES",
+                    "contributor_type": _get(pc, "contributor_type") or "Sales Person",
+                }
+            )
+    else:
+        for st in (_get(doc, "sales_team") or []):
+            sp = _get(st, "sales_person")
+            rows.append(
+                {
+                    "sales_person": sp,
+                    "employee": _employee_for(sp),
+                    "allocated_percentage": flt(_get(st, "allocated_percentage", 0)),
+                    "pool_code": "INTERNAL_SALES",
+                    "contributor_type": "Sales Person",
+                }
+            )
+    return source, rows
+
+
+def _default_cost_resolver(doc, item):
+    from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+        _company_currency,
+        _resolve_cost_for_item,
+    )
+
+    company_currency = _company_currency(_get(doc, "company"))
+    return _resolve_cost_for_item(
+        item,
+        doc,
+        company_currency,
+        cost_snapshot=None,
+        require_frozen=False,
+        allow_live=True,
+    )
+
+
 def resolve_item_components(
     doc,
     plans=None,
     version_resolver=None,
     cutover_getter=None,
     group_path_resolver=None,
+    version_rows=None,
+    config_loader=None,
+    live_plans=None,
 ):
     """Resolve per-item plan components for an invoice.
+
+    Post-cutover documents resolve exclusively from frozen Commission Plan
+    Versions. ``plans`` (injected plan-like configs) and ``version_resolver``
+    remain for legacy/injected callers; ``version_rows``/``config_loader``/
+    ``live_plans`` are injectable seams for tests.
 
     Returns ``{"invoice": {...}, "items": {row: {...}}, "component_count": n}``.
     """
     version_resolver = version_resolver or resolve_effective_plan_version
     cutover_getter = cutover_getter or get_snapshot_required_from
     group_path_resolver = group_path_resolver or _item_group_path
+    config_loader = config_loader or get_plan_version_config
 
     posting_date = _get(doc, "posting_date")
     cutover = cutover_getter()
     doc_date = getdate(posting_date) if posting_date else None
-    candidate_plans = _normalize_candidate_plans(doc, plans)
+
+    if plans is not None:
+        candidates = [{"config": p, "version": None} for p in _normalize_injected_plans(plans)]
+        frozen_mode = False
+    else:
+        candidates = _discover_frozen_candidates(
+            doc, doc_date, cutover, version_rows, config_loader
+        )
+        frozen_mode = True
+        if _is_post_cutover(doc_date, cutover):
+            resolved_names = {_get(c["config"], "name") for c in candidates}
+            live = live_plans if live_plans is not None else _load_live_applicable_plans(doc)
+            _assert_no_unversioned_entitlement(
+                doc, live, resolved_names, group_path_resolver
+            )
+
     version_cache = {}
 
-    def _version_for(plan_name):
+    def _version_for(plan_name, candidate):
+        if candidate.get("version") is not None:
+            row = candidate["version"]
+            return {
+                "name": _version_row_value(row, "name"),
+                "config_hash": _version_row_value(row, "config_hash"),
+            }
         if plan_name not in version_cache:
             version_cache[plan_name] = version_resolver(plan_name, posting_date)
         version = version_cache[plan_name]
-        if not version and (cutover is None or doc_date is None or doc_date >= getdate(cutover)):
+        if not version and _is_post_cutover(doc_date, cutover):
             frappe.throw(
                 _(
                     "No effective Commission Plan Version for {0} on {1}; "
@@ -219,7 +460,8 @@ def resolve_item_components(
         item_group = _get(item, "item_group")
         group_path = group_path_resolver(item_group) if item_group else []
         winners = {}
-        for plan in candidate_plans:
+        for candidate in candidates:
+            plan = candidate["config"]
             matched = get_matching_rules(plan, item_code, item_group, group_path)
             if not matched:
                 continue
@@ -248,27 +490,30 @@ def resolve_item_components(
                     -flt(_get(plan, "priority", 0)),
                 ) + rule_key
                 if stack_group in winners:
-                    prev_key, prev_plan, prev_rule = winners[stack_group]
+                    prev_key, prev_candidate, prev_rule = winners[stack_group]
                     if selection_key == prev_key:
                         frappe.throw(
                             _(
                                 "Ambiguous commission plan selection for item row {0} in "
                                 "stack group {1}: plans {2} and {3} have equal precedence."
                             ).format(
-                                row_name, stack_group, _get(prev_plan, "name"),
+                                row_name, stack_group,
+                                _get(prev_candidate["config"], "name"),
                                 _get(plan, "name"),
                             )
                         )
                     if selection_key > prev_key:
                         continue
-                winners[stack_group] = (selection_key, plan, rule)
+                winners[stack_group] = (selection_key, candidate, rule)
 
         components = []
         for stack_group in sorted(winners):
-            _key, plan, rule = winners[stack_group]
-            version = _version_for(_get(plan, "name"))
+            _key, candidate, rule = winners[stack_group]
+            plan = candidate["config"]
+            version = _version_for(_get(plan, "name"), candidate)
             plan_version = version.get("name") if version else None
             plan_version_hash = version.get("config_hash") if version else None
+            contributor_source, contributors = _freeze_contributors(doc, plan)
             components.append(
                 {
                     "attribution_id": build_attribution_id(
@@ -287,6 +532,8 @@ def resolve_item_components(
                     "stack_group": stack_group,
                     "earning_event": _get(plan, "earning_event") or "On Invoice Submit",
                     "beneficiary_type": _get(plan, "beneficiary_type") or "Sales Person",
+                    "contributor_source": contributor_source,
+                    "contributors": contributors,
                     "plan_priority": flt(_get(plan, "priority", 0)),
                     "scope_rank": _scope_rank(plan),
                     "rule_match_type": _get(rule, "match_type") or "All Items",
@@ -315,3 +562,185 @@ def resolve_item_components(
         "items": items_out,
         "component_count": component_count,
     }
+
+
+def _find_item(doc, row_name):
+    for item in (_get(doc, "items") or []):
+        if _get(item, "name") == row_name:
+            return item
+    return None
+
+
+def build_item_attribution_snapshot(
+    doc,
+    cost_resolver=None,
+    plans=None,
+    version_resolver=None,
+    cutover_getter=None,
+    group_path_resolver=None,
+    version_rows=None,
+    config_loader=None,
+    live_plans=None,
+):
+    """Build the immutable schema-v7 item attribution snapshot (pure).
+
+    One component list per invoice item row and one shared frozen cost
+    snapshot per originating row (all components of a row use the same cost
+    evidence). ``NO_MATCH`` rows stay explicit so later plan edits cannot
+    create retroactive entitlement.
+    """
+    resolved = resolve_item_components(
+        doc,
+        plans=plans,
+        version_resolver=version_resolver,
+        cutover_getter=cutover_getter,
+        group_path_resolver=group_path_resolver,
+        version_rows=version_rows,
+        config_loader=config_loader,
+        live_plans=live_plans,
+    )
+    cost_resolver = cost_resolver or _default_cost_resolver
+    items = {}
+    for row_name, row_data in (resolved.get("items") or {}).items():
+        item = _find_item(doc, row_name)
+        cost_snapshot = None
+        if item is not None:
+            try:
+                cost_snapshot = cost_resolver(doc, item)
+            except Exception as ex:
+                # Never fake a resolved zero cost; record the failure so the
+                # frozen-cost consumer fails closed.
+                cost_snapshot = {
+                    "resolution_status": "Error",
+                    "amount_company": None,
+                    "reason_code": "snapshot_cost_resolution_failed",
+                    "message": str(ex)[:200],
+                }
+        items[row_name] = {
+            "item_code": row_data.get("item_code"),
+            "item_group": row_data.get("item_group"),
+            "resolution_status": row_data.get("resolution_status"),
+            "components": row_data.get("components") or [],
+            "cost_snapshot": cost_snapshot,
+        }
+    return {
+        "schema_version": ITEM_ATTRIBUTION_SCHEMA_VERSION,
+        "invoice": {
+            "doctype": _get(doc, "doctype"),
+            "name": _get(doc, "name"),
+            "posting_date": str(_get(doc, "posting_date") or ""),
+        },
+        "cutover": str(resolved["invoice"].get("cutover") or ""),
+        "items": items,
+    }
+
+
+def validate_item_attribution_snapshot(snapshot, doc=None):
+    """Validate a schema-v7 item attribution snapshot; returns True.
+
+    Fails closed (frappe.ValidationError) on wrong schema, malformed rows,
+    inconsistent NO_MATCH/resolved rows, missing component fields or a
+    tampered attribution_id.
+    """
+    if not isinstance(snapshot, dict):
+        frappe.throw(_("Item attribution snapshot must be an object."))
+    if cint(snapshot.get("schema_version")) != ITEM_ATTRIBUTION_SCHEMA_VERSION:
+        frappe.throw(
+            _("Unsupported item attribution schema version {0}.").format(
+                snapshot.get("schema_version")
+            )
+        )
+    invoice = snapshot.get("invoice") or {}
+    if not invoice.get("name"):
+        frappe.throw(_("Item attribution snapshot is missing invoice identity."))
+    items = snapshot.get("items")
+    if not isinstance(items, dict) or not items:
+        frappe.throw(_("Item attribution snapshot has no item rows."))
+
+    doc_rows = None
+    if doc is not None:
+        doc_rows = {_get(i, "name") for i in (_get(doc, "items") or [])}
+
+    for row_name, row in items.items():
+        if doc_rows is not None and row_name not in doc_rows:
+            frappe.throw(
+                _("Item attribution snapshot row {0} is not an invoice item.").format(row_name)
+            )
+        status = _get(row, "resolution_status")
+        if status not in (STATUS_RESOLVED, STATUS_NO_MATCH):
+            frappe.throw(
+                _("Item attribution row {0} has invalid resolution status {1}.").format(
+                    row_name, status
+                )
+            )
+        components = _get(row, "components") or []
+        if status == STATUS_NO_MATCH and components:
+            frappe.throw(
+                _("Item attribution row {0} is NO_MATCH but carries components.").format(row_name)
+            )
+        if status == STATUS_RESOLVED and not components:
+            frappe.throw(
+                _("Item attribution row {0} is Resolved but has no components.").format(row_name)
+            )
+        seen_ids = set()
+        for component in components:
+            for required in _COMPONENT_REQUIRED_FIELDS:
+                if _get(component, required) in (None, "", []):
+                    if required == "contributors":
+                        continue
+                    frappe.throw(
+                        _("Item attribution component on row {0} is missing {1}.").format(
+                            row_name, required
+                        )
+                    )
+            expected_id = build_attribution_id(
+                invoice.get("doctype"),
+                invoice.get("name"),
+                row_name,
+                _get(component, "plan"),
+                _get(component, "plan_version"),
+                _get(component, "rule"),
+                _get(component, "stack_group"),
+            )
+            if _get(component, "attribution_id") != expected_id:
+                frappe.throw(
+                    _("Item attribution identity mismatch on row {0}.").format(row_name)
+                )
+            if expected_id in seen_ids:
+                frappe.throw(
+                    _("Duplicate item attribution component on row {0}.").format(row_name)
+                )
+            seen_ids.add(expected_id)
+            contributors = _get(component, "contributors") or []
+            if not isinstance(contributors, list):
+                frappe.throw(
+                    _("Item attribution contributors on row {0} must be a list.").format(row_name)
+                )
+            for rep in contributors:
+                if not _get(rep, "sales_person"):
+                    frappe.throw(
+                        _("Item attribution contributor on row {0} is missing Sales Person.").format(row_name)
+                    )
+    return True
+
+
+def load_item_attribution_snapshot(doc, snapshot_field="commission_attribution_snapshot"):
+    """Read and validate a v7 snapshot from ``doc``.
+
+    Returns None for legacy (v6 and earlier) snapshots so the existing legacy
+    reader keeps handling them unchanged.
+    """
+    raw = frappe.db.get_value(_get(doc, "doctype"), _get(doc, "name"), snapshot_field)
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        frappe.throw(_("Item attribution snapshot is not valid JSON."))
+    if not isinstance(parsed, dict):
+        frappe.throw(_("Item attribution snapshot is not an object."))
+    if cint(parsed.get("schema_version")) != ITEM_ATTRIBUTION_SCHEMA_VERSION:
+        # Legacy v6 and earlier: handled by the legacy reader.
+        return None
+    validate_item_attribution_snapshot(parsed, doc=doc)
+    return parsed

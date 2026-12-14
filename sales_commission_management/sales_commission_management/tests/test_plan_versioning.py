@@ -92,6 +92,66 @@ class TestConfigHashDeterminism(unittest.TestCase):
             self.assertNotIn(stray, rule0)
 
 
+class TestPlanVersioningStage2(unittest.TestCase):
+    def test_header_freezes_priority_and_enabled(self):
+        plan = _fake_plan(priority=7, enabled=1)
+        cfg = plan_versioning.build_plan_config_snapshot(plan)
+        self.assertEqual(cfg["header"].get("priority"), 7)
+        changed = plan_versioning.build_plan_config_snapshot(_fake_plan(priority=9, enabled=1))
+        self.assertNotEqual(
+            plan_versioning.compute_plan_config_hash(cfg),
+            plan_versioning.compute_plan_config_hash(changed),
+        )
+
+    def test_effective_version_never_selects_expired_version(self):
+        rows = [
+            {"name": "CPV-NEW", "version_no": 2, "config_hash": "h2", "effective_from": "2026-06-01", "effective_to": "2026-10-01"},
+            {"name": "CPV-OLD", "version_no": 1, "config_hash": "h1", "effective_from": "2026-01-01", "effective_to": None},
+        ]
+        with patch.object(plan_versioning.frappe, "get_all", return_value=rows):
+            res = plan_versioning.resolve_effective_plan_version("CP-1", "2026-12-01")
+        self.assertEqual(res["name"], "CPV-OLD")
+
+    def test_freeze_reuses_only_when_calc_and_schema_versions_match(self):
+        plan = _fake_plan()
+        cfg_hash = plan_versioning.compute_plan_config_hash(
+            plan_versioning.build_plan_config_snapshot(plan)
+        )
+        plan_doc = SimpleNamespace(name="CP-1", valid_to=None, get=lambda f, d=None: plan.get(f, d))
+        created = {}
+
+        class _FakeVersionDoc:
+            name = "CPV-NEW"
+
+            def insert(self, **kw):
+                created["inserted"] = True
+
+            def submit(self):
+                created["submitted"] = True
+
+        def fake_get_all(doctype, filters=None, fields=None, order_by=None, limit=None, pluck=None, **kw):
+            if pluck == "name":
+                return []
+            if pluck == "version_no":
+                return [1]
+            return [{
+                "name": "CPV-OLD",
+                "config_hash": cfg_hash,
+                "calc_version": "stale-calc",
+                "schema_version": 5,
+            }]
+
+        with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
+             patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=_FakeVersionDoc()), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-14"), \
+             patch.object(plan_versioning, "now_datetime", return_value="2026-12-14 10:00:00"), \
+             patch.object(plan_versioning.frappe, "session", SimpleNamespace(user="tester@example.com")):
+            name = plan_versioning.freeze_commission_plan_version(plan_doc)
+        self.assertEqual(name, "CPV-NEW")
+        self.assertTrue(created.get("submitted"))
+
+
 class TestFreezeIdempotency(unittest.TestCase):
     def test_freeze_returns_existing_version_when_hash_unchanged(self):
         plan = _fake_plan()
@@ -103,7 +163,12 @@ class TestFreezeIdempotency(unittest.TestCase):
         def fake_get_all(doctype, filters=None, fields=None, order_by=None, limit=None, pluck=None, **kw):
             if pluck == "name":
                 return ["CPV-EXISTING"]
-            return [{"name": "CPV-EXISTING", "config_hash": cfg_hash, "version_no": 3}]
+            return [{
+                "name": "CPV-EXISTING",
+                "config_hash": cfg_hash,
+                "calc_version": plan_versioning.PLAN_CALC_VERSION,
+                "schema_version": plan_versioning.PLAN_VERSION_CONFIG_SCHEMA_VERSION,
+            }]
 
         with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
              patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \

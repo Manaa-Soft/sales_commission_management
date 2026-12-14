@@ -65,6 +65,31 @@ fails closed (`frappe.ValidationError`). Pre-cutover legacy invoices may carry
 An item with no matching plan/rule is recorded explicitly as `NO_MATCH` so a
 later plan edit cannot silently create a retroactive entitlement.
 
+## Stage 2 (implemented): v7 snapshot + version freezing
+
+- Invoice attribution schema v7 (`ITEM_ATTRIBUTION_SCHEMA_VERSION`) is a
+  separate contract from the Commission Plan Version config schema
+  (`PLAN_VERSION_CONFIG_SCHEMA_VERSION`). v6 snapshots keep their legacy
+  reader/calculation path and are never backfilled.
+- `build_item_attribution_snapshot()` stores per item row: resolution status,
+  every component (attribution_id, plan, version, hash, rule, stack group,
+  earning event, beneficiary type, frozen contributor/split allocation) and one
+  shared frozen cost snapshot per originating row.
+- `validate_item_attribution_snapshot()` re-derives every attribution_id,
+  rejects malformed/duplicate components and NO_MATCH rows carrying components.
+  `load_item_attribution_snapshot()` returns None for legacy v6 so the old path
+  is untouched.
+- Post-cutover resolution reads the effective Plan Version's frozen config
+  (company, enabled, priority, scope, validity) via `plan_namespace_from_config`
+  and never the live plan. Historical discovery picks the latest version
+  effective at the invoice date per plan and skips expired versions.
+  Pre-cutover documents without versions keep the legacy live-plan path.
+- A live plan that would earn but has no effective frozen version fails closed.
+- `freeze_commission_plan_version()` idempotency now requires identical
+  config_hash + calc_version + schema_version.
+- Plan priority and enabled flag are part of the frozen header (hash covers
+  precedence changes).
+
 ## Non-goals (later stages)
 
 Schema v7 snapshot, generation execution, target independence, payment/DN/

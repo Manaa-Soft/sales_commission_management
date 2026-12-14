@@ -24,10 +24,15 @@ from frappe.utils import cint, getdate, now_datetime, nowdate
 
 
 PLAN_CALC_VERSION = "1"
-SNAPSHOT_SCHEMA_VERSION = 6
+# Schema of the frozen config stored on Commission Plan Version. This is
+# independent of the invoice attribution schema (v6 legacy / v7 item-level).
+PLAN_VERSION_CONFIG_SCHEMA_VERSION = 6
+SNAPSHOT_SCHEMA_VERSION = PLAN_VERSION_CONFIG_SCHEMA_VERSION  # back-compat alias
 
 _HEADER_FIELDS = (
     "company",
+    "enabled",
+    "priority",
     "valid_from",
     "valid_to",
     "applies_to",
@@ -161,23 +166,27 @@ def freeze_commission_plan_version(plan):
     latest = frappe.get_all(
         "Commission Plan Version",
         filters={"commission_plan": plan_name, "docstatus": 1},
-        fields=["name", "config_hash", "version_no"],
+        fields=["name", "config_hash", "calc_version", "schema_version"],
         order_by="version_no desc",
         limit=1,
     )
     if latest:
         latest_row = latest[0]
-        latest_hash = (
-            latest_row.get("config_hash")
-            if isinstance(latest_row, dict)
-            else getattr(latest_row, "config_hash", None)
-        )
-        if latest_hash == config_hash:
-            return (
-                latest_row.get("name")
-                if isinstance(latest_row, dict)
-                else getattr(latest_row, "name", None)
-            )
+
+        def _row_value(fieldname):
+            if isinstance(latest_row, dict):
+                return latest_row.get(fieldname)
+            return getattr(latest_row, fieldname, None)
+
+        # Reuse only when the frozen agreement AND the calculation contract
+        # (calc/schema version) are identical: a calculation-engine bump must
+        # never silently reuse a version created under an older contract.
+        if (
+            _row_value("config_hash") == config_hash
+            and str(_row_value("calc_version") or "") == str(PLAN_CALC_VERSION)
+            and str(_row_value("schema_version") or "") == str(PLAN_VERSION_CONFIG_SCHEMA_VERSION)
+        ):
+            return _row_value("name")
 
     existing_numbers = frappe.get_all(
         "Commission Plan Version",
@@ -199,7 +208,7 @@ def freeze_commission_plan_version(plan):
             "config_hash": config_hash,
             "config_snapshot": frappe.as_json(config),
             "calc_version": PLAN_CALC_VERSION,
-            "schema_version": SNAPSHOT_SCHEMA_VERSION,
+            "schema_version": PLAN_VERSION_CONFIG_SCHEMA_VERSION,
             "approved_by": frappe.session.user,
             "approved_on": now_datetime(),
         }
@@ -296,11 +305,22 @@ def resolve_effective_plan_version(plan_name, on_date):
         },
         fields=["name", "version_no", "config_hash", "effective_from", "effective_to"],
         order_by="effective_from desc, version_no desc",
-        limit=1,
     )
-    if not rows:
+    on_date_value = getdate(on_date)
+    row = None
+    for candidate in rows or []:
+        effective_to = (
+            candidate.get("effective_to")
+            if isinstance(candidate, dict)
+            else getattr(candidate, "effective_to", None)
+        )
+        # An expired version is never effective for a later document.
+        if effective_to and getdate(effective_to) < on_date_value:
+            continue
+        row = candidate
+        break
+    if row is None:
         return None
-    row = rows[0]
     if isinstance(row, dict):
         return dict(row)
     return {

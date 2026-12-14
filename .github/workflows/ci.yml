@@ -102,6 +102,7 @@ jobs:
             sales_commission_management.sales_commission_management.payout.test_recovery
             sales_commission_management.sales_commission_management.payout.test_supplier_payment
             sales_commission_management.sales_commission_management.tests.test_plan_versioning
+            sales_commission_management.sales_commission_management.tests.test_item_attribution
             sales_commission_management.sales_commission_management.tests.test_dn_per_item
             sales_commission_management.sales_commission_management.tests.test_period_reconciliation
             sales_commission_management.sales_commission_management.doctype.commission_plan.test_commission_plan
