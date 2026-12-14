@@ -104,5 +104,5 @@ et_pay or live plan for post-cutover historical docs.
 - [x] Step 3 payroll tests/hardening (develop scope: adapter/JE-party/fraction regression pins + locking-read hardening for cancel-guard, already-paid netting, and reversal re-query; bench modules 18+25+9 OK and T1-T4 concurrency PASS. v15/v16 CI matrix remains Step 7).
 - [x] Step 4 plan versioning + resolver hardening (immutable Commission Plan Version + auto-freeze on save + schema-v6 snapshots + cutover-based resolver validation; bench tests/probe/regressions pass, migrate sets cutover; DN/period resolver wiring remains Steps 5-6).
 - [x] Step 5 DN per-item generation (per-item frozen SI attribution/version execution, prorated frozen GP cost, fixed-per-invoice identity across partial DNs, fail-closed unlinked items, DN return clawback + cancel reversal; bench unit tests + rollback probe + regressions pass. Period resolver wiring remains Step 6).
-- [ ] Step 6 period reconciliation integration.
+- [x] Step 6 period reconciliation integration (shared frozen resolver wired into SI/POS/DN/collection eligibility with fail-closed blocking statuses, unlinked post-cutover DNs block close, legacy live fallback preserved; bench unit tests + rollback probe + regressions pass; also fixed pre-existing delivery_status select breakage on develop).
 - [ ] Step 7 supplier regression/CI.

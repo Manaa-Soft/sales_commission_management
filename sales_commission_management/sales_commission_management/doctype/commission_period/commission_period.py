@@ -1,12 +1,121 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, getdate, now_datetime
+from frappe.utils import cint, flt, getdate, now_datetime
 
+from sales_commission_management.sales_commission_management.attribution import (
+    STATUS_LEGACY_NO_SNAPSHOT,
+    STATUS_VALID,
+    is_blocking,
+    resolve_frozen_attribution,
+)
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     get_applicable_commission_plans,
-    _load_invoice_attribution,
 )
+from sales_commission_management.sales_commission_management.plan_versioning import (
+    get_snapshot_required_from,
+)
+
+
+def _resolve_period_earning_event(source_doctype, source_name, company, eligibility_doc=None):
+    """Resolve earning-event eligibility for period close (P0 Step 6).
+
+    VALID frozen snapshots decide. LEGACY documents use their snapshot
+    earning event when present, otherwise live plan eligibility (existing
+    behavior). Blocking resolver statuses fail closed immediately.
+    Returns ``(None, None)`` only for LEGACY documents with no plan.
+    """
+    res = resolve_frozen_attribution(source_doctype, source_name)
+    status = res.get("status")
+    if is_blocking(status):
+        frappe.throw(
+            _(
+                "Cannot close period: frozen commission attribution for "
+                "{0} {1} is {2} ({3})."
+            ).format(source_doctype, source_name, status, res.get("message") or "")
+        )
+    snapshot = res.get("snapshot") if isinstance(res.get("snapshot"), dict) else {}
+    if status == STATUS_VALID:
+        return (
+            snapshot.get("earning_event") or "On Invoice Submit",
+            res.get("plan") or snapshot.get("plan"),
+        )
+
+    # LEGACY_NO_SNAPSHOT (explicit cutover policy): snapshot earning event
+    # when the snapshot carries one; ambiguous contributor configuration
+    # still blocks, preserving the prior DN-section behavior.
+    if snapshot:
+        if snapshot.get("contributor_source") not in (
+            "Plan Contributors",
+            "Sales Invoice Sales Team",
+            "No Internal Contributors",
+        ):
+            frappe.throw(
+                _(
+                    "Ambiguous historical commission attribution for "
+                    "{0} {1}."
+                ).format(source_doctype, source_name)
+            )
+        if snapshot.get("plan") and snapshot.get("earning_event"):
+            return snapshot.get("earning_event"), snapshot.get("plan")
+
+    if eligibility_doc is None:
+        return snapshot.get("earning_event"), snapshot.get("plan")
+
+    plans = get_applicable_commission_plans(
+        getattr(eligibility_doc, "customer", None),
+        getattr(eligibility_doc, "customer_group", None),
+        getattr(eligibility_doc, "territory", None),
+        company,
+        getattr(eligibility_doc, "posting_date", None),
+    )
+    if not plans:
+        return None, None
+    winning_plan = plans[0]
+    plan_doc = (
+        winning_plan
+        if hasattr(winning_plan, "earning_event")
+        else frappe.get_doc("Commission Plan", winning_plan.name)
+    )
+    return (
+        getattr(plan_doc, "earning_event", None) or "On Invoice Submit",
+        getattr(plan_doc, "name", None),
+    )
+
+
+def _ensure_dn_items_linked(dn_doc):
+    """Block period close for post-cutover DNs with unlinked items.
+
+    Such DNs cannot be resolved to a frozen invoice agreement (Step 5
+    generation fails closed on them). Pre-cutover DNs and return DNs are
+    exempt; an unset cutover fails closed.
+    """
+    if cint(getattr(dn_doc, "is_return", 0)):
+        return
+    unlinked = [
+        getattr(item, "name", None)
+        for item in (getattr(dn_doc, "items", None) or [])
+        if not getattr(item, "against_sales_invoice", None)
+        or not getattr(item, "si_detail", None)
+    ]
+    if not unlinked:
+        return
+    cutover = get_snapshot_required_from()
+    dn_date = getattr(dn_doc, "posting_date", None)
+    is_post_cutover = (
+        cutover is None or dn_date is None or getdate(dn_date) >= getdate(cutover)
+    )
+    if is_post_cutover:
+        frappe.throw(
+            _(
+                "Cannot close period: Delivery Note {0} has item(s) {1} not "
+                "linked to a Sales Invoice row; commission eligibility "
+                "cannot be resolved from frozen attribution."
+            ).format(
+                getattr(dn_doc, "name", None),
+                ", ".join(str(u) for u in unlinked),
+            )
+        )
 
 
 class CommissionPeriod(Document):
@@ -50,19 +159,18 @@ class CommissionPeriod(Document):
                 "docstatus": 1,
                 "posting_date": ["between", [period_from, period_to]],
             },
-            fields=["name", "customer", "customer_group", "territory", "posting_date", "outstanding_amount", "grand_total", "delivery_status"],
+            # NOTE: "delivery_status" removed upstream (erpnext-develop);
+            # selecting it made section 1 fail with OperationalError.
+            fields=["name", "customer", "customer_group", "territory", "posting_date", "outstanding_amount", "grand_total"],
         )
         for inv in invoices:
-            plans = get_applicable_commission_plans(
-                inv.customer, inv.customer_group, inv.territory, company, inv.posting_date
+            # P0 Step 6: frozen attribution decides eligibility; live plan
+            # eligibility is only the pre-cutover LEGACY fallback.
+            earning_event, _hist_plan_name = _resolve_period_earning_event(
+                "Sales Invoice", inv.name, company, eligibility_doc=inv
             )
-            if not plans:
+            if not earning_event:
                 continue  # No applicable plan; skip
-
-            # Use the winning plan (first after precedence sort), not all plans.
-            winning_plan = plans[0]
-            plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
-            earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
 
             if earning_event == "On Invoice Submit":
                 # Require Commission Entry from Sales Invoice
@@ -214,6 +322,9 @@ class CommissionPeriod(Document):
                 frappe.throw(
                     _("Could not load Delivery Note {0} for period reconciliation.").format(dn_name)
                 )
+            # Post-cutover DNs whose items bypassed invoice linkage block
+            # the close instead of being silently skipped (P0 Step 6).
+            _ensure_dn_items_linked(dn_doc)
             # Distinct linked invoices for this DN.
             linked_invoices = set()
             for _it in (getattr(dn_doc, "items", None) or []):
@@ -230,36 +341,14 @@ class CommissionPeriod(Document):
                     frappe.throw(
                         _("Could not load Sales Invoice {0} for period reconciliation.").format(_si_name)
                     )
-                # Prefer the frozen invoice attribution snapshot for historical
-                # earning-event resolution; a plan may have changed since posting.
-                _si_snap = _load_invoice_attribution(_si_doc, required=False)
-                _hist_earning_event = None
-                if isinstance(_si_snap, dict):
-                    if _si_snap.get("_ambiguous_legacy"):
-                        frappe.throw(
-                            _("Ambiguous historical commission attribution for "
-                              "Sales Invoice {0}.").format(_si_name)
-                        )
-                    if _si_snap.get("plan"):
-                        _hist_earning_event = _si_snap.get("earning_event")
-                if _hist_earning_event is not None:
-                    earning_event = _hist_earning_event or "On Invoice Submit"
-                else:
-                    # Fall back to current plan eligibility for legacy invoices
-                    # without a frozen snapshot.
-                    plans = get_applicable_commission_plans(
-                        getattr(_si_doc, "customer", None),
-                        getattr(_si_doc, "customer_group", None),
-                        getattr(_si_doc, "territory", None),
-                        company,
-                        getattr(_si_doc, "posting_date", None),
-                    )
-                    if not plans:
-                        # Genuinely non-commissionable invoice: skip, do not block.
-                        continue
-                    winning_plan = plans[0]
-                    plan_doc = winning_plan if hasattr(winning_plan, "earning_event") else frappe.get_doc("Commission Plan", winning_plan.name)
-                    earning_event = getattr(plan_doc, "earning_event", None) or "On Invoice Submit"
+                # Shared frozen resolver decides historical eligibility;
+                # blocking statuses fail closed naming the invoice.
+                earning_event, _hist_plan_name = _resolve_period_earning_event(
+                    "Sales Invoice", _si_name, company, eligibility_doc=_si_doc
+                )
+                if not earning_event:
+                    # Genuinely non-commissionable invoice: skip, do not block.
+                    continue
                 if earning_event != "On Delivery":
                     continue
                 # Require Commission Entry from this DN (item-level).
@@ -306,10 +395,10 @@ class CommissionPeriod(Document):
         )
         unprocessed_pos = []
         for inv in pos_invoices:
-            plans = get_applicable_commission_plans(
-                inv.customer, inv.customer_group, inv.territory, company, inv.posting_date
+            _pos_earning_event, _pos_plan_name = _resolve_period_earning_event(
+                "POS Invoice", inv.name, company, eligibility_doc=inv
             )
-            if not plans:
+            if not _pos_earning_event:
                 continue
             entries = frappe.get_all(
                 "Commission Entry",
@@ -378,19 +467,14 @@ class CommissionPeriod(Document):
                     unprocessed_collections.append(pe.name)
                     break
                 if _inv_doc is not None:
-                    _plans = get_applicable_commission_plans(
-                        getattr(_inv_doc, "customer", None),
-                        getattr(_inv_doc, "customer_group", None),
-                        getattr(_inv_doc, "territory", None),
-                        company,
-                        getattr(_inv_doc, "posting_date", None),
+                    # Frozen attribution decides eligibility for this exact
+                    # reference row; live plans are LEGACY fallback only.
+                    _earning_event, _hist_plan_name = _resolve_period_earning_event(
+                        rdt, rname, company, eligibility_doc=_inv_doc
                     )
-                    if not _plans:
+                    if not _earning_event:
                         # No applicable plan: skip this allocation.
                         continue
-                    _winning = _plans[0]
-                    _plan_doc = _winning if hasattr(_winning, "earning_event") else frappe.get_doc("Commission Plan", _winning.name)
-                    _earning_event = getattr(_plan_doc, "earning_event", None) or "On Invoice Submit"
                     if _earning_event == "On Delivery":
                         # Delivery must have occurred in this period with CEs.
                         _linked_dni = frappe.get_all(
