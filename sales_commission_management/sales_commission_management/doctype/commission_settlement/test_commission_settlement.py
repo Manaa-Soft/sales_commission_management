@@ -138,6 +138,20 @@ class TestCommissionSettlement(IntegrationTestCase):
             patch.object(frappe.db, "get_value", side_effect=fake_get_value),
             patch.object(frappe, "get_all", side_effect=fake_get_all),
             patch.object(frappe, "get_doc", side_effect=fake_get_doc),
+            patch.object(CommissionSettlement, "_build_salary_allocations", return_value=[{
+                "commission_settlement": "CS-TEST-COMPONENT",
+                "settlement_item": "ROW-1",
+                "allocation_sequence": 1,
+                "commission_ledger_entry": "CE-1",
+                "employee": "HR-EMP-TEST",
+                "company": "Test Company",
+                "commission_amount": 19985.13,
+                "commission_currency": "YER",
+                "salary_amount": 19985.13,
+                "salary_currency": "YER",
+                "commission_to_salary_rate": 1.0,
+            }]),
+            patch.object(CommissionSettlement, "_create_salary_allocations") as create_allocs,
         ):
             CommissionSettlement._create_additional_salary(settlement)
 
@@ -147,6 +161,7 @@ class TestCommissionSettlement(IntegrationTestCase):
         self.assertEqual(captured_payload["commission_settlement"], "CS-TEST-COMPONENT")
         additional_salary.insert.assert_called_once_with(ignore_permissions=True)
         additional_salary.submit.assert_called_once_with()
+        create_allocs.assert_called_once()
         self.assertEqual(settlement.settlement_document_type, "Additional Salary")
         self.assertEqual(settlement.settlement_document, "HR-ADS-TEST")
 
