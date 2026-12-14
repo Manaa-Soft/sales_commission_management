@@ -29,11 +29,13 @@ from frappe import _
 from frappe.utils import cint, flt, getdate
 
 from sales_commission_management.sales_commission_management.plan_versioning import (
+    PLAN_VERSION_CONFIG_SCHEMA_VERSION,
     PlanVersionValidationError,
     get_plan_version_config,
     get_snapshot_required_from,
     plan_namespace_from_config,
     resolve_effective_plan_version,
+    validate_plan_version_reference,
 )
 
 
@@ -210,12 +212,16 @@ def _version_row_value(row, fieldname, default=None):
     return getattr(row, fieldname, default)
 
 
-def _discover_frozen_candidates(doc, doc_date, cutover, version_rows, config_loader):
+def _discover_frozen_candidates(
+    doc, doc_date, cutover, version_rows, config_loader, live_plans=None
+):
     """Resolve the Plan Version effective at the invoice date per plan.
 
     Historical eligibility comes from the frozen configuration (company,
-    enabled, applies_to scope, validity), never from today's plan settings.
-    Pre-cutover documents without versions keep the legacy live-plan path.
+    enabled, applies_to scope, contributor source, validity), never from
+    today's plan settings. The pre-cutover live fallback is per plan: a plan
+    that already has version history is never revived from its current live
+    settings, even when its historical version did not apply.
     """
     if version_rows is not None:
         rows = list(version_rows)
@@ -243,12 +249,29 @@ def _discover_frozen_candidates(doc, doc_date, cutover, version_rows, config_loa
         plan_name = _version_row_value(row, "commission_plan")
         if not plan_name or plan_name in seen_plans:
             continue
+        # Record versioning history before validity checks: an expired or
+        # non-applicable version still proves this plan is versioned and must
+        # not be replaced by live settings.
+        seen_plans.add(plan_name)
         effective_to = _version_row_value(row, "effective_to")
         if doc_date and effective_to and getdate(effective_to) < doc_date:
             continue
-        seen_plans.add(plan_name)
+        schema_version = _version_row_value(row, "schema_version")
+        if schema_version is not None and cint(schema_version) != PLAN_VERSION_CONFIG_SCHEMA_VERSION:
+            frappe.throw(
+                _(
+                    "Commission Plan Version {0} uses config schema {1}; current "
+                    "processing requires schema {2}. Re-freeze active plans."
+                ).format(
+                    _version_row_value(row, "name"),
+                    schema_version,
+                    PLAN_VERSION_CONFIG_SCHEMA_VERSION,
+                )
+            )
         try:
-            config = config_loader(_version_row_value(row, "name"))
+            config = config_loader(
+                _version_row_value(row, "name"), require_current_schema=True
+            )
         except PlanVersionValidationError as ex:
             frappe.throw(
                 _("Cannot use frozen Commission Plan Version {0}: {1}").format(
@@ -287,9 +310,13 @@ def _discover_frozen_candidates(doc, doc_date, cutover, version_rows, config_loa
             continue
         candidates.append({"config": namespace, "version": row})
 
-    if not candidates and doc_date is not None and not _is_post_cutover(doc_date, cutover):
-        # Legacy pre-cutover policy: no versions existed yet.
-        for plan in _load_live_applicable_plans(doc):
+    if doc_date is not None and not _is_post_cutover(doc_date, cutover):
+        # Legacy pre-cutover policy, applied per plan: live configuration is
+        # only used for plans with no version history at all.
+        legacy_live = live_plans if live_plans is not None else _load_live_applicable_plans(doc)
+        for plan in legacy_live or []:
+            if _get(plan, "name") in seen_plans:
+                continue
             candidates.append({"config": plan, "version": None})
     return candidates
 
@@ -421,7 +448,7 @@ def resolve_item_components(
         frozen_mode = False
     else:
         candidates = _discover_frozen_candidates(
-            doc, doc_date, cutover, version_rows, config_loader
+            doc, doc_date, cutover, version_rows, config_loader, live_plans
         )
         frozen_mode = True
         if _is_post_cutover(doc_date, cutover):
@@ -635,12 +662,13 @@ def build_item_attribution_snapshot(
     }
 
 
-def validate_item_attribution_snapshot(snapshot, doc=None):
+def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=None):
     """Validate a schema-v7 item attribution snapshot; returns True.
 
     Fails closed (frappe.ValidationError) on wrong schema, malformed rows,
-    inconsistent NO_MATCH/resolved rows, missing component fields or a
-    tampered attribution_id.
+    inconsistent NO_MATCH/resolved rows, missing component fields, a tampered
+    attribution_id, an invoice identity/row-set mismatch against ``doc``, or a
+    Plan Version reference rejected by ``version_validator``.
     """
     if not isinstance(snapshot, dict):
         frappe.throw(_("Item attribution snapshot must be an object."))
@@ -651,7 +679,7 @@ def validate_item_attribution_snapshot(snapshot, doc=None):
             )
         )
     invoice = snapshot.get("invoice") or {}
-    if not invoice.get("name"):
+    if not invoice.get("name") or not invoice.get("doctype"):
         frappe.throw(_("Item attribution snapshot is missing invoice identity."))
     items = snapshot.get("items")
     if not isinstance(items, dict) or not items:
@@ -659,7 +687,25 @@ def validate_item_attribution_snapshot(snapshot, doc=None):
 
     doc_rows = None
     if doc is not None:
+        # Exact identity: a snapshot must never be replayed onto another doc.
+        if (
+            invoice.get("doctype") != _get(doc, "doctype")
+            or invoice.get("name") != _get(doc, "name")
+        ):
+            frappe.throw(
+                _("Item attribution snapshot belongs to {0} {1}, not {2} {3}.").format(
+                    invoice.get("doctype"), invoice.get("name"),
+                    _get(doc, "doctype"), _get(doc, "name"),
+                )
+            )
         doc_rows = {_get(i, "name") for i in (_get(doc, "items") or [])}
+        if set(items.keys()) != doc_rows:
+            frappe.throw(
+                _(
+                    "Item attribution snapshot rows do not exactly match the "
+                    "invoice items (snapshot {0}, invoice {1})."
+                ).format(sorted(items.keys()), sorted(doc_rows))
+            )
 
     for row_name, row in items.items():
         if doc_rows is not None and row_name not in doc_rows:
@@ -711,6 +757,19 @@ def validate_item_attribution_snapshot(snapshot, doc=None):
                     _("Duplicate item attribution component on row {0}.").format(row_name)
                 )
             seen_ids.add(expected_id)
+            if _get(component, "plan_version") and not _get(component, "plan_version_hash"):
+                frappe.throw(
+                    _("Item attribution component on row {0} is missing its Plan Version hash.").format(row_name)
+                )
+            if version_validator is not None:
+                try:
+                    version_validator(component)
+                except Exception as ex:
+                    frappe.throw(
+                        _("Item attribution Plan Version reference is invalid on row {0}: {1}").format(
+                            row_name, str(ex)
+                        )
+                    )
             contributors = _get(component, "contributors") or []
             if not isinstance(contributors, list):
                 frappe.throw(
@@ -739,8 +798,25 @@ def load_item_attribution_snapshot(doc, snapshot_field="commission_attribution_s
         frappe.throw(_("Item attribution snapshot is not valid JSON."))
     if not isinstance(parsed, dict):
         frappe.throw(_("Item attribution snapshot is not an object."))
-    if cint(parsed.get("schema_version")) != ITEM_ATTRIBUTION_SCHEMA_VERSION:
+    schema_version = cint(parsed.get("schema_version"))
+    if schema_version > ITEM_ATTRIBUTION_SCHEMA_VERSION:
+        # Unknown future contract: never route it into the legacy reader.
+        frappe.throw(
+            _("Unsupported item attribution schema version {0}.").format(schema_version)
+        )
+    if schema_version != ITEM_ATTRIBUTION_SCHEMA_VERSION:
         # Legacy v6 and earlier: handled by the legacy reader.
         return None
-    validate_item_attribution_snapshot(parsed, doc=doc)
+
+    def _db_version_validator(component):
+        if not _get(component, "plan_version"):
+            return
+        validate_plan_version_reference(
+            plan_name=_get(component, "plan"),
+            plan_version=_get(component, "plan_version"),
+            plan_version_hash=_get(component, "plan_version_hash"),
+            on_date=_get(doc, "posting_date"),
+        )
+
+    validate_item_attribution_snapshot(parsed, doc=doc, version_validator=_db_version_validator)
     return parsed

@@ -167,7 +167,9 @@ class TestMultiPlanItemResolution(unittest.TestCase):
         self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
 
 
-def _version(name, plan, no=1, cfg_hash="h1", ef="2026-01-01", et=None):
+def _version(name, plan, no=1, cfg_hash="h1", ef="2026-01-01", et=None, schema=None):
+    from sales_commission_management.sales_commission_management import plan_versioning
+
     return SimpleNamespace(
         name=name,
         commission_plan=plan,
@@ -175,6 +177,9 @@ def _version(name, plan, no=1, cfg_hash="h1", ef="2026-01-01", et=None):
         config_hash=cfg_hash,
         effective_from=ef,
         effective_to=et,
+        schema_version=schema
+        if schema is not None
+        else plan_versioning.PLAN_VERSION_CONFIG_SCHEMA_VERSION,
     )
 
 
@@ -201,6 +206,7 @@ def _frozen_config(plan, rules=None, stack="No Stacking", priority=10, applies="
             "stacking_policy": stack,
             "commission_currency_policy": "Company Currency",
             "commission_currency": "YER",
+            "contributor_source": "Sales Invoice Sales Team",
         },
         "rules": rules
         if rules is not None
@@ -232,10 +238,11 @@ class TestFrozenVersionResolution(unittest.TestCase):
         return ia.resolve_item_components(
             doc,
             version_rows=_fixed_versions(versions, configs) if fix_hashes else versions,
-            config_loader=lambda name: configs[name],
+            config_loader=lambda name, **kw: configs[name],
             live_plans=live_plans if live_plans is not None else [],
             cutover_getter=lambda: "2026-01-01",
             group_path_resolver=lambda g: ["All Item Groups", g] if g else [],
+            version_resolver=lambda p, d: None,
         )
 
     def test_backdated_invoice_uses_older_frozen_version(self):
@@ -280,7 +287,7 @@ class TestFrozenVersionResolution(unittest.TestCase):
         snap = ia.build_item_attribution_snapshot(
             _doc([("ROW-1", "01111", "Products")]),
             version_rows=_fixed_versions(versions, configs),
-            config_loader=lambda name: configs[name],
+            config_loader=lambda name, **kw: configs[name],
             live_plans=[],
             cutover_getter=lambda: "2026-01-01",
             group_path_resolver=lambda g: ["All Item Groups", g],
@@ -314,7 +321,7 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
         return ia.build_item_attribution_snapshot(
             doc,
             version_rows=_fixed_versions(versions, configs),
-            config_loader=lambda name: configs[name],
+            config_loader=lambda name, **kw: configs[name],
             live_plans=[],
             cutover_getter=lambda: "2026-01-01",
             group_path_resolver=lambda g: ["All Item Groups", g],
@@ -404,9 +411,155 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
     def test_load_validates_v7(self):
         versions, configs = self._plans()
         snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
-        with patch.object(ia.frappe.db, "get_value", return_value=json.dumps(snap)):
+        comp = snap["items"]["ROW-1"]["components"][0]
+        version_row = {
+            "commission_plan": comp["plan"],
+            "docstatus": 1,
+            "config_hash": comp["plan_version_hash"],
+            "effective_from": "2026-01-01",
+            "effective_to": None,
+            "version_no": 1,
+        }
+
+        def fake_get_value(doctype, name, fields=None, **kw):
+            if doctype == "Commission Plan Version":
+                return version_row
+            return json.dumps(snap)
+
+        with patch.object(ia.frappe.db, "get_value", side_effect=fake_get_value):
             loaded = ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
         self.assertEqual(loaded["schema_version"], 7)
+
+
+class TestStage21Hardening(unittest.TestCase):
+    def _snapshot(self, doc, versions, configs):
+        return ia.build_item_attribution_snapshot(
+            doc,
+            version_rows=_fixed_versions(versions, configs),
+            config_loader=lambda name, **kw: configs[name],
+            live_plans=[],
+            cutover_getter=lambda: "2026-01-01",
+            group_path_resolver=lambda g: ["All Item Groups", g],
+            cost_resolver=lambda d, item: None,
+        )
+
+    def _doc_with_team(self):
+        doc = _doc([("ROW-1", "01111", "Products")])
+        doc.sales_team = [SimpleNamespace(sales_person="SP-INVOICE", allocated_percentage=100)]
+        return doc
+
+    def _configs(self, source, contributors=None):
+        cfg = _frozen_config("CP-A")
+        cfg["header"]["contributor_source"] = source
+        cfg["contributors"] = contributors or []
+        return {"CPV-A": cfg}
+
+    def test_plan_contributors_mode_uses_frozen_plan_contributors(self):
+        configs = self._configs(
+            "Plan Contributors",
+            [{"sales_person": "SP-PLAN", "split_percentage": 60, "pool_code": "INTERNAL_SALES", "contributor_type": "Sales Person"}],
+        )
+        with patch.object(ia.frappe, "get_cached_value", return_value=None):
+            snap = self._snapshot(self._doc_with_team(), [_version("CPV-A", "CP-A")], configs)
+        comp = snap["items"]["ROW-1"]["components"][0]
+        self.assertEqual(comp["contributor_source"], "Plan Contributors")
+        self.assertEqual([c["sales_person"] for c in comp["contributors"]], ["SP-PLAN"])
+        self.assertEqual(comp["contributors"][0]["allocated_percentage"], 60.0)
+
+    def test_no_internal_contributors_mode_has_no_internal_contributors(self):
+        configs = self._configs("No Internal Contributors")
+        snap = self._snapshot(self._doc_with_team(), [_version("CPV-A", "CP-A")], configs)
+        comp = snap["items"]["ROW-1"]["components"][0]
+        self.assertEqual(comp["contributors"], [])
+
+    def test_sales_invoice_team_mode_uses_invoice_team(self):
+        configs = self._configs("Sales Invoice Sales Team")
+        with patch.object(ia.frappe, "get_cached_value", return_value=None):
+            snap = self._snapshot(self._doc_with_team(), [_version("CPV-A", "CP-A")], configs)
+        comp = snap["items"]["ROW-1"]["components"][0]
+        self.assertEqual([c["sales_person"] for c in comp["contributors"]], ["SP-INVOICE"])
+
+    def _resolve_legacy_window(self, versions, configs, live_plans):
+        return ia.resolve_item_components(
+            _doc([("ROW-1", "01111", "Products")], posting_date="2026-11-15"),
+            version_rows=_fixed_versions(versions, configs),
+            config_loader=lambda name, **kw: configs[name],
+            live_plans=live_plans,
+            cutover_getter=lambda: "2026-12-01",
+            group_path_resolver=lambda g: ["All Item Groups", g],
+            version_resolver=lambda p, d: None,
+        )
+
+    def test_historical_version_excluding_customer_does_not_fall_back_to_live(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A", applies="Specific Customer", customer="OTHER-CUST")}
+        live = [_plan("CP-A", rules=[_rule("RA")])]
+        res = self._resolve_legacy_window(versions, configs, live)
+        self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
+
+    def test_no_historical_version_keeps_legacy_live_behavior(self):
+        live = [_plan("CP-A", rules=[_rule("RA")])]
+        res = self._resolve_legacy_window([], {}, live)
+        self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "Resolved")
+        self.assertIsNone(res["items"]["ROW-1"]["components"][0]["plan_version"])
+
+    def test_historical_version_wins_over_changed_live_plan(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A", rules=[{"name": "R-FROZEN", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}])}
+        live = [_plan("CP-A", rules=[_rule("R-LIVE-CHANGED")])]
+        res = self._resolve_legacy_window(versions, configs, live)
+        self.assertEqual(res["items"]["ROW-1"]["components"][0]["rule"], "R-FROZEN")
+
+    def test_old_config_schema_fails_closed_for_v7(self):
+        versions = [_version("CPV-A", "CP-A", schema=6)]
+        configs = {"CPV-A": _frozen_config("CP-A")}
+        with self.assertRaises(frappe.ValidationError):
+            self._resolve_legacy_window(versions, configs, [])
+
+    def test_validation_requires_exact_invoice_identity(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A")}
+        doc = _doc([("ROW-1", "01111", "Products")])
+        snap = self._snapshot(doc, versions, configs)
+        snap["invoice"]["name"] = "SI-OTHER"
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap, doc=doc)
+
+    def test_validation_requires_exact_row_set(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A")}
+        doc = _doc([("ROW-1", "01111", "Products"), ("ROW-2", "S-C-1", "Products")])
+        snap = self._snapshot(doc, versions, configs)
+        snap["items"].pop("ROW-2")
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap, doc=doc)
+        snap["items"]["ROW-EXTRA"] = {"resolution_status": "NO_MATCH", "components": []}
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap, doc=doc)
+
+    def test_validation_checks_plan_version_integrity(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A")}
+        snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
+        snap["items"]["ROW-1"]["components"][0]["plan_version_hash"] = "tampered-hash"
+
+        def validator(component):
+            from sales_commission_management.sales_commission_management.plan_versioning import (
+                PlanVersionValidationError,
+            )
+
+            if component.get("plan_version_hash") != "real-hash":
+                raise PlanVersionValidationError("hash mismatch", status="CORRUPT")
+
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap, version_validator=validator)
+
+    def test_load_rejects_unsupported_future_schema(self):
+        doc = _doc([("ROW-1", "01111", "Products")])
+        raw = json.dumps({"schema_version": 8, "items": {}})
+        with patch.object(ia.frappe.db, "get_value", return_value=raw):
+            with self.assertRaises(frappe.ValidationError):
+                ia.load_item_attribution_snapshot(doc)
 
 
 class TestCandidateNormalization(unittest.TestCase):

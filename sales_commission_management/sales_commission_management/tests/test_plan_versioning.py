@@ -152,6 +152,66 @@ class TestPlanVersioningStage2(unittest.TestCase):
         self.assertTrue(created.get("submitted"))
 
 
+class TestStage2_1Hardening(unittest.TestCase):
+    def test_contributor_source_is_frozen_and_hashed(self):
+        plan = _fake_plan(contributor_source="Plan Contributors")
+        cfg = plan_versioning.build_plan_config_snapshot(plan)
+        self.assertEqual(cfg["header"].get("contributor_source"), "Plan Contributors")
+        changed = plan_versioning.build_plan_config_snapshot(
+            _fake_plan(contributor_source="No Internal Contributors")
+        )
+        self.assertNotEqual(
+            plan_versioning.compute_plan_config_hash(cfg),
+            plan_versioning.compute_plan_config_hash(changed),
+        )
+
+    def test_config_schema_contract_is_current(self):
+        # The frozen-config schema is its own contract, independent of the
+        # invoice attribution schema (v7 in item_attribution).
+        self.assertEqual(plan_versioning.PLAN_VERSION_CONFIG_SCHEMA_VERSION, 7)
+
+    def _config_row(self, schema_version):
+        config = plan_versioning.build_plan_config_snapshot(_fake_plan())
+        return {
+            "config_snapshot": json.dumps(config),
+            "config_hash": plan_versioning.compute_plan_config_hash(config),
+            "schema_version": schema_version,
+        }
+
+    def test_get_config_rejects_old_schema_when_current_required(self):
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=self._config_row(6)):
+            with self.assertRaises(plan_versioning.PlanVersionValidationError) as ctx:
+                plan_versioning.get_plan_version_config("CPV-1", require_current_schema=True)
+        self.assertEqual(ctx.exception.status, "UNSUPPORTED_SCHEMA")
+
+    def test_get_config_allows_old_schema_by_default(self):
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=self._config_row(6)):
+            cfg = plan_versioning.get_plan_version_config("CPV-1")
+        self.assertEqual(cfg["plan"], "CP-1")
+
+    def test_get_config_accepts_current_schema(self):
+        current = plan_versioning.PLAN_VERSION_CONFIG_SCHEMA_VERSION
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=self._config_row(current)):
+            cfg = plan_versioning.get_plan_version_config("CPV-1", require_current_schema=True)
+        self.assertEqual(cfg["plan"], "CP-1")
+
+    def test_refreeze_requires_privileged_user(self):
+        with patch.object(plan_versioning.frappe, "session", SimpleNamespace(user="Guest")):
+            with self.assertRaises(frappe.PermissionError):
+                plan_versioning.refreeze_commission_plan_versions()
+
+    def test_refreeze_creates_versions_for_enabled_plans(self):
+        plan_doc = SimpleNamespace(name="CP-1")
+        with patch.object(plan_versioning.frappe, "session", SimpleNamespace(user="admin@example.com")), \
+             patch.object(plan_versioning.frappe, "get_roles", return_value=["Commission Manager"]), \
+             patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-NEW") as freeze:
+            result = plan_versioning.refreeze_commission_plan_versions()
+        freeze.assert_called_once_with(plan_doc)
+        self.assertEqual(result, {"CP-1": "CPV-NEW"})
+
+
 class TestFreezeIdempotency(unittest.TestCase):
     def test_freeze_returns_existing_version_when_hash_unchanged(self):
         plan = _fake_plan()

@@ -25,14 +25,17 @@ from frappe.utils import cint, getdate, now_datetime, nowdate
 
 PLAN_CALC_VERSION = "1"
 # Schema of the frozen config stored on Commission Plan Version. This is
-# independent of the invoice attribution schema (v6 legacy / v7 item-level).
-PLAN_VERSION_CONFIG_SCHEMA_VERSION = 6
+# independent of the invoice attribution schema (v6 legacy / v7 item-level):
+# only the numeric value may coincide, never the validation/migration policy.
+# v7 adds priority/enabled/contributor_source to the frozen header.
+PLAN_VERSION_CONFIG_SCHEMA_VERSION = 7
 SNAPSHOT_SCHEMA_VERSION = PLAN_VERSION_CONFIG_SCHEMA_VERSION  # back-compat alias
 
 _HEADER_FIELDS = (
     "company",
     "enabled",
     "priority",
+    "contributor_source",
     "valid_from",
     "valid_to",
     "applies_to",
@@ -218,7 +221,7 @@ def freeze_commission_plan_version(plan):
     return version_doc.name
 
 
-def get_plan_version_config(plan_version_name):
+def get_plan_version_config(plan_version_name, require_current_schema=False):
     """Return the parsed frozen config dict for a plan version, or None.
 
     The stored JSON is re-hashed and compared with the version's recorded
@@ -226,6 +229,12 @@ def get_plan_version_config(plan_version_name):
     configuration that the frozen hash never approved. Raises
     PlanVersionValidationError(UNREADABLE/CORRUPT); returns None only when
     the version record/config does not exist.
+
+    ``require_current_schema=True`` (new v7 processing) rejects frozen
+    configurations written under an older schema contract instead of
+    silently interpreting missing fields. Historical versions are never
+    edited; active plans are re-frozen under the current contract through
+    ``refreeze_commission_plan_versions()``.
     """
     if not plan_version_name:
         return None
@@ -233,7 +242,7 @@ def get_plan_version_config(plan_version_name):
         row = frappe.db.get_value(
             "Commission Plan Version",
             plan_version_name,
-            ["config_snapshot", "config_hash"],
+            ["config_snapshot", "config_hash", "schema_version"],
             as_dict=True,
         )
     except Exception as ex:
@@ -243,8 +252,17 @@ def get_plan_version_config(plan_version_name):
         )
     raw = row.get("config_snapshot") if isinstance(row, dict) else getattr(row, "config_snapshot", None)
     stored_hash = row.get("config_hash") if isinstance(row, dict) else getattr(row, "config_hash", None)
+    stored_schema = row.get("schema_version") if isinstance(row, dict) else getattr(row, "schema_version", None)
     if not raw:
         return None
+    if require_current_schema and cint(stored_schema) != PLAN_VERSION_CONFIG_SCHEMA_VERSION:
+        raise PlanVersionValidationError(
+            _(
+                "Commission Plan Version {0} uses config schema {1}; current "
+                "processing requires schema {2}. Re-freeze active plans."
+            ).format(plan_version_name, stored_schema, PLAN_VERSION_CONFIG_SCHEMA_VERSION),
+            status="UNSUPPORTED_SCHEMA",
+        )
     try:
         parsed = json.loads(raw) if isinstance(raw, str) else raw
     except Exception as ex:
@@ -346,6 +364,30 @@ def resolve_snapshot_plan_version(plan_name, on_date):
             ).format(plan_name, on_date)
         )
     return None
+
+
+@frappe.whitelist()
+def refreeze_commission_plan_versions() -> dict:
+    """Re-freeze enabled plans under the current calc/schema contract.
+
+    Creates NEW versions dated today; historical versions are never edited.
+    Run after migrate: ``bench --site <site> execute
+    sales_commission_management.sales_commission_management.plan_versioning.refreeze_commission_plan_versions``
+    """
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
+    roles = set(frappe.get_roles(frappe.session.user))
+    if not ({"System Manager", "Commission Manager"} & roles):
+        frappe.throw(
+            _("Not permitted to re-freeze Commission Plan Versions."),
+            frappe.PermissionError,
+        )
+    results = {}
+    for plan_name in frappe.get_all("Commission Plan", filters={"enabled": 1}, pluck="name"):
+        results[plan_name] = freeze_commission_plan_version(
+            frappe.get_doc("Commission Plan", plan_name)
+        )
+    return results
 
 
 def validate_plan_version_reference(

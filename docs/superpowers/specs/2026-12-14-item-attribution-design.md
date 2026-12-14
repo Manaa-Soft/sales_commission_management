@@ -87,8 +87,13 @@ later plan edit cannot silently create a retroactive entitlement.
 - A live plan that would earn but has no effective frozen version fails closed.
 - `freeze_commission_plan_version()` idempotency now requires identical
   config_hash + calc_version + schema_version.
-- Plan priority and enabled flag are part of the frozen header (hash covers
-  precedence changes).
+- Plan priority, enabled flag and contributor_source are part of the frozen
+  header (hash covers precedence and contributor-source changes).
+- The Plan Version config schema is its own contract (v7 as of Stage 2.1).
+  New v7 processing rejects older schemas; historical versions are never
+  edited, and active plans are re-frozen with
+  `refreeze_commission_plan_versions()`. The pre-cutover live fallback is per
+  plan: plans with any version history never use live settings.
 
 ## Non-goals (later stages)
 
