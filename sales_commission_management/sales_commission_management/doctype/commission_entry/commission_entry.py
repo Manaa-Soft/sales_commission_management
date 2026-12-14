@@ -2957,7 +2957,7 @@ def _item_attribution_enabled():
 
 def _item_attribution_applies(doc):
     """True when the v7 generation cutover applies to this document."""
-    if getattr(doc, "doctype", "") != "Sales Invoice":
+    if getattr(doc, "doctype", "") not in ("Sales Invoice", "POS Invoice"):
         return False
     if not _item_attribution_enabled():
         return False
@@ -2975,14 +2975,17 @@ def _item_attribution_applies(doc):
     return getdate(posting_date) >= getdate(cutover)
 
 
-def generate_item_attribution_entries(doc):
-    """Stage 3a: persist the v7 snapshot and execute frozen components.
+def generate_item_attribution_entries(doc, earning_events=None):
+    """Persist the v7 snapshot and execute frozen components.
 
-    Only components whose frozen earning event is ``On Invoice Submit``
-    create Commission Entries here; On Payment / On Delivery components are
+    ``earning_events`` selects which frozen earning events create entries:
+    On Invoice Submit for Sales Invoices, and both On Invoice Submit and
+    On Payment for POS Invoices (POS settles at submission). On Delivery
+    components run from the Delivery Note path. Non-selected events are
     executed by their own triggers in later stages (their legacy paths fail
     closed on a v7 snapshot rather than mis-earning).
     """
+    earning_events = set(earning_events or {"On Invoice Submit"})
     from sales_commission_management.sales_commission_management.item_attribution import (
         build_item_attribution_snapshot,
         load_item_attribution_snapshot,
@@ -3016,7 +3019,8 @@ def generate_item_attribution_entries(doc):
         # Serialize first-time creation: a retry must never replace a frozen
         # agreement written by a concurrent transaction.
         frappe.db.sql(
-            "SELECT name FROM `tabSales Invoice` WHERE name = %s FOR UPDATE", (doc.name,)
+            "SELECT name FROM `tab{0}` WHERE name = %s FOR UPDATE".format(doc.doctype),
+            (doc.name,),
         )
         snapshot = _resolve_existing_snapshot()
     if snapshot is None:
@@ -3030,7 +3034,7 @@ def generate_item_attribution_entries(doc):
             update_modified=False,
         )
 
-    _execute_frozen_components(doc, snapshot, {"On Invoice Submit"})
+    _execute_frozen_components(doc, snapshot, earning_events)
 
 
 def _execute_frozen_components(doc, snapshot, earning_events, payment_entry=None):
@@ -3300,7 +3304,15 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     # Multi-plan stacking: separately controlled v7 cutover. When it is off,
     # the legacy single-plan path below is used unchanged.
     if _item_attribution_applies(doc):
-        generate_item_attribution_entries(doc)
+        if getattr(doc, "doctype", "") == "POS Invoice":
+            # POS settles payment at submission: execute both earning events
+            # in one pass (legacy POS forced generation the same way).
+            generate_item_attribution_entries(
+                doc, earning_events={"On Invoice Submit", "On Payment"}
+            )
+            _update_pos_collection_eligibility(doc)
+        else:
+            generate_item_attribution_entries(doc)
         return
 
     plan = _resolve_plan(

@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 5a/6a: POS cutover and full v7 Delivery Note lifecycle
+- POS Invoice support in the v7 cutover: `_item_attribution_applies()` now covers POS Invoices, and POS submission executes both On Invoice Submit and On Payment components in one pass (POS settles at submission; same earning semantics as the legacy POS force path), then refreshes POS collection eligibility. The snapshot lock follows the source doctype table instead of hard-coding Sales Invoice.
+- Full v7 Delivery Note lifecycle verified on the bench with real submits (rollback): SI On Delivery v7 -> DN 4/10 earns 200 -> reprocessing the same DN is idempotent -> DN 6/10 earns 300 -> return DN (2 of 4) claws back -100 -> DN cancel creates a -300 Cancellation Reversal (framework back-link guard bypassed per the documented policy, entries cancelled first in real life); cleanup verified (0 plans/versions, flags restored).
+- Tests/evidence (manaa-soft bench): test_item_attribution 78 OK (POS applies post-cutover and not pre-cutover, POS routes with both earning events + collection refresh, SI routes with On Invoice Submit only, executor filters On Payment when requested). Regressions: dn_per_item 23, plan_versioning 48, period 12, commission_entry 22, payroll 25 - all OK. No real POS Invoice submission probe was run (POS needs a configured POS Profile/payment setup; the POS path is covered by unit routing tests only).
+- Remaining: Stage 4 target/slab independence, Stage 7 per-component returns/period close, Stage 8 reports/CI matrix. Remote CI still unverified; `enable_item_attribution` stays off for general production.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3c.1/3d.1: DN fixed identity, partial COGS, partner hardening
 - Fixed-Per-Invoice from a Delivery Note is now genuinely invoice-level: `fixed_key_base`/`fixed_identity_doctype` are actually used for both the in-memory guard key and the payout event identity (they were accepted but ignored). Two partial DNs of one SI produce exactly one fixed commission; two different SIs each earn their own.
 - v7 DN execution prorates the originating invoice row's frozen cost snapshot with `_prorate_frozen_cost()` before execution, so partial deliveries carry their share of COGS for both the Gross Profit basis and the recorded target COGS/GP on the entry (no more full-invoice COGS on every partial DN).

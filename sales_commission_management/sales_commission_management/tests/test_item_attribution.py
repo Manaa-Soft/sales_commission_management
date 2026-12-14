@@ -1212,6 +1212,78 @@ class TestPaymentEntryContextThreading(unittest.TestCase):
         self.assertEqual(execute.call_args.kwargs.get("payment_entry"), pe)
 
 
+class TestPOSV7(unittest.TestCase):
+    def _pos(self, posting="2026-12-14"):
+        return SimpleNamespace(
+            doctype="POS Invoice", name="POS-1", company="C1",
+            posting_date=posting, currency="YER", conversion_rate=1, items=[],
+        )
+
+    def test_item_attribution_applies_to_pos_after_cutover(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_item_attribution_enabled", return_value=True), \
+             patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"):
+            self.assertTrue(ce._item_attribution_applies(self._pos()))
+
+    def test_pos_before_cutover_uses_legacy(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_item_attribution_enabled", return_value=True), \
+             patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"):
+            self.assertFalse(ce._item_attribution_applies(self._pos(posting="2026-11-01")))
+
+    def test_pos_routes_to_v7_with_both_earning_events(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._pos()
+        with patch.object(ce, "_source_enabled", return_value=True), \
+             patch.object(ce, "_native_overlap_guard"), \
+             patch.object(ce, "_item_attribution_enabled", return_value=True), \
+             patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"), \
+             patch.object(ce, "generate_item_attribution_entries") as v7, \
+             patch.object(ce, "_update_pos_collection_eligibility") as pos_eligibility:
+            ce.generate_commission_entries(doc)
+        v7.assert_called_once()
+        self.assertEqual(set(v7.call_args.kwargs.get("earning_events")), {"On Invoice Submit", "On Payment"})
+        pos_eligibility.assert_called_once()
+
+    def test_si_routes_with_on_invoice_submit_only(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = SimpleNamespace(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[])
+        with patch.object(ce, "_source_enabled", return_value=True), \
+             patch.object(ce, "_native_overlap_guard"), \
+             patch.object(ce, "_item_attribution_enabled", return_value=True), \
+             patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"), \
+             patch.object(ce, "generate_item_attribution_entries") as v7:
+            ce.generate_commission_entries(doc)
+        v7.assert_called_once_with(doc)
+
+    def test_executor_filters_on_payment_only_when_requested(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = SimpleNamespace(doctype="Sales Invoice", name="SI-1", items=[SimpleNamespace(name="ROW-1")])
+        snapshot = {"items": {"ROW-1": {"resolution_status": "Resolved", "components": [
+            {"attribution_id": "ID-INV", "earning_event": "On Invoice Submit", "plan_version": "CPV-A"},
+            {"attribution_id": "ID-PAY", "earning_event": "On Payment", "plan_version": "CPV-A"},
+        ]}}}
+        with patch.object(ce, "_execute_frozen_component") as execute:
+            ce._execute_frozen_components(doc, snapshot, {"On Payment"})
+        self.assertEqual(execute.call_count, 1)
+        self.assertEqual(execute.call_args.args[2]["attribution_id"], "ID-PAY")
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so
