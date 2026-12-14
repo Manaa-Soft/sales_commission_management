@@ -272,27 +272,84 @@ def get_hrms_payable_by_employee(
     }
 
 
-def _get_withholding_cycle_slips_for_je(je_name: str, pe_name: str) -> set[str]:
-    """Return Salary Slip names paid by this JE via Salary Withholding Cycle linkage.
+def _get_valid_withholding_cycles_for_je(je_name: str) -> list[str]:
+    """Return submitted-parent Salary Withholding Cycle names linked to this JE.
 
-    Positive evidence only: submitted Salary Withholding Cycle rows whose
-    journal_entry equals this JE, resolved to Salary Slips through
-    salary_withholding_cycle.
+    Salary Withholding Cycle is a child table (no docstatus field). Validate
+    via parent Salary Withholding.docstatus == 1.
     """
-    if not je_name or not pe_name:
+    if not je_name:
+        return []
+    if not frappe.db.exists("DocType", "Salary Withholding Cycle"):
+        return []
+    if not frappe.db.exists("DocType", "Salary Withholding"):
+        return []
+    if not _has_column("Salary Withholding Cycle", "journal_entry"):
+        return []
+    if not _has_column("Salary Withholding Cycle", "parent"):
+        return []
+
+    swc = frappe.qb.DocType("Salary Withholding Cycle")
+    sw = frappe.qb.DocType("Salary Withholding")
+    rows = (
+        frappe.qb.from_(swc)
+        .join(sw)
+        .on(swc.parent == sw.name)
+        .select(swc.name)
+        .where(
+            (swc.journal_entry == je_name)
+            & (swc.parenttype == "Salary Withholding")
+            & (swc.parentfield == "cycles")
+            & (sw.docstatus == 1)
+        )
+    ).run(pluck=True)
+    return list(rows or [])
+
+
+def _get_valid_withholding_cycles_for_cycles(cycle_names: list[str]) -> set[str]:
+    """Filter cycle names to those belonging to submitted Salary Withholding parents."""
+    if not cycle_names:
         return set()
     if not frappe.db.exists("DocType", "Salary Withholding Cycle"):
         return set()
-    if not _has_column("Salary Withholding Cycle", "journal_entry"):
+    if not frappe.db.exists("DocType", "Salary Withholding"):
+        return set()
+    if not _has_column("Salary Withholding Cycle", "parent"):
+        # Cannot validate parent; fail closed.
+        frappe.throw(
+            _("Cannot validate Salary Withholding Cycle parent linkage; unsupported schema.")
+        )
+
+    swc = frappe.qb.DocType("Salary Withholding Cycle")
+    sw = frappe.qb.DocType("Salary Withholding")
+    rows = (
+        frappe.qb.from_(swc)
+        .join(sw)
+        .on(swc.parent == sw.name)
+        .select(swc.name)
+        .where(
+            (swc.name.isin(list(cycle_names)))
+            & (swc.parenttype == "Salary Withholding")
+            & (swc.parentfield == "cycles")
+            & (sw.docstatus == 1)
+        )
+    ).run(pluck=True)
+    return set(rows or [])
+
+
+def _get_withholding_cycle_slips_for_je(je_name: str, pe_name: str) -> set[str]:
+    """Return Salary Slip names paid by this JE via Salary Withholding Cycle linkage.
+
+    Positive evidence only: Salary Withholding Cycle rows whose journal_entry
+    equals this JE and whose parent Salary Withholding is submitted (docstatus=1),
+    resolved to Salary Slips through salary_withholding_cycle.
+    """
+    if not je_name or not pe_name:
         return set()
     if not _has_column("Salary Slip", "salary_withholding_cycle"):
         return set()
 
-    cycles = frappe.get_all(
-        "Salary Withholding Cycle",
-        filters={"journal_entry": je_name, "docstatus": 1},
-        pluck="name",
-    )
+    cycles = _get_valid_withholding_cycles_for_je(je_name)
     if not cycles:
         return set()
 
@@ -309,10 +366,11 @@ def _get_withholding_cycle_slips_for_je(je_name: str, pe_name: str) -> set[str]:
 
 
 def _get_all_withheld_cycle_slips_for_pe(pe_name: str) -> set[str]:
-    """Return Salary Slip names that belong to any withholding cycle for this PE.
+    """Return Salary Slip names that belong to any valid withholding cycle for this PE.
 
-    Uses structural linkage (Salary Slip.salary_withholding_cycle set), not
-    mutable slip status.
+    Uses structural linkage (Salary Slip.salary_withholding_cycle set) but only
+    treats it as withheld when the cycle's parent Salary Withholding is submitted.
+    Not mutable slip status.
     """
     if not pe_name:
         return set()
@@ -323,12 +381,23 @@ def _get_all_withheld_cycle_slips_for_pe(pe_name: str) -> set[str]:
         filters={"payroll_entry": pe_name, "docstatus": 1},
         fields=["name", "salary_withholding_cycle"],
     )
-    out = set()
+    candidates = {}
     for r in (rows or []):
         cycle = r.get("salary_withholding_cycle") if isinstance(r, dict) else getattr(r, "salary_withholding_cycle", None)
         name = r.get("name") if isinstance(r, dict) else getattr(r, "name", None)
         if cycle and name:
-            out.add(name)
+            candidates.setdefault(name, cycle)
+
+    if not candidates:
+        return set()
+
+    valid_cycles = _get_valid_withholding_cycles_for_cycles(list(set(candidates.values())))
+    out = set()
+    for slip_name, cycle in candidates.items():
+        if cycle in valid_cycles:
+            out.add(slip_name)
+        # If cycle exists but parent not submitted/valid, do NOT classify as
+        # structurally withheld for normal-scope exclusion.
     return out
 
 

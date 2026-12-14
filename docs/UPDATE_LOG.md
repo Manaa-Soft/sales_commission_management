@@ -1,5 +1,12 @@
 ## 2026-12-14
 
+### P0 Step 1 correction 2: withholding cycle query uses parent Salary Withholding (child-table safe)
+- Fixed payout/hrms_payroll_adapter.py withholding-cycle lookup to join Salary Withholding Cycle (child table, no docstatus) to parent Salary Withholding and validate Salary Withholding.docstatus == 1 + parenttype/parentfield.
+- Structural withheld-slip exclusion now ignores cycles whose parent withholding is not submitted/valid.
+- Added query-contract regression test (no child-table docstatus filter) and kept mixed-PE/historical JE scope tests.
+- Cleaned remaining corrupted leading chars in docs/P0_REMAINING_FIX_PLAN.md.
+## 2026-12-14
+
 ### P0 Step 1 correction: withheld JE classification by HRMS linkage (not mutable status)
 - Fixed payout/hrms_payroll_adapter.py scope classification to use actual HRMS withholding evidence (Salary Withholding Cycle.journal_entry for the JE, resolved to Salary Slips via salary_withholding_cycle) instead of mutable Salary Slip status.
 - Supports mixed Payroll Entries (withheld + normal employees) when HRMS creates separate bank entries: normal JE scope excludes structurally withheld slips; withheld JE scope includes only slips linked to that JE.
