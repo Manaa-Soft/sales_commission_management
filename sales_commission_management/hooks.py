@@ -73,6 +73,14 @@ doc_events = {
         "before_submit": "sales_commission_management.sales_commission_management.payout.unreconciliation.snapshot_unreconcile_allocations",
         "on_submit": "sales_commission_management.sales_commission_management.payout.unreconciliation.handle_unreconcile_payment",
     },
+    "Salary Slip": {
+        "before_submit": [
+            "sales_commission_management.sales_commission_management.payout.payroll_payment.reserve_salary_slip_commission_allocations",
+        ],
+        "on_cancel": [
+            "sales_commission_management.sales_commission_management.payout.payroll_payment.release_salary_slip_commission_allocations",
+        ],
+    },
     "Journal Entry": {
         "before_cancel": [
             "sales_commission_management.sales_commission_management.payout.payroll_payment.reverse_payroll_bank_entry_for_commission",

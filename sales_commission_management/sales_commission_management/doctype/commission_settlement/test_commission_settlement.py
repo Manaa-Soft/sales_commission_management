@@ -16,6 +16,26 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 
 
 class TestCommissionSettlement(IntegrationTestCase):
+    def test_salary_allocation_builder_is_deterministic_and_remainder_safe(self):
+        settlement = CommissionSettlement.__new__(CommissionSettlement)
+        settlement.name = "CS-TEST"
+        settlement.employee = "HR-EMP-TEST"
+        settlement.company = "Test Company"
+        settlement.commission_currency = "USD"
+        settlement.total_payable = 0.13
+        settlement.entries = [
+            frappe._dict(name=f"ROW-{i}", amount_included=0.01, commission_ledger_entry=f"CE-{i}")
+            for i in range(1, 10)
+        ] + [frappe._dict(name="ROW-10", amount_included=0.04, commission_ledger_entry="CE-10")]
+        rows = settlement._build_salary_allocations(
+            salary_amount_total=0.13,
+            salary_currency="USD",
+            commission_to_salary_rate=1.0,
+        )
+        self.assertEqual(sum(r["salary_amount"] for r in rows), 0.13)
+        self.assertEqual(rows[-1]["salary_amount"], 0.04)
+        self.assertEqual([r["allocation_sequence"] for r in rows], list(range(1, 11)))
+
     def test_helpers_importable(self):
         self.assertTrue(callable(_available_balance_for_entry))
         self.assertTrue(callable(_reserved_for_entry))

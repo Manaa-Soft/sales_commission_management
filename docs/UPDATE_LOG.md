@@ -1,4 +1,11 @@
-﻿## 2026-12-14
+## 2026-12-14
+
+### P0 Step 2 correction 2: reserve allocations on Salary Slip submit + stricter reconciliation
+- Added Salary Slip.before_submit reservation hook (eserve_salary_slip_commission_allocations) and on_cancel release hook (blocked when Paid payout event exists).
+- Stage B now requires pre-reserved allocations at bank-entry processing (no late binding); validates slip/AS/settlement company+currency identity and exact component match.
+- Monetary comparisons use normalized currency-precision equality (no 1-unit tolerance); last-row check uses authoritative Additional Salary amount minus previous allocations.
+- Added focused allocation lifecycle tests (payout/test_payroll_salary_allocation.py) and settlement builder determinism test.
+## 2026-12-14
 
 ### P0 Step 2 correction 1: BOM/migration blocker + fail-closed allocation reconciliation
 - Removed UTF-8 BOM from commission_salary_allocation doctype JSON/py/__init__ (Frappe JSON loader blocker).
