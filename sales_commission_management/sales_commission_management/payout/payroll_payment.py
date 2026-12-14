@@ -101,6 +101,57 @@ def _get_linked_settlement_items_for_salary_slip(doc):
     return linked
 
 
+def _resolve_payroll_je_party(pe_name, row, salary_slips, distinct_employees):
+    """Strictly resolve the employee attributed to a Journal Entry row for a
+    Payroll Entry disbursement.
+
+    Shared by current and historical row processing so that both paths apply
+    identical validation. Invalid rows raise instead of being silently dropped
+    or mis-attributed to the only employee in the Payroll Entry.
+    """
+    _party = getattr(row, "party", None)
+    _party_type = getattr(row, "party_type", None)
+    _valid_employees = {
+        (ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None))
+        for ss in (salary_slips or [])
+    }
+    _valid_employees = {e for e in _valid_employees if e}
+
+    # Employee-attributed row: party must be a submitted Salary Slip employee.
+    if _party_type == "Employee" and _party:
+        if _party not in _valid_employees:
+            frappe.throw(
+                _("Journal Entry row party {0} does not belong to "
+                  "the submitted Salary Slips of Payroll Entry {1}.").format(
+                    _party, pe_name
+                )
+            )
+        return _party
+
+    # Aggregated row (no party info): only valid for a single employee.
+    if not _party_type and not _party:
+        if len(distinct_employees) > 1:
+            frappe.throw(
+                _("Journal Entry row for Payroll Entry {0} does not "
+                  "identify an individual employee, but multiple "
+                  "employees exist.").format(pe_name)
+            )
+        if len(distinct_employees) == 1:
+            return next(iter(distinct_employees))
+        frappe.throw(
+            _("Journal Entry row for Payroll Entry {0} has no employee "
+              "attribution and no submitted Salary Slips.").format(pe_name)
+        )
+
+    # Partially populated or non-Employee party (e.g. Supplier): reject.
+    frappe.throw(
+        _("Journal Entry row for Payroll Entry {0} has invalid "
+          "party attribution (party_type={1}, party={2}).").format(
+            pe_name, _party_type, _party
+        )
+    )
+
+
 def process_payroll_bank_entry_for_commission(doc, method=None):
     """On Bank/Cash Journal Entry submit: find Payroll Entries referenced
     in the Journal Entry Account rows and create verified Payout events
@@ -191,40 +242,14 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         continue
                     _referencing_rows.append(row)
                     current_pe_disbursed += _d
-                    # Track per-employee with validation.
-                    _emp = None
-                    if _party_type == "Employee" and _party:
-                        _valid_employees = {ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None) for ss in (salary_slips or [])}
-                        if _party not in _valid_employees:
-                            frappe.throw(
-                                _("Journal Entry row party {0} does not belong to "
-                                  "the submitted Salary Slips of Payroll Entry {1}.").format(
-                                    _party, pe_name
-                                )
-                            )
-                        _emp = _party
-                    elif not _party_type and not _party:
-                        # Aggregated row (no party info). Allowed only for a
-                        # single employee.
-                        if len(_distinct_employees) > 1:
-                            frappe.throw(
-                                _("Journal Entry row for Payroll Entry {0} does not "
-                                  "identify an individual employee, but multiple "
-                                  "employees exist.").format(pe_name)
-                            )
-                        if len(_distinct_employees) == 1:
-                            _emp = next(iter(_distinct_employees))
-                    else:
-                        # Partially populated or non-Employee party (e.g. Supplier).
-                        # Reject unconditionally.
-                        frappe.throw(
-                            _("Journal Entry row for Payroll Entry {0} has invalid "
-                              "party attribution (party_type={1}, party={2}).").format(
-                                pe_name, _party_type, _party
-                            )
-                        )
+                    # Track per-employee with strict validation via shared resolver.
+                    _emp = _resolve_payroll_je_party(
+                        pe_name, row, salary_slips, _distinct_employees
+                    )
                     if _emp:
-                        current_disbursed_by_employee[_emp] = current_disbursed_by_employee.get(_emp, 0.0) + _d
+                        current_disbursed_by_employee[_emp] = (
+                            current_disbursed_by_employee.get(_emp, 0.0) + _d
+                        )
             if current_pe_disbursed <= 0:
                 # No disbursement amount recorded for this entry; skip to avoid
                 # overstating payout.
@@ -332,16 +357,12 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                         if _d <= 0:
                             continue
                         prior_pe_disbursed += _d
-                        _emp = None
-                        if _party_type == "Employee" and _party:
-                            _valid_employees = {ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None) for ss in (salary_slips or [])}
-                            if _party not in _valid_employees:
-                                continue
-                            _emp = _party
-                        elif len(_distinct_employees) == 1:
-                            _emp = next(iter(_distinct_employees))
-                        else:
-                            continue
+                        # Strict per-employee attribution via shared resolver;
+                        # invalid rows raise instead of being dropped or
+                        # mis-attributed to the only employee.
+                        _emp = _resolve_payroll_je_party(
+                            pe_name, row, salary_slips, _distinct_employees
+                        )
                         if _emp is None:
                             continue
                         prior_disbursed_by_employee[_emp] = prior_disbursed_by_employee.get(_emp, 0.0) + _d
@@ -389,25 +410,8 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 if not linked:
                     continue
 
-                # Concurrency protection: lock every distinct Commission Settlement
-                # touched by this disbursement (shared allocation identity) before
-                # reading net paid / creating the next payout.
-                _linked_sett_names = sorted({
-                    getattr(
-                        info.get("settlement") if isinstance(info, dict) else getattr(info, "settlement", None),
-                        "name", None,
-                    )
-                    for info in (linked or [])
-                } - {None})
-                if _linked_sett_names:
-                    # Fail closed: locking is mandatory for shared settlement
-                    # allocation identity. A missing lock helper must abort the
-                    # disbursement rather than silently proceeding unlocked.
-                    from sales_commission_management.sales_commission_management.payout.supplier_payment import (
-                        lock_commission_settlements,
-                    )
-
-                    lock_commission_settlements(_linked_sett_names)
+                # Settlements for this Salary Slip were already locked globally
+                # above (see _all_settlement_names). Do not re-acquire.
 
                 for info in linked:
                     settlement = info["settlement"]
@@ -556,20 +560,26 @@ def reverse_payroll_bank_entry_for_commission(doc, method=None):
     if not doc or not getattr(doc, "name", None):
         return
 
-    # Find all submitted Payout events originating from this JE.
+    _event_filters = {
+        "source_doctype": "Journal Entry",
+        "source_name": doc.name,
+        "event_type": "Payout",
+        "docstatus": 1,
+    }
+
+    # 1. Discover affected settlements from the originally submitted Payout
+    # events (source-document inspection before locking).
     events = frappe.get_all(
         "Commission Payout Event",
-        filters={
-            "source_doctype": "Journal Entry",
-            "source_name": doc.name,
-            "event_type": "Payout",
-            "docstatus": 1,
-        },
+        filters=_event_filters,
         fields=["name", "event_key", "settlement"],
     )
 
-    # Acquire locks on the affected settlements before creating reversals.
-    _rev_settlements = sorted({ev.get("settlement") if isinstance(ev, dict) else getattr(ev, "settlement", None) for ev in (events or [])} - {None})
+    # 2. Lock the affected settlements in sorted order.
+    _rev_settlements = sorted(
+        {ev.get("settlement") if isinstance(ev, dict) else getattr(ev, "settlement", None) for ev in (events or [])}
+        - {None}
+    )
     if _rev_settlements:
         from sales_commission_management.sales_commission_management.payout.supplier_payment import (
             lock_commission_settlements,
@@ -577,6 +587,27 @@ def reverse_payroll_bank_entry_for_commission(doc, method=None):
 
         lock_commission_settlements(_rev_settlements)
 
+    # 3. Re-query the submitted Payout events after locking so that any
+    # concurrent change is observed under the lock.
+    events = frappe.get_all(
+        "Commission Payout Event",
+        filters=_event_filters,
+        fields=["name", "event_key", "settlement"],
+    )
+
+    # 4. Validate that the re-queried events are consistent with the lock.
+    _post_lock_settlements = sorted(
+        {ev.get("settlement") if isinstance(ev, dict) else getattr(ev, "settlement", None) for ev in (events or [])}
+        - {None}
+    )
+    if _post_lock_settlements != _rev_settlements:
+        frappe.throw(
+            _("Payroll reversal settlement set changed after locking for "
+              "Journal Entry {0}; aborting to avoid an inconsistent "
+              "reversal.").format(doc.name)
+        )
+
+    # 5. Create the reversal events.
     for ev in events:
         try:
             orig = frappe.get_doc("Commission Payout Event", ev.name)

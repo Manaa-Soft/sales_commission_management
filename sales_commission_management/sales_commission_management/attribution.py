@@ -17,7 +17,20 @@ STATUS_UNREADABLE = "UNREADABLE"
 STATUS_AMBIGUOUS = "AMBIGUOUS"
 
 
-def resolve_frozen_attribution(source_doctype, source_name, snapshot=None):
+# Map source doctypes to their frozen attribution snapshot field name.
+_SNAPSHOT_FIELD_BY_DOCTYPE = {
+    "Sales Invoice": "commission_attribution_snapshot",
+    "POS Invoice": "commission_attribution_snapshot",
+}
+
+
+def _resolve_snapshot_field(source_doctype, snapshot_field=None):
+    if snapshot_field:
+        return snapshot_field
+    return _SNAPSHOT_FIELD_BY_DOCTYPE.get(source_doctype, "attribution_snapshot")
+
+
+def resolve_frozen_attribution(source_doctype, source_name, snapshot=None, snapshot_field=None):
     """Resolve the frozen attribution for a source document.
 
     Returns a dict with keys:
@@ -37,9 +50,10 @@ def resolve_frozen_attribution(source_doctype, source_name, snapshot=None):
 
     if snapshot is None:
         # Try to load from the source document's attribution snapshot field.
+        _field = _resolve_snapshot_field(source_doctype, snapshot_field)
         try:
             snapshot = frappe.db.get_value(
-                source_doctype, source_name, "attribution_snapshot", as_dict=False
+                source_doctype, source_name, _field, as_dict=False
             )
         except Exception:
             result["status"] = STATUS_UNREADABLE
@@ -51,7 +65,8 @@ def resolve_frozen_attribution(source_doctype, source_name, snapshot=None):
     if not snapshot:
         # Distinguish legacy (no snapshot field present at all) from missing.
         try:
-            has_field = frappe.get_meta(source_doctype).has_field("attribution_snapshot")
+            _field = _resolve_snapshot_field(source_doctype, snapshot_field)
+            has_field = frappe.get_meta(source_doctype).has_field(_field)
         except Exception:
             result["status"] = STATUS_UNREADABLE
             result["message"] = _("Could not read metadata for {0}.").format(source_doctype)
