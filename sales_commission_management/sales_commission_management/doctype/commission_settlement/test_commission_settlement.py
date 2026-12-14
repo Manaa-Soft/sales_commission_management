@@ -79,15 +79,17 @@ class TestCommissionSettlement(IntegrationTestCase):
                 self.assertIn(expected_message, str(ctx.exception))
 
     def test_additional_salary_component_does_not_require_structure_membership(self):
-        component = frappe._dict(disabled=0, type="Earning")
-        with patch.object(frappe.db, "get_value", return_value=component) as get_value:
-            result = _validate_additional_salary_component("Sales Commission")
+        component = frappe._dict(disabled=0, type="Earning", depends_on_payment_days=0, round_to_the_nearest_integer=0, statistical_component=0)
+        with patch.object(frappe.db, "get_value", return_value=component) as get_value, \
+             patch.object(frappe.db, "exists", return_value=False), \
+             patch.object(frappe, "get_all", return_value=[]):
+            result = _validate_additional_salary_component("Sales Commission", employee="HR-EMP-TEST", company="Test Company", payroll_date="2026-12-01")
 
         self.assertEqual(result, "Sales Commission")
         get_value.assert_called_once_with(
             "Salary Component",
             "Sales Commission",
-            ["disabled", "type"],
+            ["disabled", "type", "depends_on_payment_days", "round_to_the_nearest_integer", "statistical_component"],
             as_dict=True,
         )
 
@@ -113,8 +115,17 @@ class TestCommissionSettlement(IntegrationTestCase):
             if doctype == "Employee":
                 return "Test Company"
             if doctype == "Salary Component":
-                return frappe._dict(disabled=0, type="Earning")
-            raise AssertionError(f"Unexpected get_value call: {doctype}.{fieldname}")
+                return frappe._dict(disabled=0, type="Earning", depends_on_payment_days=0, round_to_the_nearest_integer=0, statistical_component=0)
+            if doctype == "Salary Structure Assignment":
+                return frappe._dict(salary_structure="SS-1")
+            raise AssertionError(f"Unexpected get_value call: {doctype}.{name}.{fieldname}")
+
+        def fake_get_all(doctype, *args, **kwargs):
+            if doctype == "Salary Structure Assignment":
+                return [{"currency": "YER", "from_date": "2026-01-01", "name": "SSA-1"}]
+            if doctype == "Salary Detail":
+                return []
+            return []
 
         with (
             patch.object(
@@ -125,11 +136,7 @@ class TestCommissionSettlement(IntegrationTestCase):
             patch.object(settlement_module, "_company_currency", return_value="YER"),
             patch.object(frappe.db, "exists", return_value=True),
             patch.object(frappe.db, "get_value", side_effect=fake_get_value),
-            patch.object(
-                frappe,
-                "get_all",
-                return_value=[{"currency": "YER", "from_date": "2026-01-01"}],
-            ),
+            patch.object(frappe, "get_all", side_effect=fake_get_all),
             patch.object(frappe, "get_doc", side_effect=fake_get_doc),
         ):
             CommissionSettlement._create_additional_salary(settlement)
