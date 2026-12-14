@@ -417,6 +417,8 @@ def classify_bank_entry_payroll_scope(doc, payroll_entry_doc, salary_slips=None)
     pe_name = getattr(payroll_entry_doc, "name", None)
     if not je_name or not pe_name:
         frappe.throw(_("Journal Entry and Payroll Entry are required for payroll scope classification."))
+    if not _has_column("Salary Slip", "salary_withholding_cycle"):
+        frappe.throw(_("Salary Slip is missing 'salary_withholding_cycle' field; cannot classify payroll withholding scope safely."))
 
     pe_slips = frappe.get_all(
         "Salary Slip",

@@ -8,17 +8,21 @@ from sales_commission_management.sales_commission_management.payout import hrms_
 
 
 class _FakeField:
-    def __init__(self, name):
+    def __init__(self, doctype, name):
+        self.doctype = doctype
         self.name = name
 
     def __eq__(self, other):
-        return ("eq", self.name, other)
+        return ("eq", self.doctype, self.name, other)
 
     def __and__(self, other):
         return ("and", self, other)
 
     def isin(self, values):
-        return ("in", self.name, list(values))
+        return ("in", self.doctype, self.name, list(values))
+
+    def __repr__(self):
+        return f"{self.doctype}.{self.name}"
 
 
 class _FakeDT:
@@ -26,17 +30,21 @@ class _FakeDT:
         self.name = name
 
     def __getattr__(self, item):
-        return _FakeField(item)
+        return _FakeField(self.name, item)
 
 
 class _FakeQuery:
     def __init__(self):
         self.where_calls = []
+        self.joins = []
+        self.ons = []
 
-    def join(self, *a, **k):
+    def join(self, dt):
+        self.joins.append(dt.name)
         return self
 
-    def on(self, *a, **k):
+    def on(self, cond):
+        self.ons.append(cond)
         return self
 
     def select(self, *a, **k):
@@ -66,31 +74,78 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
             res = hrms_payroll_adapter._get_valid_withholding_cycles_for_je("JE-1")
 
         self.assertEqual(res, ["SWC-1"])
+        # Join must be to parent Salary Withholding, and ON must bind child.parent == parent.name.
+        self.assertEqual(fake_query.joins, ["Salary Withholding"])
+        self.assertEqual(
+            fake_query.ons,
+            [("eq", "Salary Withholding Cycle", "parent", "Salary Withholding.name")],
+        )
         self.assertEqual(len(fake_query.where_calls), 1)
-        cond = repr(fake_query.where_calls[0])
-        self.assertIn("journal_entry", cond)
-        self.assertIn("parenttype", cond)
-        self.assertIn("parentfield", cond)
-        # Must validate parent Salary Withholding docstatus.
-        self.assertIn("('eq', 'docstatus', 1)", cond)
+        cond = fake_query.where_calls[0]
+        # Exact WHERE structure: JE linkage + child-table identity + PARENT docstatus.
+        self.assertEqual(
+            cond,
+            (
+                "and",
+                (
+                    "and",
+                    (
+                        "and",
+                        ("eq", "Salary Withholding Cycle", "journal_entry", "JE-1"),
+                        ("eq", "Salary Withholding Cycle", "parenttype", "Salary Withholding"),
+                    ),
+                    ("eq", "Salary Withholding Cycle", "parentfield", "cycles"),
+                ),
+                ("eq", "Salary Withholding", "docstatus", 1),
+            ),
+        )
 
     def test_missing_withholding_schema_fails_closed(self):
         with patch.object(hrms_payroll_adapter.frappe.db, "exists", return_value=False):
             with self.assertRaises(frappe.ValidationError):
                 hrms_payroll_adapter._get_valid_withholding_cycles_for_je("JE-1")
 
-    def test_missing_withholding_cycle_field_fails_closed(self):
+    def test_missing_withholding_cycle_journal_entry_field_fails_closed(self):
         def fake_exists(doctype, name=None):
             return doctype in ("Salary Withholding Cycle", "Salary Withholding")
 
         def fake_has_column(doctype, fieldname):
-            # missing journal_entry
-            return False
+            # missing journal_entry on Salary Withholding Cycle
+            return not (doctype == "Salary Withholding Cycle" and fieldname == "journal_entry")
 
         with patch.object(hrms_payroll_adapter.frappe.db, "exists", side_effect=fake_exists), \
              patch.object(hrms_payroll_adapter, "_has_column", side_effect=fake_has_column):
             with self.assertRaises(frappe.ValidationError):
                 hrms_payroll_adapter._get_valid_withholding_cycles_for_je("JE-1")
+
+    def test_missing_salary_slip_withholding_cycle_field_fails_closed_in_helper(self):
+        def fake_exists(doctype, name=None):
+            return doctype in ("Salary Withholding Cycle", "Salary Withholding")
+
+        def fake_has_column(doctype, fieldname):
+            # doctypes/JE/parent fields exist, but Salary Slip.salary_withholding_cycle missing
+            if doctype == "Salary Slip" and fieldname == "salary_withholding_cycle":
+                return False
+            return True
+
+        with patch.object(hrms_payroll_adapter.frappe.db, "exists", side_effect=fake_exists), \
+             patch.object(hrms_payroll_adapter, "_has_column", side_effect=fake_has_column):
+            with self.assertRaises(frappe.ValidationError):
+                hrms_payroll_adapter._get_valid_withholding_cycles_for_je("JE-1")
+
+    def test_classifier_fails_closed_when_salary_slip_withholding_cycle_field_missing(self):
+        pe = SimpleNamespace(name="PE-1")
+        je = SimpleNamespace(name="JE-1")
+
+        def fake_has_column(doctype, fieldname):
+            return not (doctype == "Salary Slip" and fieldname == "salary_withholding_cycle")
+
+        with patch.object(hrms_payroll_adapter, "_has_column", side_effect=fake_has_column), \
+             patch.object(hrms_payroll_adapter.frappe, "get_all") as get_all:
+            with self.assertRaises(frappe.ValidationError):
+                hrms_payroll_adapter.classify_bank_entry_payroll_scope(je, pe, [])
+            # Guard must happen before querying Salary Slips.
+            get_all.assert_not_called()
 
     def test_scope_mixed_pe_normal_and_withheld_bank_entries_classified_by_je_linkage(self):
         pe = SimpleNamespace(name="PE-1")

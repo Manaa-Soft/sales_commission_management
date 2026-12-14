@@ -1,5 +1,11 @@
 ## 2026-12-14
 
+### P0 Step 1 correction 4: strengthen withholding-query tests + move schema guard before classifier query
+- Strengthened payout/test_hrms_payroll_adapter.py query-contract test to assert actual join/ON and parent-side Salary Withholding.docstatus == 1 (doctype-aware fake fields; no child-docstatus false positive).
+- Added classifier-level test proving missing Salary Slip.salary_withholding_cycle fails closed **before** first Salary Slip query.
+- Moved salary_withholding_cycle schema guard to start of classify_bank_entry_payroll_scope() (before rappe.get_all), keeping fail-closed behavior.
+## 2026-12-14
+
 ### P0 Step 1 correction 3: restore adapter tests + fail-closed missing withholding schema
 - Restored overwritten payout/test_hrms_payroll_adapter.py (was accidentally replaced with path string) and added query-contract + mixed-PE/historical/draft-parent/missing-schema test coverage.
 - Changed withholding-schema-missing paths in payout/hrms_payroll_adapter.py to fail closed (validation error) instead of returning empty evidence that could misclassify slips as normal.
