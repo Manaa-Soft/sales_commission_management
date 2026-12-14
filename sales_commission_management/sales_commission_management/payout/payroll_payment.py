@@ -537,6 +537,13 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                     _acct = getattr(row, "account", None)
                     _d = flt(getattr(row, "debit", 0))
+                    if not _d:
+                        # Defensive fallback for same-currency rows where base amount
+                        # was not populated (e.g. ignore_validate insert paths).
+                        _d_acct = flt(getattr(row, "debit_in_account_currency", 0))
+                        _ex = flt(getattr(row, "exchange_rate", 1) or 1)
+                        if _d_acct and _ex == 1:
+                            _d = _d_acct
                     _party = getattr(row, "party", None)
                     _party_type = getattr(row, "party_type", None)
                     # Fail closed: require matching payable account and positive debit.
