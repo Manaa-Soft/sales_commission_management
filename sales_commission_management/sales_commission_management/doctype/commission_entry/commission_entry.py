@@ -1630,6 +1630,20 @@ def _load_invoice_attribution(doc, required=False):
                 )
             )
         return None
+    # Item-level (v7+) snapshots are a different contract: their earning event
+    # lives per component and there is no root-level plan. Never interpret one
+    # as legacy data, regardless of the ``required`` argument, and never let a
+    # disabled feature flag route an already-v7 invoice back into the
+    # single-plan resolver.
+    _snapshot_schema = cint(parsed.get("schema_version"))
+    if _snapshot_schema >= 7:
+        frappe.throw(
+            _(
+                "Sales Invoice {0} uses an item-level attribution snapshot "
+                "(schema {1}); the legacy single-plan trigger is not supported "
+                "for it. Use the item-level engine."
+            ).format(getattr(doc, "name", None), _snapshot_schema)
+        )
     # Strict snapshot validation (F-20). Two-stage: inspect version/earning
     # event first, then run complete mandatory validation whenever the snapshot
     # is required or represents an On Payment agreement.
@@ -2198,6 +2212,30 @@ def _dn_group_state(states, ctx, delivery_note):
     return state
 
 
+def _should_skip_item_for_rule(item, rule):
+    """Shared per-item rule eligibility (invoice, DN and item-level paths).
+
+    Mirrors the legacy generator: an item excluded from commission by the
+    rule's grant_commission policy, or a free item when the rule does not
+    include free items, never earns.
+    """
+    # frappe._dict yields None for missing keys, so getattr defaults are not
+    # applied; normalize explicitly to the DocType defaults.
+    _exclude_zero = getattr(rule, "exclude_if_grant_commission_zero", None)
+    if _exclude_zero is None:
+        _exclude_zero = 1
+    if _exclude_zero and not getattr(item, "grant_commission", 1):
+        return True
+    _include_free = getattr(rule, "include_free_items", None) or 0
+    if (
+        not _include_free
+        and flt(getattr(item, "rate", None) or getattr(item, "price_list_rate", None) or 0) == 0
+    ):
+        if flt(getattr(item, "net_amount", 0)) == 0:
+            return True
+    return False
+
+
 def _compute_component_amounts(
     doc,
     item,
@@ -2241,6 +2279,19 @@ def _compute_component_amounts(
         allow_live_cost=not require_frozen_cost,
         cost_result=cost_result,
     )
+    # Target attainment advances once per originating item and plan-group
+    # state, even when several stack groups of the same plan/version match the
+    # same item. Otherwise slab attainment would count the item twice.
+    _target_key = (
+        getattr(doc, "doctype", None),
+        getattr(doc, "name", None),
+        getattr(item, "name", None),
+    )
+    _contributed = state.setdefault("target_contributed", set())
+    if _target_key in _contributed:
+        target_delta = 0.0
+    else:
+        _contributed.add(_target_key)
 
     calc_method = getattr(rule, "calculation_method", None) or "Percentage"
     item_commission = 0.0
@@ -2350,16 +2401,8 @@ def process_delivery_note_item(
     rule = _match_rule(plan, dn_item.item_code, dn_item.item_group)
     if not rule:
         return
-    if getattr(rule, "exclude_if_grant_commission_zero", 1) and not getattr(
-        dn_item, "grant_commission", 1
-    ):
+    if _should_skip_item_for_rule(dn_item, rule):
         return
-    if (
-        not getattr(rule, "include_free_items", 0)
-        and flt(getattr(dn_item, "rate", None) or getattr(dn_item, "price_list_rate", None) or 0) == 0
-    ):
-        if flt(dn_item.net_amount) == 0:
-            return
 
     _basis_static = (
         getattr(rule, "basis", None)
@@ -2870,6 +2913,7 @@ def generate_item_attribution_entries(doc):
     """
     from sales_commission_management.sales_commission_management.item_attribution import (
         build_item_attribution_snapshot,
+        load_item_attribution_snapshot,
         validate_item_attribution_snapshot,
     )
     from sales_commission_management.sales_commission_management.plan_versioning import (
@@ -2877,15 +2921,47 @@ def generate_item_attribution_entries(doc):
         plan_namespace_from_config,
     )
 
-    snapshot = build_item_attribution_snapshot(doc)
-    validate_item_attribution_snapshot(snapshot, doc=doc)
-    frappe.db.set_value(
-        doc.doctype,
-        doc.name,
-        "commission_attribution_snapshot",
-        frappe.as_json(snapshot),
-        update_modified=False,
-    )
+    def _read_raw_snapshot():
+        return frappe.db.get_value(
+            doc.doctype, doc.name, "commission_attribution_snapshot"
+        )
+
+    def _resolve_existing_snapshot():
+        """Return an existing valid v7 snapshot, or fail closed."""
+        existing = load_item_attribution_snapshot(doc)  # corrupt v7 raises
+        if existing:
+            return existing
+        raw = _read_raw_snapshot()
+        if raw:
+            # A v6 (or otherwise non-v7) snapshot on a v7 invoice is never
+            # silently replaced or interpreted as legacy.
+            frappe.throw(
+                _(
+                    "Sales Invoice {0} already has a non-item-level attribution "
+                    "snapshot; item-level generation requires controlled "
+                    "resolution of the existing agreement."
+                ).format(doc.name)
+            )
+        return None
+
+    snapshot = _resolve_existing_snapshot()
+    if snapshot is None:
+        # Serialize first-time creation: a retry must never replace a frozen
+        # agreement written by a concurrent transaction.
+        frappe.db.sql(
+            "SELECT name FROM `tabSales Invoice` WHERE name = %s FOR UPDATE", (doc.name,)
+        )
+        snapshot = _resolve_existing_snapshot()
+    if snapshot is None:
+        snapshot = build_item_attribution_snapshot(doc)
+        validate_item_attribution_snapshot(snapshot, doc=doc)
+        frappe.db.set_value(
+            doc.doctype,
+            doc.name,
+            "commission_attribution_snapshot",
+            frappe.as_json(snapshot),
+            update_modified=False,
+        )
 
     config_cache = {}
     states = {}
@@ -2925,6 +3001,8 @@ def generate_item_attribution_entries(doc):
                         component.get("rule"), version_name
                     )
                 )
+            if _should_skip_item_for_rule(item, rule):
+                continue
             if getattr(plan, "beneficiary_type", "Sales Person") in ("Sales Partner", "Both"):
                 if getattr(doc, "sales_partner", None):
                     frappe.throw(

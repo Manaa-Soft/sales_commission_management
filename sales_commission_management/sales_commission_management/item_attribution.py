@@ -318,7 +318,10 @@ def _discover_frozen_candidates(
             if _get(plan, "name") in seen_plans:
                 continue
             candidates.append({"config": plan, "version": None})
-    return candidates
+    # Two separate collections: every plan with submitted version history
+    # effective on the date (used by the unversioned-entitlement guard) vs the
+    # plans whose frozen configuration actually matched (used for selection).
+    return candidates, seen_plans
 
 
 def _assert_no_unversioned_entitlement(doc, live_plans, resolved_plan_names, group_path_resolver):
@@ -447,15 +450,14 @@ def resolve_item_components(
         candidates = [{"config": p, "version": None} for p in _normalize_injected_plans(plans)]
         frozen_mode = False
     else:
-        candidates = _discover_frozen_candidates(
+        candidates, versioned_plan_names = _discover_frozen_candidates(
             doc, doc_date, cutover, version_rows, config_loader, live_plans
         )
         frozen_mode = True
         if _is_post_cutover(doc_date, cutover):
-            resolved_names = {_get(c["config"], "name") for c in candidates}
             live = live_plans if live_plans is not None else _load_live_applicable_plans(doc)
             _assert_no_unversioned_entitlement(
-                doc, live, resolved_names, group_path_resolver
+                doc, live, versioned_plan_names, group_path_resolver
             )
 
     version_cache = {}

@@ -1,5 +1,16 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 3a.1: generation safety hardening
+- Eligibility parity: new shared `_should_skip_item_for_rule()` (grant_commission exclusion + free-item inclusion) applied by the v7 executor and the Delivery Note processor (which previously duplicated the checks inline). frappe._dict returns None for missing keys, so the helper normalizes to DocType defaults explicitly.
+- Snapshot immutability: `generate_item_attribution_entries()` now reuses an existing valid v7 snapshot (never rebuilds), fails closed on a corrupt v7 snapshot, and fails closed when a non-v7 snapshot already exists on a v7 invoice. First-time creation locks the Sales Invoice row FOR UPDATE and re-checks before building/persisting, so a retry can never replace a frozen agreement.
+- Legacy isolation: `_load_invoice_attribution()` now rejects any v7 snapshot unconditionally (not only when `required`), so a disabled feature flag can never route an already-v7 invoice into the single-plan resolver; the error names the item-level engine.
+- Version-resolution guard: `_discover_frozen_candidates()` now returns both the eligible frozen candidates and the set of plans with version history effective on the date. The unversioned-entitlement guard uses the latter, so a historical version that excluded the customer records NO_MATCH instead of throwing because the live plan later began matching.
+- Target double-count protection: `_compute_component_amounts()` advances target attainment once per (document, item row, plan-group state); additional stack groups of the same plan/version reuse the same attainment instead of adding the item's target delta again.
+- Tests/evidence (manaa-soft bench): test_item_attribution 60 OK (adds grant_commission exclusion on/off, free-item exclusion/inclusion helper, existing v7 snapshot reuse without rebuild, v6 snapshot blocks v7 generation, legacy loader rejects v7 for required=False and True, target contribution counted once across two calls, excluded-historical-version guard scenario). Regressions: plan_versioning 48, dn_per_item 18, period 12, commission_entry 22, attribution 3, phase0 11, commission_plan 46, payroll 25+9+18 - all OK.
+- Known limits (unchanged): v6 invoice loop still has its own calculation copy; v7 executor handles On Invoice Submit only; external Sales Partner in v7 fails closed until Stage 5. Keep `enable_item_attribution` disabled for general production until Stage 3b/remote CI.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3a: item-level generation (On Invoice Submit slice)
 - Separate cutover: new `Commission Settings.enable_item_attribution` (Check, default off). When off, the legacy single-plan path is unchanged. When on (and posting date >= attribution snapshot cutover), `generate_commission_entries()` routes Sales Invoices to `generate_item_attribution_entries()`, which builds/validates/persists the v7 snapshot and executes frozen components.
 - Commission Entry identity: new fields `attribution_id` (search-indexed), `plan_version` (Link), `plan_version_hash`, `stack_group`. `_event_key()` appends only a 12-char component identity segment for item-attribution entries (legacy keys byte-identical; Event Key is capped at 140 chars, so the full id lives on the CE and over-length keys now fail closed instead of truncating).
