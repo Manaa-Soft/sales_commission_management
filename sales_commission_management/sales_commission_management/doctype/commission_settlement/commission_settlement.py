@@ -152,40 +152,81 @@ def _resolve_settlement_accounts(company):
     return accrued, payable, clearing, expense, cost_center, payroll_expense
 
 
-def _validate_additional_salary_component(salary_component):
+def _validate_additional_salary_component(salary_component, *, employee=None, company=None, payroll_date=None):
     """Validate the configured HRMS component for commission payroll payouts.
 
-    Commission is an additional earning, so it does not need to be present in
-    the employee's Salary Structure. The Additional Salary document is created
-    with overwrite_salary_structure_amount=0 for that reason.
+    Commission allocations (Step 2) require a dedicated earning component whose
+    Salary Detail amount will equal the Additional Salary amount exactly.
+    Fail closed on configurations HRMS may prorate/round/override.
     """
     if not salary_component:
         frappe.throw(
             _("Please configure Default Salary Component in Commission Settings.")
         )
 
-    component = frappe.db.get_value(
-        "Salary Component",
-        salary_component,
-        ["disabled", "type"],
-        as_dict=True,
-    )
+    fields = ["disabled", "type"]
+    # Optional HRMS fields (schema-safe)
+    optional = ["depends_on_payment_days", "round_to_the_nearest_integer", "statistical_component"]
+    for f in optional:
+        if frappe.db.has_column("Salary Component", f):
+            fields.append(f)
+
+    component = frappe.db.get_value("Salary Component", salary_component, fields, as_dict=True)
     if not component:
         frappe.throw(
-            _("Configured Salary Component {0} does not exist.").format(
-                salary_component
-            )
+            _("Configured Salary Component {0} does not exist.").format(salary_component)
         )
     if cint(component.get("disabled")):
-        frappe.throw(
-            _("Salary Component {0} is disabled.").format(salary_component)
-        )
+        frappe.throw(_("Salary Component {0} is disabled.").format(salary_component))
     if component.get("type") != "Earning":
+        frappe.throw(_("Salary Component {0} must be an Earning component.").format(salary_component))
+    if cint(component.get("statistical_component")):
+        frappe.throw(_("Salary Component {0} must not be a statistical component.").format(salary_component))
+    if frappe.db.has_column("Salary Component", "depends_on_payment_days") and cint(component.get("depends_on_payment_days")):
         frappe.throw(
-            _("Salary Component {0} must be an Earning component.").format(
+            _("Salary Component {0} must not depend on payment days for commission Additional Salary mapping.").format(
                 salary_component
             )
         )
+    if frappe.db.has_column("Salary Component", "round_to_the_nearest_integer") and cint(component.get("round_to_the_nearest_integer")):
+        frappe.throw(
+            _("Salary Component {0} must not round to the nearest integer for commission Additional Salary mapping.").format(
+                salary_component
+            )
+        )
+
+    # Must not already be present in the employee's active salary structure (HRMS may reuse row/default).
+    if employee and frappe.db.exists("DocType", "Salary Structure Assignment"):
+        as_of = payroll_date or frappe.utils.nowdate()
+        ssa = frappe.get_all(
+            "Salary Structure Assignment",
+            filters={
+                "employee": employee,
+                "docstatus": 1,
+                "from_date": ["<=", as_of],
+                **({"company": company} if company else {}),
+            },
+            fields=["salary_structure", "from_date"],
+            order_by="from_date desc",
+            limit=1,
+        )
+        salary_structure = ssa[0].get("salary_structure") if ssa else None
+        if salary_structure and frappe.db.exists("DocType", "Salary Detail"):
+            in_structure = frappe.db.exists(
+                "Salary Detail",
+                {
+                    "parent": salary_structure,
+                    "parenttype": "Salary Structure",
+                    "salary_component": salary_component,
+                },
+            )
+            if in_structure:
+                frappe.throw(
+                    _("Salary Component {0} is already included in employee {1} Salary Structure {2}; "
+                      "use a dedicated commission component to avoid HRMS amount override/proration.").format(
+                        salary_component, employee, salary_structure
+                    )
+                )
 
     return salary_component
 
@@ -955,8 +996,12 @@ class CommissionSettlement(Document):
         if not self.company:
             frappe.throw(_("Company is required for settlement."))
         _settings = _commission_settings()
+        _payroll_date = self.period_from or frappe.utils.nowdate()
         salary_component = _validate_additional_salary_component(
-            getattr(_settings, "default_salary_component", None) if _settings else None
+            getattr(_settings, "default_salary_component", None) if _settings else None,
+            employee=self.employee,
+            company=self.company,
+            payroll_date=_payroll_date,
         )
 
         # Validate employee belongs to the settlement company.
@@ -1143,6 +1188,7 @@ class CommissionSettlement(Document):
             alloc_rows.append({
                 "commission_settlement": self.name,
                 "settlement_item": row.name,
+                "allocation_sequence": idx + 1,
                 "commission_ledger_entry": row.commission_ledger_entry,
                 "employee": self.employee,
                 "company": self.company,
@@ -1210,6 +1256,7 @@ class CommissionSettlement(Document):
                 "doctype": "Commission Salary Allocation",
                 "commission_settlement": row["commission_settlement"],
                 "settlement_item": row["settlement_item"],
+                "allocation_sequence": row.get("allocation_sequence"),
                 "commission_ledger_entry": row.get("commission_ledger_entry"),
                 "additional_salary": additional_salary_name,
                 "employee": row.get("employee"),

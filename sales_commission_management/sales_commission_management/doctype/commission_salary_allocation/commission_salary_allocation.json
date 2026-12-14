@@ -1,4 +1,4 @@
-﻿{
+{
  "actions": [],
  "allow_rename": 0,
  "autoname": "hash",
@@ -8,6 +8,7 @@
  "field_order": [
   "commission_settlement",
   "settlement_item",
+  "allocation_sequence",
   "commission_ledger_entry",
   "additional_salary",
   "column_break_1",
@@ -43,6 +44,13 @@
    "label": "Settlement Item",
    "reqd": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "allocation_sequence",
+   "fieldtype": "Int",
+   "label": "Allocation Sequence",
+   "read_only": 1,
+   "in_list_view": 0
   },
   {
    "fieldname": "commission_ledger_entry",

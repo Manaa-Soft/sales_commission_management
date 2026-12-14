@@ -6,7 +6,7 @@ so that payroll disbursement is auditable end-to-end.
 
 import frappe
 from frappe import _
-from frappe.utils import flt, nowdate
+from frappe.utils import cint, flt, nowdate
 
 
 def _currency_precision(currency):
@@ -93,13 +93,25 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         if not as_doc or as_doc.get("ref_doctype") != "Commission Settlement":
             continue
         settlement_name = as_doc.get("ref_docname")
-        if not settlement_name or not frappe.db.exists("Commission Settlement", settlement_name):
-            continue
+        if not settlement_name:
+            frappe.throw(_("Additional Salary {0} references Commission Settlement but has no settlement name.").format(as_name))
+        if not frappe.db.exists("Commission Settlement", settlement_name):
+            frappe.throw(_("Additional Salary {0} references missing Commission Settlement {1}.").format(as_name, settlement_name))
         settlement = frappe.get_doc("Commission Settlement", settlement_name)
         if getattr(settlement, "employee", None) != employee:
-            continue
+            frappe.throw(
+                _("Additional Salary {0} belongs to settlement {1} for employee {2}, but Salary Slip employee is {3}.").format(
+                    as_name, settlement_name, getattr(settlement, "employee", None), employee
+                )
+            )
         if getattr(settlement, "docstatus", 0) != 1:
-            continue
+            frappe.throw(
+                _("Commission Settlement {0} referenced by Additional Salary {1} is not submitted.").format(
+                    settlement_name, as_name
+                )
+            )
+        if cint(as_doc.get("docstatus", 0)) != 1:
+            frappe.throw(_("Additional Salary {0} is not submitted.").format(as_name))
         if as_doc.get("employee") and as_doc.get("employee") != employee:
             frappe.throw(
                 _("Additional Salary {0} employee ({1}) does not match Salary Slip employee ({2}).").format(
@@ -139,7 +151,7 @@ def _get_linked_settlement_items_for_salary_slip(doc):
             "Commission Salary Allocation",
             filters={"additional_salary": as_name, "commission_settlement": settlement_name},
             pluck="name",
-            order_by="creation asc, name asc",
+            order_by="allocation_sequence asc, creation asc, name asc",
         )
         if not alloc_names:
             frappe.throw(
@@ -151,12 +163,12 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         # Lock allocation rows to prevent concurrent double-consumption.
         locked_allocs = frappe.db.sql(
             """
-            SELECT name, commission_settlement, settlement_item, commission_ledger_entry, additional_salary,
+            SELECT name, commission_settlement, settlement_item, allocation_sequence, commission_ledger_entry, additional_salary,
                    employee, company, commission_amount, commission_currency, salary_amount, salary_currency,
                    commission_to_salary_rate, salary_slip, salary_detail, salary_component, status
             FROM `tabCommission Salary Allocation`
             WHERE additional_salary = %s AND commission_settlement = %s
-            ORDER BY creation asc, name asc
+            ORDER BY allocation_sequence asc, creation asc, name asc
             FOR UPDATE
             """,
             (as_name, settlement_name),
@@ -169,7 +181,30 @@ def _get_linked_settlement_items_for_salary_slip(doc):
                 )
             )
 
-        salary_currency = _as_currency or locked_allocs[0].get("salary_currency")
+        # Validate currency/identity consistency before summing.
+        salary_currency = _as_currency
+        if not salary_currency:
+            frappe.throw(_("Additional Salary {0} is missing currency.").format(as_name))
+        settlement_commission_currency = getattr(settlement, "commission_currency", None)
+        if not settlement_commission_currency:
+            frappe.throw(_("Commission Settlement {0} is missing commission currency.").format(settlement_name))
+
+        for _a in locked_allocs:
+            if _a.get("employee") and _a.get("employee") != employee:
+                frappe.throw(_("Allocation {0} employee does not match Salary Slip employee.").format(_a.get("name")))
+            if _a.get("company") and getattr(settlement, "company", None) and _a.get("company") != getattr(settlement, "company", None):
+                frappe.throw(_("Allocation {0} company does not match settlement company.").format(_a.get("name")))
+            if getattr(settlement, "company", None) and getattr(doc, "company", None) and getattr(settlement, "company") != getattr(doc, "company"):
+                frappe.throw(_("Settlement {0} company does not match Salary Slip company.").format(settlement_name))
+            if _a.get("salary_currency") != salary_currency:
+                frappe.throw(_("Allocation {0} salary currency does not match Additional Salary currency.").format(_a.get("name")))
+            if _a.get("commission_currency") != settlement_commission_currency:
+                frappe.throw(_("Allocation {0} commission currency does not match settlement commission currency.").format(_a.get("name")))
+            if not _a.get("commission_ledger_entry"):
+                frappe.throw(_("Allocation {0} is missing Commission Entry.").format(_a.get("name")))
+            if not _a.get("settlement_item"):
+                frappe.throw(_("Allocation {0} is missing settlement item.").format(_a.get("name")))
+
         salary_precision = _currency_precision(salary_currency)
         as_precision = _currency_precision(_as_currency)
 
@@ -191,10 +226,8 @@ def _get_linked_settlement_items_for_salary_slip(doc):
         settlement_items_by_name = {getattr(item, "name", None): item for item in (getattr(settlement, "entries", None) or [])}
         seen_alloc_items = set()
 
-        for alloc in locked_allocs:
+        for idx, alloc in enumerate(locked_allocs):
             item_name = alloc.get("settlement_item")
-            if not item_name:
-                frappe.throw(_("Commission Salary Allocation {0} is missing settlement item.").format(alloc.get("name")))
             if item_name in seen_alloc_items:
                 frappe.throw(_("Duplicate allocation row for settlement item {0} in Additional Salary {1}.").format(item_name, as_name))
             seen_alloc_items.add(item_name)
@@ -210,18 +243,22 @@ def _get_linked_settlement_items_for_salary_slip(doc):
             ce = getattr(item, "commission_ledger_entry", None)
             if not ce or not frappe.db.exists("Commission Entry", ce):
                 frappe.throw(_("Settlement item {0} is missing a valid Commission Entry.").format(item_name))
-            if alloc.get("commission_ledger_entry") and alloc.get("commission_ledger_entry") != ce:
+            if alloc.get("commission_ledger_entry") != ce:
                 frappe.throw(
                     _("Allocation {0} Commission Entry mismatch for settlement item {1}.").format(alloc.get("name"), item_name)
                 )
 
             # Reconcile commission-currency allocation to settlement item amount.
-            commission_currency = alloc.get("commission_currency") or getattr(settlement, "commission_currency", None)
+            commission_currency = alloc.get("commission_currency") or settlement_commission_currency
             commission_precision = _currency_precision(commission_currency)
             alloc_commission_amount = flt(alloc.get("commission_amount", 0), commission_precision)
             item_amount = flt(getattr(item, "amount_included", 0), commission_precision)
             if alloc_commission_amount <= 0 or item_amount <= 0:
-                continue
+                frappe.throw(
+                    _("Allocation/settlement item amount must be positive for allocation {0} (item {1}).").format(
+                        alloc.get("name"), item_name
+                    )
+                )
             if abs(alloc_commission_amount - item_amount) > (1.0 / (10 ** commission_precision)):
                 frappe.throw(
                     _("Allocation {0} commission amount ({1}) does not match settlement item {2} amount ({3}).").format(
@@ -235,14 +272,26 @@ def _get_linked_settlement_items_for_salary_slip(doc):
                 frappe.throw(_("Allocation {0} is missing commission-to-salary rate.").format(alloc.get("name")))
             expected_salary = flt(alloc_commission_amount * rate, salary_precision)
             alloc_salary = flt(alloc.get("salary_amount", 0), salary_precision)
-            # allow last-row rounding remainder by checking per-row within tolerance and total by exact reconciliation above
-            if abs(alloc_salary - expected_salary) > max(0.02, (1.0 / (10 ** salary_precision))):
-                # total already reconciled; only fail if wildly off
-                frappe.throw(
-                    _("Allocation {0} salary amount ({1}) is inconsistent with commission amount/rate (expected {2}).").format(
-                        alloc.get("name"), alloc_salary, expected_salary
+            is_last = (idx == len(locked_allocs) - 1)
+            # Last row may carry deterministic remainder; non-last rows must match direct rounding.
+            tolerance = (1.0 / (10 ** salary_precision))
+            if is_last:
+                # last row must equal total minus sum(previous)
+                prev_sum = flt(sum(flt(r.get("salary_amount", 0), salary_precision) for r in locked_allocs[:-1]), salary_precision)
+                expected_last = flt(alloc_salary_total - prev_sum, salary_precision)
+                if abs(alloc_salary - expected_last) > tolerance:
+                    frappe.throw(
+                        _("Allocation {0} last-row salary amount ({1}) does not match deterministic remainder ({2}).").format(
+                            alloc.get("name"), alloc_salary, expected_last
+                        )
                     )
-                )
+            else:
+                if abs(alloc_salary - expected_salary) > tolerance:
+                    frappe.throw(
+                        _("Allocation {0} salary amount ({1}) is inconsistent with commission amount/rate (expected {2}).").format(
+                            alloc.get("name"), alloc_salary, expected_salary
+                        )
+                    )
 
             # Idempotent resolution / duplicate consumption guard.
             existing_slip = alloc.get("salary_slip")

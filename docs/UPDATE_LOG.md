@@ -1,3 +1,11 @@
+﻿## 2026-12-14
+
+### P0 Step 2 correction 1: BOM/migration blocker + fail-closed allocation reconciliation
+- Removed UTF-8 BOM from commission_salary_allocation doctype JSON/py/__init__ (Frappe JSON loader blocker).
+- Tightened salary component validation for commission Additional Salary (must not depend on payment days / round to nearest integer / be statistical; must not already exist in employee active Salary Structure).
+- Fail-closed for commission-linked Additional Salary references: missing/missing settlement, wrong employee, unsubmitted settlement/AS now throw (no silent continue).
+- Strict allocation identity/currency reconciliation (employee/company/salary currency/commission currency/CE match, no blank CE accepted, zero/negative item amounts rejected).
+- Deterministic remainder validation aligned to Stage A algorithm; added llocation_sequence for stable ordering.
 ## 2026-12-14
 
 ### P0 Step 2 (core): Additional Salary exact allocation mapping (fail-closed)
@@ -449,7 +457,7 @@ Format:
 ```
 ## YYYY-MM-DD
 
-### HH:MM — <short title>
+### HH:MM â€” <short title>
 - <change 1>
 - <change 2>
 - Commit: <hash> (branch)
@@ -533,7 +541,7 @@ Entries are appended at the top (newest first).
 ### 15:31 - Fix payout integration fixtures, resolver wrapper alias recursion, and 19f5249 regressions
 - payout_event integration tests (`test_payout_lifecycle.py`, `test_commission_payout_event.py`): removed forced `name` values for naming_series doctypes (Commission Entry, Commission Settlement, Purchase Invoice, Payment Entry, including PI-OTHER/PE-OTHER). Capture actual inserted/submitted document names. Fixes bench `LinkValidationError: Could not find Row #1: Commission Ledger Entry: CE-<uid>` caused by autoname overriding forced names (same class fixed earlier in supplier payment tests).
 - target_performance.py: removed bottom-of-file alias `resolve_posted_cost = _resolve_posted_cost` that overwrote the 19f5249 public numeric wrapper and caused recursion (`_resolve_posted_cost -> resolve_posted_cost -> ...`). `_resolve_posted_cost` now aliases the public wrapper; wrapper remains numeric/Error-raising compatibility contract over `resolve_posted_cost_result`.
-- tests/test_cost_resolver_unit.py: added 3 regression tests for 19f5249 changes — public wrapper returns resolved amount / raises on Error reason; missing cached Item `is_stock_item` falls back to DB value (non-stock path resolved) and fails closed on DB lookup error / missing stock flag; zero SO-linked DN incoming amount falls through to historical valuation (ERPNext parity).
+- tests/test_cost_resolver_unit.py: added 3 regression tests for 19f5249 changes â€” public wrapper returns resolved amount / raises on Error reason; missing cached Item `is_stock_item` falls back to DB value (non-stock path resolved) and fails closed on DB lookup error / missing stock flag; zero SO-linked DN incoming amount falls through to historical valuation (ERPNext parity).
 - Validation: `python -m py_compile` PASS for changed test/resolver files; `python sales_commission_management/tests/test_cost_resolver_unit.py` PASS (Ran 15 tests, OK). Bench rerun still required on manaa-soft (pull latest branch first).
 - Commit: 92700a1 (feature/improvment_commission)
 
@@ -678,67 +686,67 @@ owdate() fallback.
 - Validation: `python -m py_compile` passed for commission_entry.py, target_performance.py, target_progress.py, gross_profit_vs_commission.py.
 - Commit: (pending)
 
-### 13:30 — Fix: thread cost snapshot through GP basis + dedup report + DN warehouse
-- commission_entry.py: threaded doc/cost_snapshot through _resolve_posted_cost, _calculate_basis, _insert_entry, _target_metric_current_delta; freeze stores row-level cost_snapshots (schema v2→v3, both accepted); On Payment generation reuses invoice-time cost.
+### 13:30 â€” Fix: thread cost snapshot through GP basis + dedup report + DN warehouse
+- commission_entry.py: threaded doc/cost_snapshot through _resolve_posted_cost, _calculate_basis, _insert_entry, _target_metric_current_delta; freeze stores row-level cost_snapshots (schema v2â†’v3, both accepted); On Payment generation reuses invoice-time cost.
 - gross_profit_vs_commission.py: dedup Gross Profit by source identity; removed silent negative-COGS clamp; fetched source_doctype/source_name.
 - target_performance.py: resolve delivered_warehouse from linked DN Item row; non-stock inherits Project/Cost Center from parent.
 - target_progress.py: minor adjustment.
 - Commit: 4bf17c6 (feature/improvment_commission)
 
-### 13:00 — Fix: ERPNext v16 GP compatibility
+### 13:00 â€” Fix: ERPNext v16 GP compatibility
 - target_performance.py: 4 fixes (DN fallback continuation, delivered_warehouse-first selection, stock-quantity-based non-stock cost, zero-valuation acceptance). Net Profit architectural stance documented (period/P&L-level only).
 - Updated docs/calculation.md and docs/review-erpnext-gross-profit-compat.md.
 - Commit: 1bb1a2e (feature/improvment_commission)
 
-### 12:30 — Feat: ERPNext-compatible Gross Profit cost resolution fallback chain
-- target_performance.py: resolve_posted_cost now follows ERPNext-compatible fallback chain: exact outgoing SLE → linked DN SLE → historical valuation rate (_get_incoming_rate) at invoice posting date/time → non-stock last purchase rate → None (fail-closed).
+### 12:30 â€” Feat: ERPNext-compatible Gross Profit cost resolution fallback chain
+- target_performance.py: resolve_posted_cost now follows ERPNext-compatible fallback chain: exact outgoing SLE â†’ linked DN SLE â†’ historical valuation rate (_get_incoming_rate) at invoice posting date/time â†’ non-stock last purchase rate â†’ None (fail-closed).
 - Added helpers: _posting_datetime_for_item, _stock_qty_for_item, _historical_valuation_cost, _last_purchase_rate, _resolve_non_stock_cost.
 - commission_entry.py: clearer fail-closed error message.
 - Review report: docs/review-erpnext-gross-profit-compat.md.
 - Commit: 3c256c6 (feature/improvment_commission)
 
-### 12:00 — Fix: re-raise on DB/schema errors in posted-cost resolver
+### 12:00 â€” Fix: re-raise on DB/schema errors in posted-cost resolver
 - target_performance.py: _sum_outgoing_sle_cost and _resolve_posted_cost now log + re-raise on exceptions instead of returning None, so DB/schema/runtime failures can no longer masquerade as "no posted COGS found". Fail-closed Gross Profit control preserved.
 - Commit: 032fdc1 (feature/improvment_commission)
 
-### 11:45 — Documentation sync with branch changes
-- Synced README.md: Script Reports count 23+ → 29; added 4 missing DocTypes; synced hooks.
+### 11:45 â€” Documentation sync with branch changes
+- Synced README.md: Script Reports count 23+ â†’ 29; added 4 missing DocTypes; synced hooks.
 - Updated docs/hooks.md (second scheduler daily job), docs/doctypes.md (2 new DocTypes), docs/api.md (get_payout_status_for_settlement), docs/architecture.md (report count + new DocTypes + data-flow point).
 - Commit: eb27ed5 (feature/improvment_commission)
 
-### 11:30 — UI: remove duplicate target shortcuts from main workspace
+### 11:30 â€” UI: remove duplicate target shortcuts from main workspace
 - Removed 6 target shortcuts from the main workspace (already on the target dashboard).
 - Commit: ad700e7 (feature/improvment_commission)
 
-### 11:15 — UI: declutter workspace, unify shortcut colors, normalize number-card formatting
+### 11:15 â€” UI: declutter workspace, unify shortcut colors, normalize number-card formatting
 - Removed 6 target number cards and 6 target charts from the main workspace.
 - Unified all 35 shortcut colors to #2980b9; set indicator_color.
 - Normalized 6 target number cards to compact 1-space formatting.
 - Commit: e825a23 (feature/improvment_commission)
 
-### 11:00 — UI: enhance DocType list/form UX (global search, search_fields, icon)
+### 11:00 â€” UI: enhance DocType list/form UX (global search, search_fields, icon)
 - Added in_global_search and search_fields to 5 DocTypes.
 - Commit: baecf0a (feature/improvment_commission)
 
-### 10:45 — UI: improve DocType list/form UX (icons, filters, collapsible sections, bold key fields)
+### 10:45 â€” UI: improve DocType list/form UX (icons, filters, collapsible sections, bold key fields)
 - commission_payout_event: title_field, icon, in_list_view, in_standard_filter, collapsible sections.
 - commission_target, commission_target_achievement, commission_target_achievement_detail, commission_target_progress_event: filters/bold/icon/title_field.
 - Commit: e2fc8a7 (feature/improvment_commission)
 
-### 10:30 — Version bump to 0.1.1 for security patch release
+### 10:30 â€” Version bump to 0.1.1 for security patch release
 - Bumped setup.py and pyproject.toml to 0.1.1 (matches security advisories patched version).
 - Commit: eca51de (feature/improvment_commission)
 
-### 10:15 — Security hardening + critical cstr import + code-style cleanup
-- target_progress.py: added missing `cstr` import (CRITICAL — cancellation reversal would crash); deterministic correction-head ordering.
+### 10:15 â€” Security hardening + critical cstr import + code-style cleanup
+- target_progress.py: added missing `cstr` import (CRITICAL â€” cancellation reversal would crash); deterministic correction-head ordering.
 - commission_plan.py: permission gate on contributor_source_migration_audit.
 - commission_settlement.py: Guest rejection on hrms_available; read + company-scope on make_commission_payment_entry.
 - commission_entry.py: removed unreachable dead branch.
-- commission_target_achievement.json: status field Data → Select.
+- commission_target_achievement.json: status field Data â†’ Select.
 - Code-style pass: removed dead _source_revision_token stub and redundant self-alias block; tightened comment.
 - Commit: a879fba (feature/improvment_commission)
 
-### 10:00 — Security advisories published (GitHub)
+### 10:00 â€” Security advisories published (GitHub)
 - Created 5 draft GHSA advisories for the deep audit findings (GHSA-4523-3w6r-xg2w, GHSA-5gxf-pwqc-rp83, GHSA-g392-7fcf-vxqq, GHSA-jc45-x37r-72q8, GHSA-pj6m-hvc3-c3mj).
 - Pending: publish drafts, request CVE IDs, delete stray draft GHSA-59f9-p2vx-q87p (web UI only).
 
