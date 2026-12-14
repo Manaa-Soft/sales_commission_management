@@ -163,7 +163,6 @@ class TestCommissionCollectionDelta(IntegrationTestCase):
             source_exchange_rate=2.0,
             party_account_currency="USD",
             posting_date="2026-01-01",
-            get_allocated_amount_in_transaction_currency=lambda amt, rdt, rn: amt * 3,
         )
         unrecon_doc = SimpleNamespace(
             name="UNR-1",
@@ -182,11 +181,20 @@ class TestCommissionCollectionDelta(IntegrationTestCase):
         }
         captured = []
 
+        def fake_db_get_value(*args, **kwargs):
+            # Helper call: (doctype, name, ["currency", "conversion_rate"], as_dict=True)
+            if len(args) >= 3 and isinstance(args[2], (list, tuple)):
+                return {"currency": "EUR", "conversion_rate": 1 / 3}
+            return "USD"
+
         with patch.object(unreconciliation, "update_commission_payment_status", return_value=diagnostics), patch.object(
             unreconciliation.frappe, "get_value", return_value="EUR"
-        ), patch.object(unreconciliation.frappe.db, "get_value", return_value="USD"), patch(
+        ), patch.object(unreconciliation.frappe.db, "get_value", side_effect=fake_db_get_value), patch(
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.get_or_create_collection_event",
             side_effect=lambda data: captured.append(data) or "CCE-1",
+        ), patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.frappe.db.get_value",
+            side_effect=fake_db_get_value,
         ):
             unreconciliation._handle_customer_unreconciliation(pe, unrecon_doc)
 

@@ -4597,6 +4597,54 @@ def lock_referenced_invoices(payment_entry, method=None):
         )
 
 
+def _get_allocated_amount_in_transaction_currency_safe(
+    payment_entry, allocated_amount, reference_doctype, reference_name
+):
+    """Convert a Payment Entry reference allocation to the reference transaction currency.
+
+    App-owned replacement for ERPNext's version-dependent
+    `get_allocated_amount_in_transaction_currency()` (signature differs across
+    v15/v16/develop and may fail on string-typed exchange rates).
+
+    Rules:
+    - Same party/reference currency: return allocated amount as-is.
+    - Otherwise divide by the reference document's conversion_rate (invoice->company).
+    - Fails closed on missing/invalid/non-positive/non-finite rate.
+    """
+    allocated_amount = flt(allocated_amount)
+    if not allocated_amount:
+        return 0.0
+    if allocated_amount < 0 or not math.isfinite(allocated_amount):
+        frappe.throw(_("Allocated amount must be a positive finite number."))
+
+    party_currency = getattr(payment_entry, "party_account_currency", None)
+    reference_currency = None
+    reference_conversion_rate = None
+    if reference_doctype and reference_name:
+        ref = frappe.db.get_value(
+            reference_doctype,
+            reference_name,
+            ["currency", "conversion_rate"],
+            as_dict=True,
+        )
+        if ref:
+            reference_currency = ref.get("currency")
+            reference_conversion_rate = ref.get("conversion_rate")
+
+    if party_currency and reference_currency and party_currency == reference_currency:
+        return flt(allocated_amount, 6)
+
+    exchange_rate = flt(reference_conversion_rate)
+    if not exchange_rate or exchange_rate <= 0 or not math.isfinite(exchange_rate):
+        frappe.throw(
+            _("Missing or invalid conversion rate for {0} {1}.").format(
+                reference_doctype, reference_name
+            )
+        )
+
+    return flt(allocated_amount / exchange_rate, 6)
+
+
 def update_commission_payment_status(
     payment_entry, method=None, extra_invoices=None, emit_collection_events=True,
     cumulative_cutoff_entry=None
@@ -4814,14 +4862,14 @@ def update_commission_payment_status(
                 prev_allocated_tx = 0.0
                 if previous_allocated:
                     prev_allocated_tx = flt(
-                        payment_entry.get_allocated_amount_in_transaction_currency(
-                            previous_allocated, rdt, invoice
+                        _get_allocated_amount_in_transaction_currency_safe(
+                            payment_entry, previous_allocated, rdt, invoice
                         ),
                         6,
                     )
                 new_allocated_tx = 0.0 if is_cancel else flt(
-                    payment_entry.get_allocated_amount_in_transaction_currency(
-                        new_allocated, rdt, invoice
+                    _get_allocated_amount_in_transaction_currency_safe(
+                        payment_entry, new_allocated, rdt, invoice
                     ),
                     6,
                 )
@@ -5044,8 +5092,8 @@ def update_commission_payment_status(
                 for idx, matching_ref in enumerate(matching_refs):
                     ref_allocated_raw = flt(getattr(matching_ref, "allocated_amount", 0))
                     # Fail closed: do not fall back to raw amount on conversion failure.
-                    ref_allocated = payment_entry.get_allocated_amount_in_transaction_currency(
-                        ref_allocated_raw, rdt, invoice
+                    ref_allocated = _get_allocated_amount_in_transaction_currency_safe(
+                        payment_entry, ref_allocated_raw, rdt, invoice
                     )
 
                     # Proportional share of the eligibility delta.

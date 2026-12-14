@@ -6,6 +6,7 @@ from frappe.utils import cint, flt, nowdate
 from sales_commission_management.sales_commission_management.payout import status as _status
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
     update_commission_payment_status,
+    _get_allocated_amount_in_transaction_currency_safe,
 )
 from sales_commission_management.sales_commission_management.payout.event_factory import (
     FX_SNAPSHOT_FIELDS,
@@ -259,10 +260,10 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                 operation_token,
             )
             prev_allocated_tx = flt(
-                pe.get_allocated_amount_in_transaction_currency(previous_allocated, rdt, rname), 6
+                _get_allocated_amount_in_transaction_currency_safe(pe, previous_allocated, rdt, rname), 6
             )
             new_allocated_tx = flt(
-                pe.get_allocated_amount_in_transaction_currency(new_allocated, rdt, rname), 6
+                _get_allocated_amount_in_transaction_currency_safe(pe, new_allocated, rdt, rname), 6
             )
             _record_standalone_collection_allocation_event(
                 allocation_operation_id=allocation_operation_id,
@@ -336,8 +337,8 @@ def _handle_customer_unreconciliation(pe, unrecon_doc):
                     "Reversal",
                     legacy_event_key=legacy_event_key,
                 )
-                new_allocated_tx = pe.get_allocated_amount_in_transaction_currency(
-                    flt(new_allocated, 6), rdt, rname
+                new_allocated_tx = _get_allocated_amount_in_transaction_currency_safe(
+                    pe, flt(new_allocated, 6), rdt, rname
                 )
                 get_or_create_collection_event({
                     "event_key": event_key,
@@ -714,10 +715,10 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
                 operation_token,
             )
             prev_allocated_tx = flt(
-                pe.get_allocated_amount_in_transaction_currency(previous_allocated, rdt, rname), 6
+                _get_allocated_amount_in_transaction_currency_safe(pe, previous_allocated, rdt, rname), 6
             )
             new_allocated_tx = flt(
-                pe.get_allocated_amount_in_transaction_currency(new_allocated, rdt, rname), 6
+                _get_allocated_amount_in_transaction_currency_safe(pe, new_allocated, rdt, rname), 6
             )
             _record_standalone_collection_allocation_event(
                 allocation_operation_id=allocation_operation_id,
@@ -783,8 +784,8 @@ def _handle_customer_allocation_increases(pe, before_doc, increased_invoices, be
                 invoice_currency = frappe.get_value(rdt, rname, "currency")
                 commission_currency = frappe.db.get_value("Commission Entry", ce_name, "commission_currency")
                 company_currency = frappe.db.get_value("Commission Entry", ce_name, "company_currency")
-                ref_allocated_tx = pe.get_allocated_amount_in_transaction_currency(
-                    flt(_get_attr(ref, "allocated_amount", 0)), rdt, rname
+                ref_allocated_tx = _get_allocated_amount_in_transaction_currency_safe(
+                    pe, flt(_get_attr(ref, "allocated_amount", 0)), rdt, rname
                 )
 
                 get_or_create_collection_event({

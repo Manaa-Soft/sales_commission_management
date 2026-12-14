@@ -1,3 +1,10 @@
+## 2026-12-14
+
+### Fix: Payment Entry allocation currency conversion (app-owned, cross-version)
+- Replaced ERPNext get_allocated_amount_in_transaction_currency() calls with app-owned _get_allocated_amount_in_transaction_currency_safe() in commission_entry.py and payout/unreconciliation.py.
+- Fixes TypeError on Payment Entry submit from Sales Invoice (loat / str when ERPNext reference exchange rate is string-typed) and avoids ERPNext v15/v16/develop signature differences.
+- Same-currency allocations return as-is; cross-currency uses reference conversion_rate with fail-closed validation.
+- Updated unit test mock for unreconciliation canonical conversion path.
 ## 2026-12-13
 
 ### Fix: Commission Settlement dashboard (c87d921)
