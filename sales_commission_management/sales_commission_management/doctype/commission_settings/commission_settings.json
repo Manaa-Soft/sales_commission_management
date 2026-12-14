@@ -21,6 +21,7 @@
   "block_native_hrms_overlap",
   "allow_manual_adjustments",
   "snapshot_required_from",
+  "enable_item_attribution",
   "column_break_3",
   "rounding_policy",
   "default_cost_center",
@@ -125,6 +126,13 @@
    "fieldtype": "Date",
    "label": "Attribution Snapshot Required From",
    "description": "Invoices posted on/after this date must carry a valid Commission Plan Version reference. Earlier documents follow legacy policy. Set automatically by migration; never backfills historical agreements."
+  },
+  {
+   "fieldname": "enable_item_attribution",
+   "fieldtype": "Check",
+   "label": "Enable Item-Level Attribution Generation",
+   "default": "0",
+   "description": "Separate cutover for the v7 item-level multi-plan engine. Keep off until the plan versions in use are re-frozen under the current schema."
   },
   {
    "fieldname": "column_break_3",

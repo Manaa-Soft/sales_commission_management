@@ -562,6 +562,159 @@ class TestStage21Hardening(unittest.TestCase):
                 ia.load_item_attribution_snapshot(doc)
 
 
+class TestEventKeyComponentIdentity(unittest.TestCase):
+    def _key(self, component_identity=None):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _event_key,
+        )
+
+        return _event_key(
+            "Sales Invoice", "SI-1", "ROW-1", "CP-A", "INTERNAL_SALES",
+            "Sales Person", "SP-1", "Invoice Earned",
+            component_identity=component_identity,
+        )
+
+    def test_legacy_key_unchanged_without_component_identity(self):
+        self.assertEqual(
+            self._key(),
+            "Sales Invoice|SI-1|ROW-1|CP-A|INTERNAL_SALES|Sales Person|SP-1|Invoice Earned",
+        )
+
+    def test_component_identity_distinguishes_stack_groups(self):
+        one = self._key("ID-BASE")
+        two = self._key("ID-SPECIALIST")
+        self.assertNotEqual(one, two)
+        # Event Key is capped at 140 chars: only a 12-char identity prefix
+        # is appended (the full id lives on the Commission Entry).
+        self.assertTrue(one.endswith("|C:" + "ID-BASE"[:12]))
+        self.assertTrue(two.endswith("|C:" + "ID-SPECIALIST"[:12]))
+
+
+class TestItemAttributionGeneration(unittest.TestCase):
+    def _si(self, posting="2026-12-14"):
+        return SimpleNamespace(
+            doctype="Sales Invoice", name="SI-1", company="C1", posting_date=posting,
+            items=[], currency="YER", conversion_rate=1, customer="CUST-1",
+            customer_group="G1", territory="T1", sales_partner=None,
+        )
+
+    def _routing(self, enabled, cutover="2026-12-01"):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._si()
+        with patch.object(ce, "_source_enabled", return_value=True), \
+             patch.object(ce, "_native_overlap_guard"), \
+             patch.object(ce, "_item_attribution_enabled", return_value=enabled), \
+             patch.object(ce, "get_snapshot_required_from", return_value=cutover), \
+             patch.object(ce, "generate_item_attribution_entries") as v7, \
+             patch.object(ce, "_resolve_plan", return_value=None) as legacy:
+            ce.generate_commission_entries(doc)
+        return v7, legacy
+
+    def test_routes_to_v7_when_enabled(self):
+        v7, legacy = self._routing(True)
+        v7.assert_called_once()
+        legacy.assert_not_called()
+
+    def test_routes_to_legacy_when_disabled(self):
+        v7, legacy = self._routing(False)
+        legacy.assert_called_once()
+        v7.assert_not_called()
+
+    def test_enabled_without_cutover_fails_closed(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_source_enabled", return_value=True), \
+             patch.object(ce, "_native_overlap_guard"), \
+             patch.object(ce, "_item_attribution_enabled", return_value=True), \
+             patch.object(ce, "get_snapshot_required_from", return_value=None):
+            with self.assertRaises(frappe.ValidationError):
+                ce.generate_commission_entries(self._si())
+
+    def _run_executor(self, components):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._si()
+        doc.items = [SimpleNamespace(name="ROW-1", item_code="01111", item_group="Products", qty=1, net_amount=1000, base_net_amount=1000, uom="Nos")]
+        snapshot = {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {"ROW-1": {"item_code": "01111", "resolution_status": "Resolved", "components": components, "cost_snapshot": None}},
+        }
+        config = _frozen_config("CP-A", rules=[{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "rate_percentage": 10, "calculation_method": "Percentage", "basis": "Net Total"}])
+        state = {"slabs": [], "slab_method": "Progressive", "target_value": 0, "db_cumulative": 0, "running": [0.0], "fixed_applied": set(), "quantity_uom": None, "commission_currency": "YER", "commission_to_company_rate": 1.0}
+        calc = {"basis_name": "Net Total", "basis_company": 1000.0, "basis_txn": 1000.0, "source_qty": 1.0, "source_uom": "Nos", "cost_result": None, "item_commission": 100.0, "selected_slab_rate": 0.0, "prev_att": 0.0, "after_att": 0.0}
+        inserts = []
+
+        def fake_insert(*args, **kwargs):
+            inserts.append(kwargs)
+            return "CE"
+
+        with patch("sales_commission_management.sales_commission_management.item_attribution.build_item_attribution_snapshot", return_value=snapshot), \
+             patch("sales_commission_management.sales_commission_management.item_attribution.validate_item_attribution_snapshot", return_value=True), \
+             patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce, "_dn_group_state", return_value=state), \
+             patch.object(ce, "_compute_component_amounts", return_value=calc), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce.frappe.db, "set_value"), \
+             patch.object(ce, "_insert_entry", side_effect=fake_insert):
+            ce.generate_item_attribution_entries(doc)
+        return inserts
+
+    def _component(self, group, event="On Invoice Submit"):
+        return {
+            "attribution_id": "ID-" + group,
+            "plan": "CP-A",
+            "plan_version": "CPV-A",
+            "plan_version_hash": "hA",
+            "rule": "R-1",
+            "stack_group": group,
+            "earning_event": event,
+            "beneficiary_type": "Sales Person",
+            "contributors": [{"sales_person": "SP-1", "employee": "E1", "allocated_percentage": 100, "pool_code": "INTERNAL_SALES"}],
+        }
+
+    def test_executor_creates_one_entry_per_stack_group(self):
+        inserts = self._run_executor([self._component("BASE"), self._component("SPECIALIST")])
+        self.assertEqual(len(inserts), 2)
+        self.assertEqual({i["stack_group"] for i in inserts}, {"BASE", "SPECIALIST"})
+        self.assertEqual({i["attribution_id"] for i in inserts}, {"ID-BASE", "ID-SPECIALIST"})
+        self.assertTrue(all(i["plan_version"] == "CPV-A" for i in inserts))
+
+    def test_executor_skips_non_on_invoice_submit_components(self):
+        inserts = self._run_executor([self._component("BASE", event="On Payment")])
+        self.assertEqual(inserts, [])
+
+    def test_executor_blocks_external_partner_commission(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._si()
+        doc.sales_partner = "PARTNER-1"
+        doc.items = [SimpleNamespace(name="ROW-1", item_code="01111", item_group="Products", qty=1)]
+        snapshot = {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {"ROW-1": {"item_code": "01111", "resolution_status": "Resolved", "components": [self._component("BASE")], "cost_snapshot": None}},
+        }
+        config = _frozen_config("CP-A")
+        config["header"]["beneficiary_type"] = "Both"
+        config["rules"] = [{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}]
+        with patch("sales_commission_management.sales_commission_management.item_attribution.build_item_attribution_snapshot", return_value=snapshot), \
+             patch("sales_commission_management.sales_commission_management.item_attribution.validate_item_attribution_snapshot", return_value=True), \
+             patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce.frappe.db, "set_value"):
+            with self.assertRaises(frappe.ValidationError):
+                ce.generate_item_attribution_entries(doc)
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so

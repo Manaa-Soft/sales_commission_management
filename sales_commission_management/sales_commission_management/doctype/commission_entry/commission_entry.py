@@ -438,19 +438,33 @@ def _event_key(
     beneficiary_type,
     beneficiary,
     event_type,
+    component_identity=None,
 ):
-    return "|".join(
-        [
-            source_doctype or "",
-            source_name or "",
-            source_row or "",
-            plan_name or "",
-            pool_code or "",
-            beneficiary_type or "",
-            beneficiary or "",
-            event_type or "",
-        ]
-    )
+    parts = [
+        source_doctype or "",
+        source_name or "",
+        source_row or "",
+        plan_name or "",
+        pool_code or "",
+        beneficiary_type or "",
+        beneficiary or "",
+        event_type or "",
+    ]
+    # Only item-attribution entries append the component identity, so all
+    # existing event keys (and their idempotency) stay byte-identical. The
+    # segment is a short prefix because Event Key is capped at 140 chars;
+    # the full attribution_id is stored on the Commission Entry.
+    if component_identity:
+        parts.append("C:" + str(component_identity)[:12])
+    key = "|".join(parts)
+    if len(key) > 140:
+        frappe.throw(
+            _(
+                "Commission event key is {0} characters (max 140); shorten the "
+                "plan/beneficiary names or the source row identity."
+            ).format(len(key))
+        )
+    return key
 
 
 def _item_group_path(item_group):
@@ -914,6 +928,10 @@ def _insert_entry(
     cost_result=None,
     event_identity=None,
     original_invoice_override=None,
+    attribution_id=None,
+    plan_version=None,
+    plan_version_hash=None,
+    stack_group=None,
 ):
     """Persist a Commission Entry with idempotency key."""
     item_code = getattr(item, "item_code", None)
@@ -1019,6 +1037,7 @@ def _insert_entry(
             beneficiary_type,
             beneficiary,
             event_type,
+            component_identity=attribution_id,
         )
     else:
         ev_key = _event_key(
@@ -1030,6 +1049,7 @@ def _insert_entry(
             beneficiary_type,
             beneficiary,
             event_type,
+            component_identity=attribution_id,
         )
 
     # idempotency: return existing (non-cancelled) entry name if already present
@@ -1069,6 +1089,10 @@ def _insert_entry(
             "source_row": source_row,
             "original_invoice": original_invoice_override or (doc.name if _source_doctype == "Sales Invoice" else None),
             "plan": plan.name,
+            "plan_version": plan_version,
+            "plan_version_hash": plan_version_hash,
+            "stack_group": stack_group,
+            "attribution_id": attribution_id,
             "rule": getattr(rule, "name", None),
             "pool_code": pool_code,
             "beneficiary_type": beneficiary_type,
@@ -2174,6 +2198,118 @@ def _dn_group_state(states, ctx, delivery_note):
     return state
 
 
+def _compute_component_amounts(
+    doc,
+    item,
+    plan,
+    rule,
+    state,
+    *,
+    cost_snapshot=None,
+    cost_result=None,
+    require_frozen_cost=False,
+    fixed_key=None,
+):
+    """Shared per-item component calculation (DN + item-level attribution).
+
+    ``state`` carries the plan-group calculation context (slabs, target
+    value, cumulative metric, running metric, fixed-per-invoice set,
+    quantity UOM, commission conversion rate). Returns None when the
+    component earns nothing.
+    """
+    basis_name, basis_company, basis_txn, source_qty, source_uom, cost_result = _calculate_basis(
+        item,
+        rule,
+        doc,
+        target_uom=state.get("quantity_uom"),
+        cost_snapshot=cost_snapshot,
+        require_frozen_cost=require_frozen_cost,
+        allow_live_cost=not require_frozen_cost,
+        cost_result=cost_result,
+    )
+    if basis_company <= 0:
+        return None
+
+    target_delta = _target_metric_current_delta(
+        plan,
+        item,
+        doc,
+        source_qty,
+        target_uom=state.get("quantity_uom"),
+        cost_snapshot=cost_snapshot,
+        require_frozen_cost=require_frozen_cost,
+        allow_live_cost=not require_frozen_cost,
+        cost_result=cost_result,
+    )
+
+    calc_method = getattr(rule, "calculation_method", None) or "Percentage"
+    item_commission = 0.0
+    selected_slab_rate = 0.0
+    prev_att = 0.0
+    after_att = 0.0
+
+    if calc_method == "Fixed Per Unit":
+        item_commission = flt(getattr(rule, "fixed_amount", 0)) * flt(item.qty)
+    elif calc_method == "Fixed Per Line":
+        item_commission = flt(getattr(rule, "fixed_amount", 0))
+    elif calc_method == "Fixed Per Invoice":
+        if fixed_key not in state["fixed_applied"]:
+            item_commission = flt(getattr(rule, "fixed_amount", 0))
+            state["fixed_applied"].add(fixed_key)
+    elif getattr(rule, "use_slabs", 0) and state["slabs"]:
+        if state["target_value"] and state["target_value"] > 0:
+            prev_att = (
+                (state["db_cumulative"] + state["running"][0]) / state["target_value"] * 100.0
+            )
+            after_att = (
+                (state["db_cumulative"] + state["running"][0] + target_delta)
+                / state["target_value"]
+                * 100.0
+            )
+        selected_slab_rate = _selected_slab_rate(state["slabs"], state["slab_method"], after_att)
+        item_commission = _calculate_slab_amount(
+            basis_company,
+            state["slabs"],
+            state["slab_method"],
+            attainment_pct=after_att,
+            prev_attainment_pct=prev_att,
+            target_value=state["target_value"],
+        )
+    else:
+        rate = flt(getattr(rule, "rate_percentage", 0))
+        if rate == 0 and not flt(getattr(rule, "fixed_amount", 0)):
+            if getattr(rule, "basis", None) in ("Net Total", "Gross Profit", "Net Profit"):
+                return None
+        item_commission = basis_company * (rate / 100.0)
+        if flt(getattr(rule, "fixed_amount", 0)):
+            item_commission += flt(getattr(rule, "fixed_amount", 0)) * flt(item.qty)
+
+    is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
+    if item_commission <= 0 and not getattr(rule, "allow_negative_basis", 0):
+        if not is_quantity_target:
+            return None
+    if not (item_commission <= 0 and is_quantity_target):
+        item_commission = _apply_floor_cap(item_commission, rule)
+    commission_to_company_rate = state.get("commission_to_company_rate")
+    if commission_to_company_rate and commission_to_company_rate != 1.0:
+        item_commission = flt(item_commission) / commission_to_company_rate
+
+    state["running"][0] += flt(target_delta)
+
+    return {
+        "basis_name": basis_name,
+        "basis_company": basis_company,
+        "basis_txn": basis_txn,
+        "source_qty": source_qty,
+        "source_uom": source_uom,
+        "cost_result": cost_result,
+        "item_commission": item_commission,
+        "selected_slab_rate": selected_slab_rate,
+        "prev_att": prev_att,
+        "after_att": after_att,
+    }
+
+
 def process_delivery_note_item(
     delivery_note,
     dn_item,
@@ -2249,96 +2385,44 @@ def process_delivery_note_item(
             allow_live=False,
         )
 
-    basis_name, basis_company, basis_txn, source_qty, source_uom, _cost_result = _calculate_basis(
-        dn_item,
-        rule,
-        delivery_note,
-        target_uom=state["quantity_uom"],
-        cost_snapshot=_prorated_cost,
-        require_frozen_cost=_needs_gp_cost,
-        allow_live_cost=False,
-        cost_result=_cost_result,
-    )
-    if basis_company <= 0:
-        return
-
-    _item_target_delta = _target_metric_current_delta(
-        plan,
-        dn_item,
-        delivery_note,
-        source_qty,
-        target_uom=state["quantity_uom"],
-        cost_snapshot=_prorated_cost,
-        require_frozen_cost=_needs_gp_cost,
-        allow_live_cost=False,
-        cost_result=_cost_result,
-    )
-
     calc_method = getattr(rule, "calculation_method", None) or "Percentage"
-    item_commission = 0.0
-    _selected_slab_rate_val = 0.0
-    _prev_att_item = 0.0
-    _after_att_item = 0.0
+    # Guard per originating invoice + rule: two invoices sharing one plan
+    # version and rule must each earn their own fixed amount.
+    _fixed_key = (
+        (originating_sales_invoice, getattr(rule, "name", None))
+        if calc_method == "Fixed Per Invoice"
+        else None
+    )
+    _calc = _compute_component_amounts(
+        delivery_note,
+        dn_item,
+        plan,
+        rule,
+        state,
+        cost_snapshot=_prorated_cost,
+        cost_result=_cost_result,
+        require_frozen_cost=_needs_gp_cost,
+        fixed_key=_fixed_key,
+    )
+    if not _calc:
+        return
+    basis_name = _calc["basis_name"]
+    basis_company = _calc["basis_company"]
+    basis_txn = _calc["basis_txn"]
+    source_qty = _calc["source_qty"]
+    source_uom = _calc["source_uom"]
+    _cost_result = _calc["cost_result"]
+    item_commission = _calc["item_commission"]
+    _selected_slab_rate_val = _calc["selected_slab_rate"]
+    _prev_att_item = _calc["prev_att"]
+    _after_att_item = _calc["after_att"]
     _fixed_identity = None
-
-    if calc_method == "Fixed Per Unit":
-        item_commission = flt(getattr(rule, "fixed_amount", 0)) * flt(dn_item.qty)
-    elif calc_method == "Fixed Per Line":
-        item_commission = flt(getattr(rule, "fixed_amount", 0))
-    elif calc_method == "Fixed Per Invoice":
+    if _fixed_key is not None:
         _fixed_identity = {
             "doctype": "Sales Invoice",
             "name": originating_sales_invoice,
             "row": "FixedPerInvoice|{0}".format(getattr(rule, "name", None) or ""),
         }
-        # Guard per originating invoice + rule: two invoices sharing one plan
-        # version and rule must each earn their own fixed amount.
-        _fixed_key = (originating_sales_invoice, getattr(rule, "name", None))
-        if _fixed_key not in state["fixed_applied"]:
-            item_commission = flt(getattr(rule, "fixed_amount", 0))
-            state["fixed_applied"].add(_fixed_key)
-    elif getattr(rule, "use_slabs", 0) and slabs:
-        _prev_att = 0.0
-        _after_att = 0.0
-        if state["target_value"] and state["target_value"] > 0:
-            _prev_att = (
-                (state["db_cumulative"] + state["running"][0]) / state["target_value"] * 100.0
-            )
-            _after_att = (
-                (state["db_cumulative"] + state["running"][0] + _item_target_delta)
-                / state["target_value"]
-                * 100.0
-            )
-        _prev_att_item = _prev_att
-        _after_att_item = _after_att
-        _selected_slab_rate_val = _selected_slab_rate(slabs, slab_method, _after_att)
-        item_commission = _calculate_slab_amount(
-            basis_company,
-            slabs,
-            slab_method,
-            attainment_pct=_after_att,
-            prev_attainment_pct=_prev_att,
-            target_value=state["target_value"],
-        )
-    else:
-        rate = flt(getattr(rule, "rate_percentage", 0))
-        if rate == 0 and not flt(getattr(rule, "fixed_amount", 0)):
-            if getattr(rule, "basis", None) in ("Net Total", "Gross Profit", "Net Profit"):
-                return
-        item_commission = basis_company * (rate / 100.0)
-        if flt(getattr(rule, "fixed_amount", 0)):
-            item_commission += flt(getattr(rule, "fixed_amount", 0)) * flt(dn_item.qty)
-
-    _is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
-    if item_commission <= 0 and not getattr(rule, "allow_negative_basis", 0):
-        if not _is_quantity_target:
-            return
-    if not (item_commission <= 0 and _is_quantity_target):
-        item_commission = _apply_floor_cap(item_commission, rule)
-    if commission_to_company_rate and commission_to_company_rate != 1.0:
-        item_commission = flt(item_commission) / commission_to_company_rate
-
-    state["running"][0] += flt(_item_target_delta)
 
     _effective_external = ctx["external_partner"] if ctx["allow_external"] else None
     if not ctx["contributors"] and not _effective_external:
@@ -2743,6 +2827,201 @@ def handle_delivery_note_return(doc, method=None):
         entry.submit()
 
 
+def _item_attribution_enabled():
+    try:
+        return bool(
+            cint(
+                frappe.db.get_single_value(
+                    "Commission Settings", "enable_item_attribution"
+                )
+            )
+        )
+    except Exception:
+        return False
+
+
+def _item_attribution_applies(doc):
+    """True when the v7 generation cutover applies to this document."""
+    if getattr(doc, "doctype", "") != "Sales Invoice":
+        return False
+    if not _item_attribution_enabled():
+        return False
+    cutover = get_snapshot_required_from()
+    if cutover is None:
+        frappe.throw(
+            _(
+                "Item-level attribution is enabled but the attribution snapshot "
+                "cutover date is not configured; refusing to generate."
+            )
+        )
+    posting_date = getattr(doc, "posting_date", None)
+    if posting_date is None:
+        frappe.throw(_("Sales Invoice {0} has no posting date.").format(getattr(doc, "name", None)))
+    return getdate(posting_date) >= getdate(cutover)
+
+
+def generate_item_attribution_entries(doc):
+    """Stage 3a: persist the v7 snapshot and execute frozen components.
+
+    Only components whose frozen earning event is ``On Invoice Submit``
+    create Commission Entries here; On Payment / On Delivery components are
+    executed by their own triggers in later stages (their legacy paths fail
+    closed on a v7 snapshot rather than mis-earning).
+    """
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        build_item_attribution_snapshot,
+        validate_item_attribution_snapshot,
+    )
+    from sales_commission_management.sales_commission_management.plan_versioning import (
+        get_plan_version_config,
+        plan_namespace_from_config,
+    )
+
+    snapshot = build_item_attribution_snapshot(doc)
+    validate_item_attribution_snapshot(snapshot, doc=doc)
+    frappe.db.set_value(
+        doc.doctype,
+        doc.name,
+        "commission_attribution_snapshot",
+        frappe.as_json(snapshot),
+        update_modified=False,
+    )
+
+    config_cache = {}
+    states = {}
+    for item in (doc.items or []):
+        row = snapshot["items"].get(item.name) or {}
+        if row.get("resolution_status") != "Resolved":
+            continue
+        cost_snapshot = row.get("cost_snapshot")
+        for component in row.get("components") or []:
+            if component.get("earning_event") != "On Invoice Submit":
+                continue
+            version_name = component.get("plan_version")
+            if not version_name:
+                frappe.throw(
+                    _("Item attribution component {0} has no Plan Version.").format(
+                        component.get("attribution_id")
+                    )
+                )
+            if version_name not in config_cache:
+                config = get_plan_version_config(version_name, require_current_schema=True)
+                if not config:
+                    frappe.throw(
+                        _("Commission Plan Version {0} configuration is missing.").format(
+                            version_name
+                        )
+                    )
+                config_cache[version_name] = plan_namespace_from_config(config)
+            plan = config_cache[version_name]
+            rule = None
+            for candidate in (plan.rules or []):
+                if getattr(candidate, "name", None) == component.get("rule"):
+                    rule = candidate
+                    break
+            if rule is None:
+                frappe.throw(
+                    _("Rule {0} not found in frozen Commission Plan Version {1}.").format(
+                        component.get("rule"), version_name
+                    )
+                )
+            if getattr(plan, "beneficiary_type", "Sales Person") in ("Sales Partner", "Both"):
+                if getattr(doc, "sales_partner", None):
+                    frappe.throw(
+                        _(
+                            "External Sales Partner commission is not yet executed by "
+                            "the item-level engine (Stage 5); disable item attribution "
+                            "for this invoice."
+                        )
+                    )
+            state = _dn_group_state(
+                states,
+                {
+                    "plan_name": component.get("plan"),
+                    "plan_version": version_name,
+                    "frozen_plan": plan,
+                },
+                doc,
+            )
+            calc_method = getattr(rule, "calculation_method", None) or "Percentage"
+            fixed_key = (
+                (doc.name, version_name, getattr(rule, "name", None))
+                if calc_method == "Fixed Per Invoice"
+                else None
+            )
+            _needs_gp_cost = (
+                (
+                    getattr(rule, "basis", None)
+                    or getattr(rule, "calculation_basis", None)
+                    or "Net Total"
+                )
+                == "Gross Profit"
+            ) or (getattr(plan, "target_metric", None) == "Gross Profit")
+            calc = _compute_component_amounts(
+                doc,
+                item,
+                plan,
+                rule,
+                state,
+                cost_snapshot=cost_snapshot,
+                require_frozen_cost=_needs_gp_cost,
+                fixed_key=fixed_key,
+            )
+            if not calc:
+                continue
+            is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
+            for rep in component.get("contributors") or []:
+                split_share = flt(getattr(rep, "allocated_percentage", 0) if not isinstance(rep, dict) else rep.get("allocated_percentage")) / 100.0
+                if split_share <= 0:
+                    continue
+                rep_commission = flt(calc["item_commission"]) * split_share
+                if rep_commission <= 0 and not is_quantity_target:
+                    continue
+                rep_sales_person = rep.get("sales_person") if isinstance(rep, dict) else getattr(rep, "sales_person", None)
+                if not rep_sales_person:
+                    continue
+                _fixed_identity = None
+                if fixed_key is not None:
+                    _fixed_identity = {
+                        "doctype": doc.doctype,
+                        "name": doc.name,
+                        "row": "FixedPerInvoice|{0}|{1}".format(version_name, getattr(rule, "name", None) or ""),
+                    }
+                _insert_entry(
+                    doc,
+                    plan,
+                    rule,
+                    item,
+                    "Sales Person",
+                    rep_sales_person,
+                    (rep.get("pool_code") if isinstance(rep, dict) else getattr(rep, "pool_code", None)) or "INTERNAL_SALES",
+                    calc["basis_name"],
+                    calc["basis_company"],
+                    calc["basis_txn"],
+                    calc["source_qty"],
+                    calc["source_uom"],
+                    rep_commission,
+                    split_share,
+                    _company_currency(doc.company),
+                    getattr(doc, "currency", None) or _company_currency(doc.company),
+                    flt(getattr(doc, "conversion_rate", 1)) or 1.0,
+                    commission_currency=state["commission_currency"],
+                    commission_to_company_rate=state["commission_to_company_rate"],
+                    selected_slab_rate=calc["selected_slab_rate"],
+                    attainment_before_pct=calc["prev_att"],
+                    attainment_after_pct=calc["after_att"],
+                    employee_override=(rep.get("employee") if isinstance(rep, dict) else getattr(rep, "employee", None)),
+                    employee_override_present=True,
+                    cost_snapshot=cost_snapshot,
+                    cost_result=calc.get("cost_result"),
+                    event_identity=_fixed_identity,
+                    attribution_id=component.get("attribution_id"),
+                    plan_version=version_name,
+                    plan_version_hash=component.get("plan_version_hash"),
+                    stack_group=component.get("stack_group"),
+                )
+
+
 def generate_commission_entries(doc, method=None, force=False, payment_entry=None, on_payment_generation=False):
     """Triggered on Sales Invoice / POS Invoice on_submit. Creates Commission Entry records."""
     on_payment_generation = bool(on_payment_generation or payment_entry is not None)
@@ -2766,6 +3045,12 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     # invoice's frozen attribution/version (mixed invoices/plans allowed).
     if getattr(doc, "doctype", "") == "Delivery Note":
         process_delivery_note(doc)
+        return
+
+    # Multi-plan stacking: separately controlled v7 cutover. When it is off,
+    # the legacy single-plan path below is used unchanged.
+    if _item_attribution_applies(doc):
+        generate_item_attribution_entries(doc)
         return
 
     plan = _resolve_plan(
