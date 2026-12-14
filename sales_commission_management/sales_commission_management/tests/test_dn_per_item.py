@@ -317,6 +317,95 @@ class TestProcessDeliveryNoteRouting(unittest.TestCase):
             self._run_dn(items, resolver, lambda v: _config("CP-A"))
 
 
+class TestDeliveryNoteV7(unittest.TestCase):
+    def _dn(self):
+        return SimpleNamespace(
+            doctype="Delivery Note", name="DN-1", company="C1",
+            posting_date="2026-12-14", currency="YER", conversion_rate=1,
+            items=[],
+        )
+
+    def _dn_item(self):
+        return SimpleNamespace(
+            name="DNR-1", against_sales_invoice="SI-1", si_detail="SIROW-1",
+            item_code="01111", item_group="Products", qty=2, stock_qty=2,
+            uom="Nos", stock_uom="Nos", rate=500, net_amount=1000,
+            base_net_amount=1000, grant_commission=1,
+        )
+
+    def _snapshot(self):
+        return {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {
+                "SIROW-1": {
+                    "item_code": "01111",
+                    "resolution_status": "Resolved",
+                    "components": [
+                        {"attribution_id": "ID-DEL", "plan": "CP-A", "plan_version": "CPV-A", "plan_version_hash": "hA", "rule": "R-1", "stack_group": "BASE", "earning_event": "On Delivery", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-1", "allocated_percentage": 100, "pool_code": "INTERNAL_SALES"}]},
+                        {"attribution_id": "ID-INV", "plan": "CP-A", "plan_version": "CPV-A", "plan_version_hash": "hA", "rule": "R-1", "stack_group": "BASE", "earning_event": "On Invoice Submit", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-1", "allocated_percentage": 100, "pool_code": "INTERNAL_SALES"}]},
+                    ],
+                    "cost_snapshot": {"resolution_status": "Resolved", "amount_company": 100.0, "currency": "YER"},
+                }
+            },
+        }
+
+    def test_build_context_detects_v7_snapshot(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        snap = self._snapshot()
+        fake_si = SimpleNamespace(doctype="Sales Invoice", name="SI-1")
+        with patch.object(ce.frappe, "get_doc", return_value=fake_si), \
+             patch.object(ce, "load_item_attribution_snapshot", return_value=snap), \
+             patch.object(ce, "resolve_frozen_attribution") as legacy_resolver:
+            ctx = ce._build_dn_item_context("SI-1", self._dn())
+        self.assertIs(ctx.get("v7_snapshot"), snap)
+        legacy_resolver.assert_not_called()
+
+    def test_v7_dn_item_executes_only_on_delivery_components(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        dn = self._dn()
+        dn_item = self._dn_item()
+        ctx = {"si_name": "SI-1", "v7_snapshot": self._snapshot()}
+        with patch.object(ce, "_execute_frozen_component") as execute, \
+             patch.object(ce, "_match_rule") as legacy_match:
+            ce.process_delivery_note_item(dn, dn_item, "SI-1", ctx, None, _state={})
+        execute.assert_called_once()
+        args = execute.call_args.args
+        self.assertEqual(args[2]["attribution_id"], "ID-DEL")
+        self.assertEqual(args[5]["amount_company"], 100.0)
+        legacy_match.assert_not_called()
+
+    def test_v7_dn_item_no_match_row_does_nothing(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        snap = self._snapshot()
+        snap["items"]["SIROW-1"]["resolution_status"] = "NO_MATCH"
+        snap["items"]["SIROW-1"]["components"] = []
+        ctx = {"si_name": "SI-1", "v7_snapshot": snap}
+        with patch.object(ce, "_execute_frozen_component") as execute:
+            ce.process_delivery_note_item(self._dn(), self._dn_item(), "SI-1", ctx, None, _state={})
+        execute.assert_not_called()
+
+    def test_v7_dn_item_missing_row_fails_closed(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        snap = self._snapshot()
+        snap["items"] = {}
+        ctx = {"si_name": "SI-1", "v7_snapshot": snap}
+        with self.assertRaises(frappe.ValidationError):
+            ce.process_delivery_note_item(self._dn(), self._dn_item(), "SI-1", ctx, None, _state={})
+
+
 class TestDNReturnRouting(unittest.TestCase):
     def test_generate_routes_dn_return_to_dn_handler(self):
         doc = SimpleNamespace(

@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 3c: On Delivery execution for v7 invoices
+- Delivery Note processing now detects a v7 originating invoice (`load_item_attribution_snapshot`) before the legacy attribution path; a corrupt v7 snapshot propagates and never falls back. `process_delivery_note_item` executes the frozen components of the exact `si_detail` invoice row whose earning event is On Delivery, keyed by the invoice row (never item_code/qty).
+- Extracted `_execute_frozen_component()` from the shared loop: one component executor used by invoice submission, Payment Entry and Delivery Note paths. Fixed-Per-Invoice identity stays invoice-level when executed from a DN (`fixed_key_base` = originating SI), and DN entries stamp `original_invoice` with the originating SI.
+- Tests/evidence (manaa-soft bench): test_dn_per_item 22 OK (v7 context detection without legacy resolver, On Delivery-only component execution, NO_MATCH no-op, missing row fails closed). Rollback probe with real SI + Delivery Note submits: On Delivery invoice created no CE at submit; first DN (4/10) earned 200; second DN (6/10) earned 300; CE carried attribution id, plan version and originating SI; cleanup verified (plans/versions 0, both flags restored). Regressions: item_attribution 63, plan_versioning 48, commission_entry 22, period 12, payroll 25 - all OK.
+- Still open: external Sales Partner components, v6 loop consolidation, and remote CI.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3b: On Payment execution for v7 snapshots
 - Extracted the frozen-component loop into `_execute_frozen_components(doc, snapshot, earning_events)`, shared by invoice submission (On Invoice Submit) and Payment Entry processing (On Payment).
 - `generate_commission_on_payment()` checks for a v7 snapshot first and executes its On Payment components; a corrupt v7 snapshot propagates without ever falling back to the legacy single-plan resolver. Legacy v6 invoices keep the existing path unchanged.
