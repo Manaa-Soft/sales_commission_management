@@ -89,6 +89,8 @@ def _get_linked_settlement_items_for_salary_slip(doc):
                 "settlement_item": _item_name,
                 "commission_entry": ce,
                 "additional_salary": as_name,
+                "salary_slip": getattr(doc, "name", None),
+                "employee": employee,
                 "amount": _item_amount,
                 "commission_to_company_rate": _item_rate,
                 "commission_currency": getattr(settlement, "commission_currency", None),
@@ -190,20 +192,50 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             if company and getattr(pe_doc, "company", None) != company:
                 continue
 
-            # Total payroll net for this Payroll Entry (sum of submitted slips).
             # Query Salary Slips BEFORE any guard reads them.
             salary_slips = frappe.get_all(
                 "Salary Slip",
                 filters={"payroll_entry": pe_name, "docstatus": 1},
-                fields=["name", "employee", "net_pay", "currency"],
+                fields=["name", "employee", "net_pay", "currency", "status"],
             )
-            total_pe_net = 0.0
+
+            # Classify normal vs withheld scope (fail closed on ambiguity).
+            from sales_commission_management.sales_commission_management.payout.hrms_payroll_adapter import (
+                classify_bank_entry_payroll_scope,
+                get_hrms_payable_by_employee,
+            )
+
+            scope_info = classify_bank_entry_payroll_scope(doc, pe_doc, salary_slips)
+            scope = scope_info.get("scope")
+            for_withheld_salaries = scope == "withheld"
+
+            # Filter slips to the classified scope.
+            scoped_salary_slips = []
+            for ss in (salary_slips or []):
+                status = str((ss.get("status") if isinstance(ss, dict) else getattr(ss, "status", None)) or "").strip().lower()
+                is_withheld = status == "withheld"
+                if for_withheld_salaries and is_withheld:
+                    scoped_salary_slips.append(ss)
+                elif (not for_withheld_salaries) and (not is_withheld):
+                    scoped_salary_slips.append(ss)
+            salary_slips = scoped_salary_slips
+
+            if not salary_slips:
+                continue
+
+            # HRMS-correct expected payable per employee (NOT net_pay).
+            payable_info = get_hrms_payable_by_employee(pe_doc, for_withheld_salaries=for_withheld_salaries)
+            expected_payable_by_employee = {
+                emp: flt((info or {}).get("expected_payable"))
+                for emp, info in (payable_info.get("by_employee") or {}).items()
+            }
+            company_currency = payable_info.get("currency") or (frappe.get_cached_value("Company", company, "default_currency") if company else None)
+
             _distinct_employees = set()
             for ss in (salary_slips or []):
-                _ss_net = flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
                 _ss_curr = ss.get("currency") if isinstance(ss, dict) else getattr(ss, "currency", None)
                 # Fail closed: require currency match with company currency.
-                _company_currency = frappe.get_cached_value("Company", company, "default_currency") if company else None
+                _company_currency = company_currency or (frappe.get_cached_value("Company", company, "default_currency") if company else None)
                 if _ss_curr and _company_currency and _ss_curr != _company_currency:
                     frappe.throw(
                         _("Salary Slip {0} currency ({1}) does not match company currency ({2}).").format(
@@ -212,12 +244,9 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                             _company_currency,
                         )
                     )
-                total_pe_net += _ss_net
                 _emp = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
                 if _emp:
                     _distinct_employees.add(_emp)
-            if total_pe_net <= 0:
-                total_pe_net = 0.0
 
             # --- Disbursement allocation (P0-1) ---
             # Amount actually disbursed for this Payroll Entry through the
@@ -227,7 +256,6 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             # Per-employee disbursement tracking.
             current_disbursed_by_employee = {}
             current_pe_disbursed = 0.0
-            current_disbursed_by_employee = {}
             _referencing_rows = []
             for row in (getattr(doc, "accounts", None) or []):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
@@ -345,6 +373,18 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                     continue
                 if getattr(pje_doc, "voucher_type", None) not in ("Bank Entry", "Cash Entry"):
                     continue
+                # Only count prior JEs of the same withholding scope.
+                try:
+                    _prior_scope = classify_bank_entry_payroll_scope(pje_doc, pe_doc, salary_slips)
+                except Exception:
+                    # If we cannot classify a prior JE, fail closed.
+                    frappe.log_error(
+                        frappe.get_traceback(),
+                        "process_payroll_bank_entry: failed to classify prior JE {0}".format(pje_name),
+                    )
+                    raise
+                if bool(_prior_scope.get("scope") == "withheld") != bool(for_withheld_salaries):
+                    continue
                 for row in (getattr(pje_doc, "accounts", None) or []):
                     if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                         _acct = getattr(row, "account", None)
@@ -367,28 +407,30 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                             continue
                         prior_disbursed_by_employee[_emp] = prior_disbursed_by_employee.get(_emp, 0.0) + _d
 
-            if total_pe_net <= 0:
-                # Fail closed: cannot compute disbursement fraction without
-                # a verified payroll net denominator.
+            # Per-employee HRMS-expected payable denominator (N_e).
+            # Do NOT use Salary Slip.net_pay.
+            if not expected_payable_by_employee:
                 frappe.throw(
                     _("Cannot reconcile payroll disbursement for Payroll Entry {0}: "
-                      "total payroll net is zero or unavailable.").format(pe_name)
+                      "HRMS expected payable amounts are unavailable.").format(pe_name)
                 )
-            # Per-employee net pay from salary slips.
-            net_pay_by_employee = {}
-            for ss in (salary_slips or []):
-                _emp = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
-                _net = flt(ss.get("net_pay") if isinstance(ss, dict) else getattr(ss, "net_pay", 0))
-                if _emp:
-                    net_pay_by_employee[_emp] = net_pay_by_employee.get(_emp, 0.0) + _net
 
             # Per-employee incremental fraction.
             fractions_by_employee = {}
-            for _emp, _net in net_pay_by_employee.items():
+            for _emp, _net in expected_payable_by_employee.items():
+                _net = flt(_net)
                 if _net <= 0:
+                    # Only fail closed when this employee is actually affected by
+                    # current disbursement/allocation context; unrelated zero-payable
+                    # employees should not block the whole PE.
+                    if flt(current_disbursed_by_employee.get(_emp, 0.0)) > 0 or flt(prior_disbursed_by_employee.get(_emp, 0.0)) > 0:
+                        frappe.throw(
+                            _("Cannot reconcile payroll disbursement for employee {0} in Payroll Entry {1}: "
+                              "HRMS expected payable is zero or unavailable.").format(_emp, pe_name)
+                        )
                     continue
-                _prior = prior_disbursed_by_employee.get(_emp, 0.0)
-                _current = current_disbursed_by_employee.get(_emp, 0.0)
+                _prior = flt(prior_disbursed_by_employee.get(_emp, 0.0))
+                _current = flt(current_disbursed_by_employee.get(_emp, 0.0))
                 _before = min(1.0, _prior / _net)
                 _after = min(1.0, (_prior + _current) / _net)
                 fractions_by_employee[_emp] = max(0.0, _after - _before)
@@ -396,7 +438,6 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             # If no per-employee fractions computed, skip.
             if not fractions_by_employee:
                 continue
-
             for ss in salary_slips:
                 ss_name = ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None)
                 employee = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
@@ -479,12 +520,15 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                             continue
 
                         # Determine the employee for this settlement item.
-                        _item_employee = None
-                        for ss in (salary_slips or []):
-                            _ss_name = ss.get("name") if isinstance(ss, dict) else getattr(ss, "name", None)
-                            if _ss_name and _ss_name == getattr(info, "salary_slip", None):
-                                _item_employee = ss.get("employee") if isinstance(ss, dict) else getattr(ss, "employee", None)
-                                break
+                        _info_slip = info.get("salary_slip") if isinstance(info, dict) else getattr(info, "salary_slip", None)
+                        _info_employee = info.get("employee") if isinstance(info, dict) else getattr(info, "employee", None)
+                        _item_employee = _info_employee
+                        if not _item_employee:
+                            for _ss in (salary_slips or []):
+                                _ss_name = _ss.get("name") if isinstance(_ss, dict) else getattr(_ss, "name", None)
+                                if _ss_name and _ss_name == _info_slip:
+                                    _item_employee = _ss.get("employee") if isinstance(_ss, dict) else getattr(_ss, "employee", None)
+                                    break
                         if not _item_employee:
                             _item_employee = getattr(settlement, "employee", None)
 

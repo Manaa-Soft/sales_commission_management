@@ -1,5 +1,12 @@
 ## 2026-12-14
 
+### P0 Step 1 (core): HRMS payroll payable denominator + withholding scope (app-owned)
+- Added payout/hrms_payroll_adapter.py: computes HRMS-correct expected payable per employee from Salary Detail inclusion rules (excludes statistical components, respects do_not_include_in_total/accounts), subtracts 	otal_loan_repayment once per Salary Slip, and classifies normal vs withheld payroll scope (fail closed on mixed/unknown status).
+- Updated payout/payroll_payment.py to use adapter expected payable (N_e) instead of Salary Slip.net_pay for per-employee incremental disbursement fraction; scoped slips/prior JE counting by normal-vs-withheld; kept strict party resolution, mixed-row guard, deterministic settlement locks, and idempotent payout events.
+- Added payout/test_hrms_payroll_adapter.py (unit skeleton for scope + inclusion/loan-once logic). py_compile passed for changed modules.
+- Verification pending: real Frappe bench/HRMS v15-v16/MariaDB integration and concurrency tests.
+## 2026-12-14
+
 ### Fix: Payment Entry allocation currency conversion (app-owned, cross-version)
 - Replaced ERPNext get_allocated_amount_in_transaction_currency() calls with app-owned _get_allocated_amount_in_transaction_currency_safe() in commission_entry.py and payout/unreconciliation.py.
 - Fixes TypeError on Payment Entry submit from Sales Invoice (loat / str when ERPNext reference exchange rate is string-typed) and avoids ERPNext v15/v16/develop signature differences.
