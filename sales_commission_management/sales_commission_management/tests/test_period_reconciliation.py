@@ -142,3 +142,67 @@ class TestEnsureDNItemsLinked(unittest.TestCase):
     def test_unset_cutover_unlinked_throws(self):
         with self.assertRaises(frappe.ValidationError):
             self._ensure(self._dn([self._unlinked()]), None)
+
+
+class TestV7PeriodMarker(unittest.TestCase):
+    def test_v7_snapshot_returns_item_level_marker(self):
+        result = {
+            "status": "VALID", "plan": None, "plan_version": "CPV-1",
+            "snapshot": {"schema_version": 7, "items": {}}, "message": "",
+        }
+        with patch.object(cp, "resolve_frozen_attribution", return_value=result):
+            earning_event, plan_name = cp._resolve_period_earning_event("Sales Invoice", "SI-1", "C1")
+        self.assertEqual(earning_event, "ITEM_LEVEL")
+        self.assertIsNone(plan_name)
+
+
+class TestV7MissingComponents(unittest.TestCase):
+    def _snap(self):
+        return {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {
+                "ROW-1": {
+                    "resolution_status": "Resolved",
+                    "components": [
+                        {"attribution_id": "A1", "earning_event": "On Invoice Submit"},
+                        {"attribution_id": "A2", "earning_event": "On Payment"},
+                        {"attribution_id": "A3", "earning_event": "On Delivery"},
+                    ],
+                },
+                "ROW-2": {"resolution_status": "NO_MATCH", "components": []},
+            },
+        }
+
+    def _run(self, ce_rows, inv=None, **kwargs):
+        inv = inv or SimpleNamespace(
+            doctype="Sales Invoice", name="SI-1", outstanding_amount=1000, grand_total=1000
+        )
+        with patch(
+            "sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot",
+            return_value=self._snap(),
+        ), patch.object(cp.frappe, "get_all", return_value=ce_rows):
+            return cp._v7_missing_components(inv, **kwargs)
+
+    def test_unpaid_invoice_requires_only_on_invoice_submit(self):
+        self.assertEqual(self._run([]), ["A1"])
+
+    def test_paid_invoice_also_requires_on_payment(self):
+        inv = SimpleNamespace(doctype="Sales Invoice", name="SI-1", outstanding_amount=0, grand_total=1000)
+        self.assertEqual(self._run([], inv=inv), ["A1", "A2"])
+
+    def test_existing_entries_clear_requirements(self):
+        inv = SimpleNamespace(doctype="Sales Invoice", name="SI-1", outstanding_amount=0, grand_total=1000)
+        rows = [
+            {"source_row": "ROW-1", "attribution_id": "A1"},
+            {"source_row": "ROW-1", "attribution_id": "A2"},
+        ]
+        self.assertEqual(self._run(rows, inv=inv), [])
+
+    def test_pos_requires_on_payment_immediately(self):
+        inv = SimpleNamespace(doctype="POS Invoice", name="POS-1", outstanding_amount=1000, grand_total=1000)
+        missing = self._run([], inv=inv, source_doctype="POS Invoice", on_payment_due=True)
+        self.assertEqual(missing, ["A1", "A2"])
+
+    def test_no_match_rows_are_ignored(self):
+        self.assertEqual(self._run([]), ["A1"])

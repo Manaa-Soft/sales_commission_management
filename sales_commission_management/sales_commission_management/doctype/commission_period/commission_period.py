@@ -36,6 +36,10 @@ def _resolve_period_earning_event(source_doctype, source_name, company, eligibil
         )
     snapshot = res.get("snapshot") if isinstance(res.get("snapshot"), dict) else {}
     if status == STATUS_VALID:
+        if cint(snapshot.get("schema_version")) >= 7:
+            # Item-level agreement: earning events live per component and are
+            # reconciled by _v7_missing_components().
+            return "ITEM_LEVEL", None
         return (
             snapshot.get("earning_event") or "On Invoice Submit",
             res.get("plan") or snapshot.get("plan"),
@@ -81,6 +85,55 @@ def _resolve_period_earning_event(source_doctype, source_name, company, eligibil
         getattr(plan_doc, "earning_event", None) or "On Invoice Submit",
         getattr(plan_doc, "name", None),
     )
+
+
+def _v7_missing_components(invoice, source_doctype=None, on_payment_due=None):
+    """Return frozen component attribution ids that should have entries but do not.
+
+    Each v7 component is reconciled independently: On Invoice Submit always
+    has an entry at submission; On Payment has one once payment is due
+    (invoice paid), or always for POS (settled at submission); On Delivery is
+    reconciled by the Delivery Note section.
+    """
+    source_doctype = source_doctype or getattr(invoice, "doctype", None)
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        load_item_attribution_snapshot,
+    )
+
+    snapshot = load_item_attribution_snapshot(invoice)
+    if not snapshot:
+        return []
+    rows = frappe.get_all(
+        "Commission Entry",
+        filters={
+            "source_doctype": source_doctype,
+            "source_name": getattr(invoice, "name", None),
+            "docstatus": 1,
+        },
+        fields=["source_row", "attribution_id"],
+    )
+    have = {
+        (r.get("source_row"), r.get("attribution_id")) for r in (rows or [])
+    }
+    if on_payment_due is None:
+        try:
+            on_payment_due = flt(getattr(invoice, "outstanding_amount", 0)) < flt(
+                getattr(invoice, "grand_total", 0)
+            )
+        except Exception:
+            on_payment_due = False
+    missing = []
+    for row_name, row in (snapshot.get("items") or {}).items():
+        if row.get("resolution_status") != "Resolved":
+            continue
+        for component in row.get("components") or []:
+            earning_event = component.get("earning_event")
+            due = earning_event == "On Invoice Submit" or (
+                earning_event == "On Payment" and on_payment_due
+            )
+            if due and (row_name, component.get("attribution_id")) not in have:
+                missing.append(component.get("attribution_id"))
+    return missing
 
 
 def _ensure_dn_items_linked(dn_doc):
@@ -171,6 +224,11 @@ class CommissionPeriod(Document):
             )
             if not earning_event:
                 continue  # No applicable plan; skip
+
+            if earning_event == "ITEM_LEVEL":
+                if _v7_missing_components(inv):
+                    unprocessed.append(inv.name)
+                continue
 
             if earning_event == "On Invoice Submit":
                 # Require Commission Entry from Sales Invoice
@@ -349,7 +407,9 @@ class CommissionPeriod(Document):
                 if not earning_event:
                     # Genuinely non-commissionable invoice: skip, do not block.
                     continue
-                if earning_event != "On Delivery":
+                # ITEM_LEVEL v7 invoices are reconciled per Delivery Note row
+                # below, exactly like On Delivery agreements.
+                if earning_event not in ("On Delivery", "ITEM_LEVEL"):
                     continue
                 # Require Commission Entry from this DN (item-level).
                 item_names_for_invoice = set()
@@ -399,6 +459,13 @@ class CommissionPeriod(Document):
                 "POS Invoice", inv.name, company, eligibility_doc=inv
             )
             if not _pos_earning_event:
+                continue
+            if _pos_earning_event == "ITEM_LEVEL":
+                # POS settles at submission: both earning events are due.
+                if _v7_missing_components(
+                    inv, source_doctype="POS Invoice", on_payment_due=True
+                ):
+                    unprocessed_pos.append(inv.name)
                 continue
             entries = frappe.get_all(
                 "Commission Entry",
@@ -475,6 +542,10 @@ class CommissionPeriod(Document):
                     if not _earning_event:
                         # No applicable plan: skip this allocation.
                         continue
+                    if _earning_event == "ITEM_LEVEL":
+                        if _v7_missing_components(_inv_doc, source_doctype=rdt):
+                            unprocessed_collections.append(pe.name)
+                            break
                     if _earning_event == "On Delivery":
                         # Delivery must have occurred in this period with CEs.
                         _linked_dni = frappe.get_all(
@@ -553,6 +624,10 @@ class CommissionPeriod(Document):
                     break
 
                 if not ce_list:
+                    if _earning_event == "ITEM_LEVEL":
+                        # Only delivery-earned components remain; they are
+                        # reconciled by the Delivery Note section.
+                        continue
                     unprocessed_collections.append(pe.name)
                     break
 

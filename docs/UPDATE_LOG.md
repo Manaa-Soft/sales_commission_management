@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 7a: per-component returns and v7 period close
+- Real v7 Sales Invoice return verified on manaa-soft (rollback, ERPNext `make_sales_return`): a v7 invoice with two item components produced two Return Adjustment entries, each -200 for its own component, linked to its original Commission Entry. The existing return handler already works per component because each Commission Entry is a component.
+- Period close is now v7-aware: a VALID item-level snapshot resolves to an `ITEM_LEVEL` earning marker instead of the legacy root-level `On Invoice Submit`, and `_v7_missing_components()` reconciles each frozen component: On Invoice Submit is always due; On Payment is due once the invoice is paid (always for POS, which settles at submission); On Delivery stays with the Delivery Note section. Wired into the Sales Invoice loop, POS loop, DN-in-period eligibility and collection reconciliation (an empty CE list is not treated as unprocessed when only delivery-earned components remain).
+- Tests/evidence (manaa-soft bench): test_period_reconciliation 18 OK (adds unpaid requires only On Invoice Submit, paid also requires On Payment, existing entries clear, POS requires On Payment immediately, NO_MATCH ignored, ITEM_LEVEL marker). Return probe 4/4 with real documents and cleanup verified. Regressions: item attribution 82, dn per item 23, plan versioning 48, target progress v7 4, target reporting 8, target lock 3, commission entry 22, payroll 25 - all OK.
+- Remaining: Stage 8 (enterprise reports/registers, full v15/v16 matrix execution, release acceptance) and the per-target denominator work (Stage 4b). Remote CI still unverified; production flag stays off.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 5b: real POS Invoice acceptance
 - Real POS Invoice submission verified on manaa-soft (rollback): with item attribution enabled, POS Invoice `ACC-PSINV-2026-00001` submitted through ERPNext's native POS-Invoice mode (the site is normally in Sales-Invoice mode; POS Settings was switched inside the rolled-back transaction only), the v7 snapshot was written, one Commission Entry (100 YER) was generated with attribution id and plan version, and POS collection eligibility ran. Cleanup verified (0 plans/versions, flags restored, 0 POS Invoices left).
 - The probe had to create a fresh POS Opening Entry for the Sanaa profile (the existing one was outdated) and run as the profile's applicable user; all changes rolled back.
