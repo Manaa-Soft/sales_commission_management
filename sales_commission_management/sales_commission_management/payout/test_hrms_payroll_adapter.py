@@ -93,7 +93,7 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
         # Join must be to parent Salary Withholding, and ON must bind child.parent == parent.name.
         self.assertEqual(fake_query.joins, ["Salary Withholding"])
         self.assertEqual(len(fake_query.ons), 1)
-        self.assertEqual(repr(fake_query.ons[0]), "('eq', 'Salary Withholding Cycle', 'parent', Salary Withholding.name)")
+        self.assertEqual(repr(fake_query.ons[0]), "(eq, 'Salary Withholding Cycle', 'parent', Salary Withholding.name)")
         self.assertEqual(len(fake_query.where_calls), 1)
         cond = fake_query.where_calls[0]
         # Exact WHERE structure: JE linkage + child-table identity + PARENT docstatus.
