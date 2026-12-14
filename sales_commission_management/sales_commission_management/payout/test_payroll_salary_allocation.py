@@ -126,9 +126,16 @@ class TestSalaryAllocationMapping(unittest.TestCase):
     def test_release_blocked_when_paid_payout_event_exists(self):
         slip = SimpleNamespace(name="SS-1")
         allocs = [{"name": "CSA-1", "commission_settlement": "CS-1", "settlement_item": "ROW-1", "additional_salary": "AS-1", "salary_slip": "SS-1", "salary_detail": "SD-1"}]
+        def fake_exists(doctype, filters=None):
+            if doctype == "Commission Payout Event":
+                assert filters["event_type"] == "Payout"
+                assert filters["settlement"] == "CS-1"
+                assert filters["settlement_item"] == "ROW-1"
+                return True
+            return False
         with patch.object(payroll_payment.frappe, "get_all", return_value=["CSA-1"]), \
              patch.object(payroll_payment.frappe.db, "sql", return_value=allocs), \
-             patch.object(payroll_payment.frappe.db, "exists", return_value=True):
+             patch.object(payroll_payment.frappe.db, "exists", side_effect=fake_exists):
             with self.assertRaises(frappe.ValidationError):
                 payroll_payment.release_salary_slip_commission_allocations(slip)
 

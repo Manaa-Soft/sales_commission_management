@@ -362,7 +362,7 @@ def release_salary_slip_commission_allocations(doc, method=None):
             {
                 "settlement": alloc.get("commission_settlement"),
                 "settlement_item": alloc.get("settlement_item"),
-                "event_type": "Paid",
+                "event_type": "Payout",
             },
         )
         if paid_exists:
