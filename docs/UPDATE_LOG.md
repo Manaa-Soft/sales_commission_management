@@ -1,5 +1,14 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 3d: external Sales Partner components in v7
+- The item resolver now emits an independent `EXTERNAL_PARTNER` stack group when the invoice carries a Sales Partner, its rate is positive and the winning plan's beneficiary type allows external partners. The component freezes partner, rate, rate source and supplier mapping; the v7 snapshot also records invoice-level `sales_partner`/`commission_rate` for audit.
+- `_execute_frozen_component()` executes partner components (grant_commission respected, basis from the frozen rule, floor/cap, commission-currency conversion, supplier override, own attribution id/version/stack group) instead of the previous Stage-3a fail-closed guard.
+- Tests/evidence (manaa-soft bench): test_item_attribution 66 OK (partner component creates a Sales Partner entry at 5% of 1000 with supplier override and attribution identity; grant_commission=0 skips; resolver emits EXTERNAL_PARTNER independently of BASE; executor runs partner + internal components together). Regressions: dn_per_item 22, plan_versioning 48, period 12, commission_entry 22, attribution 3, phase0 11, commission_plan 46, payroll 25 - all OK.
+- Deliberately deferred: consolidating the legacy v6 invoice loop onto `_compute_component_amounts()` (it still carries its own calculation copy; the shared helper is now used by the DN and v7 paths). The v6 loop also threads `payment_entry` into target-metric calculation, so consolidation needs that parameter threaded through the helper and is safer as its own reviewed refactor.
+- Still open: remote CI; later stages 4-8.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3c: On Delivery execution for v7 invoices
 - Delivery Note processing now detects a v7 originating invoice (`load_item_attribution_snapshot`) before the legacy attribution path; a corrupt v7 snapshot propagates and never falls back. `process_delivery_note_item` executes the frozen components of the exact `si_detail` invoice row whose earning event is On Delivery, keyed by the invoice row (never item_code/qty).
 - Extracted `_execute_frozen_component()` from the shared loop: one component executor used by invoice submission, Payment Entry and Delivery Note paths. Fixed-Per-Invoice identity stays invoice-level when executed from a DN (`fixed_key_base` = originating SI), and DN entries stamp `original_invoice` with the originating SI.

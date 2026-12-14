@@ -693,7 +693,7 @@ class TestItemAttributionGeneration(unittest.TestCase):
         inserts = self._run_executor([self._component("BASE", event="On Payment")])
         self.assertEqual(inserts, [])
 
-    def test_executor_blocks_external_partner_commission(self):
+    def test_executor_runs_partner_and_internal_components(self):
         from sales_commission_management.sales_commission_management.doctype.commission_entry import (
             commission_entry as ce,
         )
@@ -701,21 +701,38 @@ class TestItemAttributionGeneration(unittest.TestCase):
         doc = self._si()
         doc.sales_partner = "PARTNER-1"
         doc.items = [SimpleNamespace(name="ROW-1", item_code="01111", item_group="Products", qty=1, rate=1000, net_amount=1000, grant_commission=1)]
+        partner = {
+            "attribution_id": "ID-PARTNER", "plan": "CP-A", "plan_version": "CPV-A",
+            "plan_version_hash": "hA", "rule": "R-1", "stack_group": "EXTERNAL_PARTNER",
+            "earning_event": "On Invoice Submit", "beneficiary_type": "Sales Partner",
+            "contributors": [], "partner": "PARTNER-1", "partner_rate": 5.0,
+            "partner_rate_source": "Sales Invoice", "partner_supplier": "SUP-1",
+        }
+        internal = self._component("BASE")
         snapshot = {
             "schema_version": 7,
             "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
-            "items": {"ROW-1": {"item_code": "01111", "resolution_status": "Resolved", "components": [self._component("BASE")], "cost_snapshot": None}},
+            "items": {"ROW-1": {"item_code": "01111", "resolution_status": "Resolved", "components": [internal, partner], "cost_snapshot": None}},
         }
-        config = _frozen_config("CP-A")
+        config = _frozen_config("CP-A", rules=[{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "rate_percentage": 10, "calculation_method": "Percentage", "basis": "Net Total"}])
         config["header"]["beneficiary_type"] = "Both"
-        config["rules"] = [{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}]
+        state = {"slabs": [], "slab_method": "Progressive", "target_value": 0, "db_cumulative": 0, "running": [0.0], "fixed_applied": set(), "quantity_uom": None, "commission_currency": "YER", "commission_to_company_rate": 1.0}
+        calc = {"basis_name": "Net Total", "basis_company": 1000.0, "basis_txn": 1000.0, "source_qty": 1.0, "source_uom": "Nos", "cost_result": None, "item_commission": 100.0, "selected_slab_rate": 0.0, "prev_att": 0.0, "after_att": 0.0}
+        inserts = []
         with patch("sales_commission_management.sales_commission_management.item_attribution.build_item_attribution_snapshot", return_value=snapshot), \
              patch("sales_commission_management.sales_commission_management.item_attribution.validate_item_attribution_snapshot", return_value=True), \
+             patch("sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot", return_value=snapshot), \
              patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
-             patch.object(ce.frappe.db, "set_value"):
-            with self.assertRaises(frappe.ValidationError):
-                ce.generate_item_attribution_entries(doc)
-
+             patch.object(ce, "_dn_group_state", return_value=state), \
+             patch.object(ce, "_compute_component_amounts", return_value=calc), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce.frappe.db, "set_value"), \
+             patch.object(ce.frappe.db, "get_value", return_value=None), \
+             patch.object(ce.frappe.db, "sql"), \
+             patch.object(ce, "_insert_entry", side_effect=lambda *a, **k: inserts.append((a, k))):
+            ce.generate_item_attribution_entries(doc)
+        self.assertEqual(len(inserts), 2)
+        self.assertEqual({a[4] for a, _ in inserts}, {"Sales Person", "Sales Partner"})
 
 class TestStage31Hardening(unittest.TestCase):
     def _si(self):
@@ -942,6 +959,107 @@ class TestPaymentV7Execution(unittest.TestCase):
                 ce.generate_commission_on_payment(self._payment_entry())
         legacy_load.assert_not_called()
         execute.assert_not_called()
+
+
+class TestExternalPartnerV7(unittest.TestCase):
+    def _doc_with_partner(self):
+        doc = _doc([("ROW-1", "01111", "Products")])
+        doc.items[0].qty = 1
+        doc.items[0].net_amount = 1000
+        doc.items[0].base_net_amount = 1000
+        doc.items[0].uom = "Nos"
+        doc.items[0].rate = 1000
+        doc.items[0].grant_commission = 1
+        doc.sales_partner = "PARTNER-1"
+        doc.commission_rate = 5
+        doc.currency = "YER"
+        doc.conversion_rate = 1
+        return doc
+
+    def _partner_component(self):
+        return {
+            "attribution_id": "ID-PARTNER",
+            "plan": "CP-A",
+            "plan_version": "CPV-A",
+            "plan_version_hash": "hA",
+            "rule": "R-1",
+            "stack_group": "EXTERNAL_PARTNER",
+            "earning_event": "On Invoice Submit",
+            "beneficiary_type": "Sales Partner",
+            "contributors": [],
+            "partner": "PARTNER-1",
+            "partner_rate": 5.0,
+            "partner_rate_source": "Sales Invoice",
+            "partner_supplier": "SUP-1",
+        }
+
+    def _run_single_component(self, component, plan_beneficiary="Both"):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._doc_with_partner()
+        config = _frozen_config("CP-A", rules=[{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "rate_percentage": 10, "calculation_method": "Percentage", "basis": "Net Total"}])
+        config["header"]["beneficiary_type"] = plan_beneficiary
+        state = {"slabs": [], "slab_method": "Progressive", "target_value": 0, "db_cumulative": 0, "running": [0.0], "fixed_applied": set(), "quantity_uom": None, "commission_currency": "YER", "commission_to_company_rate": 1.0}
+        inserts = []
+
+        def fake_insert(*args, **kwargs):
+            inserts.append((args, kwargs))
+            return "CE"
+
+        with patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_dn_group_state", return_value=state), \
+             patch.object(ce, "_insert_entry", side_effect=fake_insert):
+            ce._execute_frozen_component(doc, doc.items[0], component, {}, {})
+        return inserts
+
+    def test_partner_component_creates_partner_entry(self):
+        inserts = self._run_single_component(self._partner_component())
+        self.assertEqual(len(inserts), 1)
+        args, kwargs = inserts[0]
+        self.assertEqual(args[4], "Sales Partner")
+        self.assertEqual(args[5], "PARTNER-1")
+        self.assertEqual(args[12], 50.0)  # 5% of 1000
+        self.assertEqual(kwargs.get("supplier_override"), "SUP-1")
+        self.assertEqual(kwargs.get("attribution_id"), "ID-PARTNER")
+
+    def test_partner_component_skips_when_grant_commission_zero(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._doc_with_partner()
+        doc.items[0].grant_commission = 0
+        config = _frozen_config("CP-A", rules=[{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}])
+        inserts = []
+        with patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_dn_group_state", return_value={"slabs": [], "slab_method": "Progressive", "target_value": 0, "db_cumulative": 0, "running": [0.0], "fixed_applied": set(), "quantity_uom": None, "commission_currency": "YER", "commission_to_company_rate": 1.0}), \
+             patch.object(ce, "_insert_entry", side_effect=lambda *a, **k: inserts.append(a)):
+            ce._execute_frozen_component(doc, doc.items[0], self._partner_component(), {}, {})
+        self.assertEqual(inserts, [])
+
+    def test_resolver_emits_partner_component_for_external_beneficiary(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A", rules=[{"name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}])}
+        configs["CPV-A"]["header"]["beneficiary_type"] = "Both"
+        doc = self._doc_with_partner()
+        with patch.object(ia.frappe, "get_cached_value", side_effect=lambda dt, name, field: "SUP-1" if field == "supplier" else None):
+            res = ia.resolve_item_components(
+                doc,
+                version_rows=_fixed_versions(versions, configs),
+                config_loader=lambda name, **kw: configs[name],
+                live_plans=[],
+                cutover_getter=lambda: "2026-01-01",
+                group_path_resolver=lambda g: ["All Item Groups", g],
+            )
+        groups = {c["stack_group"] for c in res["items"]["ROW-1"]["components"]}
+        self.assertIn("EXTERNAL_PARTNER", groups)
+        partner_comp = [c for c in res["items"]["ROW-1"]["components"] if c["stack_group"] == "EXTERNAL_PARTNER"][0]
+        self.assertEqual(partner_comp["partner"], "PARTNER-1")
+        self.assertEqual(partner_comp["partner_rate"], 5.0)
 
 
 class TestCandidateNormalization(unittest.TestCase):

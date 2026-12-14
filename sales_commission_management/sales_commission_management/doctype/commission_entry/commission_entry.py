@@ -3079,17 +3079,6 @@ def _execute_frozen_component(
                 component.get("rule"), version_name
             )
         )
-    if _should_skip_item_for_rule(item, rule):
-        return
-    if getattr(plan, "beneficiary_type", "Sales Person") in ("Sales Partner", "Both"):
-        if getattr(doc, "sales_partner", None):
-            frappe.throw(
-                _(
-                    "External Sales Partner commission is not yet executed by "
-                    "the item-level engine (Stage 5); disable item attribution "
-                    "for this invoice."
-                )
-            )
     state = _dn_group_state(
         states,
         {
@@ -3099,12 +3088,6 @@ def _execute_frozen_component(
         },
         doc,
     )
-    calc_method = getattr(rule, "calculation_method", None) or "Percentage"
-    fixed_key = (
-        (doc.name, version_name, getattr(rule, "name", None))
-        if calc_method == "Fixed Per Invoice"
-        else None
-    )
     _needs_gp_cost = (
         (
             getattr(rule, "basis", None)
@@ -3113,6 +3096,75 @@ def _execute_frozen_component(
         )
         == "Gross Profit"
     ) or (getattr(plan, "target_metric", None) == "Gross Profit")
+
+    if (component.get("beneficiary_type") or "Sales Person") == "Sales Partner":
+        # External partner pool: invoice-level partner with its own frozen
+        # rate, mirroring the legacy external pass (grant_commission only).
+        if not getattr(item, "grant_commission", 1):
+            return
+        partner = component.get("partner")
+        partner_rate = flt(component.get("partner_rate"))
+        if not partner or partner_rate <= 0:
+            return
+        basis_name, basis_company, basis_txn, source_qty, source_uom, cost_result = _calculate_basis(
+            item,
+            rule,
+            doc,
+            target_uom=state.get("quantity_uom"),
+            cost_snapshot=cost_snapshot,
+            require_frozen_cost=_needs_gp_cost,
+            allow_live_cost=not _needs_gp_cost,
+        )
+        if basis_company <= 0:
+            return
+        partner_commission = basis_company * (partner_rate / 100.0)
+        partner_commission = _apply_floor_cap(partner_commission, rule)
+        if partner_commission <= 0:
+            return
+        if state.get("commission_to_company_rate") and state["commission_to_company_rate"] != 1.0:
+            partner_commission = flt(partner_commission) / state["commission_to_company_rate"]
+        _insert_entry(
+            doc,
+            plan,
+            rule,
+            item,
+            "Sales Partner",
+            partner,
+            "EXTERNAL_PARTNER",
+            basis_name,
+            basis_company,
+            basis_txn,
+            source_qty,
+            source_uom,
+            partner_commission,
+            1.0,
+            _company_currency(doc.company),
+            getattr(doc, "currency", None) or _company_currency(doc.company),
+            flt(getattr(doc, "conversion_rate", 1)) or 1.0,
+            commission_currency=state["commission_currency"],
+            commission_to_company_rate=state["commission_to_company_rate"],
+            commission_rate_override=partner_rate,
+            commission_rate_source=component.get("partner_rate_source") or "Sales Partner Master",
+            supplier_override=component.get("partner_supplier"),
+            supplier_override_present=True,
+            cost_snapshot=cost_snapshot,
+            cost_result=cost_result,
+            original_invoice_override=original_invoice_override,
+            attribution_id=component.get("attribution_id"),
+            plan_version=version_name,
+            plan_version_hash=component.get("plan_version_hash"),
+            stack_group=component.get("stack_group"),
+        )
+        return
+
+    if _should_skip_item_for_rule(item, rule):
+        return
+    calc_method = getattr(rule, "calculation_method", None) or "Percentage"
+    fixed_key = (
+        (doc.name, version_name, getattr(rule, "name", None))
+        if calc_method == "Fixed Per Invoice"
+        else None
+    )
     calc = _compute_component_amounts(
         doc,
         item,

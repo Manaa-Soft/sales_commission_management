@@ -344,6 +344,75 @@ def _assert_no_unversioned_entitlement(doc, live_plans, resolved_plan_names, gro
                 )
 
 
+def _build_external_partner_component(doc, row_name, winners):
+    """Build the independent external Sales Partner component, if any.
+
+    The partner pool is invoice-level (Sales Partner on the invoice) and
+    uses its own frozen rate, exactly like the legacy external pass; it is
+    an independent stack group, never a rule winner.
+    """
+    partner = _get(doc, "sales_partner")
+    if not partner or not winners:
+        return None
+    # Highest-precedence winner supplies the plan version/rule for basis and
+    # identity; the partner rate is invoice-level.
+    _key, candidate, rule = min(winners.values(), key=lambda entry: entry[0])
+    plan = candidate["config"]
+    if (_get(plan, "beneficiary_type") or "Sales Person") not in ("Sales Partner", "Both"):
+        return None
+    rate = _get(doc, "commission_rate")
+    rate_source = None
+    master_rate = None
+    try:
+        master_rate = frappe.get_cached_value("Sales Partner", partner, "commission_rate")
+    except Exception:
+        master_rate = None
+    if rate is not None:
+        rate = flt(rate)
+        rate_source = "Sales Invoice"
+        if master_rate is not None and flt(master_rate) == rate:
+            rate_source = "Sales Partner Master"
+    else:
+        rate = flt(master_rate)
+        rate_source = "Sales Partner Master"
+    if rate <= 0:
+        return None
+    supplier = None
+    try:
+        supplier = frappe.get_cached_value("Sales Partner", partner, "supplier")
+    except Exception:
+        supplier = None
+    version_row = candidate.get("version")
+    version_name = _version_row_value(version_row, "name") if version_row is not None else None
+    version_hash = _version_row_value(version_row, "config_hash") if version_row is not None else None
+    return {
+        "attribution_id": build_attribution_id(
+            _get(doc, "doctype"),
+            _get(doc, "name"),
+            row_name,
+            _get(plan, "name"),
+            version_name,
+            "EXTERNAL_PARTNER",
+            "EXTERNAL_PARTNER",
+        ),
+        "plan": _get(plan, "name"),
+        "plan_version": version_name,
+        "plan_version_hash": version_hash,
+        "rule": _get(rule, "name"),
+        "stack_group": "EXTERNAL_PARTNER",
+        "earning_event": _get(plan, "earning_event") or "On Invoice Submit",
+        "beneficiary_type": "Sales Partner",
+        "contributors": [],
+        "partner": partner,
+        "partner_rate": rate,
+        "partner_rate_source": rate_source,
+        "partner_supplier": supplier,
+        "plan_priority": flt(_get(plan, "priority", 0)),
+        "scope_rank": _scope_rank(plan),
+        "rule_match_type": _get(rule, "match_type") or "All Items",
+    }
+
+
 def build_attribution_id(
     source_doctype, source_name, source_row, plan, plan_version, rule, stack_group
 ):
@@ -568,6 +637,9 @@ def resolve_item_components(
                     "rule_match_type": _get(rule, "match_type") or "All Items",
                 }
             )
+        _partner_component = _build_external_partner_component(doc, row_name, winners)
+        if _partner_component:
+            components.append(_partner_component)
         component_count += len(components)
         items_out[row_name] = {
             "item_code": item_code,
@@ -658,6 +730,9 @@ def build_item_attribution_snapshot(
             "doctype": _get(doc, "doctype"),
             "name": _get(doc, "name"),
             "posting_date": str(_get(doc, "posting_date") or ""),
+            # Frozen for audit: the external partner pool and its rate.
+            "sales_partner": _get(doc, "sales_partner"),
+            "commission_rate": _get(doc, "commission_rate"),
         },
         "cutover": str(resolved["invoice"].get("cutover") or ""),
         "items": items,
@@ -771,6 +846,14 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
                         _("Item attribution Plan Version reference is invalid on row {0}: {1}").format(
                             row_name, str(ex)
                         )
+                    )
+            if (_get(component, "beneficiary_type") or "Sales Person") == "Sales Partner":
+                if not _get(component, "partner") or flt(_get(component, "partner_rate")) <= 0:
+                    frappe.throw(
+                        _(
+                            "External partner component on row {0} is missing "
+                            "partner or rate."
+                        ).format(row_name)
                     )
             contributors = _get(component, "contributors") or []
             if not isinstance(contributors, list):
