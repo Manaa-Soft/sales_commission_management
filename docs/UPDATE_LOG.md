@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 3b: On Payment execution for v7 snapshots
+- Extracted the frozen-component loop into `_execute_frozen_components(doc, snapshot, earning_events)`, shared by invoice submission (On Invoice Submit) and Payment Entry processing (On Payment).
+- `generate_commission_on_payment()` checks for a v7 snapshot first and executes its On Payment components; a corrupt v7 snapshot propagates without ever falling back to the legacy single-plan resolver. Legacy v6 invoices keep the existing path unchanged.
+- Tests/evidence (manaa-soft bench): test_item_attribution 63 OK (adds v7 payment execution routing, legacy path when no v7, corrupt v7 fails closed without legacy fallback). Rollback probe 6/6 with a real Payment Entry submit: On Payment invoice created no CE at submit, v7 snapshot carried the On Payment component, payment created exactly one CE (100 YER) with attribution identity, reprocessing was idempotent; cleanup verified (plans/versions 0, flag restored). Regressions: plan_versioning 48, dn_per_item 18, period 12, commission_entry 22, payroll 25 - all OK.
+- Still open: On Delivery for v7 SIs goes through the DN path (v6 loader rejects v7 SI attribution - Stage 6), external Sales Partner components (Stage 5), v6 loop consolidation, remote CI.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3a.1: generation safety hardening
 - Eligibility parity: new shared `_should_skip_item_for_rule()` (grant_commission exclusion + free-item inclusion) applied by the v7 executor and the Delivery Note processor (which previously duplicated the checks inline). frappe._dict returns None for missing keys, so the helper normalizes to DocType defaults explicitly.
 - Snapshot immutability: `generate_item_attribution_entries()` now reuses an existing valid v7 snapshot (never rebuilds), fails closed on a corrupt v7 snapshot, and fails closed when a non-v7 snapshot already exists on a v7 invoice. First-time creation locks the Sales Invoice row FOR UPDATE and re-checks before building/persisting, so a retry can never replace a frozen agreement.

@@ -2916,11 +2916,6 @@ def generate_item_attribution_entries(doc):
         load_item_attribution_snapshot,
         validate_item_attribution_snapshot,
     )
-    from sales_commission_management.sales_commission_management.plan_versioning import (
-        get_plan_version_config,
-        plan_namespace_from_config,
-    )
-
     def _read_raw_snapshot():
         return frappe.db.get_value(
             doc.doctype, doc.name, "commission_attribution_snapshot"
@@ -2963,6 +2958,24 @@ def generate_item_attribution_entries(doc):
             update_modified=False,
         )
 
+    _execute_frozen_components(doc, snapshot, {"On Invoice Submit"})
+
+
+def _execute_frozen_components(doc, snapshot, earning_events):
+    """Execute frozen item-attribution components for the given events.
+
+    Shared by invoice submission (On Invoice Submit) and Payment Entry
+    processing (On Payment). On Delivery components run from the Delivery
+    Note path. Every entry keeps the frozen component identity.
+    """
+    from sales_commission_management.sales_commission_management.plan_versioning import (
+        get_plan_version_config,
+        plan_namespace_from_config,
+    )
+
+    if isinstance(earning_events, str):
+        earning_events = {earning_events}
+
     config_cache = {}
     states = {}
     for item in (doc.items or []):
@@ -2971,7 +2984,7 @@ def generate_item_attribution_entries(doc):
             continue
         cost_snapshot = row.get("cost_snapshot")
         for component in row.get("components") or []:
-            if component.get("earning_event") != "On Invoice Submit":
+            if component.get("earning_event") not in earning_events:
                 continue
             version_name = component.get("plan_version")
             if not version_name:
@@ -4254,6 +4267,17 @@ def generate_commission_on_payment(payment_entry, method=None):
         try:
             inv = frappe.get_doc(rdt, invoice_name)
         except Exception:
+            continue
+        # Item-level (v7) snapshots execute their frozen On Payment components.
+        # The legacy loader rejects v7 unconditionally, so this must be checked
+        # first; a corrupt v7 snapshot propagates and never falls back.
+        from sales_commission_management.sales_commission_management.item_attribution import (
+            load_item_attribution_snapshot,
+        )
+
+        item_snapshot = load_item_attribution_snapshot(inv)
+        if item_snapshot:
+            _execute_frozen_components(inv, item_snapshot, {"On Payment"})
             continue
         # Prefer the frozen snapshot's plan/earning_event over the current
         # plan so later plan edits cannot change an earlier invoice's

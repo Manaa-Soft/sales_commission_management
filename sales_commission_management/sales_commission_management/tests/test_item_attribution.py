@@ -884,6 +884,66 @@ class TestStage31Hardening(unittest.TestCase):
         self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
 
 
+class TestPaymentV7Execution(unittest.TestCase):
+    def _payment_entry(self):
+        return frappe._dict(
+            doctype="Payment Entry", name="PE-1", company="C1", posting_date="2026-12-14",
+            payment_type="Receive", party_type="Customer", docstatus=1,
+            references=[frappe._dict(reference_doctype="Sales Invoice", reference_name="SI-1", allocated_amount=1000)],
+        )
+
+    def _run_payment(self, v7_side_effect):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        inv = SimpleNamespace(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[])
+        with patch.object(ce.frappe.db, "exists", return_value=True), \
+             patch.object(ce.frappe, "get_single", return_value=SimpleNamespace(enabled=1, enable_payment_entry=1)), \
+             patch.object(ce.frappe, "get_doc", return_value=inv), \
+             patch("sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot", side_effect=v7_side_effect) as v7_load, \
+             patch.object(ce, "_load_invoice_attribution") as legacy_load, \
+             patch.object(ce, "_execute_frozen_components") as execute, \
+             patch.object(ce, "generate_commission_entries") as legacy_gen:
+            ce.generate_commission_on_payment(self._payment_entry())
+        return v7_load, legacy_load, execute, legacy_gen
+
+    def test_v7_snapshot_executes_on_payment_components(self):
+        snap = {"schema_version": 7, "invoice": {"doctype": "Sales Invoice", "name": "SI-1"}, "items": {}}
+        v7_load, legacy_load, execute, legacy_gen = self._run_payment(lambda doc: snap)
+        execute.assert_called_once()
+        args = execute.call_args.args
+        self.assertEqual(args[1], snap)
+        self.assertEqual(set(args[2]), {"On Payment"})
+        legacy_load.assert_not_called()
+        legacy_gen.assert_not_called()
+
+    def test_legacy_path_used_when_no_v7_snapshot(self):
+        v7_load, legacy_load, execute, legacy_gen = self._run_payment(lambda doc: None)
+        legacy_load.assert_called_once()
+        execute.assert_not_called()
+
+    def test_corrupt_v7_snapshot_fails_closed_without_legacy_fallback(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        def corrupt(doc):
+            raise frappe.ValidationError("corrupt v7")
+
+        inv = SimpleNamespace(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[])
+        with patch.object(ce.frappe.db, "exists", return_value=True), \
+             patch.object(ce.frappe, "get_single", return_value=SimpleNamespace(enabled=1, enable_payment_entry=1)), \
+             patch.object(ce.frappe, "get_doc", return_value=inv), \
+             patch("sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot", side_effect=corrupt), \
+             patch.object(ce, "_load_invoice_attribution") as legacy_load, \
+             patch.object(ce, "_execute_frozen_components") as execute:
+            with self.assertRaises(frappe.ValidationError):
+                ce.generate_commission_on_payment(self._payment_entry())
+        legacy_load.assert_not_called()
+        execute.assert_not_called()
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so
