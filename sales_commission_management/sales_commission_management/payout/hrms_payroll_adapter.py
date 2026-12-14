@@ -14,18 +14,28 @@ from frappe import _
 from frappe.utils import flt
 
 
+_IMPLICIT_DOCTYPE_COLUMNS = {
+    "name",
+    "docstatus",
+    "parent",
+    "parenttype",
+    "parentfield",
+    "idx",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+}
+
+
 def _has_column(doctype: str, fieldname: str) -> bool:
     try:
         meta = frappe.get_meta(doctype)
         if meta and meta.has_field(fieldname):
             return True
-        # Child tables have implicit DB columns (parent/parenttype/parentfield)
-        # that may not be exposed as explicit DocField metadata by has_field().
-        if (
-            fieldname in {"parent", "parenttype", "parentfield"}
-            and meta
-            and getattr(meta, "istable", False)
-        ):
+        # Implicit/framework columns (docstatus, child-table parent links, etc.)
+        # may not be exposed as explicit DocField metadata by has_field().
+        if fieldname in _IMPLICIT_DOCTYPE_COLUMNS and meta:
             return bool(frappe.db.has_column(doctype, fieldname))
         return False
     except Exception:
