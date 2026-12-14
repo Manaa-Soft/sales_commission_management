@@ -43,9 +43,10 @@ _HEADER_FIELDS = (
     "target_metric",
     "stacking_policy",
     "commission_currency_policy",
+    "commission_currency",
 )
 
-_CHILD_TABLES = ("rules", "slabs", "contributors")
+_CHILD_TABLES = ("rules", "slabs", "contributors", "targets")
 _PARENT_LINK_FIELDS = ("parent", "parenttype", "parentfield")
 
 
@@ -211,21 +212,28 @@ def freeze_commission_plan_version(plan):
 def get_plan_version_config(plan_version_name):
     """Return the parsed frozen config dict for a plan version, or None.
 
-    Raises PlanVersionValidationError(UNREADABLE/CORRUPT) when the stored
-    config cannot be read or parsed; returns None only when the version
-    record/config does not exist.
+    The stored JSON is re-hashed and compared with the version's recorded
+    config_hash: direct database edits or corruption cannot smuggle a
+    configuration that the frozen hash never approved. Raises
+    PlanVersionValidationError(UNREADABLE/CORRUPT); returns None only when
+    the version record/config does not exist.
     """
     if not plan_version_name:
         return None
     try:
-        raw = frappe.db.get_value(
-            "Commission Plan Version", plan_version_name, "config_snapshot"
+        row = frappe.db.get_value(
+            "Commission Plan Version",
+            plan_version_name,
+            ["config_snapshot", "config_hash"],
+            as_dict=True,
         )
     except Exception as ex:
         raise PlanVersionValidationError(
             _("Could not read Commission Plan Version {0}: {1}").format(plan_version_name, ex),
             status="UNREADABLE",
         )
+    raw = row.get("config_snapshot") if isinstance(row, dict) else getattr(row, "config_snapshot", None)
+    stored_hash = row.get("config_hash") if isinstance(row, dict) else getattr(row, "config_hash", None)
     if not raw:
         return None
     try:
@@ -242,6 +250,15 @@ def get_plan_version_config(plan_version_name):
             _("Commission Plan Version {0} config is not an object.").format(plan_version_name),
             status="CORRUPT",
         )
+    if not stored_hash or compute_plan_config_hash(parsed) != stored_hash:
+        raise PlanVersionValidationError(
+            _(
+                "Commission Plan Version {0} frozen configuration does not "
+                "match its recorded hash; the stored agreement is corrupt "
+                "or was modified."
+            ).format(plan_version_name),
+            status="CORRUPT",
+        )
     return parsed
 
 
@@ -250,19 +267,19 @@ def plan_namespace_from_config(config):
 
     Uses frappe._dict so both attribute access (``plan.rules``) and
     ``plan.get(...)`` work exactly as they do for a Commission Plan deck.
-    Frozen configs intentionally carry no ``targets`` (goals, not calc
-    agreement); the attribute reads as an empty list.
+    Targets and the fixed commission currency are part of the frozen
+    agreement: target values/periods/UOM feed slab attainment, so they must
+    not be read from the live plan at execution time.
     """
     namespace = frappe._dict()
     namespace.name = (config or {}).get("plan")
     for key, value in ((config or {}).get("header") or {}).items():
         namespace[key] = value
-    for table in ("rules", "slabs", "contributors"):
+    for table in ("rules", "slabs", "contributors", "targets"):
         rows = []
         for row in (config or {}).get(table) or []:
             rows.append(frappe._dict(row) if isinstance(row, dict) else row)
         namespace[table] = rows
-    namespace.targets = []
     return namespace
 
 

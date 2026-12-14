@@ -1954,14 +1954,10 @@ def _build_dn_item_context(si_name, delivery_note):
                     "missing for Sales Invoice {2}."
                 ).format(getattr(delivery_note, "name", None), plan_version, si_name)
             )
+        # The frozen config carries every calculation input, including the
+        # fixed commission currency and target rows; never read them live.
         frozen_plan = plan_namespace_from_config(config)
-        try:
-            live_plan = frappe.get_doc("Commission Plan", frozen_plan.name)
-        except Exception:
-            live_plan = None
-        # Fixed-currency policy value lives only on the live plan today.
-        if live_plan is not None and getattr(live_plan, "commission_currency", None):
-            frozen_plan.commission_currency = live_plan.commission_currency
+        live_plan = None
     elif snapshot.get("plan"):
         try:
             frozen_plan = frappe.get_doc("Commission Plan", snapshot["plan"])
@@ -2148,7 +2144,6 @@ def _dn_group_state(states, ctx, delivery_note):
     if key in states:
         return states[key]
     plan = ctx["frozen_plan"]
-    live_plan = ctx.get("live_plan") or plan
     _validate_plan_target_consistency(plan)
     company_currency = _company_currency(delivery_note.company)
     txn_currency = getattr(delivery_note, "currency", None) or company_currency
@@ -2160,11 +2155,11 @@ def _dn_group_state(states, ctx, delivery_note):
         "plan": plan,
         "slabs": getattr(plan, "slabs", None) or [],
         "slab_method": getattr(plan, "slab_calculation_method", None) or "Progressive",
-        # Targets are excluded from the frozen config by design; attainment
-        # denominators come from the live plan, as in SI generation.
-        "target_value": _plan_target_value(live_plan),
+        # All plan inputs (targets, UOM, currency) come from the frozen
+        # version; the live plan is never consulted in this path.
+        "target_value": _plan_target_value(plan),
         "db_cumulative": _plan_cumulative_metric(
-            live_plan, delivery_note.company, getattr(delivery_note, "posting_date", None)
+            plan, delivery_note.company, getattr(delivery_note, "posting_date", None)
         ),
         "running": [0.0],
         "fixed_applied": set(),
@@ -2173,7 +2168,7 @@ def _dn_group_state(states, ctx, delivery_note):
         "exchange_rate": exchange_rate,
         "commission_currency": commission_currency,
         "commission_to_company_rate": commission_to_company_rate,
-        "quantity_uom": _plan_quantity_target_uom(live_plan),
+        "quantity_uom": _plan_quantity_target_uom(plan),
     }
     states[key] = state
     return state
@@ -2296,9 +2291,12 @@ def process_delivery_note_item(
             "name": originating_sales_invoice,
             "row": "FixedPerInvoice|{0}".format(getattr(rule, "name", None) or ""),
         }
-        if getattr(rule, "name", None) not in state["fixed_applied"]:
+        # Guard per originating invoice + rule: two invoices sharing one plan
+        # version and rule must each earn their own fixed amount.
+        _fixed_key = (originating_sales_invoice, getattr(rule, "name", None))
+        if _fixed_key not in state["fixed_applied"]:
             item_commission = flt(getattr(rule, "fixed_amount", 0))
-            state["fixed_applied"].add(getattr(rule, "name", None))
+            state["fixed_applied"].add(_fixed_key)
     elif getattr(rule, "use_slabs", 0) and slabs:
         _prev_att = 0.0
         _after_att = 0.0

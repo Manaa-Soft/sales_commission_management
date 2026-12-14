@@ -26,8 +26,14 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
         ],
-        "on_cancel": [
+        "before_cancel": [
+            # Runs before docstatus becomes cancelled: reversal Commission
+            # Entries carry a Dynamic Link (source_name) to this document and
+            # cannot link a cancelled document. Same transaction, so a failed
+            # cancel rolls the reversal back.
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
+        ],
+        "on_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reconcile_return_cancellation",
             "sales_commission_management.sales_commission_management.target_progress.reverse_invoice_target_progress_events",
         ],
@@ -38,8 +44,10 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
         ],
-        "on_cancel": [
+        "before_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
+        ],
+        "on_cancel": [
             "sales_commission_management.sales_commission_management.target_progress.reverse_invoice_target_progress_events",
         ],
     },
@@ -48,7 +56,7 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.replay_payment_allocations_for_delivery_note",
         ],
-        "on_cancel": [
+        "before_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
         ],
     },

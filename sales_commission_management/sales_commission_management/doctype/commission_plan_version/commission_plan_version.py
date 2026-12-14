@@ -44,10 +44,23 @@ class CommissionPlanVersion(Document):
                             ).format(self.name, fieldname)
                         )
 
+    def before_cancel(self):
+        # A submitted version is a permanent historical agreement: invoice
+        # attribution snapshots reference it. Corrections are new versions.
+        frappe.throw(
+            _(
+                "Commission Plan Version {0} cannot be cancelled. "
+                "Create a new version instead."
+            ).format(self.name or "")
+        )
+
     def on_trash(self):
-        if self.docstatus == 1:
+        # Submitted AND cancelled records are permanent; only drafts may be
+        # deleted.
+        if self.docstatus in (1, 2):
             frappe.throw(
-                _("Submitted Commission Plan Version {0} cannot be deleted.").format(
-                    self.name or ""
-                )
+                _(
+                    "Commission Plan Version {0} cannot be deleted "
+                    "(docstatus {1}). Historical commissions depend on it."
+                ).format(self.name or "", self.docstatus)
             )

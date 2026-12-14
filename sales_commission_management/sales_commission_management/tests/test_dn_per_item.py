@@ -62,8 +62,12 @@ class TestFrozenPlanNamespace(unittest.TestCase):
         self.assertEqual(ns.rules[0].match_type, "All Items")
 
     def test_get_plan_version_config_parses_snapshot(self):
-        raw = json.dumps(_config())
-        with patch.object(plan_versioning.frappe.db, "get_value", return_value=raw):
+        config = _config()
+        row = {
+            "config_snapshot": json.dumps(config),
+            "config_hash": plan_versioning.compute_plan_config_hash(config),
+        }
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=row):
             cfg = plan_versioning.get_plan_version_config("CPV-1")
         self.assertEqual(cfg["plan"], "CP-A")
 
@@ -281,6 +285,23 @@ class TestProcessDeliveryNoteRouting(unittest.TestCase):
         inserts = self._run_dn(items, resolver, lambda v: configs[v])
         self.assertEqual(len(inserts), 1)
         self.assertEqual(inserts[0][0][1].name, "CP-A")
+
+    def test_fixed_per_invoice_earns_once_per_originating_invoice(self):
+        # Two different invoices sharing one plan version and a Fixed Per
+        # Invoice rule must EACH earn the fixed amount in the same DN.
+        fixed_cfg = _config("CP-F", rate=0.0)
+        fixed_cfg["rules"][0]["calculation_method"] = "Fixed Per Invoice"
+        fixed_cfg["rules"][0]["fixed_amount"] = 70
+        configs = {"CPV-CP-F": fixed_cfg}
+        snaps = {"SI-1": _snapshot("CP-F"), "SI-2": _snapshot("CP-F")}
+
+        def resolver(doctype, name, **kw):
+            return {"status": "VALID", "plan": "CP-F", "plan_version": "CPV-CP-F", "snapshot": snaps[name], "message": ""}
+
+        items = [_dn_item("DNR-1", "SI-1", "SIROW-1", amount=1000), _dn_item("DNR-2", "SI-2", "SIROW-2", amount=1000)]
+        inserts = self._run_dn(items, resolver, lambda v: configs[v])
+        self.assertEqual(len(inserts), 2)
+        self.assertEqual({args[12] for args, _ in inserts}, {70.0})
 
     def test_unlinked_item_throws(self):
         items = [_dn_item("DNR-1", None, None, amount=1000)]

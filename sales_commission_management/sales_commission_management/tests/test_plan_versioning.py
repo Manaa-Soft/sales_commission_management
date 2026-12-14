@@ -159,6 +159,141 @@ class TestFreezeIdempotency(unittest.TestCase):
         self.assertTrue(created.get("submitted"))
 
 
+class TestConfigHashIntegrity(unittest.TestCase):
+    def test_tampered_config_json_with_stale_hash_is_corrupt(self):
+        config = _fake_plan()  # arbitrary dict content
+        cfg = plan_versioning.build_plan_config_snapshot(config)
+        stored_hash = plan_versioning.compute_plan_config_hash(cfg)
+        tampered = json.loads(json.dumps(cfg))
+        tampered["rules"][0]["rate_percentage"] = 99.0
+        row = {"config_snapshot": json.dumps(tampered), "config_hash": stored_hash}
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=row):
+            with self.assertRaises(plan_versioning.PlanVersionValidationError) as ctx:
+                plan_versioning.get_plan_version_config("CPV-1")
+        self.assertEqual(ctx.exception.status, "CORRUPT")
+
+    def test_untampered_config_passes_hash_check(self):
+        cfg = plan_versioning.build_plan_config_snapshot(_fake_plan())
+        row = {
+            "config_snapshot": json.dumps(cfg),
+            "config_hash": plan_versioning.compute_plan_config_hash(cfg),
+        }
+        with patch.object(plan_versioning.frappe.db, "get_value", return_value=row):
+            parsed = plan_versioning.get_plan_version_config("CPV-1")
+        self.assertEqual(parsed["plan"], "CP-1")
+
+
+class TestFrozenInputsInVersion(unittest.TestCase):
+    def test_config_freezes_currency_and_targets(self):
+        plan = _fake_plan(
+            commission_currency="USD",
+            targets=[
+                {"name": "T-1", "idx": 1, "target_metric": "Net Sales", "target_value": 5000, "period_type": "Monthly", "target_uom": None},
+            ],
+        )
+        cfg = plan_versioning.build_plan_config_snapshot(plan)
+        self.assertEqual(cfg["header"].get("commission_currency"), "USD")
+        self.assertEqual(len(cfg.get("targets") or []), 1)
+        ns = plan_versioning.plan_namespace_from_config(cfg)
+        self.assertEqual(ns.commission_currency, "USD")
+        self.assertEqual(ns.targets[0].target_value, 5000)
+
+    def test_dn_group_state_uses_frozen_plan_inputs(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import commission_entry as ce
+        from sales_commission_management.sales_commission_management.plan_versioning import plan_namespace_from_config
+
+        frozen = plan_namespace_from_config(
+            {
+                "plan": "CP-A",
+                "header": {
+                    "company": "C1",
+                    "valid_from": "2026-01-01",
+                    "beneficiary_type": "Sales Person",
+                    "earning_event": "On Delivery",
+                    "commission_currency": "USD",
+                },
+                "rules": [],
+                "slabs": [],
+                "contributors": [],
+                "targets": [],
+            }
+        )
+        live = SimpleNamespace(name="CP-A", commission_currency="YER", targets=[], target_metric="Net Sales")
+        ctx = {
+            "plan_name": "CP-A",
+            "plan_version": "CPV-CP-A",
+            "frozen_plan": frozen,
+            "live_plan": live,
+        }
+        dn = SimpleNamespace(company="C1", currency="YER", conversion_rate=1, posting_date="2026-12-14")
+        captured = {}
+
+        def cap(name):
+            def _f(plan, *a, **kw):
+                captured[name] = plan
+                return 0.0
+            return _f
+
+        with patch.object(ce, "_validate_plan_target_consistency"), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_resolve_commission_currency", return_value=("USD", 1.0)), \
+             patch.object(ce, "_plan_target_value", side_effect=cap("target_value")), \
+             patch.object(ce, "_plan_cumulative_metric", side_effect=cap("cumulative")), \
+             patch.object(ce, "_plan_quantity_target_uom", side_effect=cap("uom")):
+            ce._dn_group_state({}, ctx, dn)
+        self.assertIs(captured.get("target_value"), frozen)
+        self.assertIs(captured.get("cumulative"), frozen)
+        self.assertIs(captured.get("uom"), frozen)
+
+
+class TestPlanVersionImmutability(unittest.TestCase):
+    def _controller(self, docstatus):
+        from sales_commission_management.sales_commission_management.doctype.commission_plan_version.commission_plan_version import (
+            CommissionPlanVersion,
+        )
+
+        doc = CommissionPlanVersion.__new__(CommissionPlanVersion)
+        doc.name = "CPV-1"
+        doc.docstatus = docstatus
+        return doc
+
+    def test_before_cancel_blocks_submitted_version(self):
+        doc = self._controller(1)
+        with self.assertRaises(frappe.ValidationError):
+            doc.before_cancel()
+
+    def test_on_trash_blocks_cancelled_version(self):
+        doc = self._controller(2)
+        with self.assertRaises(frappe.ValidationError):
+            doc.on_trash()
+
+    def test_on_trash_blocks_submitted_version(self):
+        doc = self._controller(1)
+        with self.assertRaises(frappe.ValidationError):
+            doc.on_trash()
+
+    def test_on_trash_allows_draft_version(self):
+        doc = self._controller(0)
+        doc.on_trash()
+
+    def test_permissions_do_not_grant_cancel_amend_delete(self):
+        import os
+        candidates = [
+            os.path.join(os.path.dirname(__file__), "..", "doctype", "commission_plan_version", "commission_plan_version.json"),
+            "sales_commission_management/sales_commission_management/doctype/commission_plan_version/commission_plan_version.json",
+        ]
+        data = None
+        for c in candidates:
+            if os.path.exists(c):
+                data = json.load(open(c, encoding="utf-8"))
+                break
+        self.assertIsNotNone(data, "plan version JSON not found")
+        for perm in data.get("permissions") or []:
+            for forbidden in ("cancel", "amend", "delete"):
+                self.assertFalse(perm.get(forbidden), (perm.get("role"), forbidden))
+            self.assertTrue(perm.get("read"), perm.get("role"))
+
+
 class TestValidatePlanVersionReference(unittest.TestCase):
     def _row(self, **kw):
         row = {
