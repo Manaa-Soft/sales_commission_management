@@ -23,6 +23,7 @@ paths are wired in later stages.
 
 import hashlib
 import json
+import math
 
 import frappe
 from frappe import _
@@ -111,6 +112,13 @@ def resolve_stack_group(plan, rule):
                     "Commission Plan {0} uses Explicit Stack Groups but rule {1} "
                     "has no Stack Group."
                 ).format(_get(plan, "name"), _get(rule, "name"))
+            )
+        if group == "EXTERNAL_PARTNER":
+            frappe.throw(
+                _(
+                    "Stack Group 'EXTERNAL_PARTNER' is reserved for the "
+                    "system-generated external partner component (rule {0})."
+                ).format(_get(rule, "name"))
             )
         return group
     frappe.throw(
@@ -354,19 +362,25 @@ def _build_external_partner_component(doc, row_name, winners):
     partner = _get(doc, "sales_partner")
     if not partner or not winners:
         return None
-    # Highest-precedence winner supplies the plan version/rule for basis and
-    # identity; the partner rate is invoice-level.
-    _key, candidate, rule = min(winners.values(), key=lambda entry: entry[0])
-    plan = candidate["config"]
-    if (_get(plan, "beneficiary_type") or "Sales Person") not in ("Sales Partner", "Both"):
+    # A different plan may win each stack group; the partner pool belongs to
+    # the highest-precedence winner whose plan actually allows external
+    # beneficiaries (never silently dropped because another group's plan is
+    # internal-only).
+    external_winners = [
+        entry
+        for entry in winners.values()
+        if (_get(entry[1]["config"], "beneficiary_type") or "Sales Person")
+        in ("Sales Partner", "Both")
+    ]
+    if not external_winners:
         return None
+    _key, candidate, rule = min(external_winners, key=lambda entry: entry[0])
+    plan = candidate["config"]
     rate = _get(doc, "commission_rate")
     rate_source = None
-    master_rate = None
-    try:
-        master_rate = frappe.get_cached_value("Sales Partner", partner, "commission_rate")
-    except Exception:
-        master_rate = None
+    # Lookup failures must propagate: treating them as "no rate/supplier"
+    # would silently drop or misconfigure partner commission.
+    master_rate = frappe.get_cached_value("Sales Partner", partner, "commission_rate")
     if rate is not None:
         rate = flt(rate)
         rate_source = "Sales Invoice"
@@ -375,13 +389,17 @@ def _build_external_partner_component(doc, row_name, winners):
     else:
         rate = flt(master_rate)
         rate_source = "Sales Partner Master"
+    if rate and (not math.isfinite(rate) or rate < 0 or rate > 100):
+        frappe.throw(
+            _("Invalid Sales Partner commission rate {0} for {1}.").format(rate, partner)
+        )
     if rate <= 0:
+        frappe.logger("sales_commission_management").warning(
+            "Sales Partner %s on %s has no resolvable commission rate; "
+            "no partner commission generated.", partner, _get(doc, "name"),
+        )
         return None
-    supplier = None
-    try:
-        supplier = frappe.get_cached_value("Sales Partner", partner, "supplier")
-    except Exception:
-        supplier = None
+    supplier = frappe.get_cached_value("Sales Partner", partner, "supplier")
     version_row = candidate.get("version")
     version_name = _version_row_value(version_row, "name") if version_row is not None else None
     version_hash = _version_row_value(version_row, "config_hash") if version_row is not None else None

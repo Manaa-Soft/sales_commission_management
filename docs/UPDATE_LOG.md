@@ -1,5 +1,16 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 3c.1/3d.1: DN fixed identity, partial COGS, partner hardening
+- Fixed-Per-Invoice from a Delivery Note is now genuinely invoice-level: `fixed_key_base`/`fixed_identity_doctype` are actually used for both the in-memory guard key and the payout event identity (they were accepted but ignored). Two partial DNs of one SI produce exactly one fixed commission; two different SIs each earn their own.
+- v7 DN execution prorates the originating invoice row's frozen cost snapshot with `_prorate_frozen_cost()` before execution, so partial deliveries carry their share of COGS for both the Gross Profit basis and the recorded target COGS/GP on the entry (no more full-invoice COGS on every partial DN).
+- External partner resolver hardening: partner eligibility now selects the highest-precedence winner among plans that ALLOW external beneficiaries (an internal-only higher-priority group no longer suppresses the partner pool); Sales Partner master-rate/supplier lookups propagate errors instead of silently treating them as missing values; the effective rate is validated (finite, 0..100) before freezing; a genuinely zero rate logs and omits as before.
+- `EXTERNAL_PARTNER` is reserved: user rules under Explicit Stack Groups cannot declare it, preventing two components with the same stack-group identity.
+- On Payment slab attainment now receives the Payment Entry context through `_execute_frozen_components(..., payment_entry=...)` -> `_compute_component_amounts(..., payment_entry=...)` (Collected Net Sales style metrics).
+- Tests/evidence (manaa-soft bench): item_attribution 73 OK (partner winner filtering across stack groups, lookup error propagation, out-of-range rate, reserved group, fixed identity across two DNs, two invoices each fixed, Payment Entry context threading); dn_per_item 23 OK (v7 partial-delivery cost proration reaches the executor). Regressions: plan_versioning 48, period 12, commission_entry 22, attribution 3, phase0 11, commission_plan 46, payroll 25 - all OK.
+- Remote CI remains unverified; `enable_item_attribution` stays disabled for general production use.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3e: legacy v6 invoice loop consolidated onto the shared calculation helper
 - `_compute_component_amounts()` gained a `payment_entry` parameter (threaded into target-metric calculation) and now also owns the slab-basis mismatch warning, so the legacy Sales Invoice loop has no calculation logic of its own.
 - The v6 loop builds one calculation state (slabs, slab method, target value, cumulative metric, running metric, fixed-per-invoice guard, quantity UOM, commission conversion) and calls the helper; results are unpacked into the existing downstream variables. Behavior is unchanged: fixed-per-invoice still applies once per rule per invoice, target running metric still advances once per item, and payment-time target calculation still receives the Payment Entry.

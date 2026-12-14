@@ -373,13 +373,34 @@ class TestDeliveryNoteV7(unittest.TestCase):
         dn_item = self._dn_item()
         ctx = {"si_name": "SI-1", "v7_snapshot": self._snapshot()}
         with patch.object(ce, "_execute_frozen_component") as execute, \
-             patch.object(ce, "_match_rule") as legacy_match:
+             patch.object(ce, "_match_rule") as legacy_match, \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_prorate_frozen_cost", side_effect=lambda c, *a: c):
             ce.process_delivery_note_item(dn, dn_item, "SI-1", ctx, None, _state={})
         execute.assert_called_once()
         args = execute.call_args.args
         self.assertEqual(args[2]["attribution_id"], "ID-DEL")
         self.assertEqual(args[5]["amount_company"], 100.0)
         legacy_match.assert_not_called()
+
+    def test_v7_dn_item_prorates_frozen_cost_before_execution(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        snap = self._snapshot()
+        snap["items"]["SIROW-1"]["cost_snapshot"] = {
+            "resolution_status": "Resolved", "amount_company": 600.0, "currency": "YER",
+        }
+        ctx = {"si_name": "SI-1", "v7_snapshot": snap}
+        prorated = {"resolution_status": "Resolved", "amount_company": 120.0, "currency": "YER"}
+        with patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_prorate_frozen_cost", return_value=prorated) as prorate, \
+             patch.object(ce, "_execute_frozen_component") as execute:
+            ce.process_delivery_note_item(self._dn(), self._dn_item(), "SI-1", ctx, None, _state={})
+        prorate.assert_called_once()
+        self.assertEqual(prorate.call_args.args[0]["amount_company"], 600.0)
+        self.assertEqual(execute.call_args.args[5], prorated)
 
     def test_v7_dn_item_no_match_row_does_nothing(self):
         from sales_commission_management.sales_commission_management.doctype.commission_entry import (

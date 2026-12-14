@@ -2430,6 +2430,15 @@ def process_delivery_note_item(
         if _row.get("resolution_status") != "Resolved":
             return
         _cost_snapshot = _row.get("cost_snapshot")
+        if _cost_snapshot is not None:
+            # The frozen cost covers the full invoice row; a partial delivery
+            # must only carry its share (basis AND recorded COGS).
+            _cost_snapshot = _prorate_frozen_cost(
+                _cost_snapshot,
+                dn_item,
+                si_detail,
+                _company_currency(getattr(delivery_note, "company", None)),
+            )
         _states = _state if _state is not None else {}
         _config_cache = _states.setdefault("__config_cache__", {})
         for _component in _row.get("components") or []:
@@ -3024,7 +3033,7 @@ def generate_item_attribution_entries(doc):
     _execute_frozen_components(doc, snapshot, {"On Invoice Submit"})
 
 
-def _execute_frozen_components(doc, snapshot, earning_events):
+def _execute_frozen_components(doc, snapshot, earning_events, payment_entry=None):
     """Execute frozen item-attribution components for the given events.
 
     Shared by invoice submission (On Invoice Submit) and Payment Entry
@@ -3050,7 +3059,13 @@ def _execute_frozen_components(doc, snapshot, earning_events):
             if component.get("earning_event") not in earning_events:
                 continue
             _execute_frozen_component(
-                doc, item, component, states, config_cache, cost_snapshot
+                doc,
+                item,
+                component,
+                states,
+                config_cache,
+                cost_snapshot,
+                payment_entry=payment_entry,
             )
 
 
@@ -3064,6 +3079,7 @@ def _execute_frozen_component(
     fixed_key_base=None,
     fixed_identity_doctype=None,
     original_invoice_override=None,
+    payment_entry=None,
 ):
     """Execute one frozen component (invoice, payment and DN paths)."""
     from sales_commission_management.sales_commission_management.plan_versioning import (
@@ -3180,8 +3196,12 @@ def _execute_frozen_component(
     if _should_skip_item_for_rule(item, rule):
         return
     calc_method = getattr(rule, "calculation_method", None) or "Percentage"
+    # Fixed Per Invoice is invoice-level even when executed from a Delivery
+    # Note: key and event identity follow the originating Sales Invoice.
+    _fixed_source_name = fixed_key_base or doc.name
+    _fixed_source_doctype = fixed_identity_doctype or doc.doctype
     fixed_key = (
-        (doc.name, version_name, getattr(rule, "name", None))
+        (_fixed_source_name, version_name, getattr(rule, "name", None))
         if calc_method == "Fixed Per Invoice"
         else None
     )
@@ -3194,6 +3214,7 @@ def _execute_frozen_component(
         cost_snapshot=cost_snapshot,
         require_frozen_cost=_needs_gp_cost,
         fixed_key=fixed_key,
+        payment_entry=payment_entry,
     )
     if not calc:
         return
@@ -3211,8 +3232,8 @@ def _execute_frozen_component(
         _fixed_identity = None
         if fixed_key is not None:
             _fixed_identity = {
-                "doctype": doc.doctype,
-                "name": doc.name,
+                "doctype": _fixed_source_doctype,
+                "name": _fixed_source_name,
                 "row": "FixedPerInvoice|{0}|{1}".format(version_name, getattr(rule, "name", None) or ""),
             }
         _insert_entry(
@@ -4330,7 +4351,9 @@ def generate_commission_on_payment(payment_entry, method=None):
 
         item_snapshot = load_item_attribution_snapshot(inv)
         if item_snapshot:
-            _execute_frozen_components(inv, item_snapshot, {"On Payment"})
+            _execute_frozen_components(
+                inv, item_snapshot, {"On Payment"}, payment_entry=payment_entry
+            )
             continue
         # Prefer the frozen snapshot's plan/earning_event over the current
         # plan so later plan edits cannot change an earlier invoice's

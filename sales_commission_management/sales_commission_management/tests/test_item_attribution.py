@@ -1062,6 +1062,156 @@ class TestExternalPartnerV7(unittest.TestCase):
         self.assertEqual(partner_comp["partner_rate"], 5.0)
 
 
+class TestExternalPartnerHardening(unittest.TestCase):
+    def _doc_with_partner(self, rate=5):
+        doc = _doc([("ROW-1", "01111", "Products")])
+        doc.items[0].qty = 1
+        doc.items[0].net_amount = 1000
+        doc.items[0].base_net_amount = 1000
+        doc.items[0].uom = "Nos"
+        doc.items[0].rate = 1000
+        doc.items[0].grant_commission = 1
+        doc.sales_partner = "PARTNER-1"
+        doc.commission_rate = rate
+        doc.currency = "YER"
+        doc.conversion_rate = 1
+        return doc
+
+    def test_partner_uses_highest_precedence_external_eligible_plan(self):
+        versions = [_version("CPV-A", "CP-A", 1), _version("CPV-B", "CP-B", 1)]
+        configs = {
+            # Higher precedence, internal-only.
+            "CPV-A": _frozen_config("CP-A", priority=99, rules=[{"name": "R-A", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "stack_group": "BASE"}]),
+            # Lower precedence, allows external.
+            "CPV-B": _frozen_config("CP-B", priority=1, stack="Explicit Stack Groups", rules=[{"name": "R-B", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "stack_group": "BONUS"}]),
+        }
+        configs["CPV-A"]["header"]["beneficiary_type"] = "Sales Person"
+        configs["CPV-B"]["header"]["beneficiary_type"] = "Both"
+        doc = self._doc_with_partner()
+        with patch.object(ia.frappe, "get_cached_value", side_effect=lambda dt, name, field: "SUP-1" if field == "supplier" else 0):
+            res = ia.resolve_item_components(
+                doc,
+                version_rows=_fixed_versions(versions, configs),
+                config_loader=lambda name, **kw: configs[name],
+                live_plans=[],
+                cutover_getter=lambda: "2026-01-01",
+                group_path_resolver=lambda g: ["All Item Groups", g],
+            )
+        partner_comps = [c for c in res["items"]["ROW-1"]["components"] if c["stack_group"] == "EXTERNAL_PARTNER"]
+        self.assertEqual(len(partner_comps), 1)
+        self.assertEqual(partner_comps[0]["plan"], "CP-B")
+
+    def test_partner_lookup_error_propagates(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A")}
+        configs["CPV-A"]["header"]["beneficiary_type"] = "Both"
+        doc = self._doc_with_partner()
+
+        def boom(dt, name, field):
+            raise RuntimeError("partner lookup down")
+
+        with patch.object(ia.frappe, "get_cached_value", side_effect=boom):
+            with self.assertRaises(RuntimeError):
+                ia.resolve_item_components(
+                    doc,
+                    version_rows=_fixed_versions(versions, configs),
+                    config_loader=lambda name, **kw: configs[name],
+                    live_plans=[],
+                    cutover_getter=lambda: "2026-01-01",
+                    group_path_resolver=lambda g: ["All Item Groups", g],
+                )
+
+    def test_partner_rate_out_of_range_fails_closed(self):
+        versions = [_version("CPV-A", "CP-A")]
+        configs = {"CPV-A": _frozen_config("CP-A")}
+        configs["CPV-A"]["header"]["beneficiary_type"] = "Both"
+        doc = self._doc_with_partner(rate=150)
+        with patch.object(ia.frappe, "get_cached_value", return_value=None):
+            with self.assertRaises(frappe.ValidationError):
+                ia.resolve_item_components(
+                    doc,
+                    version_rows=_fixed_versions(versions, configs),
+                    config_loader=lambda name, **kw: configs[name],
+                    live_plans=[],
+                    cutover_getter=lambda: "2026-01-01",
+                    group_path_resolver=lambda g: ["All Item Groups", g],
+                )
+
+    def test_external_partner_stack_group_is_reserved(self):
+        plan = _plan("CP-A", stack="Explicit Stack Groups")
+        rule = _rule("RA", stack_group="EXTERNAL_PARTNER")
+        with self.assertRaises(frappe.ValidationError):
+            ia.resolve_stack_group(plan, rule)
+
+
+class TestFixedIdentityAcrossDeliveryNotes(unittest.TestCase):
+    def _dn(self, name):
+        return SimpleNamespace(
+            doctype="Delivery Note", name=name, company="C1",
+            posting_date="2026-12-14", currency="YER", conversion_rate=1,
+        )
+
+    def _component(self):
+        return {
+            "attribution_id": "ID-FIXED",
+            "plan": "CP-A",
+            "plan_version": "CPV-A",
+            "plan_version_hash": "hA",
+            "rule": "R-FIXED",
+            "stack_group": "BASE",
+            "earning_event": "On Delivery",
+            "beneficiary_type": "Sales Person",
+            "contributors": [{"sales_person": "SP-1", "allocated_percentage": 100, "pool_code": "INTERNAL_SALES"}],
+        }
+
+    def test_fixed_per_invoice_not_repeated_across_two_delivery_notes(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        config = _frozen_config("CP-A", rules=[{"name": "R-FIXED", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "calculation_method": "Fixed Per Invoice", "fixed_amount": 70, "rate_percentage": 0, "basis": "Net Total"}])
+        state = {"slabs": [], "slab_method": "Progressive", "target_value": 0, "db_cumulative": 0, "running": [0.0], "fixed_applied": set(), "quantity_uom": None, "commission_currency": "YER", "commission_to_company_rate": 1.0}
+        inserts = []
+        item = SimpleNamespace(name="DNR-1", item_code="01111", item_group="Products", qty=1, rate=100, net_amount=100, grant_commission=1)
+        with patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_insert_entry", side_effect=lambda *a, **k: inserts.append((a, k))):
+            ce._execute_frozen_component(self._dn("DN-1"), item, self._component(), state, {}, None, fixed_key_base="SI-1", fixed_identity_doctype="Sales Invoice")
+            ce._execute_frozen_component(self._dn("DN-2"), item, self._component(), state, {}, None, fixed_key_base="SI-1", fixed_identity_doctype="Sales Invoice")
+        self.assertEqual(len(inserts), 1)
+        self.assertEqual(inserts[0][0][4], "Sales Person")
+
+    def test_two_invoices_each_earn_fixed_in_one_dn_run(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        config = _frozen_config("CP-A", rules=[{"name": "R-FIXED", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "calculation_method": "Fixed Per Invoice", "fixed_amount": 70, "rate_percentage": 0, "basis": "Net Total"}])
+        state = {"slabs": [], "slab_method": "Progressive", "target_value": 0, "db_cumulative": 0, "running": [0.0], "fixed_applied": set(), "quantity_uom": None, "commission_currency": "YER", "commission_to_company_rate": 1.0}
+        inserts = []
+        item = SimpleNamespace(name="DNR-1", item_code="01111", item_group="Products", qty=1, rate=100, net_amount=100, grant_commission=1)
+        with patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_insert_entry", side_effect=lambda *a, **k: inserts.append((a, k))):
+            ce._execute_frozen_component(self._dn("DN-1"), item, self._component(), state, {}, None, fixed_key_base="SI-1", fixed_identity_doctype="Sales Invoice")
+            ce._execute_frozen_component(self._dn("DN-1"), item, self._component(), state, {}, None, fixed_key_base="SI-2", fixed_identity_doctype="Sales Invoice")
+        self.assertEqual(len(inserts), 2)
+
+
+class TestPaymentEntryContextThreading(unittest.TestCase):
+    def test_payment_entry_passed_to_component_executor(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = SimpleNamespace(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[SimpleNamespace(name="ROW-1")])
+        snapshot = {"items": {"ROW-1": {"resolution_status": "Resolved", "components": [{"earning_event": "On Payment", "plan_version": "CPV-A"}]}}}
+        pe = SimpleNamespace(name="PE-1")
+        with patch.object(ce, "_execute_frozen_component") as execute:
+            ce._execute_frozen_components(doc, snapshot, {"On Payment"}, payment_entry=pe)
+        self.assertEqual(execute.call_args.kwargs.get("payment_entry"), pe)
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so
