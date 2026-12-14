@@ -77,7 +77,7 @@ doc_events = {
         "before_submit": [
             "sales_commission_management.sales_commission_management.payout.payroll_payment.reserve_salary_slip_commission_allocations",
         ],
-        "on_cancel": [
+        "before_cancel": [
             "sales_commission_management.sales_commission_management.payout.payroll_payment.release_salary_slip_commission_allocations",
         ],
     },

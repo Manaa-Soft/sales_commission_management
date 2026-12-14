@@ -360,7 +360,11 @@ def reserve_salary_slip_commission_allocations(doc, method=None):
 
 
 def release_salary_slip_commission_allocations(doc, method=None):
-    """Salary Slip on_cancel: release reservation only when no payout event exists."""
+    """Salary Slip before_cancel: block cancel after payout; release reservation otherwise.
+
+    Registered as before_cancel so the payout-exists guard prevents cancellation
+    (on_cancel is too late because docstatus is already set to cancelled).
+    """
     if not doc or not getattr(doc, "name", None):
         return
     alloc_names = frappe.get_all(
