@@ -1,5 +1,13 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 3e: legacy v6 invoice loop consolidated onto the shared calculation helper
+- `_compute_component_amounts()` gained a `payment_entry` parameter (threaded into target-metric calculation) and now also owns the slab-basis mismatch warning, so the legacy Sales Invoice loop has no calculation logic of its own.
+- The v6 loop builds one calculation state (slabs, slab method, target value, cumulative metric, running metric, fixed-per-invoice guard, quantity UOM, commission conversion) and calls the helper; results are unpacked into the existing downstream variables. Behavior is unchanged: fixed-per-invoice still applies once per rule per invoice, target running metric still advances once per item, and payment-time target calculation still receives the Payment Entry.
+- Tests/evidence (manaa-soft bench): commission_entry 22 OK, attribution consistency 3 OK, phase0 11 OK, commission_plan 46 OK, item_attribution 66 OK, dn_per_item 22 OK, payroll 25 OK. Rollback probe with real SI submits on the legacy path: 10% plan with two items produced two CEs of 100; Fixed-Per-Invoice plan with two items produced exactly one CE of 70; cleanup verified (0 plans/versions, flag restored).
+- The calculation logic now has a single implementation shared by the v6 invoice loop, Delivery Note processing and the item-level (v7) engine.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 3d: external Sales Partner components in v7
 - The item resolver now emits an independent `EXTERNAL_PARTNER` stack group when the invoice carries a Sales Partner, its rate is positive and the winning plan's beneficiary type allows external partners. The component freezes partner, rate, rate source and supplier mapping; the v7 snapshot also records invoice-level `sales_partner`/`commission_rate` for audit.
 - `_execute_frozen_component()` executes partner components (grant_commission respected, basis from the frozen rule, floor/cap, commission-currency conversion, supplier override, own attribution id/version/stack group) instead of the previous Stage-3a fail-closed guard.

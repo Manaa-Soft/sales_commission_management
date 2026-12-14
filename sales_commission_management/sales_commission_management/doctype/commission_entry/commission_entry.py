@@ -2258,8 +2258,9 @@ def _compute_component_amounts(
     cost_result=None,
     require_frozen_cost=False,
     fixed_key=None,
+    payment_entry=None,
 ):
-    """Shared per-item component calculation (DN + item-level attribution).
+    """Shared per-item component calculation (invoice, DN and v7 paths).
 
     ``state`` carries the plan-group calculation context (slabs, target
     value, cumulative metric, running metric, fixed-per-invoice set,
@@ -2289,6 +2290,7 @@ def _compute_component_amounts(
         require_frozen_cost=require_frozen_cost,
         allow_live_cost=not require_frozen_cost,
         cost_result=cost_result,
+        payment_entry=payment_entry,
     )
     # Target attainment advances once per originating item and plan-group
     # state, even when several stack groups of the same plan/version match the
@@ -2319,6 +2321,24 @@ def _compute_component_amounts(
             item_commission = flt(getattr(rule, "fixed_amount", 0))
             state["fixed_applied"].add(fixed_key)
     elif getattr(rule, "use_slabs", 0) and state["slabs"]:
+        _target_basis = _METRIC_TO_BASIS.get(getattr(plan, "target_metric", None))
+        _rule_basis = (
+            getattr(rule, "basis", None)
+            or getattr(rule, "calculation_basis", None)
+            or "Net Total"
+        )
+        if _target_basis and _rule_basis != _target_basis:
+            frappe.log_error(
+                "Commission Rule {0} uses basis '{1}' but Commission Plan "
+                "target metric '{2}' maps to basis '{3}'. Slab attainment "
+                "uses the target metric independently.".format(
+                    getattr(rule, "name", None) or getattr(rule, "rule_code", None),
+                    _rule_basis,
+                    getattr(plan, "target_metric", None),
+                    _target_basis,
+                ),
+                "Commission Slab Basis Mismatch",
+            )
         if state["target_value"] and state["target_value"] > 0:
             prev_att = (
                 (state["db_cumulative"] + state["running"][0]) / state["target_value"] * 100.0
@@ -3739,6 +3759,18 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         plan, doc.company, getattr(doc, "posting_date", None), payment_entry=payment_entry
     )
     _running_current_metric = [0.0]
+    # Shared calculation state for the component helper (slabs, target
+    # attainment, fixed-per-invoice guard, UOM and commission conversion).
+    _calc_state = {
+        "slabs": slabs,
+        "slab_method": slab_method,
+        "target_value": _target_value,
+        "db_cumulative": _db_cumulative_metric,
+        "running": _running_current_metric,
+        "fixed_applied": fixed_invoice_rules_applied,
+        "quantity_uom": _quantity_target_uom,
+        "commission_to_company_rate": commission_to_company_rate,
+    }
 
     # Pre-compute plan-level Sales Partner beneficiaries (used by the
     # independent external-partner pass below) so duplicate detection is
@@ -3804,127 +3836,30 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                     allow_live=not _require_frozen_cost,
                 )
                 _row_cost_cache[_row_cache_key] = _row_cost_result
-        basis_name, basis_company, basis_txn, source_qty, source_uom, _cost_result = _calculate_basis(
-            item,
-            rule,
+        _calc = _compute_component_amounts(
             doc,
-            target_uom=_quantity_target_uom,
-            cost_snapshot=_row_cost_snapshot,
-            require_frozen_cost=_require_frozen_cost,
-            allow_live_cost=not _require_frozen_cost,
-            cost_result=_row_cost_result,
-        )
-        if basis_company <= 0:
-            continue
-
-        _item_target_delta = _target_metric_current_delta(
+            item,
             plan,
-            item,
-            doc,
-            source_qty,
-            target_uom=_quantity_target_uom,
-            payment_entry=payment_entry,
+            rule,
+            _calc_state,
             cost_snapshot=_row_cost_snapshot,
+            cost_result=_row_cost_result,
             require_frozen_cost=_require_frozen_cost,
-            allow_live_cost=not _require_frozen_cost,
-            cost_result=_cost_result or _row_cost_result,
+            fixed_key=getattr(rule, "name", None),
+            payment_entry=payment_entry,
         )
-
-        calc_method = getattr(rule, "calculation_method", None) or "Percentage"
-        item_commission = 0.0
-
-        if calc_method == "Fixed Per Unit":
-            item_commission = flt(getattr(rule, "fixed_amount", 0)) * flt(item.qty)
-        elif calc_method == "Fixed Per Line":
-            item_commission = flt(getattr(rule, "fixed_amount", 0))
-        elif calc_method == "Fixed Per Invoice":
-            # Apply once per rule per invoice, regardless of item order.
-            if getattr(rule, "name", None) not in fixed_invoice_rules_applied:
-                item_commission = flt(getattr(rule, "fixed_amount", 0))
-                fixed_invoice_rules_applied.add(getattr(rule, "name", None))
-        elif getattr(rule, "use_slabs", 0) and slabs:
-            # Slab attainment must use the same monetary basis as the plan's
-            # target_metric to avoid mixing historical/current bases (Phase A.1).
-            _target_basis = _METRIC_TO_BASIS.get(getattr(plan, "target_metric", None))
-            _rule_basis = (
-                getattr(rule, "basis", None)
-                or getattr(rule, "calculation_basis", None)
-                or "Net Total"
-            )
-            if _target_basis and _rule_basis != _target_basis:
-                # Phase 2: target and commission basis are independent. Do not
-                # block generation; log for review instead.
-                frappe.log_error(
-                    "Commission Rule {0} uses basis '{1}' but Commission Plan "
-                    "target metric '{2}' maps to basis '{3}'. Slab attainment "
-                    "uses the target metric independently.".format(
-                        getattr(rule, "name", None)
-                        or getattr(rule, "rule_code", None),
-                        _rule_basis,
-                        getattr(plan, "target_metric", None),
-                        _target_basis,
-                    ),
-                    "Commission Slab Basis Mismatch",
-                )
-            if _target_value and _target_value > 0:
-                # Slab attainment uses the plan's target metric, independent of the
-                # Commission Rule basis. Commission amount still uses rule basis.
-                _current_delta = _item_target_delta
-                _prev_att = (
-                    (_db_cumulative_metric + _running_current_metric[0])
-                    / _target_value
-                    * 100.0
-                )
-                _after_att = (
-                    (_db_cumulative_metric + _running_current_metric[0] + _current_delta)
-                    / _target_value
-                    * 100.0
-                )
-            else:
-                _prev_att = 0.0
-                _after_att = 0.0
-            _prev_att_item = _prev_att
-            _after_att_item = _after_att
-            _selected_slab_rate_val = _selected_slab_rate(slabs, slab_method, _after_att)
-            item_commission = _calculate_slab_amount(
-                basis_company,
-                slabs,
-                slab_method,
-                attainment_pct=_after_att,
-                prev_attainment_pct=_prev_att,
-                target_value=_target_value,
-            )
-        else:
-            rate = flt(getattr(rule, "rate_percentage", 0))
-            if rate == 0 and not flt(getattr(rule, "fixed_amount", 0)):
-                if getattr(rule, "basis", None) in ("Net Total", "Gross Profit", "Net Profit"):
-                    continue
-            item_commission = basis_company * (rate / 100.0)
-            if flt(getattr(rule, "fixed_amount", 0)):
-                item_commission += flt(getattr(rule, "fixed_amount", 0)) * flt(item.qty)
-
-        _is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
-        # Preserve eligible quantity progress even when the commission earned on
-        # this item is zero (e.g. a slab whose first payable threshold has not
-        # yet been reached). Accumulate in-memory and persist a zero-value
-        # progress entry below so subsequent invoices see the advancement.
-        if item_commission <= 0 and not getattr(rule, "allow_negative_basis", 0):
-            if not _is_quantity_target:
-                continue
-            # progress-only: do not skip; persist a zero-commission entry.
-
-        # Do not apply floor/cap to progress-only (zero-commission) items.
-        if not (item_commission <= 0 and _is_quantity_target):
-            item_commission = _apply_floor_cap(item_commission, rule)
-
-        # Convert from company currency to the selected commission currency.
-        if commission_to_company_rate and commission_to_company_rate != 1.0:
-            item_commission = flt(item_commission) / commission_to_company_rate
-
-        # Accumulate this item's target-metric delta into the period's running
-        # metric so subsequent items see updated attainment. Metric is independent
-        # of commission rule basis.
-        _running_current_metric[0] += flt(_item_target_delta)
+        if not _calc:
+            continue
+        basis_name = _calc["basis_name"]
+        basis_company = _calc["basis_company"]
+        basis_txn = _calc["basis_txn"]
+        source_qty = _calc["source_qty"]
+        source_uom = _calc["source_uom"]
+        _cost_result = _calc["cost_result"]
+        item_commission = _calc["item_commission"]
+        _selected_slab_rate_val = _calc["selected_slab_rate"]
+        _prev_att_item = _calc["prev_att"]
+        _after_att_item = _calc["after_att"]
 
         for rep in contributors:
             split_share = (flt(rep.get("allocated_percentage", 0)) or 0) / 100.0
