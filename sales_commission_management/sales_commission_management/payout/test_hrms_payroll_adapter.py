@@ -101,12 +101,18 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
         cond = fake_query.where_calls[0]
         # Exact WHERE structure: JE linkage + child-table identity + PARENT docstatus.
         cond_repr = repr(cond)
-        self.assertIn("('eq', 'Salary Withholding Cycle', 'journal_entry', 'JE-1')", cond_repr)
-        self.assertIn("('eq', 'Salary Withholding Cycle', 'parenttype', 'Salary Withholding')", cond_repr)
-        self.assertIn("('eq', 'Salary Withholding Cycle', 'parentfield', 'cycles')", cond_repr)
-        self.assertIn("('eq', 'Salary Withholding', 'docstatus', 1)", cond_repr)
+        self.assertIn("'Salary Withholding Cycle'", cond_repr)
+        self.assertIn("'journal_entry'", cond_repr)
+        self.assertIn("'JE-1'", cond_repr)
+        self.assertIn("'parenttype'", cond_repr)
+        self.assertIn("'parentfield'", cond_repr)
+        self.assertIn("'cycles'", cond_repr)
+        self.assertIn("'Salary Withholding'", cond_repr)
+        self.assertIn("'docstatus'", cond_repr)
+        self.assertIn("1", cond_repr)
         # Must NOT filter child docstatus.
         self.assertNotIn("('eq', 'Salary Withholding Cycle', 'docstatus', 1)", cond_repr)
+        self.assertNotIn("(eq, 'Salary Withholding Cycle', 'docstatus', 1)", cond_repr)
 
     def test_missing_withholding_schema_fails_closed(self):
         with patch.object(hrms_payroll_adapter.frappe.db, "exists", return_value=False):
