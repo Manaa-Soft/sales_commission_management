@@ -2223,6 +2223,60 @@ def _dn_group_state(states, ctx, delivery_note):
     return state
 
 
+def _plans_matching_item_other_than(doc, winning_plan, item):
+    """Applicable plans (other than the winner) that have a rule for the item.
+
+    The legacy engine resolves one plan per document; an item that belongs to
+    another applicable plan would otherwise earn nothing silently.
+    """
+    plans = get_applicable_commission_plans(
+        getattr(doc, "customer", None),
+        getattr(doc, "customer_group", None),
+        getattr(doc, "territory", None),
+        getattr(doc, "company", None),
+        getattr(doc, "posting_date", None),
+    )
+    winning_name = getattr(winning_plan, "name", None)
+    others = []
+    for candidate in plans or []:
+        name = (
+            candidate.get("name")
+            if isinstance(candidate, dict)
+            else getattr(candidate, "name", None)
+        )
+        if not name or name == winning_name:
+            continue
+        # Always load the full plan: frappe._dict rows from get_all return
+        # None for missing attributes, so hasattr() cannot tell a full plan
+        # payload from a name-only row.
+        plan_doc = frappe.get_doc("Commission Plan", name)
+        if _match_rule(
+            plan_doc, getattr(item, "item_code", None), getattr(item, "item_group", None)
+        ):
+            others.append(name)
+    return others
+
+
+def _assert_item_not_owned_by_other_plan(doc, winning_plan, item):
+    """Fail closed instead of silently skipping a cross-plan item."""
+    other_plans = _plans_matching_item_other_than(doc, winning_plan, item)
+    if not other_plans:
+        return
+    frappe.throw(
+        _(
+            "{0} {1}: item {2} matches Commission Plan(s) {3}, but the document "
+            "resolved to {4}. Split the document or enable item-level "
+            "attribution; no commission was generated for this item."
+        ).format(
+            getattr(doc, "doctype", ""),
+            getattr(doc, "name", ""),
+            getattr(item, "item_code", None),
+            ", ".join(sorted(other_plans)),
+            getattr(winning_plan, "name", None),
+        )
+    )
+
+
 def _should_skip_item_for_rule(item, rule):
     """Shared per-item rule eligibility (invoice, DN and item-level paths).
 
@@ -3829,6 +3883,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         _after_att_item = 0.0
         rule = _match_rule(plan, item.item_code, item.item_group)
         if not rule:
+            # Never lose an item that belongs to another applicable plan.
+            _assert_item_not_owned_by_other_plan(doc, plan, item)
             continue
 
         # grant_commission check

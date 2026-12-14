@@ -1284,6 +1284,62 @@ class TestPOSV7(unittest.TestCase):
         self.assertEqual(execute.call_args.args[2]["attribution_id"], "ID-PAY")
 
 
+class TestLegacyCrossPlanGuard(unittest.TestCase):
+    def _doc(self):
+        return SimpleNamespace(
+            doctype="Sales Invoice", name="SI-1", company="C1",
+            customer="CUST-1", customer_group="G1", territory="T1",
+            posting_date="2026-12-14", items=[], sales_team=[],
+        )
+
+    def _item(self):
+        return SimpleNamespace(name="ROW-2", item_code="S-C-1", item_group="Products")
+
+    def test_detects_other_plan_matching_item(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._doc()
+        winning = SimpleNamespace(name="CP-A", rules=[])
+        other = SimpleNamespace(name="CP-B", rules=[SimpleNamespace(enabled=1, match_type="Item", item_code="S-C-1", priority=0)])
+        with patch.object(ce, "get_applicable_commission_plans", return_value=[{"name": "CP-A"}, {"name": "CP-B"}]), \
+             patch.object(ce.frappe, "get_doc", return_value=other):
+            found = ce._plans_matching_item_other_than(doc, winning, self._item())
+        self.assertEqual(found, ["CP-B"])
+
+    def test_ignores_plans_without_matching_rule(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._doc()
+        winning = SimpleNamespace(name="CP-A", rules=[])
+        other = SimpleNamespace(name="CP-B", rules=[SimpleNamespace(enabled=1, match_type="Item", item_code="OTHER", priority=0)])
+        with patch.object(ce, "get_applicable_commission_plans", return_value=[{"name": "CP-A"}, {"name": "CP-B"}]), \
+             patch.object(ce.frappe, "get_doc", return_value=other):
+            found = ce._plans_matching_item_other_than(doc, winning, self._item())
+        self.assertEqual(found, [])
+
+    def test_guard_throws_when_another_plan_owns_item(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_plans_matching_item_other_than", return_value=["CP-B"]):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                ce._assert_item_not_owned_by_other_plan(self._doc(), SimpleNamespace(name="CP-A"), self._item())
+        self.assertIn("CP-B", str(ctx.exception))
+
+    def test_guard_noop_when_no_other_plan(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_plans_matching_item_other_than", return_value=[]):
+            ce._assert_item_not_owned_by_other_plan(self._doc(), SimpleNamespace(name="CP-A"), self._item())
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so
