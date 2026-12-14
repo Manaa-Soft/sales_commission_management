@@ -42,11 +42,11 @@ class _FakeField:
 
 
 class _FakeDT:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, doctype):
+        self._doctype = doctype
 
     def __getattr__(self, item):
-        return _FakeField(self.name, item)
+        return _FakeField(self._doctype, item)
 
 
 class _FakeQuery:
