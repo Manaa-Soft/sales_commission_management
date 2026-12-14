@@ -1,5 +1,12 @@
 ﻿## 2026-12-14
 
+### Multi-plan stacking Stage 5b: real POS Invoice acceptance
+- Real POS Invoice submission verified on manaa-soft (rollback): with item attribution enabled, POS Invoice `ACC-PSINV-2026-00001` submitted through ERPNext's native POS-Invoice mode (the site is normally in Sales-Invoice mode; POS Settings was switched inside the rolled-back transaction only), the v7 snapshot was written, one Commission Entry (100 YER) was generated with attribution id and plan version, and POS collection eligibility ran. Cleanup verified (0 plans/versions, flags restored, 0 POS Invoices left).
+- The probe had to create a fresh POS Opening Entry for the Sanaa profile (the existing one was outdated) and run as the profile's applicable user; all changes rolled back.
+- Remaining Stage 4b: per-target denominators (target value/UOM/period independence) and per-component collection attribution; these change core attainment semantics and need a dedicated reviewed change.
+
+## 2026-12-14
+
 ### Multi-plan stacking Stage 4a: v7-aware target progress
 - Commission Target Progress Event gained `plan_version` (Link) and `attribution_id` (indexed Data) fields.
 - target_progress now handles v7 invoices without falling into the legacy loader: `_iter_invoice_target_events` branches on the v7 item snapshot and builds events per item component (each with its own frozen plan/version/attribution), while the v6 code path is unchanged. The per-target block was extracted into `_collect_target_events_for_attribution()` shared by both paths.
