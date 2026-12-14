@@ -50,6 +50,32 @@ def _resolve_salary_detail_row_for_additional_salary(doc, additional_salary_name
     return row
 
 
+def _resolve_je_payable_debit(row, *, company=None, company_currency=None) -> float:
+    """Resolve payable-side JE debit amount with strict currency safety.
+
+    Prefer base `debit`. Fallback to `debit_in_account_currency` only when the
+    account currency is explicitly the same as company currency.
+    """
+    _d = flt(getattr(row, "debit", 0))
+    if _d:
+        return _d
+    _d_acct = flt(getattr(row, "debit_in_account_currency", 0))
+    if not (_d_acct > 0):
+        return 0.0
+    _acct = getattr(row, "account", None)
+    _account_currency = (
+        frappe.get_cached_value("Account", _acct, "account_currency")
+        if _acct
+        else None
+    )
+    _company_currency = company_currency or (
+        frappe.get_cached_value("Company", company, "default_currency") if company else None
+    )
+    if _company_currency and _account_currency and _account_currency == _company_currency:
+        return _d_acct
+    return 0.0
+
+
 def _load_locked_salary_allocations(as_name, settlement_name):
     if not frappe.db.exists("DocType", "Commission Salary Allocation"):
         frappe.throw(
@@ -536,14 +562,7 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             for row in (getattr(doc, "accounts", None) or []):
                 if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
                     _acct = getattr(row, "account", None)
-                    _d = flt(getattr(row, "debit", 0))
-                    if not _d:
-                        # Defensive fallback for same-currency rows where base amount
-                        # was not populated (e.g. ignore_validate insert paths).
-                        _d_acct = flt(getattr(row, "debit_in_account_currency", 0))
-                        _ex = flt(getattr(row, "exchange_rate", 1) or 1)
-                        if _d_acct and _ex == 1:
-                            _d = _d_acct
+                    _d = _resolve_je_payable_debit(row, company=company, company_currency=company_currency)
                     _party = getattr(row, "party", None)
                     _party_type = getattr(row, "party_type", None)
                     # Fail closed: require matching payable account and positive debit.
