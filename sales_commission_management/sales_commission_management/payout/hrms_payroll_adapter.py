@@ -17,7 +17,17 @@ from frappe.utils import flt
 def _has_column(doctype: str, fieldname: str) -> bool:
     try:
         meta = frappe.get_meta(doctype)
-        return bool(meta and meta.has_field(fieldname))
+        if meta and meta.has_field(fieldname):
+            return True
+        # Child tables have implicit DB columns (parent/parenttype/parentfield)
+        # that may not be exposed as explicit DocField metadata by has_field().
+        if (
+            fieldname in {"parent", "parenttype", "parentfield"}
+            and meta
+            and getattr(meta, "istable", False)
+        ):
+            return bool(frappe.db.has_column(doctype, fieldname))
+        return False
     except Exception:
         return False
 

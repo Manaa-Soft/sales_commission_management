@@ -1,7 +1,14 @@
 ## 2026-12-14
 
+### P0 Step 2 lifecycle test blocker fix: child-table implicit column schema guard
+- Fixed payout/hrms_payroll_adapter._has_column() to accept implicit child-table DB columns (parent/parenttype/parentfield) when meta.has_field() does not expose them; prevents false fail-closed "missing parent field" on real HRMS v15 Salary Withholding Cycle during payroll bank-entry processing.
+- Real bench lifecycle test (manaa-soft, transaction rollback, no commit) passed: real Salary Slip submit reserved allocations to exact Salary Detail row; second slip (different Payroll Entry, same Additional Salary) blocked by allocation guard; real cancel released allocations; replacement slip re-reserved. JE payout/idempotency/cancel-after-payout not fully proven yet because JE submit hit this schema guard before fix (rerun pending after sync).
+
+## 2026-12-14
+
 ### P0 Step 2 correction 2: reserve allocations on Salary Slip submit + stricter reconciliation
-- Added Salary Slip.before_submit reservation hook (eserve_salary_slip_commission_allocations) and on_cancel release hook (blocked when Paid payout event exists).
+- Added Salary Slip.before_submit reservation hook (
+eserve_salary_slip_commission_allocations) and on_cancel release hook (blocked when Paid payout event exists).
 - Stage B now requires pre-reserved allocations at bank-entry processing (no late binding); validates slip/AS/settlement company+currency identity and exact component match.
 - Monetary comparisons use normalized currency-precision equality (no 1-unit tolerance); last-row check uses authoritative Additional Salary amount minus previous allocations.
 - Added focused allocation lifecycle tests (payout/test_payroll_salary_allocation.py) and settlement builder determinism test.
