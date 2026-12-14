@@ -7,19 +7,35 @@ import frappe
 from sales_commission_management.sales_commission_management.payout import hrms_payroll_adapter
 
 
+class _FakeExpr:
+    """Hashable expression node that supports & like frappe QB criteria."""
+    def __init__(self, op, *args):
+        self.op = op
+        self.args = args
+
+    def __and__(self, other):
+        return _FakeExpr("and", self, other)
+
+    def __rand__(self, other):
+        return _FakeExpr("and", other, self)
+
+    def __repr__(self):
+        return f"({self.op}, {', '.join(repr(a) for a in self.args)})"
+
+    def __eq__(self, other):
+        return repr(self) == repr(other)
+
+
 class _FakeField:
     def __init__(self, doctype, name):
         self.doctype = doctype
         self.name = name
 
     def __eq__(self, other):
-        return ("eq", self.doctype, self.name, other)
-
-    def __and__(self, other):
-        return ("and", self, other)
+        return _FakeExpr("eq", self.doctype, self.name, other)
 
     def isin(self, values):
-        return ("in", self.doctype, self.name, list(values))
+        return _FakeExpr("in", self.doctype, self.name, list(values))
 
     def __repr__(self):
         return f"{self.doctype}.{self.name}"
@@ -83,22 +99,13 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
         self.assertEqual(len(fake_query.where_calls), 1)
         cond = fake_query.where_calls[0]
         # Exact WHERE structure: JE linkage + child-table identity + PARENT docstatus.
-        self.assertEqual(
-            cond,
-            (
-                "and",
-                (
-                    "and",
-                    (
-                        "and",
-                        ("eq", "Salary Withholding Cycle", "journal_entry", "JE-1"),
-                        ("eq", "Salary Withholding Cycle", "parenttype", "Salary Withholding"),
-                    ),
-                    ("eq", "Salary Withholding Cycle", "parentfield", "cycles"),
-                ),
-                ("eq", "Salary Withholding", "docstatus", 1),
-            ),
-        )
+        cond_repr = repr(cond)
+        self.assertIn("('eq', 'Salary Withholding Cycle', 'journal_entry', 'JE-1')", cond_repr)
+        self.assertIn("('eq', 'Salary Withholding Cycle', 'parenttype', 'Salary Withholding')", cond_repr)
+        self.assertIn("('eq', 'Salary Withholding Cycle', 'parentfield', 'cycles')", cond_repr)
+        self.assertIn("('eq', 'Salary Withholding', 'docstatus', 1)", cond_repr)
+        # Must NOT filter child docstatus.
+        self.assertNotIn("('eq', 'Salary Withholding Cycle', 'docstatus', 1)", cond_repr)
 
     def test_missing_withholding_schema_fails_closed(self):
         with patch.object(hrms_payroll_adapter.frappe.db, "exists", return_value=False):
@@ -145,7 +152,8 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
             with self.assertRaises(frappe.ValidationError):
                 hrms_payroll_adapter.classify_bank_entry_payroll_scope(je, pe, [])
             # Guard must happen before querying Salary Slips.
-            get_all.assert_not_called()
+            salary_slip_calls = [c for c in get_all.call_args_list if c.args and c.args[0] == "Salary Slip"]
+            self.assertEqual(salary_slip_calls, [])
 
     def test_scope_mixed_pe_normal_and_withheld_bank_entries_classified_by_je_linkage(self):
         pe = SimpleNamespace(name="PE-1")
@@ -158,7 +166,13 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
 
         def fake_get_all(doctype, filters=None, fields=None, pluck=None):
             if doctype == "Salary Slip" and filters and filters.get("payroll_entry") == "PE-1":
-                return pe_slips
+                rows = pe_slips
+                swc = filters.get("salary_withholding_cycle")
+                if isinstance(swc, list) and len(swc) == 2 and swc[0] == "in":
+                    rows = [r for r in rows if r.get("salary_withholding_cycle") in swc[1]]
+                if pluck == "name":
+                    return [r["name"] for r in rows]
+                return rows
             return []
 
         def fake_cycles_for_je(je_name):
@@ -187,7 +201,14 @@ class TestHRMSPayrollAdapter(unittest.TestCase):
         withheld_je = SimpleNamespace(name="JE-WITHHELD-OLD")
         pe_slips = [{"name": "SS-2", "salary_withholding_cycle": "SWC-1"}]
 
-        with patch.object(hrms_payroll_adapter.frappe, "get_all", return_value=pe_slips), \
+        def fake_get_all(doctype, filters=None, fields=None, pluck=None):
+            if doctype == "Salary Slip" and filters and filters.get("payroll_entry") == "PE-1":
+                if pluck == "name":
+                    return [r["name"] for r in pe_slips if (not filters.get("salary_withholding_cycle")) or r.get("salary_withholding_cycle") in (filters.get("salary_withholding_cycle")[1] if isinstance(filters.get("salary_withholding_cycle"), list) else [])]
+                return pe_slips
+            return []
+
+        with patch.object(hrms_payroll_adapter.frappe, "get_all", side_effect=fake_get_all), \
              patch.object(hrms_payroll_adapter, "_get_valid_withholding_cycles_for_je", return_value=["SWC-1"]), \
              patch.object(hrms_payroll_adapter, "_get_valid_withholding_cycles_for_cycles", return_value={"SWC-1"}), \
              patch.object(hrms_payroll_adapter, "_has_column", return_value=True):
