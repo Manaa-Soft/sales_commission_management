@@ -5,6 +5,12 @@
 - Tests: new `tests/test_commission_settings_migration.py` 3 OK (fresh site without the table; table-backed migration with mappings and row removal; repeated run stable). The module is added to the CI matrix.
 - The previous v15/v16 CI run reached app installation for both frameworks - the Python matrix fix worked - and failed only here.
 
+## 2026-12-16
+
+### CI on fresh v15/v16 sites: Warehouse Type master missing
+- Both framework jobs now initialize and install the app (the migration fix worked), then fail in `payout.test_supplier_payment`: creating a Company fixture triggers ERPNext's default warehouse creation, which links `Warehouse Type: Transit`, absent on a fresh site. The app's `before_tests` hook now ensures it once per test run, so Company-creating tests are self-sufficient instead of depending on production masters.
+- Evidence: the failing module passes on manaa-soft; the fix is exercised by the next CI run on both framework versions.
+
 ## 2026-12-15
 
 ### CI matrix: supported Python versions

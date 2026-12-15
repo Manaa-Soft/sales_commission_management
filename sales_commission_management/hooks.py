@@ -130,3 +130,7 @@ after_install = [
     "sales_commission_management.patches.dedup_commission_collection_events.execute",
     "sales_commission_management.patches.set_commission_snapshot_required_from.execute",
 ]
+
+# Fresh CI sites lack ERPNext masters that Company creation links (Warehouse
+# Type "Transit"). Ensure them once per test run instead of per test module.
+before_tests = "sales_commission_management.tests.bootstrap.before_tests"
