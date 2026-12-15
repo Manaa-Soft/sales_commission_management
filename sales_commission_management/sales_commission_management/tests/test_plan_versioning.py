@@ -769,6 +769,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         versions = iter([None, {"name": "CPV-1"}])
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
@@ -802,6 +803,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
 
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", side_effect=fake_config), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-NEW") as freeze:
@@ -809,9 +811,44 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         freeze.assert_called_once_with(plan_doc, effective_from=plan_versioning.getdate("2026-01-01"))
         self.assertEqual(report["frozen"], ["CP-1"])
 
+    def test_preflight_refuses_to_backdate_live_config_to_historical_cutover(self):
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
+             patch.object(plan_versioning, "freeze_commission_plan_version") as freeze:
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                plan_versioning.ensure_active_plan_versions("2026-01-01")
+        freeze.assert_not_called()
+        self.assertIn("refusing to backdate", str(ctx.exception))
+
+    def test_preflight_is_idempotent_across_repeated_migrations(self):
+        state = {"version": None}
+
+        def resolve(*args):
+            return state["version"]
+
+        def freeze(*args, **kwargs):
+            state["version"] = {"name": "CPV-1"}
+            return "CPV-1"
+
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=resolve), \
+             patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
+             patch.object(plan_versioning, "freeze_commission_plan_version", side_effect=freeze) as freeze_mock:
+            first = plan_versioning.ensure_active_plan_versions("2026-01-01")
+            second = plan_versioning.ensure_active_plan_versions("2026-01-01")
+        self.assertEqual(freeze_mock.call_count, 1)
+        self.assertEqual(first["frozen"], ["CP-1"])
+        self.assertEqual(second["ready"], ["CP-1"])
+        self.assertEqual(second["frozen"], [])
+
     def test_preflight_reports_unfreezable_plan_and_aborts(self):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning, "freeze_commission_plan_version", side_effect=RuntimeError("cannot freeze")):
             with self.assertRaises(frappe.ValidationError) as ctx:

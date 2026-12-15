@@ -409,10 +409,13 @@ def ensure_active_plan_versions(cutover=None):
 
     Missing or stale versions are frozen with ``effective_from = cutover`` so
     the Plan Version boundary agrees with the attribution cutover instead of
-    the day the upgrade happens to run. Read-only for plans that are already
-    ready. Any plan that cannot be frozen is collected and the whole preflight
-    fails with one report, aborting migrate instead of leaving a site that
-    migrated but cannot process invoices.
+    the day the upgrade happens to run. A cutover in the past is never
+    backfilled silently: today's live configuration cannot be asserted to have
+    governed historical invoices, so those plans are reported as failed for
+    manual review. Read-only for plans that are already ready. Any plan that
+    cannot be frozen is collected and the whole preflight fails with one
+    report, aborting migrate instead of leaving a site that migrated but
+    cannot process invoices.
     """
     cutover = getdate(cutover) if cutover else get_snapshot_required_from()
     if not cutover:
@@ -431,6 +434,20 @@ def ensure_active_plan_versions(cutover=None):
                 except PlanVersionValidationError:
                     # Old-schema or corrupt version: supersede it at cutover.
                     pass
+            # Backdating today's live configuration to a historical boundary
+            # would claim it governed invoices it never governed. Only freeze
+            # automatically when the cutover is today; otherwise an operator
+            # must choose the date after review.
+            if cutover < getdate(nowdate()):
+                raise PlanVersionValidationError(
+                    _(
+                        "No current-schema version is effective at the historical "
+                        "cutover {0}; refusing to backdate the live plan "
+                        "configuration. Re-freeze the plan with an explicit "
+                        "effective date after review."
+                    ).format(cutover),
+                    status="MISSING",
+                )
             plan = frappe.get_doc("Commission Plan", plan_name)
             freeze_commission_plan_version(plan, effective_from=cutover)
             version = resolve_effective_plan_version(plan_name, cutover)
