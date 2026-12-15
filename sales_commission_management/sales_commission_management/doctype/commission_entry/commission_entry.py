@@ -2193,10 +2193,15 @@ def _build_dn_item_context(si_name, delivery_note):
     for _rep in reps_raw:
         _ctype = _rep_value(_rep, "contributor_type") or "Sales Person"
         if _ctype == "Sales Partner":
+            if not allow_external or not _rep_value(_rep, "sales_partner"):
+                continue
+            contributors.append(_rep)
             continue
-        if _ctype == "Sales Person" and not allow_internal:
+        if _ctype != "Sales Person":
             continue
-        if _ctype == "Sales Person" and _is_sales_person_group(_rep_value(_rep, "sales_person")):
+        if not allow_internal:
+            continue
+        if _is_sales_person_group(_rep_value(_rep, "sales_person")):
             frappe.logger("sales_commission_management").warning(
                 "Excluded group sales person '%s' from commission generation for %s",
                 _rep_value(_rep, "sales_person"),
@@ -2731,15 +2736,23 @@ def process_delivery_note_item(
         def _rep_get(fieldname, _rep=rep):
             return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
 
+        _ctype = _rep_get("contributor_type") or "Sales Person"
+        if _ctype == "Sales Partner":
+            if not ctx["allow_external"]:
+                continue
+            beneficiary_type = "Sales Partner"
+            beneficiary = _rep_get("sales_partner")
+        else:
+            if not ctx["allow_internal"]:
+                continue
+            beneficiary_type = "Sales Person"
+            beneficiary = _rep_get("sales_person")
         split_share = (flt(_rep_get("allocated_percentage") or 0)) / 100.0
         if split_share <= 0:
-            continue
-        if not ctx["allow_internal"]:
             continue
         rep_commission = item_commission * split_share
         if rep_commission <= 0 and not _is_quantity_target:
             continue
-        beneficiary = _rep_get("sales_person")
         if not beneficiary:
             continue
         _insert_entry(
@@ -2747,9 +2760,10 @@ def process_delivery_note_item(
             plan,
             rule,
             dn_item,
-            "Sales Person",
+            beneficiary_type,
             beneficiary,
-            _rep_get("pool_code") or "INTERNAL_SALES",
+            _rep_get("pool_code")
+            or ("EXTERNAL_PARTNER" if _ctype == "Sales Partner" else "INTERNAL_SALES"),
             basis_name,
             basis_company,
             basis_txn,
@@ -3397,15 +3411,37 @@ def _execute_frozen_component(
     if not calc:
         return
     is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
+    _plan_beneficiary_type = getattr(plan, "beneficiary_type", "Sales Person") or "Sales Person"
+    _allow_internal = _plan_beneficiary_type in ("Sales Person", "Both")
+    _allow_external = _plan_beneficiary_type in ("Sales Partner", "Both")
     for rep in component.get("contributors") or []:
-        split_share = flt(getattr(rep, "allocated_percentage", 0) if not isinstance(rep, dict) else rep.get("allocated_percentage")) / 100.0
+        def _rep_get(fieldname, _rep=rep):
+            return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
+
+        _ctype = _rep_get("contributor_type") or "Sales Person"
+        if _ctype == "Sales Partner":
+            if not _allow_external:
+                continue
+            beneficiary_type = "Sales Partner"
+            beneficiary = _rep_get("sales_partner")
+        elif _ctype == "Sales Person":
+            if not _allow_internal:
+                continue
+            beneficiary_type = "Sales Person"
+            beneficiary = _rep_get("sales_person")
+        else:
+            frappe.throw(
+                _("Frozen contributor in component {0} has invalid Contributor Type {1}.").format(
+                    component.get("attribution_id"), _ctype
+                )
+            )
+        split_share = flt(_rep_get("allocated_percentage") or 0) / 100.0
         if split_share <= 0:
             continue
         rep_commission = flt(calc["item_commission"]) * split_share
         if rep_commission <= 0 and not is_quantity_target:
             continue
-        rep_sales_person = rep.get("sales_person") if isinstance(rep, dict) else getattr(rep, "sales_person", None)
-        if not rep_sales_person:
+        if not beneficiary:
             continue
         _fixed_identity = None
         if fixed_key is not None:
@@ -3419,9 +3455,10 @@ def _execute_frozen_component(
             plan,
             rule,
             item,
-            "Sales Person",
-            rep_sales_person,
-            (rep.get("pool_code") if isinstance(rep, dict) else getattr(rep, "pool_code", None)) or "INTERNAL_SALES",
+            beneficiary_type,
+            beneficiary,
+            _rep_get("pool_code")
+            or ("EXTERNAL_PARTNER" if _ctype == "Sales Partner" else "INTERNAL_SALES"),
             calc["basis_name"],
             calc["basis_company"],
             calc["basis_txn"],
@@ -3437,8 +3474,8 @@ def _execute_frozen_component(
             selected_slab_rate=calc["selected_slab_rate"],
             attainment_before_pct=calc["prev_att"],
             attainment_after_pct=calc["after_att"],
-            employee_override=(rep.get("employee") if isinstance(rep, dict) else getattr(rep, "employee", None)),
-            employee_override_present=True,
+            employee_override=_rep_get("employee"),
+            employee_override_present=_ctype == "Sales Person",
             cost_snapshot=cost_snapshot,
             cost_result=calc.get("cost_result"),
             event_identity=_fixed_identity,
@@ -3748,23 +3785,26 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     if contributor_source == "Plan Contributors":
         for pc in (getattr(plan, "contributors", None) or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
-            # External Sales Partners are sourced exclusively from the Sales
-            # Invoice (invoice_partner), never from Plan Contributors. Skip any
-            # Sales Partner contributor rows (legacy data) so they cannot become
-            # commission beneficiaries here.
-            if _pc_type == "Sales Partner":
-                continue
             # Respect Beneficiary Type: drop contributors of excluded pools.
-            if _pc_type == "Sales Person" and not _allow_internal:
+            if _pc_type == "Sales Partner":
+                if not _allow_external:
+                    continue
+            elif _pc_type == "Sales Person":
+                if not _allow_internal:
+                    continue
+            else:
                 continue
+            _pool = getattr(pc, "pool_code", None) or "INTERNAL_SALES"
+            if _pc_type == "Sales Partner" and _pool == "INTERNAL_SALES":
+                _pool = "EXTERNAL_PARTNER"
             contributors.append(
                 {
-                    "sales_person": getattr(pc, "sales_person", None),
-                    "sales_partner": None,
-                    "contributor_type": "Sales Person",
+                    "sales_person": getattr(pc, "sales_person", None) if _pc_type == "Sales Person" else None,
+                    "sales_partner": getattr(pc, "sales_partner", None) if _pc_type == "Sales Partner" else None,
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "commission_rate": flt(getattr(pc, "commission_rate", 0)),
-                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "pool_code": _pool,
                     "_from_plan": True,
                 }
             )
@@ -3809,12 +3849,6 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         contributor_source = _snapshot.get("contributor_source") or contributor_source
         if _snapshot.get("contributors") is not None and not _ambiguous_legacy:
             contributors = list(_snapshot.get("contributors") or [])
-        # External Sales Partners are sourced exclusively from invoice_partner,
-        # never from the contributor list: drop any Sales Partner rows (legacy).
-        contributors = [
-            _rep for _rep in contributors
-            if (_rep.get("contributor_type") if isinstance(_rep, dict) else getattr(_rep, "contributor_type", "Sales Person")) != "Sales Partner"
-        ]
         # F-31/F-8: apply the frozen beneficiary-type gating to snapshot
         # contributors as well, so a frozen plan that only allows partners
         # does not generate internal entries (and vice versa).
@@ -3822,6 +3856,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         for _rep in contributors:
             _ct = _rep.get("contributor_type") or "Sales Person" if isinstance(_rep, dict) else (getattr(_rep, "contributor_type", "Sales Person") or "Sales Person")
             if _ct == "Sales Person" and not _allow_internal:
+                continue
+            if _ct == "Sales Partner" and not _allow_external:
                 continue
             _filtered.append(_rep)
         contributors = _filtered

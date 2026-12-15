@@ -316,6 +316,27 @@ class TestProcessDeliveryNoteRouting(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             self._run_dn(items, resolver, lambda v: _config("CP-A"))
 
+    def test_partner_plan_contributor_earns_in_legacy_dn_path(self):
+        configs = {"CPV-CP-A": _config("CP-A", rate=10.0, beneficiary_type="Both")}
+        snaps = {
+            "SI-1": _snapshot(
+                "CP-A",
+                contributors=[
+                    {"sales_person": "SP-1", "sales_partner": None, "contributor_type": "Sales Person", "allocated_percentage": 60, "pool_code": "INTERNAL_SALES", "employee": None},
+                    {"sales_person": None, "sales_partner": "PARTNER-1", "contributor_type": "Sales Partner", "allocated_percentage": 40, "pool_code": "EXTERNAL_PARTNER", "employee": None},
+                ],
+            )
+        }
+
+        def resolver(doctype, name, **kw):
+            return {"status": "VALID", "plan": "CP-A", "plan_version": "CPV-CP-A", "snapshot": snaps[name], "message": ""}
+
+        inserts = self._run_dn([_dn_item("DNR-1", "SI-1", "SIROW-1", amount=1000)], resolver, lambda v: configs[v])
+        self.assertEqual(
+            [(a[4], a[5], a[12]) for a, _ in inserts],
+            [("Sales Person", "SP-1", 60.0), ("Sales Partner", "PARTNER-1", 40.0)],
+        )
+
 
 class TestDeliveryNoteV7(unittest.TestCase):
     def _dn(self):

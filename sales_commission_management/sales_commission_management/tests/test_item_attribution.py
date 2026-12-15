@@ -403,6 +403,22 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
         self.assertEqual(comp["contributors"][0]["sales_person"], "SP-1")
         self.assertEqual(comp["contributors"][0]["employee"], "EMP-1")
 
+    def test_contributors_frozen_from_plan_keep_both_types(self):
+        versions, configs = self._plans()
+        configs["CPV-A"]["header"]["contributor_source"] = "Plan Contributors"
+        configs["CPV-A"]["contributors"] = [
+            {"contributor_type": "Sales Person", "sales_person": "SP-1", "split_percentage": 60},
+            {"contributor_type": "Sales Partner", "sales_partner": "PARTNER-1", "split_percentage": 40},
+        ]
+        with patch.object(ia.frappe, "get_cached_value", return_value="EMP-1"):
+            snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
+        reps = snap["items"]["ROW-1"]["components"][0]["contributors"]
+        self.assertEqual([r["contributor_type"] for r in reps], ["Sales Person", "Sales Partner"])
+        self.assertEqual([r["allocated_percentage"] for r in reps], [60, 40])
+        self.assertEqual(reps[1]["sales_partner"], "PARTNER-1")
+        self.assertIsNone(reps[1]["sales_person"])
+        self.assertTrue(ia.validate_item_attribution_snapshot(snap))
+
     def test_validation_rejects_tampered_component(self):
         versions, configs = self._plans()
         snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
@@ -1721,3 +1737,86 @@ class TestVersionStampPolicy(unittest.TestCase):
         plan_a = _plan("CP-A", rules=[_rule("RA")])
         with self.assertRaises(frappe.ValidationError):
             _resolve(_doc([("ROW-1", "01111", "Products")]), [plan_a], version=lambda p, d: None, cutover=None)
+
+
+class TestPlanContributorV7Execution(unittest.TestCase):
+    """Frozen Plan Contributors of both types must each earn their split."""
+
+    def _doc(self):
+        doc = _doc([("ROW-1", "01111", "Products")])
+        item = doc.items[0]
+        item.qty = 1
+        item.net_amount = 1000
+        item.base_net_amount = 1000
+        item.uom = "Nos"
+        item.rate = 1000
+        item.grant_commission = 1
+        doc.currency = "YER"
+        doc.conversion_rate = 1
+        return doc
+
+    def _component(self):
+        return {
+            "attribution_id": "ID-MIX",
+            "plan": "CP-A",
+            "plan_version": "CPV-A",
+            "plan_version_hash": "hA",
+            "rule": "R-1",
+            "stack_group": "BASE",
+            "earning_event": "On Invoice Submit",
+            "beneficiary_type": "Sales Person",
+            "contributors": [
+                {"sales_person": "SP-1", "sales_partner": None, "contributor_type": "Sales Person", "allocated_percentage": 60},
+                {"sales_person": None, "sales_partner": "PARTNER-1", "contributor_type": "Sales Partner", "allocated_percentage": 40},
+            ],
+        }
+
+    def _run(self, plan_beneficiary="Both"):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        doc = self._doc()
+        config = _frozen_config(
+            "CP-A",
+            rules=[{
+                "name": "R-1", "idx": 1, "enabled": 1, "match_type": "All Items",
+                "priority": 0, "rate_percentage": 10,
+                "calculation_method": "Percentage", "basis": "Net Total",
+            }],
+        )
+        config["header"]["beneficiary_type"] = plan_beneficiary
+        state = {
+            "slabs": [], "slab_method": "Progressive", "target_value": 0,
+            "db_cumulative": 0, "running": [0.0], "fixed_applied": set(),
+            "quantity_uom": None, "commission_currency": "YER",
+            "commission_to_company_rate": 1.0,
+        }
+        inserts = []
+
+        def fake_insert(*args, **kwargs):
+            inserts.append((args, kwargs))
+            return "CE"
+
+        with patch("sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config", return_value=config), \
+             patch.object(ce, "_company_currency", return_value="YER"), \
+             patch.object(ce, "_dn_group_state", return_value=state), \
+             patch.object(ce, "_insert_entry", side_effect=fake_insert):
+            ce._execute_frozen_component(doc, doc.items[0], self._component(), {}, {})
+        return inserts
+
+    def test_both_contributor_types_earn_their_split(self):
+        inserts = self._run()
+        earned = [(a[4], a[5], a[12], a[13]) for a, _ in inserts]
+        self.assertEqual(
+            earned,
+            [("Sales Person", "SP-1", 60.0, 0.6), ("Sales Partner", "PARTNER-1", 40.0, 0.4)],
+        )
+
+    def test_partner_contributor_gated_by_plan_beneficiary_type(self):
+        inserts = self._run(plan_beneficiary="Sales Person")
+        self.assertEqual([(a[4], a[5]) for a, _ in inserts], [("Sales Person", "SP-1")])
+
+    def test_person_contributor_gated_by_plan_beneficiary_type(self):
+        inserts = self._run(plan_beneficiary="Sales Partner")
+        self.assertEqual([(a[4], a[5]) for a, _ in inserts], [("Sales Partner", "PARTNER-1")])

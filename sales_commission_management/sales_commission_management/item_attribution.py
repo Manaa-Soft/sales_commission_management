@@ -481,14 +481,23 @@ def _freeze_contributors(doc, plan):
         return source, rows
     if source == "Plan Contributors":
         for pc in (_get(plan, "contributors") or []):
-            sp = _get(pc, "sales_person")
+            ctype = _get(pc, "contributor_type") or "Sales Person"
+            sp = _get(pc, "sales_person") if ctype == "Sales Person" else None
+            partner = _get(pc, "sales_partner") if ctype == "Sales Partner" else None
+            pool_code = _get(pc, "pool_code") or "INTERNAL_SALES"
+            if ctype == "Sales Partner" and pool_code == "INTERNAL_SALES":
+                # The child-table default is internal; a partner row must not
+                # inherit it silently.
+                pool_code = "EXTERNAL_PARTNER"
             rows.append(
                 {
                     "sales_person": sp,
+                    "sales_partner": partner,
                     "employee": _employee_for(sp),
                     "allocated_percentage": flt(_get(pc, "split_percentage", 100.0)),
-                    "pool_code": _get(pc, "pool_code") or "INTERNAL_SALES",
-                    "contributor_type": _get(pc, "contributor_type") or "Sales Person",
+                    "pool_code": pool_code,
+                    "contributor_type": ctype,
+                    "commission_rate": flt(_get(pc, "commission_rate")),
                 }
             )
     else:
@@ -497,10 +506,12 @@ def _freeze_contributors(doc, plan):
             rows.append(
                 {
                     "sales_person": sp,
+                    "sales_partner": None,
                     "employee": _employee_for(sp),
                     "allocated_percentage": flt(_get(st, "allocated_percentage", 0)),
                     "pool_code": "INTERNAL_SALES",
                     "contributor_type": "Sales Person",
+                    "commission_rate": 0.0,
                 }
             )
     return source, rows
@@ -897,9 +908,22 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
                     _("Item attribution contributors on row {0} must be a list.").format(row_name)
                 )
             for rep in contributors:
-                if not _get(rep, "sales_person"):
+                _ctype = _get(rep, "contributor_type") or "Sales Person"
+                if _ctype == "Sales Partner":
+                    if not _get(rep, "sales_partner"):
+                        frappe.throw(
+                            _("Item attribution Sales Partner contributor on row {0} is missing Sales Partner.").format(row_name)
+                        )
+                elif _ctype == "Sales Person":
+                    if not _get(rep, "sales_person"):
+                        frappe.throw(
+                            _("Item attribution contributor on row {0} is missing Sales Person.").format(row_name)
+                        )
+                else:
                     frappe.throw(
-                        _("Item attribution contributor on row {0} is missing Sales Person.").format(row_name)
+                        _("Item attribution contributor on row {0} has invalid Contributor Type {1}.").format(
+                            row_name, _ctype
+                        )
                     )
     return True
 
