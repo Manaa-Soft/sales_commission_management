@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 10: v7 is the default (feature checkbox removed)
+- Removed `Commission Settings.enable_item_attribution` (field, field order and UI checkbox). `_item_attribution_enabled()` now returns True when the setting is absent, so the item-level engine applies to new Sales/POS Invoices on/after the snapshot cutover without any operator switch.
+- The legacy v6 reader/executor is intentionally NOT deleted: historical v6 snapshots (and pre-cutover documents) can only be interpreted by it, and deleting it would make old invoices unpayable/unreturnable. It is now only reachable for those historical documents.
+- Verified on manaa-soft with the real invoice ACC-SINV-2026-00336: v7 snapshot with both item rows resolved to their own plans (Tialas F1 / Cadiar F1) and two Commission Entries (CE-2026-0132/0133) at payment.
+- Tests/evidence (manaa-soft bench): item attribution 99, commission_entry 22, dn per item 23, plan versioning 50, period 23, payroll 25 - all OK.
+- Remaining: remote v15/v16 CI and branch protection; report acceptance and the cross-company permission test; the legacy reader can only be retired after historical periods are archived/closed by explicit decision.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 9a: staging-style pilot (flag on, rolled back) + two real fixes
 - Pilot on manaa-soft with `enable_item_attribution` enabled inside a rolled-back transaction (site flag left OFF): one invoice with two items, a plan with two stack groups, a second plan winning BASE on one item, Sales Partner pool, two partial payments, payment reprocessing, a full return, and flag disabling. All 11 checks passed: only On Invoice Submit earned at submit (9% split 50/50 = 45+45); first partial payment executed On Payment components (25+25 SPECIALIST) and the partner pool (100); second payment and reprocessing created no duplicates (10 entries); item1 had components from two plans, item2 had one plan with BASE+SPECIALIST; return produced negative clawbacks per component; disabling the flag did not alter entries; cleanup verified (0 plans/versions, flag 0).
 - Real fix 1 (found by pilot): schema-6 configs predate the frozen `enabled` flag, so a disabled plan's old version could still block discovery. The live enabled flag is now used ONLY to skip a disabled plan (never to grant eligibility); an enabled plan with an old schema still fails closed. Regression test added.

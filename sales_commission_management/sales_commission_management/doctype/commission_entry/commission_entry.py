@@ -3102,16 +3102,21 @@ def handle_delivery_note_return(doc, method=None):
 
 
 def _item_attribution_enabled():
+    """True when the item-level engine is the default (current behavior).
+
+    The former feature flag was removed: v7 is the engine for new documents.
+    Legacy v6 snapshots keep their own reader for historical documents; this
+    function no longer gates them.
+    """
     try:
-        return bool(
-            cint(
-                frappe.db.get_single_value(
-                    "Commission Settings", "enable_item_attribution"
-                )
-            )
+        value = frappe.db.get_single_value(
+            "Commission Settings", "enable_item_attribution"
         )
     except Exception:
-        return False
+        return True
+    if value is None:
+        return True
+    return bool(cint(value))
 
 
 def _item_attribution_applies(doc):
