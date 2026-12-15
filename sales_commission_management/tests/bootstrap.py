@@ -1,10 +1,14 @@
-"""Test-environment bootstrap for fresh sites.
+"""Test-environment bootstrap for fresh test sites.
 
-A fresh bench site has only the masters that Frappe/ERPNext installation
-creates. Creating a Company triggers ERPNext's default warehouse creation,
-which links Warehouse Type "Transit"; when that master is absent the fixture
-fails with a LinkValidationError before any commission code runs. Ensure it
-once per test run (the hook is idempotent).
+Two version gaps are closed here, once per test run:
+
+- A fresh bench site has only the masters that Frappe/ERPNext installation
+  creates. Creating a Company triggers ERPNext's default warehouse creation,
+  which links Warehouse Type "Transit"; when that master is absent the fixture
+  fails with a LinkValidationError before any commission code runs.
+- Frappe v15 has no ``frappe.tests.IntegrationTestCase``/``UnitTestCase``
+  (they are v16+ names). The aliases are injected before test modules import
+  them, so modules stay version-agnostic.
 """
 
 import frappe
@@ -16,3 +20,23 @@ def before_tests():
             frappe.get_doc({"doctype": "Warehouse Type", "name": name}).insert(
                 ignore_permissions=True
             )
+    _install_test_case_aliases()
+
+
+def _install_test_case_aliases():
+    """Map v16+ test case names onto the v15 implementation.
+
+    Frappe v15 exposes ``FrappeTestCase`` from ``frappe.tests.utils``; many test
+    modules (here and in other apps) import ``IntegrationTestCase`` or
+    ``UnitTestCase`` from ``frappe.tests``. Injecting the aliases before module
+    import keeps those modules version-agnostic without editing each import.
+    """
+    import frappe.tests
+
+    try:
+        from frappe.tests.utils import FrappeTestCase
+    except ImportError:
+        return
+    for name in ("IntegrationTestCase", "UnitTestCase"):
+        if not hasattr(frappe.tests, name):
+            setattr(frappe.tests, name, FrappeTestCase)

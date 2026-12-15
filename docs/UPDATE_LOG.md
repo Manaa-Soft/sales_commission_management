@@ -9,6 +9,7 @@
 
 ### CI on fresh v15/v16 sites: Warehouse Type master missing
 - Both framework jobs now initialize and install the app (the migration fix worked), then fail in `payout.test_supplier_payment`: creating a Company fixture triggers ERPNext's default warehouse creation, which links `Warehouse Type: Transit`, absent on a fresh site. The app's `before_tests` hook now ensures it once per test run, so Company-creating tests are self-sufficient instead of depending on production masters.
+- The same hook aliases `frappe.tests.IntegrationTestCase`/`UnitTestCase` to `FrappeTestCase` on Frappe v15, where those v16+ names do not exist and several test modules import them directly.
 - Evidence: the failing module passes on manaa-soft; the fix is exercised by the next CI run on both framework versions.
 
 ## 2026-12-15
