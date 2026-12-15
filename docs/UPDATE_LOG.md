@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Full-suite discovery run: 688 tests green
+- The complete app suite under normal discovery on the manaa-soft bench (v17 develop): 3 unit + 323 integration + 362 unspecified-category tests, all OK.
+- Two failures from the first discovery run were investigated, not waved away: one was a source-inspection test reading commission_entry.py while the checkout was being edited mid-run (passes alone and after a stable re-run), the other was two test modules leaking a monkeypatched `_target_config_hash` into later modules (fixed with module-scoped patchers).
+- This is v17 develop only; the v15/v16 matrix remains pending.
+
+## 2026-12-15
+
 ### Review follow-up round 2: attribution external branch, partner dedup, preflight edge cases
 - `_execute_frozen_component` no longer treats every Sales-Partner plan component as the external partner pool: the external branch requires the reserved EXTERNAL_PARTNER stack group, so plan components whose header is Sales Partner still reach their contributors.
 - `resolve_item_components` deduplicates the invoice-level external partner component against Sales Partner plan contributors: the same partner is paid once and the contributor entry wins, matching the Delivery Note and legacy behavior.
