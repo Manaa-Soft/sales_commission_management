@@ -22,8 +22,15 @@ from sales_commission_management.sales_commission_management import target_progr
 
 class TestInvoiceHookInsertsProgressEvent(_BaseTestCase):
     def _first(self, doctype, **filters):
+        # Deterministic choice, not a dedicated fixture: the test only needs a
+        # valid reference for links, and a stable order keeps runs reproducible
+        # on a populated site. A site without the records skips explicitly.
         names = frappe.get_all(
-            doctype, filters=filters or None, limit=1, pluck="name"
+            doctype,
+            filters=filters or None,
+            limit=1,
+            pluck="name",
+            order_by="name asc",
         )
         if not names:
             self.skipTest(

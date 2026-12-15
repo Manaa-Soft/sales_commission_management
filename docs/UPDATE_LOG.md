@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Final review-position follow-up: deterministic hook selection + partner policy
+- The hook test now selects its site references deterministically (`order_by name asc`) and skips explicitly when they are absent; a dedicated fixture remains a test-quality follow-up, not a production defect.
+- `docs/partner-contributor-compensation-policy.md` records the four-part policy: the v7 pool model is authoritative, legacy behavior is frozen, historical entries are never recalculated with the new model, and v7 cannot pay the same partner twice.
+- Evidence (manaa-soft bench): test_target_progress_hook 1 OK.
+
+## 2026-12-15
+
 ### Full-suite discovery run: 688 tests green
 - The complete app suite under normal discovery on the manaa-soft bench (v17 develop): 3 unit + 323 integration + 362 unspecified-category tests, all OK.
 - Two failures from the first discovery run were investigated, not waved away: one was a source-inspection test reading commission_entry.py while the checkout was being edited mid-run (passes alone and after a stable re-run), the other was two test modules leaking a monkeypatched `_target_config_hash` into later modules (fixed with module-scoped patchers).
