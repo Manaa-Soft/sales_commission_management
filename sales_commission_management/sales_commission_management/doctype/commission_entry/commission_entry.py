@@ -6272,6 +6272,29 @@ def _get_allocated_amount_in_transaction_currency_safe(
     return flt(allocated_amount / exchange_rate, 6)
 
 
+def _get_commission_entries_for_invoice(rdt, invoice, fields):
+    """Return submitted Commission Entries belonging to one invoice.
+
+    Unions the modern source fields with the legacy ``sales_invoice`` link
+    using two explicit queries. ``or_filters`` is deliberately not used: on
+    supported Frappe versions it can be ignored, which silently widened the
+    query to every submitted entry and attached collection events from one
+    payment to unrelated invoices' entries.
+    """
+    by_name = {}
+    if rdt == "Sales Invoice":
+        queries = [
+            {"docstatus": 1, "sales_invoice": invoice},
+            {"docstatus": 1, "source_doctype": rdt, "source_name": invoice},
+        ]
+    else:
+        queries = [{"docstatus": 1, "source_doctype": rdt, "source_name": invoice}]
+    for query in queries:
+        for row in frappe.get_all("Commission Entry", filters=query, fields=fields):
+            by_name.setdefault(row.get("name"), row)
+    return list(by_name.values())
+
+
 def update_commission_payment_status(
     payment_entry, method=None, extra_invoices=None, emit_collection_events=True,
     cumulative_cutoff_entry=None
@@ -6523,16 +6546,10 @@ def update_commission_payment_status(
                     is_reversal=1 if is_cancel else 0,
                 )
 
-        if rdt == "Sales Invoice":
-            _entry_filters = {"docstatus": 1}
-            _or_filters = [
-                {"sales_invoice": invoice},
-                {"source_doctype": rdt, "source_name": invoice},
-            ]
-        else:
-            _entry_filters = {"source_doctype": rdt, "source_name": invoice, "docstatus": 1}
-            _or_filters = None
-        _get_all_kwargs = {"filters": _entry_filters, "fields": [
+        entries = _get_commission_entries_for_invoice(
+            rdt,
+            invoice,
+            [
                 "name",
                 "earned_commission",
                 "collection_eligible_amount",
@@ -6544,10 +6561,8 @@ def update_commission_payment_status(
                 "settlement_status",
                 "commission_currency",
                 "company_currency",
-            ]}
-        if _or_filters:
-            _get_all_kwargs["or_filters"] = _or_filters
-        entries = frappe.get_all("Commission Entry", **_get_all_kwargs)
+            ],
+        )
 
         # Also include Delivery Note commission entries linked to this invoice.
         if rdt == "Sales Invoice":
