@@ -1,7 +1,7 @@
 {
-  "add_total_row": 0,
+  "add_total_row": 1,
   "columns": [],
-  "creation": "2026-01-01 00:00:00.000000",
+  "creation": "2026-12-15 00:00:00.000000",
   "disabled": 0,
   "docstatus": 0,
   "doctype": "Report",
@@ -11,26 +11,25 @@
       "fieldtype": "Link",
       "label": "Company",
       "options": "Company",
-      "reqd": 0
+      "reqd": 1
     },
     {
-      "fieldname": "from_date",
+      "fieldname": "as_on_date",
       "fieldtype": "Date",
-      "label": "From Date",
-      "reqd": 0
+      "label": "As On Date",
+      "default": "Today"
     },
     {
-      "fieldname": "to_date",
-      "fieldtype": "Date",
-      "label": "To Date",
-      "reqd": 0
-    },
-    {
-      "fieldname": "sales_person",
+      "fieldname": "plan",
       "fieldtype": "Link",
-      "label": "Sales Person",
-      "options": "Sales Person",
-      "reqd": 0
+      "label": "Commission Plan",
+      "options": "Commission Plan"
+    },
+    {
+      "fieldname": "beneficiary_type",
+      "fieldtype": "Select",
+      "label": "Beneficiary Type",
+      "options": "\nSales Person\nSales Partner"
     }
   ],
   "idx": 0,
@@ -51,11 +50,7 @@
     },
     {
       "role": "Accounts Manager"
-    },
-    {
-      "role": "Sales Manager"
     }
   ],
-  "timeout": 0,
-  "default_print_format": "Commission Payable Aging"
+  "timeout": 0
 }

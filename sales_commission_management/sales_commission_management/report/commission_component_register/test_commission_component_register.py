@@ -82,6 +82,15 @@ class TestCommissionComponentRegister(IntegrationTestCase):
         columns = report.get_columns()
         self.assertTrue(any(c["fieldname"] == "docstatus" for c in columns))
 
+    def test_docstatus_is_labelled(self):
+        with patch.object(
+            report.frappe,
+            "get_list",
+            return_value=[{"name": "CE-1", "docstatus": 1}, {"name": "CE-2", "docstatus": 0}],
+        ):
+            rows = report.get_data({"company": "C1"})
+        self.assertEqual([r["docstatus"] for r in rows], ["Submitted", "Draft"])
+
     def test_company_user_permission_is_applied_by_get_list(self):
         # Real permission path: a User Permission on Company must be honoured
         # by get_list. The exclusion of a *second* company needs a second

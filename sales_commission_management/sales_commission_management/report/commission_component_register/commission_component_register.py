@@ -94,8 +94,11 @@ def get_columns():
         # Draft and Submitted rows are both listed by design; the document
         # status must be visible so a draft is never mistaken for a finalized
         # financial entry.
-        {"fieldname": "docstatus", "label": _("DocStatus"), "fieldtype": "Int", "width": 80},
+        {"fieldname": "docstatus", "label": _("DocStatus"), "fieldtype": "Data", "width": 90},
     ]
+
+
+_DOCSTATUS_LABELS = {0: "Draft", 1: "Submitted", 2: "Cancelled"}
 
 
 def get_data(filters):
@@ -103,7 +106,7 @@ def get_data(filters):
     # get_list (not get_all) so Frappe applies document and User Permission
     # checks: the report exposes financial data and must not leak entries of a
     # company the session user cannot access.
-    return frappe.get_list(
+    rows = frappe.get_list(
         "Commission Entry",
         filters=query,
         fields=_FIELDS,
@@ -112,6 +115,15 @@ def get_data(filters):
         # register complete instead of silently truncating it.
         limit_page_length=0,
     )
+    out = []
+    for row in rows or []:
+        row = dict(row)
+        if "docstatus" in row and row["docstatus"] is not None:
+            row["docstatus"] = _DOCSTATUS_LABELS.get(
+                int(row["docstatus"]), str(row["docstatus"])
+            )
+        out.append(row)
+    return out
 
 
 def execute(filters=None):

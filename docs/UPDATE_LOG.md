@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 8b: Commission Payable Aging + readable register status
+- New Script Report `Commission Payable Aging` (roles System Manager/Commission Manager/Accounts Manager): ages submitted Commission Entries with positive outstanding amounts as of a date, grouped by beneficiary (Sales Person/Partner), plan and commission currency, with Current / 1-30 / 31-60 / 61-90 / Over 90 buckets, total outstanding and entry count. Filters: company (required), as-on date (default today), plan, beneficiary type. Uses permission-aware `frappe.get_list` with `limit_page_length=0`; drafts are excluded (not payables) and cancelled entries too. Pure aggregation (`aggregate_aging`, `_aging_bucket`) is unit-tested; missing posting dates fail closed.
+- Register usability: DocStatus is now shown as Draft/Submitted instead of raw 0/1.
+- Tests/evidence (manaa-soft bench): payable aging 7 OK (company required, invalid date, bucket boundaries, grouped bucket sums, missing posting date, permission-aware unlimited query with docstatus=1 and outstanding>0, execute columns); component register 9 OK. Live read-only run on manaa-soft: 11 columns, 5 beneficiary/plan groups with real outstanding balances. Both report test modules are in the v15/v16 CI matrix.
+- Remaining Stage 8: Collection Attribution Register and GL/Component Reconciliation; remote v15/v16 CI; branch protection. Production flag stays off. Scalability note: the register/aging queries are intentionally unlimited; a mandatory date range or prepared report is the future option as volumes grow.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 8a.2: complete register pagination + visible docstatus
 - `frappe.get_list` is called with `limit_page_length=0`: get_list paginates by default while the previous get_all did not, so the permission fix would otherwise silently truncate the register.
 - The register now shows a DocStatus column. Draft and Submitted rows remain listed by design (operational register), but a draft can no longer be mistaken for a finalized financial entry; cancelled entries stay excluded.
