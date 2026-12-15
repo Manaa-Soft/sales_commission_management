@@ -8,10 +8,12 @@
 
 1. **Idempotency** — if `Commission Entry` records already exist for the invoice (not cancelled), skip.
 2. **Returns** — if `doc.is_return` is set, route to `handle_return_invoice` (proportional clawback).
-3. **Resolve plan** — `_resolve_plan(customer, customer_group, territory, company, posting_date)`:
-   - Enabled plans for the company whose `valid_from`/`valid_to` bracket the posting date.
-   - Scope match: `Specific Customer` > `Customer Group` > `Territory` > `All`, then higher `priority`.
-   - None → no commission.
+3. **Resolve plan**:
+   - **New documents (default, item-level v7):** each item resolves independently against all applicable plans; one plan can win per stack group and different plans can serve different items. Frozen Plan Versions (schema 7) are the only source of rules, slabs, targets, currency and contributor source. See `docs/superpowers/specs/2026-12-14-item-attribution-design.md`.
+   - **Historical/pre-cutover documents (legacy):** `_resolve_plan(customer, customer_group, territory, company, posting_date)`:
+     - Enabled plans for the company whose `valid_from`/`valid_to` bracket the posting date.
+     - Scope match: `Specific Customer` > `Customer Group` > `Territory` > `All`, then higher `priority`.
+     - None → no commission.
 4. **Contributors** — prefer the plan's `contributors` (split %, pool code, type); otherwise fall back to `doc.sales_team` (Sales Persons). An external `doc.sales_partner` with `commission_rate` creates an additional `EXTERNAL_PARTNER` entry.
 5. **Per item**:
    - Skip if `item.grant_commission == 0` (when rule `exclude_if_grant_commission_zero` is set).

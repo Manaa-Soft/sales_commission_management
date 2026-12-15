@@ -69,14 +69,9 @@ sales_commission_management/
 2. Sales Invoice or POS Invoice is submitted.
 3. `generate_commission_entries(doc, method)` runs:
    - Native-overlap guard checks for overlapping HRMS commission payouts.
-    - Resolve applicable plan via `_resolve_plan(customer, customer_group, territory, company, posting_date)`.
-    - Read contributors from `doc.sales_team` plus `doc.sales_partner`.
-    - For each invoice item (skipping `grant_commission == 0`):
-      - Match a rule via `_match_rule(plan, item_code, item_group)`.
-     - Compute basis amount (Net Total / Gross Profit / Fixed Amount) in company currency.
-     - Compute commission amount (percentage / fixed per unit / fixed per line / slabs).
-     - Apply min/max caps.
-     - For each contributor: split by allocated percentage, insert + submit a `Commission Entry`.
+   - **New documents (default, v7):** each invoice item is resolved independently by `item_attribution.resolve_item_components` against every applicable Commission Plan. Plans compete inside a stack group (`BASE` for No Stacking, explicit `stack_group` otherwise); different groups earn together. The winning components are frozen on the invoice with their Plan Version, rule, contributors and earning event, then executed per component (On Invoice Submit at submit, On Payment at Payment Entry, On Delivery at Delivery Note, POS at submit). External Sales Partner commission is an independent `EXTERNAL_PARTNER` component.
+   - **Historical/pre-cutover documents:** the legacy single-plan resolver `_resolve_plan(customer, customer_group, territory, company, posting_date)` picks one plan, and `_match_rule(plan, item_code, item_group)` matches its rules. This path remains only to interpret old snapshots.
+   - Basis (Net Total / Gross Profit / Fixed Amount), commission (percentage / fixed per unit/line/invoice / slabs), floor/cap and currency conversion are shared by all paths via `_compute_component_amounts`. Each contributor gets its own `Commission Entry` carrying plan, Plan Version, stack group and attribution id.
 4. On cancellation, `reverse_commission_entries` creates negative (clawback) entries.
 5. On return invoice, `handle_return_invoice` creates proportional adjustments referencing the original invoice/entry.
 6. `Payment Entry` submit/cancel triggers `update_commission_payment_status`, which updates collection eligibility (`collection_eligible_amount`) — separate from actual payout (`settled_amount`).

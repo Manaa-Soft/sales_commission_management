@@ -102,6 +102,13 @@ POS wiring, return/period reconciliation, CE identity changes, reports and the
 v15/v16 matrix. Historical v6 invoices keep the old single-plan resolver; v7 is
 a separate cutover and is never backfilled.
 
+## Current status (2026-12-15)
+
+- v7 is the default for new Sales/POS Invoices: the `enable_item_attribution` setting was removed; only the posting-date snapshot cutover controls legacy routing.
+- Implemented stages: resolver + stacking (1), v7 snapshot and frozen versions (2), generation for On Invoice Submit / On Payment / On Delivery / POS (3), target progress and per-item collection identity (4a-4c), external partner pool and allocation (3d/4d), DN component reconciliation and v7 period close (7), mixed-plan acceptance.
+- The historical v6 reader/executor is intentionally retained for old snapshots; it is not reachable for new documents on/after the cutover.
+- Release gates still open: remote v15/v16 CI, branch protection, report acceptance.
+
 ## Decisions recorded
 
 - Item attribution is the foundation; all downstream processes will consume the
