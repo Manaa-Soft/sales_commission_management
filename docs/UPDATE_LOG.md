@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Target qualification basis: positive real-rule test + resolver docstring
+- Added a positive Matched test using a real All Items rule on a live plan (no `_match_rule`/resolver mock) and asserting the target event is created although no Commission Entry exists for the invoice - the On Payment timing case.
+- `_resolve_eligible_commission_rule` docstring now states that the v7 executor deliberately does not use it (it executes the frozen Plan Version component rather than re-resolving against the live plan).
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 26 OK. Remaining: v7 KPI attribution, full-month parity, target succession, remote CI.
+
+## 2026-12-15
+
 ### Target qualification basis correction: shared eligibility + normalized immutability
 - Matched qualification now uses the same eligibility definition as commission generation: new `_resolve_eligible_commission_rule(plan, item)` = rule match + `_should_skip_item_for_rule` (grant_commission exclusion, free-item inclusion). Target qualification no longer credits an item the generator would skip.
 - Immutability comparison normalizes empty vs the KPI default for `target_qualification_basis`, so a pre-upgrade blank row with existing progress events does not block saves of unrelated fields, while changing the basis to Matched still blocks.

@@ -2358,10 +2358,13 @@ def _assert_item_not_owned_by_other_plan(doc, winning_plan, item):
 
 
 def _resolve_eligible_commission_rule(plan, item):
-    """Rule matching + item-level eligibility: one definition of eligibility.
+    """Rule matching + item-level eligibility for a live plan.
 
-    Shared by commission generation and target qualification so the two can
-    never disagree (grant_commission exclusion, free-item inclusion, ...).
+    One definition of eligibility (grant_commission exclusion, free-item
+    inclusion, ...) shared by legacy generation paths and target
+    qualification. The v7 executor deliberately does NOT use this: it takes
+    the rule from the frozen Plan Version component instead of re-resolving
+    against the live plan.
     """
     rule = _match_rule(
         plan, getattr(item, "item_code", None), getattr(item, "item_group", None)

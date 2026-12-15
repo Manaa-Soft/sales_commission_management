@@ -481,3 +481,35 @@ class TestBlankBasisUnrelatedSave(unittest.TestCase):
         with patch("frappe.db.exists", return_value=True):
             with self.assertRaises(frappe.ValidationError):
                 Target._validate_immutable_after_progress_events(fake)
+
+
+class TestMatchedBasisWithRealRule(unittest.TestCase):
+    def test_matched_target_credits_before_any_commission_entry(self):
+        import frappe
+
+        doc = frappe._dict(
+            doctype="Sales Invoice",
+            name="SI-REAL",
+            items=[
+                SimpleNamespace(
+                    name="ROW-1", item_code="ITEM-A", item_group=None,
+                    grant_commission=1, rate=100, net_amount=100,
+                )
+            ],
+        )
+        # Real rule: no _match_rule / resolver mock. No Commission Entry exists.
+        plan = SimpleNamespace(
+            name="CP-A",
+            rules=[SimpleNamespace(name="R-1", enabled=1, match_type="All Items", priority=0)],
+        )
+        targets = [frappe._dict(name="T-MATCH", target_qualification_basis="Matched Commission Component")]
+        captured = []
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=None), \
+             patch.object(tp, "_load_plan_targets", return_value=(plan, targets)), \
+             patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
+             patch.object(tp, "_resolve_source_attribution", return_value={"sales_person_allocations": {}, "partner_info": None}), \
+             patch.object(tp, "_throw_if_ambiguous_attribution"), \
+             patch.object(tp, "_collect_target_events_for_attribution", side_effect=lambda *a, **k: captured.append([t.name for t in a[3]]) or []):
+            tp._iter_invoice_target_events(doc)
+        self.assertEqual(captured, [["T-MATCH"]])
+        self.assertEqual(frappe.db.count("Commission Entry", {"source_name": "SI-REAL"}), 0)
