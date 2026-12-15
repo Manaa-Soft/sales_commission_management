@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -329,3 +330,33 @@ class TestPartnerFallbackDoesNotCrossItems(unittest.TestCase):
              patch.object(tp, "insert_progress_event", side_effect=lambda p: p):
             tp.create_collection_target_progress_events_from_allocation("EV-1")
         self.assertEqual(captured.get("component_ids"), ["ATTR-A"])
+
+
+class TestCollectionPayloadComponentAudit(unittest.TestCase):
+    def test_calculation_snapshot_serializes_component_ids(self):
+        payload = tp._build_collection_progress_payload(
+            invoice=frappe._dict(
+                doctype="Sales Invoice", name="SI-1", company="Manaa-soft",
+                posting_date="2026-12-14", currency="YER",
+            ),
+            item=SimpleNamespace(
+                name="ROW-1", item_code="01111", uom="Nos", stock_uom="Nos",
+                qty=1, rate=1000, net_amount=1000,
+            ),
+            target=frappe._dict(
+                name="T-1", target_metric="Collected Net Sales",
+                beneficiary_type="Sales Person", sales_person="SP-1",
+                target_credit_method="Full Value", target_currency="YER", target_uom="Nos",
+            ),
+            plan_name="CP-A",
+            allocation_pct=100,
+            matched_sources=[{"sales_person": "SP-1"}],
+            allocation_event=frappe._dict(name="EV-1", event_key="EK", posting_date="2026-12-14"),
+            ratio_delta=0.5,
+            plan_version="CPV-A",
+            attribution_id="ATTR-BASE",
+            component_ids=["ATTR-BASE", "ATTR-SPECIALIST"],
+        )
+        snapshot = json.loads(payload["calculation_snapshot"])
+        self.assertEqual(snapshot["component_ids"], ["ATTR-BASE", "ATTR-SPECIALIST"])
+        self.assertEqual(payload["attribution_id"], "ATTR-BASE")
