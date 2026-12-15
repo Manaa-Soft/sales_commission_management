@@ -318,15 +318,18 @@ class TestProcessDeliveryNoteRouting(unittest.TestCase):
 
     def test_partner_plan_contributor_earns_in_legacy_dn_path(self):
         configs = {"CPV-CP-A": _config("CP-A", rate=10.0, beneficiary_type="Both")}
-        snaps = {
-            "SI-1": _snapshot(
-                "CP-A",
-                contributors=[
-                    {"sales_person": "SP-1", "sales_partner": None, "contributor_type": "Sales Person", "allocated_percentage": 60, "pool_code": "INTERNAL_SALES", "employee": None},
-                    {"sales_person": None, "sales_partner": "PARTNER-1", "contributor_type": "Sales Partner", "allocated_percentage": 40, "pool_code": "EXTERNAL_PARTNER", "employee": None},
-                ],
-            )
-        }
+        snap = _snapshot(
+            "CP-A",
+            contributors=[
+                {"sales_person": "SP-1", "sales_partner": None, "contributor_type": "Sales Person", "allocated_percentage": 60, "pool_code": "INTERNAL_SALES", "employee": None},
+                {"sales_person": None, "sales_partner": "PARTNER-1", "contributor_type": "Sales Partner", "allocated_percentage": 40, "pool_code": "EXTERNAL_PARTNER", "employee": None},
+            ],
+        )
+        # Same partner is also the invoice-level external partner: the
+        # contributor entry must win and the external pass must not duplicate it.
+        snap["invoice_partner"] = "PARTNER-1"
+        snap["invoice_partner_rate"] = 5
+        snaps = {"SI-1": snap}
 
         def resolver(doctype, name, **kw):
             return {"status": "VALID", "plan": "CP-A", "plan_version": "CPV-CP-A", "snapshot": snaps[name], "message": ""}

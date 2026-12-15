@@ -39,6 +39,7 @@ class TestInvoiceHookInsertsProgressEvent(_BaseTestCase):
                 "company": self.company,
                 "enabled": 1,
                 "applies_to": "All",
+                "earning_event": "On Payment",
                 "targets": [
                     {
                         "beneficiary_type": "Sales Person",

@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### P1 follow-up: migration semantics, compatibility and semgrep dispositions
+- `ensure_active_plan_versions` no longer backdates today's live plan configuration to a historical cutover: when a plan has no current-schema version effective at a cutover earlier than today, it is reported as failed for manual review instead of frozen. Repeated runs are idempotent (freeze once, then report ready).
+- The Delivery Note compatibility test now also makes the same Sales Partner the invoice-level external partner and proves the external pass does not duplicate the contributor entry (exactly two entries: Sales Person 60%, Sales Partner 40%).
+- The hook-level insertion test sets `earning_event = On Payment` explicitly on the plan (Matched target), and lives in a `test_*.py` module for normal discovery.
+- Semgrep dispositions for the five pre-existing findings are recorded in `docs/semgrep-dispositions.md`: the two SQL findings are trusted identifiers (one is a literal ternary), the three exception-format findings are accepted with a sanitized-message follow-up.
+- Tests/evidence (manaa-soft bench): plan_versioning 59 OK; dn_per_item 24 OK; target_progress_hook 1 OK.
+
+## 2026-12-15
+
 ### Target progress hook-level insertion test (real DB) + exchange-rate date fix
 - New `IntegrationTestCase` runs the actual `create_invoice_target_progress_events` hook with the real `insert_progress_event`, real plan/target loading and real credit calculation, against a real Sales Invoice reference (only the invoice-side snapshot/attribution/rule boundaries are mocked; the transaction is rolled back).
 - It found a real replay bug: `exchange_rate_date` was persisted as a Date but rebuilt from the raw posting-date string, so a second hook run for the same invoice raised an integrity conflict. The credit result now normalizes it with `getdate`; both the invoice and collection payload builders inherit the fix.
