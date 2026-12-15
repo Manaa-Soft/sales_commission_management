@@ -247,6 +247,7 @@ def _discover_frozen_candidates(
                 "config_hash",
                 "effective_from",
                 "effective_to",
+                "schema_version",
             ],
             order_by="effective_from desc, version_no desc",
         )
@@ -306,7 +307,9 @@ def _discover_frozen_candidates(
         if doc_date and valid_to and doc_date > getdate(valid_to):
             continue
         schema_version = _version_row_value(row, "schema_version")
-        if schema_version is not None and cint(schema_version) != PLAN_VERSION_CONFIG_SCHEMA_VERSION:
+        # Missing/NULL schema is rejected too: an applicable version must
+        # prove it was frozen under the current contract.
+        if cint(schema_version) != PLAN_VERSION_CONFIG_SCHEMA_VERSION:
             frappe.throw(
                 _(
                     "Commission Plan Version {0} uses config schema {1}; current "

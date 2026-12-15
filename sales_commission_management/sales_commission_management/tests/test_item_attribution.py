@@ -1510,6 +1510,60 @@ class TestTargetResolutionEdgeCases(unittest.TestCase):
             self.assertIsNone(ce._plan_quantity_target_uom(plan, item=item))
 
 
+class TestProductionDiscoverySchemaProjection(unittest.TestCase):
+    def _run(self, rows, configs):
+        rows = _fixed_versions(rows, configs)
+        doc = _doc([("ROW-1", "01111", "Products")], posting_date="2026-12-14")
+        captured = {}
+
+        def fake_get_all(doctype, **kwargs):
+            if doctype == "Commission Plan Version":
+                captured.update(kwargs)
+                return rows
+            return []
+
+        with patch.object(ia.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(ia, "get_plan_version_config", side_effect=lambda name, **kw: configs[name]), \
+             patch.object(ia.frappe, "get_cached_value", return_value=None):
+            return ia.resolve_item_components(
+                doc,
+                cutover_getter=lambda: "2026-12-01",
+                group_path_resolver=lambda g: ["All Item Groups", g],
+            ), captured
+
+    def _cfg(self, enabled=1, applies="All"):
+        return _frozen_config("CP-A", applies=applies, enabled=enabled)
+
+    def test_production_query_projects_schema_version(self):
+        _res, captured = self._run([_version("CPV-A", "CP-A", schema=7)], {"CPV-A": self._cfg()})
+        self.assertIn("schema_version", captured.get("fields") or [])
+
+    def test_applicable_schema6_rejected_in_production_discovery(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._run([_version("CPV-A", "CP-A", schema=6)], {"CPV-A": self._cfg()})
+
+    def test_applicable_missing_schema_rejected(self):
+        row = _version("CPV-A", "CP-A", schema=7)
+        row.schema_version = None
+        with self.assertRaises(frappe.ValidationError):
+            self._run([row], {"CPV-A": self._cfg()})
+
+    def test_disabled_schema6_plan_does_not_block(self):
+        res, _captured = self._run([_version("CPV-A", "CP-A", schema=6)], {"CPV-A": self._cfg(enabled=0)})
+        self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
+
+    def test_out_of_scope_schema6_plan_does_not_block(self):
+        res, _captured = self._run(
+            [_version("CPV-A", "CP-A", schema=6)],
+            {"CPV-A": self._cfg(applies="Specific Customer")},
+        )
+        self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
+
+    def test_applicable_schema7_resolves(self):
+        res, _captured = self._run([_version("CPV-A", "CP-A", schema=7)], {"CPV-A": self._cfg()})
+        self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "Resolved")
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so

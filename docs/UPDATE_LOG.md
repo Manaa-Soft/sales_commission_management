@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 5d: schema projection correction in frozen discovery
+- The production discovery query now selects `schema_version`, and the guard requires an exact match with `PLAN_VERSION_CONFIG_SCHEMA_VERSION`: a missing or NULL schema is rejected for an applicable plan instead of silently skipping validation. Applicability checks still run first, so disabled/out-of-scope/expired plans with old schemas do not block unrelated invoices.
+- Regression tests added at the production-query level: the requested field list must include `schema_version`; applicable schema-6 rejected; applicable missing schema rejected; disabled schema-6 skipped; out-of-scope schema-6 skipped; applicable schema-7 resolves.
+- Tests/evidence (manaa-soft bench): test_item_attribution 96 OK. Regressions: plan versioning 50, dn per item 23, period 23, target progress v7 4, commission entry 22, commission plan 46, payroll 25 - all OK.
+- Remaining: per-component collection attribution and partner allocation percentage (Stage 4b), Stage 8 reports, remote v15/v16 CI. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 5c: multi-plan POS regression + stale version discovery fix
 - Frozen-version discovery now checks applicability (company, enabled, customer scope, validity) BEFORE enforcing the current config schema: a stale schema-6 version of a disabled or out-of-scope plan no longer blocks unrelated invoices. Enabled, applicable plans with an old schema still fail closed with the re-freeze message.
 - Site maintenance (approved migration policy): Tialas F1 re-frozen to CPV-2026-0007 (schema 7) because newer schema-6 versions had been saved on 2026-12-15 by older code; Cadiar F1 is disabled and was therefore skipped (its historical versions stay untouched).
