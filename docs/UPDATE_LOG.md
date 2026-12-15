@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Target qualification lifecycle test: credit replay + return reversal
+- Continued the matched-basis lifecycle after 0f60e55: one Matched target now runs through the real payload builder with a real All Items rule for credit, deterministic replay, and linked-return reversal (the original credit event is read from the ledger).
+- Asserted: the qualified credit keeps its `target_config_hash` (basis included), replay produces the same `event_key` (idempotent identity), and the return produces a `Return Reversal` with `is_reversal=1`, `reverses_event` pointing at the original event, a negated credit (-100) and the same config hash.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 28 OK.
+
+## 2026-12-15
+
 ### Target qualification basis: positive real-rule test + resolver docstring
 - Added a positive Matched test using a real All Items rule on a live plan (no `_match_rule`/resolver mock) and asserting the target event is created although no Commission Entry exists for the invoice - the On Payment timing case.
 - `_resolve_eligible_commission_rule` docstring now states that the v7 executor deliberately does not use it (it executes the frozen Plan Version component rather than re-resolving against the live plan).

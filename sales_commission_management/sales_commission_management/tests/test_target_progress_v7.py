@@ -513,3 +513,142 @@ class TestMatchedBasisWithRealRule(unittest.TestCase):
             tp._iter_invoice_target_events(doc)
         self.assertEqual(captured, [["T-MATCH"]])
         self.assertEqual(frappe.db.count("Commission Entry", {"source_name": "SI-REAL"}), 0)
+
+
+class TestMatchedQualificationLifecycle(unittest.TestCase):
+    """One Matched-basis target across the lifecycle: credit, replay, return.
+
+    The real All Items rule, the real payload builder and the real credit
+    calculation run; only the plan/attribution/persistence boundaries are
+    patched. This continues the positive real-rule test: the qualified credit
+    must be stable across retries, and a linked return must reverse the same
+    target evidence instead of re-qualifying a new credit.
+    """
+
+    def _target(self):
+        return frappe._dict(
+            name="T-MATCH",
+            beneficiary_type="Sales Person",
+            sales_person="SP-1",
+            target_metric="Net Sales",
+            target_value=1000,
+            target_currency="YER",
+            period_type="Monthly",
+            target_credit_method="Full Value",
+            target_qualification_basis="Matched Commission Component",
+        )
+
+    def _plan(self):
+        return SimpleNamespace(
+            name="CP-A",
+            rules=[SimpleNamespace(name="R-1", enabled=1, match_type="All Items", priority=0)],
+        )
+
+    def _invoice(self):
+        return frappe._dict(
+            doctype="Sales Invoice",
+            name="SI-LIFE",
+            docstatus=1,
+            company="Manaa-soft",
+            currency="YER",
+            posting_date="2026-12-15",
+            items=[
+                SimpleNamespace(
+                    name="ROW-1", item_code="ITEM-A", item_group=None,
+                    grant_commission=1, rate=100, net_amount=100, qty=1, uom="Nos",
+                )
+            ],
+        )
+
+    def _return(self):
+        return frappe._dict(
+            doctype="Sales Invoice",
+            name="SI-RET",
+            docstatus=1,
+            is_return=1,
+            return_against="SI-LIFE",
+            company="Manaa-soft",
+            currency="YER",
+            posting_date="2026-12-15",
+            items=[
+                SimpleNamespace(
+                    name="ROW-RET", item_code="ITEM-A", item_group=None,
+                    grant_commission=1, rate=-100, net_amount=-100, qty=-1,
+                    uom="Nos", sales_invoice_item="ROW-1",
+                )
+            ],
+        )
+
+    def _run_credit(self, captured):
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=None), \
+             patch.object(tp, "_load_plan_targets", return_value=(self._plan(), [self._target()])), \
+             patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
+             patch.object(tp, "_resolve_source_attribution", return_value={"sales_person_allocations": {"SP-1": 100}, "partner_info": None}), \
+             patch.object(tp, "_throw_if_ambiguous_attribution"), \
+             patch.object(tp, "_company_currency", return_value="YER"), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_eligible_commission_rule", return_value=SimpleNamespace(name="R-1")), \
+             patch.object(tp, "insert_progress_event", side_effect=lambda p: captured.append(p) or p):
+            tp.create_invoice_target_progress_events(self._invoice())
+
+    def test_credit_is_qualified_and_replay_keeps_the_event_key(self):
+        captured = []
+        self._run_credit(captured)
+        self._run_credit(captured)
+        self.assertEqual(len(captured), 2)
+        credit = captured[0]
+        self.assertEqual(credit["credited_amount"], 100.0)
+        self.assertEqual(credit["company_currency_amount"], 100.0)
+        self.assertEqual(credit["is_reversal"], 0)
+        self.assertEqual(credit["event_type"], "Invoice Credit")
+        self.assertEqual(
+            credit["target_config_hash"], tp._target_config_hash(self._target())
+        )
+        # Retry-safe: the deterministic event key is the idempotency identity.
+        self.assertEqual(captured[1]["event_key"], credit["event_key"])
+
+    def test_return_reverses_the_same_matched_credit(self):
+        target = self._target()
+        original_event = frappe._dict(
+            name="EV-ORIG",
+            event_key="EK-ORIG",
+            commission_plan="CP-A",
+            commission_target_row_id="T-MATCH",
+            beneficiary_type="Sales Person",
+            sales_person="SP-1",
+            sales_partner=None,
+            beneficiary_allocation_pct=100,
+            target_credit_method="Full Value",
+            target_metric="Net Sales",
+            attribution_snapshot=json.dumps(
+                [{"sales_person": "SP-1", "allocated_percentage": 100}]
+            ),
+            target_config_hash=tp._target_config_hash(target),
+        )
+        original_doc = frappe._dict(
+            doctype="Sales Invoice", name="SI-LIFE",
+            items=[SimpleNamespace(name="ROW-1", item_code="ITEM-A", item_group=None)],
+        )
+
+        def fake_get_all(doctype, filters=None, **kwargs):
+            if (filters or {}).get("event_type") == "Correction":
+                return []
+            return [dict(original_event)]
+
+        captured = []
+        with patch.object(tp.frappe, "get_doc", return_value=original_doc), \
+             patch.object(tp.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(tp, "_load_plan_targets", return_value=(self._plan(), [target])), \
+             patch.object(tp, "_company_currency", return_value="YER"), \
+             patch.object(tp, "insert_progress_event", side_effect=lambda p: captured.append(p) or p):
+            tp.create_invoice_target_progress_events(self._return())
+
+        self.assertEqual(len(captured), 1)
+        reversal = captured[0]
+        self.assertEqual(reversal["event_type"], "Return Reversal")
+        self.assertEqual(reversal["is_reversal"], 1)
+        self.assertEqual(reversal["reverses_event"], "EV-ORIG")
+        self.assertEqual(reversal["credited_amount"], -100.0)
+        self.assertEqual(
+            reversal["target_config_hash"], tp._target_config_hash(target)
+        )
+        self.assertNotEqual(reversal["event_key"], "EK-ORIG")
