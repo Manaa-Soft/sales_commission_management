@@ -23,10 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Current framework metadata: Frappe v15 requires Python >=3.11,<3.15;
+          # Frappe v16 requires >=3.14,<3.15.
           - frappe_branch: version-15
-            python_version: "3.10"
-          - frappe_branch: version-16
             python_version: "3.11"
+          - frappe_branch: version-16
+            python_version: "3.14"
     services:
       mariadb:
         image: mariadb:10.6
@@ -104,6 +106,7 @@ jobs:
             sales_commission_management.sales_commission_management.tests.test_plan_versioning
             sales_commission_management.sales_commission_management.tests.test_item_attribution
             sales_commission_management.sales_commission_management.tests.test_target_progress_v7
+            sales_commission_management.sales_commission_management.tests.test_target_progress_hook
             sales_commission_management.sales_commission_management.tests.test_dn_per_item
             sales_commission_management.sales_commission_management.tests.test_period_reconciliation
             sales_commission_management.sales_commission_management.doctype.commission_plan.test_commission_plan

@@ -1,5 +1,11 @@
 ﻿## 2026-12-15
 
+### CI matrix: supported Python versions
+- Frappe v15 requires Python >=3.11,<3.15 (matrix had 3.10) and Frappe v16 requires >=3.14,<3.15 (matrix had 3.11); the workflow now pairs version-15 with 3.11 and version-16 with 3.14. The hook-level insertion test was added to the CI module list (it skips cleanly when the site lacks its fixtures).
+- The failed run is not app evidence: both jobs stopped during bench initialization, before ERPNext/HRMS or the app were installed.
+
+## 2026-12-15
+
 ### Final review-position follow-up: deterministic hook selection + partner policy
 - The hook test now selects its site references deterministically (`order_by name asc`) and skips explicitly when they are absent; a dedicated fixture remains a test-quality follow-up, not a production defect.
 - `docs/partner-contributor-compensation-policy.md` records the four-part policy: the v7 pool model is authoritative, legacy behavior is frozen, historical entries are never recalculated with the new model, and v7 cannot pay the same partner twice.
