@@ -264,22 +264,11 @@ def _discover_frozen_candidates(
         effective_to = _version_row_value(row, "effective_to")
         if doc_date and effective_to and getdate(effective_to) < doc_date:
             continue
-        schema_version = _version_row_value(row, "schema_version")
-        if schema_version is not None and cint(schema_version) != PLAN_VERSION_CONFIG_SCHEMA_VERSION:
-            frappe.throw(
-                _(
-                    "Commission Plan Version {0} uses config schema {1}; current "
-                    "processing requires schema {2}. Re-freeze active plans."
-                ).format(
-                    _version_row_value(row, "name"),
-                    schema_version,
-                    PLAN_VERSION_CONFIG_SCHEMA_VERSION,
-                )
-            )
         try:
-            config = config_loader(
-                _version_row_value(row, "name"), require_current_schema=True
-            )
+            # Load and hash-check first; the schema requirement is enforced
+            # only after the plan proves applicable, so stale versions of
+            # disabled/out-of-scope plans cannot block unrelated invoices.
+            config = config_loader(_version_row_value(row, "name"))
         except PlanVersionValidationError as ex:
             frappe.throw(
                 _("Cannot use frozen Commission Plan Version {0}: {1}").format(
@@ -316,6 +305,18 @@ def _discover_frozen_candidates(
             continue
         if doc_date and valid_to and doc_date > getdate(valid_to):
             continue
+        schema_version = _version_row_value(row, "schema_version")
+        if schema_version is not None and cint(schema_version) != PLAN_VERSION_CONFIG_SCHEMA_VERSION:
+            frappe.throw(
+                _(
+                    "Commission Plan Version {0} uses config schema {1}; current "
+                    "processing requires schema {2}. Re-freeze active plans."
+                ).format(
+                    _version_row_value(row, "name"),
+                    schema_version,
+                    PLAN_VERSION_CONFIG_SCHEMA_VERSION,
+                )
+            )
         candidates.append({"config": namespace, "version": row})
 
     if doc_date is not None and not _is_post_cutover(doc_date, cutover):

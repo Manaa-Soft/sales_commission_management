@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 5c: multi-plan POS regression + stale version discovery fix
+- Frozen-version discovery now checks applicability (company, enabled, customer scope, validity) BEFORE enforcing the current config schema: a stale schema-6 version of a disabled or out-of-scope plan no longer blocks unrelated invoices. Enabled, applicable plans with an old schema still fail closed with the re-freeze message.
+- Site maintenance (approved migration policy): Tialas F1 re-frozen to CPV-2026-0007 (schema 7) because newer schema-6 versions had been saved on 2026-12-15 by older code; Cadiar F1 is disabled and was therefore skipped (its historical versions stay untouched).
+- Multi-plan POS regression (manaa-soft, rollback, native POS Invoice mode): two plans in Explicit Stack Groups (BASE 10%, SPECIALIST 5%) on a POS invoice with two items produced four entries - item1 100 + 50, item2 200 + 100 - each with a distinct attribution id and its stack group; reprocessing the POS invoice was idempotent (4 entries); cleanup verified (0 plans/versions/invoices, flags restored).
+- Tests/evidence (manaa-soft bench): test_item_attribution 90 OK. Remaining: per-component collection attribution, partner allocation percentage, Stage 8 reports + v15/v16 CI. Remote CI still unverified; production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 7c: mixed-plan period-close acceptance
 - Shared attribution resolver now reports item-level snapshots explicitly (`STATUS_ITEM_LEVEL`) instead of classifying them as CORRUPT for lacking a root-level plan; period close maps that to its `ITEM_LEVEL` reconciliation path.
 - `_v7_missing_components()` handles callers that pass `get_all` row dicts (no doctype attribute): it loads the full invoice for snapshot validation and takes an explicit source doctype, so component completeness is actually enforced (previously the lookup silently returned nothing for the Sales Invoice loop).
