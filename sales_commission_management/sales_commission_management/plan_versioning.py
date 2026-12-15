@@ -381,7 +381,7 @@ def resolve_snapshot_plan_version(plan_name, on_date):
 
 
 @frappe.whitelist()
-def refreeze_commission_plan_versions() -> dict:
+def refreeze_commission_plan_versions(effective_from=None) -> dict:
     """Re-freeze enabled plans under the current calc/schema contract.
 
     Creates NEW versions dated today; historical versions are never edited.
@@ -398,22 +398,40 @@ def refreeze_commission_plan_versions() -> dict:
         )
     results = {}
     for plan_name in frappe.get_all("Commission Plan", filters={"enabled": 1}, pluck="name"):
+        # Pass the boundary only when given: the default re-freeze stays at
+        # today, while the upgrade remediation can name the reviewed date.
+        kwargs = {"effective_from": effective_from} if effective_from else {}
         results[plan_name] = freeze_commission_plan_version(
-            frappe.get_doc("Commission Plan", plan_name)
+            frappe.get_doc("Commission Plan", plan_name), **kwargs
         )
     return results
+
+
+def _first_version_effective_from(plan_name):
+    """Earliest effective_from among submitted versions of a plan, or None."""
+    rows = frappe.get_all(
+        "Commission Plan Version",
+        filters={"commission_plan": plan_name, "docstatus": 1},
+        pluck="effective_from",
+        order_by="effective_from asc",
+        limit=1,
+    )
+    return rows[0] if rows else None
 
 
 def ensure_active_plan_versions(cutover=None):
     """Ensure every enabled plan has a current-schema version effective at cutover.
 
-    Missing or stale versions are frozen with ``effective_from = cutover`` so
-    the Plan Version boundary agrees with the attribution cutover instead of
-    the day the upgrade happens to run. A cutover in the past is never
-    backfilled silently: today's live configuration cannot be asserted to have
-    governed historical invoices, so those plans are reported as failed for
-    manual review. Read-only for plans that are already ready. Any plan that
-    cannot be frozen is collected and the whole preflight fails with one
+    Missing versions are frozen at *today*, never at a boundary in the past:
+    today's live configuration cannot be asserted to have governed historical
+    invoices. A plan that postdates the cutover, or a cutover still in the
+    future, is therefore frozen at today (effective before the cutover and
+    superseded by later saves through version_no). A plan that existed at a
+    historical cutover without a version is reported for manual review
+    instead. Plans that expired before the cutover are not applicable.
+
+    Read-only for plans that are already ready. Any plan that cannot be made
+    ready is collected and the whole preflight fails with one sanitized
     report, aborting migrate instead of leaving a site that migrated but
     cannot process invoices.
     """
@@ -422,7 +440,13 @@ def ensure_active_plan_versions(cutover=None):
         frappe.throw(
             _("Commission Plan Version preflight requires the snapshot cutover date.")
         )
-    report = {"cutover": str(cutover), "ready": [], "frozen": [], "failed": {}}
+    report = {
+        "cutover": str(cutover),
+        "ready": [],
+        "frozen": [],
+        "not_applicable": [],
+        "failed": {},
+    }
     for plan_name in frappe.get_all("Commission Plan", filters={"enabled": 1}, pluck="name"):
         try:
             version = resolve_effective_plan_version(plan_name, cutover)
@@ -432,25 +456,33 @@ def ensure_active_plan_versions(cutover=None):
                     report["ready"].append(plan_name)
                     continue
                 except PlanVersionValidationError:
-                    # Old-schema or corrupt version: supersede it at cutover.
+                    # Old-schema or corrupt version: supersede it below.
                     pass
-            # Backdating today's live configuration to a historical boundary
-            # would claim it governed invoices it never governed. Only freeze
-            # automatically when the cutover is today; otherwise an operator
-            # must choose the date after review.
-            if cutover < getdate(nowdate()):
+            plan = frappe.get_doc("Commission Plan", plan_name)
+            valid_to = getattr(plan, "valid_to", None)
+            if valid_to and getdate(valid_to) < cutover:
+                # Could not match a document at or after the cutover.
+                report["not_applicable"].append(plan_name)
+                continue
+            first_from = _first_version_effective_from(plan_name)
+            postdates_cutover = bool(first_from) and getdate(first_from) > cutover
+            today = getdate(nowdate())
+            if cutover < today and not postdates_cutover:
                 raise PlanVersionValidationError(
                     _(
                         "No current-schema version is effective at the historical "
                         "cutover {0}; refusing to backdate the live plan "
-                        "configuration. Re-freeze the plan with an explicit "
-                        "effective date after review."
+                        "configuration. After review, re-freeze with an explicit "
+                        "effective date: bench --site <site> execute "
+                        "sales_commission_management.sales_commission_management."
+                        "plan_versioning.refreeze_commission_plan_versions "
+                        "--kwargs '{{\"effective_from\": \"{0}\"}}'"
                     ).format(cutover),
                     status="MISSING",
                 )
-            plan = frappe.get_doc("Commission Plan", plan_name)
-            freeze_commission_plan_version(plan, effective_from=cutover)
-            version = resolve_effective_plan_version(plan_name, cutover)
+            freeze_commission_plan_version(plan, effective_from=today)
+            verify_on = today if postdates_cutover else cutover
+            version = resolve_effective_plan_version(plan_name, verify_on)
             if not version:
                 raise PlanVersionValidationError(
                     _("No effective version for {0} after freezing.").format(plan_name),
@@ -458,14 +490,23 @@ def ensure_active_plan_versions(cutover=None):
                 )
             get_plan_version_config(version.get("name"), require_current_schema=True)
             report["frozen"].append(plan_name)
-        except Exception as ex:
+        except PlanVersionValidationError as ex:
             report["failed"][plan_name] = str(ex)
+        except Exception as ex:
+            # Never surface raw driver/exception text: log the traceback and
+            # report only the class to the operator.
+            frappe.logger("sales_commission_management").error(
+                "Plan Version preflight failed for %s: %s",
+                plan_name,
+                frappe.get_traceback(),
+            )
+            report["failed"][plan_name] = type(ex).__name__
     if report["failed"]:
         frappe.throw(
             _(
                 "Commission Plan Version preflight failed at cutover {0}. "
                 "Plans without a usable current-schema version: {1}. "
-                "Freeze them manually and re-run migrate."
+                "Resolve them (see the error log) and re-run migrate."
             ).format(
                 report["cutover"],
                 "; ".join(

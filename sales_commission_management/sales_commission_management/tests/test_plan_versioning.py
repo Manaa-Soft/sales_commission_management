@@ -770,6 +770,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
@@ -804,6 +805,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", side_effect=fake_config), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-NEW") as freeze:
@@ -811,10 +813,51 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         freeze.assert_called_once_with(plan_doc, effective_from=plan_versioning.getdate("2026-01-01"))
         self.assertEqual(report["frozen"], ["CP-1"])
 
+    def test_preflight_allows_plan_created_after_historical_cutover(self):
+        plan_doc = SimpleNamespace(name="CP-1")
+        versions = iter([None, {"name": "CPV-1"}])
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value="2026-06-01"), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
+             patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
+             patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
+            report = plan_versioning.ensure_active_plan_versions("2026-01-01")
+        # The plan did not exist at the cutover: freeze at today, never backdate.
+        freeze.assert_called_once_with(plan_doc, effective_from=plan_versioning.getdate("2026-12-15"))
+        self.assertEqual(report["frozen"], ["CP-1"])
+
+    def test_preflight_skips_plan_expired_before_cutover(self):
+        plan_doc = SimpleNamespace(name="CP-1", valid_to="2025-12-31")
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
+             patch.object(plan_versioning, "freeze_commission_plan_version") as freeze:
+            report = plan_versioning.ensure_active_plan_versions("2026-01-01")
+        freeze.assert_not_called()
+        self.assertEqual(report["not_applicable"], ["CP-1"])
+
+    def test_preflight_freezes_today_for_future_cutover(self):
+        plan_doc = SimpleNamespace(name="CP-1")
+        versions = iter([None, {"name": "CPV-1"}])
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
+             patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
+             patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
+            report = plan_versioning.ensure_active_plan_versions("2027-01-01")
+        # Never stamp a future boundary: a later plan save would be shadowed.
+        freeze.assert_called_once_with(plan_doc, effective_from=plan_versioning.getdate("2026-12-15"))
+        self.assertEqual(report["frozen"], ["CP-1"])
+
     def test_preflight_refuses_to_backdate_live_config_to_historical_cutover(self):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning, "freeze_commission_plan_version") as freeze:
             with self.assertRaises(frappe.ValidationError) as ctx:
@@ -835,6 +878,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=resolve), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", side_effect=freeze) as freeze_mock:
@@ -849,12 +893,13 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
+             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning, "freeze_commission_plan_version", side_effect=RuntimeError("cannot freeze")):
             with self.assertRaises(frappe.ValidationError) as ctx:
                 plan_versioning.ensure_active_plan_versions("2026-01-01")
         self.assertIn("CP-1", str(ctx.exception))
-        self.assertIn("cannot freeze", str(ctx.exception))
+        self.assertIn("RuntimeError", str(ctx.exception))
 
     def test_preflight_requires_cutover(self):
         with patch.object(plan_versioning, "get_snapshot_required_from", return_value=None):
