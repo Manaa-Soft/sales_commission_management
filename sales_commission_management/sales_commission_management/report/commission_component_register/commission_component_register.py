@@ -91,6 +91,10 @@ def get_columns():
         {"fieldname": "paid_amount", "label": _("Paid"), "fieldtype": "Currency", "options": "commission_currency", "width": 120},
         {"fieldname": "outstanding_amount", "label": _("Outstanding"), "fieldtype": "Currency", "options": "commission_currency", "width": 120},
         {"fieldname": "status", "label": _("Status"), "fieldtype": "Data", "width": 110},
+        # Draft and Submitted rows are both listed by design; the document
+        # status must be visible so a draft is never mistaken for a finalized
+        # financial entry.
+        {"fieldname": "docstatus", "label": _("DocStatus"), "fieldtype": "Int", "width": 80},
     ]
 
 
@@ -104,6 +108,9 @@ def get_data(filters):
         filters=query,
         fields=_FIELDS,
         order_by="posting_date desc, creation desc",
+        # get_list paginates by default while get_all did not: 0 keeps the
+        # register complete instead of silently truncating it.
+        limit_page_length=0,
     )
 
 

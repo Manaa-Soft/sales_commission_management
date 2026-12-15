@@ -61,8 +61,8 @@ class TestCommissionComponentRegister(IntegrationTestCase):
     def test_get_data_uses_permission_aware_get_list(self):
         captured = {}
 
-        def fake_get_list(doctype, filters=None, fields=None, order_by=None):
-            captured.update({"doctype": doctype, "filters": filters, "fields": fields, "order_by": order_by})
+        def fake_get_list(doctype, filters=None, fields=None, order_by=None, limit_page_length=None):
+            captured.update({"doctype": doctype, "filters": filters, "fields": fields, "order_by": order_by, "limit_page_length": limit_page_length})
             return [{"name": "CE-1", "attribution_id": "ATTR-A"}]
 
         with patch.object(report.frappe, "get_list", side_effect=fake_get_list) as get_list, \
@@ -73,8 +73,14 @@ class TestCommissionComponentRegister(IntegrationTestCase):
         get_all.assert_not_called()
         get_list.assert_called_once()
         self.assertEqual(captured["doctype"], "Commission Entry")
-        for fieldname in ("attribution_id", "plan_version", "stack_group", "earned_commission", "outstanding_amount"):
+        # get_list paginates by default; 0 keeps the register complete.
+        self.assertEqual(captured["limit_page_length"], 0)
+        for fieldname in ("attribution_id", "plan_version", "stack_group", "earned_commission", "outstanding_amount", "docstatus"):
             self.assertIn(fieldname, captured["fields"])
+
+    def test_docstatus_is_a_visible_column(self):
+        columns = report.get_columns()
+        self.assertTrue(any(c["fieldname"] == "docstatus" for c in columns))
 
     def test_company_user_permission_is_applied_by_get_list(self):
         # Real permission path: a User Permission on Company must be honoured

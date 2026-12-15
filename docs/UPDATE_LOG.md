@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 8a.2: complete register pagination + visible docstatus
+- `frappe.get_list` is called with `limit_page_length=0`: get_list paginates by default while the previous get_all did not, so the permission fix would otherwise silently truncate the register.
+- The register now shows a DocStatus column. Draft and Submitted rows remain listed by design (operational register), but a draft can no longer be mistaken for a finalized financial entry; cancelled entries stay excluded.
+- Tests/evidence (manaa-soft bench): report tests 8 OK (limit_page_length asserted 0, docstatus in queried fields and columns, permission-aware API, real User Permission path). Cross-company exclusion assertion still requires a second Company fixture (documented follow-up).
+- Remaining Stage 8: payable aging, collection attribution, GL/component reconciliation; remote v15/v16 CI; branch protection. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 8a.1: report permission enforcement
 - The Commission Component Register now reads through `frappe.get_list` instead of `frappe.get_all`, so Frappe applies document and User Permission checks (a company filter alone is not an access control). The register exposes financial, employee and beneficiary data, so this was a real cross-company leak risk.
 - Tests/evidence (manaa-soft bench): report tests 7 OK (get_all is never called, get_list receives the component fields, plus a real User Permission path executed as a restricted Commission Manager user). The explicit cross-company exclusion assertion still needs a second Company fixture (documented follow-up).
