@@ -605,6 +605,29 @@ class TestEventKeyComponentIdentity(unittest.TestCase):
         self.assertTrue(two.endswith("|C:" + "ID-SPECIALIST"[:12]))
 
 
+    def test_long_key_is_compacted_deterministically(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _event_key,
+        )
+
+        long_name = "X" * 60
+
+        def key(component_identity):
+            return _event_key(
+                "Sales Invoice", long_name, "ROW-1", "CP-A", "INTERNAL_SALES",
+                "Sales Person", long_name, "Invoice Earned",
+                component_identity=component_identity,
+            )
+
+        one = key("ID-ONE")
+        two = key("ID-TWO")
+        again = key("ID-ONE")
+        self.assertLessEqual(len(one), 140)
+        self.assertLessEqual(len(two), 140)
+        self.assertNotEqual(one, two)
+        self.assertEqual(one, again)
+
+
 class TestItemAttributionGeneration(unittest.TestCase):
     def _si(self, posting="2026-12-14"):
         return SimpleNamespace(
@@ -1572,6 +1595,32 @@ class TestProductionDiscoverySchemaProjection(unittest.TestCase):
             [_version("CPV-A", "CP-A", schema=6)],
             {"CPV-A": self._cfg(applies="Specific Customer")},
         )
+        self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
+
+    def test_old_schema_config_of_disabled_live_plan_is_skipped(self):
+        # Schema-6 configs predate the frozen enabled flag; the live flag may
+        # only skip a disabled plan, never grant eligibility.
+        cfg = self._cfg()
+        cfg["header"].pop("enabled", None)
+        rows = _fixed_versions([_version("CPV-A", "CP-A", schema=6)], {"CPV-A": cfg})
+        doc = _doc([("ROW-1", "01111", "Products")], posting_date="2026-12-14")
+        captured = {}
+
+        def fake_get_all(doctype, **kwargs):
+            if doctype == "Commission Plan Version":
+                captured.update(kwargs)
+                return rows
+            return []
+
+        with patch.object(ia.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(ia, "get_plan_version_config", side_effect=lambda name, **kw: cfg), \
+             patch.object(ia.frappe, "get_cached_value", return_value=None), \
+             patch.object(ia.frappe.db, "get_value", return_value=0):
+            res = ia.resolve_item_components(
+                doc,
+                cutover_getter=lambda: "2026-12-01",
+                group_path_resolver=lambda g: ["All Item Groups", g],
+            )
         self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "NO_MATCH")
 
     def test_applicable_schema7_resolves(self):

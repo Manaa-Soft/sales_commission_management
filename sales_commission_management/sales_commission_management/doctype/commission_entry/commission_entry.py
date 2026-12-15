@@ -453,21 +453,26 @@ def _event_key(
         beneficiary or "",
         event_type or "",
     ]
-    # Only item-attribution entries append the component identity, so all
-    # existing event keys (and their idempotency) stay byte-identical. The
-    # segment is a short prefix because Event Key is capped at 140 chars;
-    # the full attribution_id is stored on the Commission Entry.
+    # Event Key is capped at 140 chars. Short keys are returned unchanged
+    # (legacy keys stay byte-identical). Long keys are compacted to a
+    # truncated base plus a hash of the full identity: deterministic and
+    # collision-resistant, never silently truncated by the database.
+    base = "|".join(parts)
     if component_identity:
-        parts.append("C:" + str(component_identity)[:12])
-    key = "|".join(parts)
-    if len(key) > 140:
-        frappe.throw(
-            _(
-                "Commission event key is {0} characters (max 140); shorten the "
-                "plan/beneficiary names or the source row identity."
-            ).format(len(key))
-        )
-    return key
+        # Only item-attribution entries append the component identity; the
+        # full attribution_id is also stored on the entry.
+        segment = "C:" + str(component_identity)[:12]
+        candidate = base + "|" + segment
+        if len(candidate) <= 140:
+            return candidate
+        base = candidate
+    if len(base) <= 140:
+        return base
+    import hashlib
+
+    digest = hashlib.sha256(base.encode("utf-8")).hexdigest()[:16]
+    suffix = "|H:" + digest
+    return base[: 140 - len(suffix)] + suffix
 
 
 def _item_group_path(item_group):

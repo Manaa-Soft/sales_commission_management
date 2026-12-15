@@ -301,6 +301,14 @@ def _discover_frozen_candidates(
         if _get(namespace, "company") and _get(namespace, "company") != _get(doc, "company"):
             continue
         enabled = _get(namespace, "enabled")
+        if enabled is None:
+            # Historical configs predate the frozen enabled flag. Use the live
+            # flag only to SKIP a disabled plan (never to grant eligibility);
+            # an enabled plan with an old schema still fails closed below.
+            try:
+                enabled = frappe.db.get_value("Commission Plan", plan_name, "enabled")
+            except Exception:
+                enabled = None
         if enabled is not None and not cint(enabled):
             continue
         if not _matches_scope(namespace, doc):

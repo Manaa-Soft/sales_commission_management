@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 9a: staging-style pilot (flag on, rolled back) + two real fixes
+- Pilot on manaa-soft with `enable_item_attribution` enabled inside a rolled-back transaction (site flag left OFF): one invoice with two items, a plan with two stack groups, a second plan winning BASE on one item, Sales Partner pool, two partial payments, payment reprocessing, a full return, and flag disabling. All 11 checks passed: only On Invoice Submit earned at submit (9% split 50/50 = 45+45); first partial payment executed On Payment components (25+25 SPECIALIST) and the partner pool (100); second payment and reprocessing created no duplicates (10 entries); item1 had components from two plans, item2 had one plan with BASE+SPECIALIST; return produced negative clawbacks per component; disabling the flag did not alter entries; cleanup verified (0 plans/versions, flag 0).
+- Real fix 1 (found by pilot): schema-6 configs predate the frozen `enabled` flag, so a disabled plan's old version could still block discovery. The live enabled flag is now used ONLY to skip a disabled plan (never to grant eligibility); an enabled plan with an old schema still fails closed. Regression test added.
+- Real fix 2 (found by pilot): event keys over 140 chars (long plan/beneficiary names, partner returns) raised CharacterLengthExceededError. `_event_key()` now deterministically compacts over-length keys to a truncated base + 16-hex hash of the full key; short legacy keys remain byte-identical. Unit test added.
+- Tests/evidence (manaa-soft bench): test_item_attribution 99 OK; regressions commission_entry 22, dn_per_item 23, plan_versioning 50, period 23, payroll 25 - all OK.
+- Production activation remains NO-GO: remote v15/v16 CI and branch protection are still pending, and the pilot is rollback-only evidence.
+
+## 2026-12-15
+
 ### Correction: existing Commission Payable Aging report restored
 - The previous commit (4e078c1) mistakenly overwrote the pre-existing `Commission Payable Aging` report (which already had multi-currency fixes) with a new implementation. The original .py/.json/.js are restored unchanged, and the replacement test module was removed from the repo and CI. The `Commission Component Register` DocStatus label refinement from the same commit is kept.
 - Not delivered in this round: no new aging report work. The existing report must be reviewed on its own before any change.
