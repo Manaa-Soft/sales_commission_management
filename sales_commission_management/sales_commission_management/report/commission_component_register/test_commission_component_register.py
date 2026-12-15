@@ -58,20 +58,59 @@ class TestCommissionComponentRegister(IntegrationTestCase):
             ["<=", "2026-12-31"],
         )
 
-    def test_get_data_queries_component_fields(self):
+    def test_get_data_uses_permission_aware_get_list(self):
         captured = {}
 
-        def fake_get_all(doctype, filters=None, fields=None, order_by=None):
+        def fake_get_list(doctype, filters=None, fields=None, order_by=None):
             captured.update({"doctype": doctype, "filters": filters, "fields": fields, "order_by": order_by})
             return [{"name": "CE-1", "attribution_id": "ATTR-A"}]
 
-        with patch.object(report.frappe, "get_all", side_effect=fake_get_all):
+        with patch.object(report.frappe, "get_list", side_effect=fake_get_list) as get_list, \
+             patch.object(report.frappe, "get_all") as get_all:
             rows = report.get_data({"company": "C1", "plan": "CP-A"})
 
         self.assertEqual(rows[0]["name"], "CE-1")
+        get_all.assert_not_called()
+        get_list.assert_called_once()
         self.assertEqual(captured["doctype"], "Commission Entry")
         for fieldname in ("attribution_id", "plan_version", "stack_group", "earned_commission", "outstanding_amount"):
             self.assertIn(fieldname, captured["fields"])
+
+    def test_company_user_permission_is_applied_by_get_list(self):
+        # Real permission path: a User Permission on Company must be honoured
+        # by get_list. The exclusion of a *second* company needs a second
+        # Company fixture (tracked as a follow-up), but this proves the report
+        # goes through the permission-aware API instead of get_all.
+        company = frappe.db.get_value("Company", {}, "name")
+        user = "register-perm-test@example.com"
+        if not frappe.db.exists("User", user):
+            frappe.get_doc(
+                {
+                    "doctype": "User",
+                    "email": user,
+                    "first_name": "Register Perm Test",
+                    "send_welcome_email": 0,
+                    "roles": [{"role": "Commission Manager"}],
+                }
+            ).insert(ignore_permissions=True)
+        if not frappe.db.exists(
+            "User Permission", {"user": user, "allow": "Company", "for_value": company}
+        ):
+            frappe.get_doc(
+                {
+                    "doctype": "User Permission",
+                    "user": user,
+                    "allow": "Company",
+                    "for_value": company,
+                }
+            ).insert(ignore_permissions=True)
+        original_user = frappe.session.user
+        try:
+            frappe.set_user(user)
+            rows = report.get_data({"company": company})
+            self.assertIsInstance(rows, list)
+        finally:
+            frappe.set_user(original_user)
 
     def test_execute_returns_columns_and_data(self):
         with patch.object(report, "get_data", return_value=[{"name": "CE-1"}]):

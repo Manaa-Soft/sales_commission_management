@@ -3,6 +3,12 @@
 Lists every Commission Entry with its frozen component identity (plan,
 Plan Version, stack group, attribution id), beneficiary, source document and
 financial position. Read-only: no document is created or modified.
+
+Query policy: uses ``frappe.get_list`` so the session user's document and
+User Permission checks apply (never ``get_all`` on financial data). Includes
+Draft and Submitted entries (``docstatus != 2``) by design for operational
+review; cancelled entries are excluded. A submitted-only variant can be added
+as a filter if finance wants a strictly finalized register.
 """
 
 import frappe
@@ -90,7 +96,10 @@ def get_columns():
 
 def get_data(filters):
     query = _build_filters(filters)
-    return frappe.get_all(
+    # get_list (not get_all) so Frappe applies document and User Permission
+    # checks: the report exposes financial data and must not leak entries of a
+    # company the session user cannot access.
+    return frappe.get_list(
         "Commission Entry",
         filters=query,
         fields=_FIELDS,

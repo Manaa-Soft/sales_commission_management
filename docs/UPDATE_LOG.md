@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 8a.1: report permission enforcement
+- The Commission Component Register now reads through `frappe.get_list` instead of `frappe.get_all`, so Frappe applies document and User Permission checks (a company filter alone is not an access control). The register exposes financial, employee and beneficiary data, so this was a real cross-company leak risk.
+- Tests/evidence (manaa-soft bench): report tests 7 OK (get_all is never called, get_list receives the component fields, plus a real User Permission path executed as a restricted Commission Manager user). The explicit cross-company exclusion assertion still needs a second Company fixture (documented follow-up).
+- Reporting policy made explicit: the register includes Draft and Submitted entries (docstatus != 2) for operational review and excludes cancelled ones; a submitted-only mode can be added if finance requires a strictly finalized register.
+- Remaining Stage 8: payable aging, collection attribution, GL/component reconciliation reports; remote v15/v16 CI; branch protection. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 8a: Commission Component Register report
 - New Script Report `Commission Component Register` (ref: Commission Entry; roles System Manager/Commission Manager/Accounts Manager): lists each Commission Entry with its frozen component identity (plan, Plan Version, stack group, attribution id), beneficiary (type, Sales Person/Partner, employee), item, source document, commission currency and earned/payable/settled/paid/outstanding amounts plus status. Filters: company (required), date range, plan, plan version, stack group, beneficiary type, sales person, sales partner, status. It is read-only and doubles as an acceptance tool for the v7 component fields.
 - Query layer is testable (`_build_filters`, `get_columns`, `get_data`, `execute`); invalid date range and missing company fail closed.
