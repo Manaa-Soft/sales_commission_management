@@ -274,6 +274,21 @@ class TestFrozenVersionResolution(unittest.TestCase):
         res = self._resolve(_doc([("ROW-1", "01111", "Products")], posting_date="2026-06-01"), versions, configs)
         self.assertEqual(res["items"]["ROW-1"]["components"][0]["plan_version"], "CPV-OLD")
 
+    def test_expired_newest_version_does_not_mask_older_valid_version(self):
+        # Production ordering: newest first. An expired version must not claim
+        # the plan before the older, still-effective version is considered.
+        versions = [
+            _version("CPV-EXPIRED", "CP-A", 2, ef="2026-03-01", et="2026-05-01"),
+            _version("CPV-OLD", "CP-A", 1, ef="2026-01-01", et=None),
+        ]
+        configs = {
+            "CPV-EXPIRED": _frozen_config("CP-A", rules=[{"name": "R-EXP", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}]),
+            "CPV-OLD": _frozen_config("CP-A", rules=[{"name": "R-OLD", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}]),
+        }
+        res = self._resolve(_doc([("ROW-1", "01111", "Products")], posting_date="2026-12-14"), versions, configs)
+        self.assertEqual(res["items"]["ROW-1"]["components"][0]["plan_version"], "CPV-OLD")
+        self.assertEqual(res["items"]["ROW-1"]["components"][0]["rule"], "R-OLD")
+
     def test_missing_post_cutover_version_fails_closed(self):
         live = [_plan("CP-A", rules=[_rule("RA")])]
         with self.assertRaises(frappe.ValidationError):

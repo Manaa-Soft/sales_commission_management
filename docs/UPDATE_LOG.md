@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 5e: expired version must not mask an older valid version
+- Frozen discovery now separates "plan has version history" from "a version has been selected". Rows arrive newest-first; an expired newest version is skipped without claiming the plan, so the next older still-effective version is selected. Applicability/schema checks still apply only to the selected version (no silent fallback to an older agreement when the selected one is inapplicable or stale-schema). The unversioned-entitlement guard keeps using the full versioned-plan set.
+- Regression test reproduces production ordering (expired version first) and asserts the older version's rule is used; the prior expiry test supplied rows in reverse order and missed this.
+- Tests/evidence (manaa-soft bench): test_item_attribution 97 OK; regressions plan versioning 50, dn per item 23, period 23. Remaining: partner allocation percentage, Stage 8 reports, remote v15/v16 CI. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 4c: per-component collection attribution
 - `_resolve_active_plans_for_doc()` now returns every plan component of a v7 invoice (frozen component order) instead of only the first plan; legacy invoices keep the single winning plan.
 - `_resolve_source_attribution()` is plan-scoped for v7: a plan's targets can only be credited by that plan's frozen components (a Sales Person of another plan can never match). Partner information is attached to the plan that owns the EXTERNAL_PARTNER component (or to all when no partner component exists), so partner targets are credited once.

@@ -253,18 +253,23 @@ def _discover_frozen_candidates(
         )
 
     candidates = []
-    seen_plans = set()
+    # Two distinct collections: every plan with version history (protects the
+    # live-plan fallback guard) vs the plan whose effective version has been
+    # selected (the first non-expired row in production order).
+    versioned_plan_names = set()
+    selected_plan_names = set()
     for row in rows or []:
         plan_name = _version_row_value(row, "commission_plan")
-        if not plan_name or plan_name in seen_plans:
+        if not plan_name:
             continue
-        # Record versioning history before validity checks: an expired or
-        # non-applicable version still proves this plan is versioned and must
-        # not be replaced by live settings.
-        seen_plans.add(plan_name)
+        versioned_plan_names.add(plan_name)
+        if plan_name in selected_plan_names:
+            continue
         effective_to = _version_row_value(row, "effective_to")
         if doc_date and effective_to and getdate(effective_to) < doc_date:
+            # Expired: the next (older) row for this plan may still be valid.
             continue
+        selected_plan_names.add(plan_name)
         try:
             # Load and hash-check first; the schema requirement is enforced
             # only after the plan proves applicable, so stale versions of
@@ -327,13 +332,12 @@ def _discover_frozen_candidates(
         # only used for plans with no version history at all.
         legacy_live = live_plans if live_plans is not None else _load_live_applicable_plans(doc)
         for plan in legacy_live or []:
-            if _get(plan, "name") in seen_plans:
+            if _get(plan, "name") in versioned_plan_names:
                 continue
             candidates.append({"config": plan, "version": None})
-    # Two separate collections: every plan with submitted version history
-    # effective on the date (used by the unversioned-entitlement guard) vs the
-    # plans whose frozen configuration actually matched (used for selection).
-    return candidates, seen_plans
+    # Selection uses the candidates; the unversioned-entitlement guard uses
+    # every plan with version history, whether or not its config applied.
+    return candidates, versioned_plan_names
 
 
 def _assert_no_unversioned_entitlement(doc, live_plans, resolved_plan_names, group_path_resolver):
