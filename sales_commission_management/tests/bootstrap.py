@@ -20,6 +20,22 @@ def before_tests():
             frappe.get_doc({"doctype": "Warehouse Type", "name": name}).insert(
                 ignore_permissions=True
             )
+    # A fresh site may have no Party Type masters; GL entries then reject a
+    # perfectly valid Customer/Supplier party.
+    if frappe.db.exists("DocType", "Party Type"):
+        for party_type, account_type in (
+            ("Customer", "Receivable"),
+            ("Supplier", "Payable"),
+            ("Employee", "Payable"),
+        ):
+            if not frappe.db.exists("Party Type", party_type):
+                frappe.get_doc(
+                    {
+                        "doctype": "Party Type",
+                        "party_type": party_type,
+                        "account_type": account_type,
+                    }
+                ).insert(ignore_permissions=True)
     _install_test_case_aliases()
 
 

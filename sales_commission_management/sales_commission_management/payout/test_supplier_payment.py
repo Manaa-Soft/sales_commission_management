@@ -704,6 +704,22 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             }).insert(ignore_permissions=True)
         self.customer = customer_name
 
+        # A fresh site may have no price list, leaving the invoice's
+        # selling_price_list/price_list_currency/plc_conversion_rate empty.
+        for price_list_name, selling, buying in (
+            ("Standard Selling", 1, 0),
+            ("Standard Buying", 0, 1),
+        ):
+            if not frappe.db.exists("Price List", price_list_name):
+                frappe.get_doc({
+                    "doctype": "Price List",
+                    "price_list_name": price_list_name,
+                    "selling": selling,
+                    "buying": buying,
+                    "currency": "USD",
+                    "enabled": 1,
+                }).insert(ignore_permissions=True)
+
         si = frappe.get_doc({
             "doctype": "Sales Invoice",
             "customer": self.customer,
@@ -712,6 +728,9 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             "set_posting_time": 1,
             "currency": "USD",
             "conversion_rate": 1,
+            "selling_price_list": "Standard Selling",
+            "price_list_currency": "USD",
+            "plc_conversion_rate": 1,
             "items": [{"item_code": self.commission_item, "qty": 1, "rate": 1000}],
         })
         si.insert(ignore_permissions=True)

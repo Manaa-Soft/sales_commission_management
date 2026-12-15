@@ -11,7 +11,8 @@
 - `test_supplier_payment` now ensures a Fiscal Year covers its 2025-06-15 invoice date (date-coverage match, company linked, created only when absent) instead of silently skipping missing years. A rollback probe reproduced the exact `FiscalYearError` by removing the covering year.
 - It also ensures a group Sales Person root, the `Nos` UOM and the root item group exist. On a fresh site the first test-created Sales Person became a non-group root and the next test could not parent under it (`must be a group node`).
 - The Phase 0 static source guard reads the module file directly instead of `inspect.getsource` of the imported function, whose line numbers no longer match after edits.
-- Evidence: rollback probe for the Fiscal Year cause; a pristine-site rerun follows on the VMS.
+- A fresh site also lacks `Party Type` masters, so GL entries for a valid Customer raised "Customer is not a valid Party Type"; the `before_tests` bootstrap now ensures Customer/Supplier/Employee party types.
+- Evidence: rollback probes for the Fiscal Year cause and the Company chart; after the fixes `payout.test_supplier_payment` passes on the VMS fresh site (36 OK, 1 skipped). A full-suite rerun on the exact review checkout follows.
 
 ## 2026-12-16
 
