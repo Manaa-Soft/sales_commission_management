@@ -157,6 +157,52 @@ class TestPerComponentCollectionAttribution(unittest.TestCase):
         self.assertIsNotNone(a["partner_info"])
         self.assertIsNone(b["partner_info"])
 
+    def _two_item_snapshot(self):
+        return {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {
+                "ROW-1": {"resolution_status": "Resolved", "components": [
+                    {"attribution_id": "ATTR-A", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]},
+                ]},
+                "ROW-2": {"resolution_status": "Resolved", "components": [
+                    {"attribution_id": "ATTR-B", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]},
+                    {"attribution_id": "ATTR-C", "plan": "CP-B", "plan_version": "CPV-B", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-B", "allocated_percentage": 100}]},
+                ]},
+            },
+        }
+
+    def test_same_plan_two_items_keep_each_item_component_id(self):
+        plan = SimpleNamespace(name="CP-A")
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._two_item_snapshot()):
+            a = tp._resolve_source_attribution(self._doc(), plan=plan, item=SimpleNamespace(name="ROW-1"))
+            b = tp._resolve_source_attribution(self._doc(), plan=plan, item=SimpleNamespace(name="ROW-2"))
+        self.assertEqual(a["attribution_id"], "ATTR-A")
+        self.assertEqual(b["attribution_id"], "ATTR-B")
+
+    def test_two_items_different_plans(self):
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._two_item_snapshot()):
+            a = tp._resolve_source_attribution(self._doc(), plan=SimpleNamespace(name="CP-A"), item=SimpleNamespace(name="ROW-2"))
+            b = tp._resolve_source_attribution(self._doc(), plan=SimpleNamespace(name="CP-B"), item=SimpleNamespace(name="ROW-2"))
+        self.assertEqual(a["attribution_id"], "ATTR-B")
+        self.assertEqual(b["attribution_id"], "ATTR-C")
+        self.assertEqual(set(a["sales_person_allocations"]), {"SP-A"})
+        self.assertEqual(set(b["sales_person_allocations"]), {"SP-B"})
+
+    def test_same_item_same_plan_two_groups_uses_deterministic_primary(self):
+        snap = {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {"ROW-1": {"resolution_status": "Resolved", "components": [
+                {"attribution_id": "ATTR-SPEC", "plan": "CP-A", "plan_version": "CPV-A", "stack_group": "SPECIALIST", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]},
+                {"attribution_id": "ATTR-BASE", "plan": "CP-A", "plan_version": "CPV-A", "stack_group": "BASE", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]},
+            ]}},
+        }
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=snap):
+            res = tp._resolve_source_attribution(self._doc(), plan=SimpleNamespace(name="CP-A"), item=SimpleNamespace(name="ROW-1"))
+        self.assertEqual(res["attribution_id"], "ATTR-BASE")
+        self.assertEqual(res["component_ids"], ["ATTR-BASE", "ATTR-SPEC"])
+
     def test_legacy_attribution_unchanged_without_plan(self):
         with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
             attribution = tp._resolve_source_attribution(self._doc())

@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 4c.1: item-specific collection component identity
+- Collection target-progress attribution is now resolved per invoice item, not once per plan: `_resolve_source_attribution(doc, plan, item)` filters the frozen components to the current item row, so two items of the same plan store their own attribution ids instead of both inheriting the first component's id.
+- When one item has several stack groups of the same plan, the primary component is deterministic (BASE first, then stack group/attribution id) and the full ordered component list is returned (`component_ids`); the target event is still credited once per target/item.
+- Collection event generation resolves attribution inside the item loop; legacy keys remain unchanged.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 11 OK (same plan two items keep distinct component ids, two items different plans, same item two groups deterministic primary with component list). Regressions: target reporting 8, target lock 3, item attribution 97, period 23, commission_entry 22, plan versioning 50, payroll 25 - all OK.
+- Remaining: genuine partner allocation percentage, Stage 8 reports, remote v15/v16 CI. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 5e: expired version must not mask an older valid version
 - Frozen discovery now separates "plan has version history" from "a version has been selected". Rows arrive newest-first; an expired newest version is skipped without claiming the plan, so the next older still-effective version is selected. Applicability/schema checks still apply only to the selected version (no silent fallback to an older agreement when the selected one is inapplicable or stale-schema). The unversioned-entitlement guard keeps using the full versioned-plan set.
 - Regression test reproduces production ordering (expired version first) and asserts the older version's rule is used; the prior expiry test supplied rows in reverse order and missed this.

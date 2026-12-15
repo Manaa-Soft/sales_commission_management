@@ -365,7 +365,7 @@ def _attribution_from_snapshot(snapshot):
     return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "snapshot"}
 
 
-def _resolve_source_attribution(doc, plan=None):
+def _resolve_source_attribution(doc, plan=None, item=None):
     """Resolve beneficiary attribution consistently with commission engine.
 
     Prefers frozen invoice attribution snapshot when present. Falls back to plan
@@ -376,7 +376,9 @@ def _resolve_source_attribution(doc, plan=None):
     if v7_snapshot:
         # Per-component attribution: when a plan is requested, only that
         # plan's frozen components may credit its targets (a Sales Person of
-        # another plan must never match). Without a plan, aggregate for
+        # another plan must never match). When an item is given, only that
+        # item row's components are considered, so the stored attribution id
+        # is the one for that item. Without either, aggregate for
         # invoice-level callers, counting each Sales Person once.
         plan_name = getattr(plan, "name", None) if plan is not None else None
         all_components = []
@@ -384,11 +386,32 @@ def _resolve_source_attribution(doc, plan=None):
             if row.get("resolution_status") != "Resolved":
                 continue
             all_components.extend(row.get("components") or [])
+        item_name = getattr(item, "name", None) if item is not None else None
+        if item_name:
+            row = (v7_snapshot.get("items") or {}).get(item_name) or {}
+            item_components = (
+                row.get("components") or []
+                if row.get("resolution_status") == "Resolved"
+                else []
+            )
+        else:
+            item_components = all_components
         components = [
-            c for c in all_components if not plan_name or c.get("plan") == plan_name
+            c for c in item_components if not plan_name or c.get("plan") == plan_name
         ]
+        # Deterministic primary component when one item has several stack
+        # groups of the same plan: BASE first, then stack group and id. The
+        # target event is still credited once per target/item.
+        ordered = sorted(
+            components,
+            key=lambda c: (
+                0 if (c.get("stack_group") or "") == "BASE" else 1,
+                c.get("stack_group") or "",
+                c.get("attribution_id") or "",
+            ),
+        )
         sp_out = {}
-        for component in components:
+        for component in ordered:
             for contributor in component.get("contributors") or []:
                 sp = (contributor.get("sales_person") or "").strip()
                 if sp and sp not in sp_out:
@@ -400,7 +423,7 @@ def _resolve_source_attribution(doc, plan=None):
                 (c.get("beneficiary_type") or "") == "Sales Partner" for c in all_components
             )
             plan_has_partner = any(
-                (c.get("beneficiary_type") or "") == "Sales Partner" for c in components
+                (c.get("beneficiary_type") or "") == "Sales Partner" for c in ordered
             )
             if plan_name is None or plan_has_partner or not invoice_has_partner:
                 partner_info = {
@@ -408,13 +431,14 @@ def _resolve_source_attribution(doc, plan=None):
                     "allocated_percentage": None,
                     "allocation_source": "snapshot_partner_presence",
                 }
-        first = components[0] if components else {}
+        first = ordered[0] if ordered else {}
         return {
             "sales_person_allocations": sp_out,
             "partner_info": partner_info,
             "source": "snapshot_v7",
             "plan_version": first.get("plan_version"),
             "attribution_id": first.get("attribution_id"),
+            "component_ids": [c.get("attribution_id") for c in ordered],
         }
 
     snapshot = _load_invoice_attribution_snapshot(doc)
@@ -1446,15 +1470,16 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
         plan, targets = _load_plan_targets(plan_meta.get("name"), raise_on_error=True)
         if not plan or not targets:
             continue
-        attribution = _resolve_source_attribution(invoice, plan=plan)
-        _throw_if_ambiguous_attribution(attribution, invoice)
-        sp_allocs = attribution.get("sales_person_allocations") or {}
-        partner_info = attribution.get("partner_info")
-
         for item in (invoice.get("items") or []):
             item_code = getattr(item, "item_code", None)
             if not item_code:
                 continue
+            # Attribution is item-specific: the stored component id must
+            # belong to this invoice row, not to the plan's first component.
+            attribution = _resolve_source_attribution(invoice, plan=plan, item=item)
+            _throw_if_ambiguous_attribution(attribution, invoice)
+            sp_allocs = attribution.get("sales_person_allocations") or {}
+            partner_info = attribution.get("partner_info")
             for target in targets:
                 if (target.get("target_metric") or "") != "Collected Net Sales":
                     continue
