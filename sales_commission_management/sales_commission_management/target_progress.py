@@ -425,7 +425,12 @@ def _resolve_source_attribution(doc, plan=None, item=None):
             plan_has_partner = any(
                 (c.get("beneficiary_type") or "") == "Sales Partner" for c in ordered
             )
-            if plan_name is None or plan_has_partner or not invoice_has_partner:
+            # The invoice-level fallback requires the current item to be
+            # attributed to this plan: otherwise a partner target with "All
+            # Items" scope could be credited by an item the plan never touched.
+            if plan_name is None or (
+                ordered and (plan_has_partner or not invoice_has_partner)
+            ):
                 # The partner pool has exactly one beneficiary component, so
                 # its genuine target allocation is the whole pool (100%).
                 # This is never the Sales Partner commission rate.
@@ -1522,6 +1527,7 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
                     ratio_delta=effective_ratio_delta,
                     plan_version=attribution.get("plan_version"),
                     attribution_id=attribution.get("attribution_id"),
+                    component_ids=attribution.get("component_ids"),
                 )
                 if missing_alloc_reason:
                     payload["calculation_status"] = "Incomplete"
@@ -1539,7 +1545,7 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
     return created
 
 
-def _build_collection_progress_payload(*, invoice, item, target, plan_name, allocation_pct, matched_sources, allocation_event, ratio_delta, plan_version=None, attribution_id=None):
+def _build_collection_progress_payload(*, invoice, item, target, plan_name, allocation_pct, matched_sources, allocation_event, ratio_delta, plan_version=None, attribution_id=None, component_ids=None):
     # Source metric is item net sales (same as Net Sales target metric), scaled by signed ratio delta.
     metric_result = _metric_source_amount(invoice, item, "Net Sales")
     metric_result["_item"] = item
@@ -1637,6 +1643,9 @@ def _build_collection_progress_payload(*, invoice, item, target, plan_name, allo
         "attribution_snapshot": _safe_json(matched_sources),
         "calculation_snapshot": _safe_json({
             "allocation_event_key": alloc_event_key,
+            # Complete stack audit evidence: the primary id above plus every
+            # component of this plan on this item.
+            "component_ids": list(component_ids or []),
             "allocation_operation_id": allocation_event.get("allocation_operation_id"),
             "collection_ratio_delta": ratio_delta,
             "new_collection_ratio": allocation_event.get("new_collection_ratio"),

@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 4c.2: partner fallback isolation + component audit persistence
+- The invoice-level partner fallback now requires the current item to have at least one frozen component of the requested plan: an item the plan never touched can no longer receive that plan's partner target progress, even when another invoice item made the plan active.
+- Collection progress payloads persist the complete component list (`component_ids`) in `calculation_snapshot` alongside the primary attribution id, so a multi-stack item keeps full audit evidence.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 17 OK (item without plan component gets no partner fallback, item with plan component keeps it, end-to-end collection generation credits only the attributed item, component list reaches the payload builder). Regressions: target reporting 8, target lock 3, item attribution 97, period 23, commission_entry 22 - all OK.
+- Remaining: Stage 8 enterprise reports, remote v15/v16 CI. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 4d: genuine partner pool allocation
 - The external partner component is the only beneficiary of the partner pool, so its genuine target allocation is the whole pool (100%), recorded as `allocation_source = single_partner_component`. This is a pool share, never the Sales Partner commission rate: internal components keep presence-only (`None`) attribution, and no rate is substituted anywhere.
 - Applied both to per-item collection attribution and to invoice target events from frozen components.

@@ -226,3 +226,106 @@ class TestPartnerAllocationFromComponent(unittest.TestCase):
         snapshot = {"schema_version": 7, "invoice": {"doctype": "Sales Invoice", "name": "SI-1", "sales_partner": "PARTNER-1"}, "items": {}}
         attribution = tp._attribution_from_v7_component(component, snapshot, include_partner=True)
         self.assertIsNone(attribution["partner_info"]["allocated_percentage"])
+
+
+class TestPartnerFallbackDoesNotCrossItems(unittest.TestCase):
+    def _doc(self):
+        return frappe._dict(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[], sales_team=[])
+
+    def _snapshot(self):
+        return {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1", "sales_partner": "PARTNER-1"},
+            "items": {
+                "ROW-1": {"resolution_status": "Resolved", "components": [
+                    {"attribution_id": "ATTR-A", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]},
+                ]},
+                "ROW-2": {"resolution_status": "Resolved", "components": [
+                    {"attribution_id": "ATTR-C", "plan": "CP-B", "plan_version": "CPV-B", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-B", "allocated_percentage": 100}]},
+                ]},
+            },
+        }
+
+    def test_item_without_plan_component_gets_no_partner_fallback(self):
+        plan = SimpleNamespace(name="CP-A")
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
+            row2 = tp._resolve_source_attribution(self._doc(), plan=plan, item=SimpleNamespace(name="ROW-2"))
+        self.assertIsNone(row2["partner_info"])
+
+    def test_item_with_plan_component_keeps_partner_fallback(self):
+        plan = SimpleNamespace(name="CP-A")
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
+            row1 = tp._resolve_source_attribution(self._doc(), plan=plan, item=SimpleNamespace(name="ROW-1"))
+        self.assertIsNotNone(row1["partner_info"])
+        self.assertEqual(row1["partner_info"]["sales_partner"], "PARTNER-1")
+
+    def test_collection_generation_does_not_credit_unattributed_item(self):
+        invoice = frappe._dict(
+            doctype="Sales Invoice", name="SI-1", docstatus=1, company="C1", posting_date="2026-12-14",
+            items=[
+                SimpleNamespace(name="ROW-1", item_code="01111", uom="Nos"),
+                SimpleNamespace(name="ROW-2", item_code="S-C-1", uom="Nos"),
+            ],
+        )
+        ev = frappe._dict(
+            name="EV-1", reference_doctype="Sales Invoice", reference_name="SI-1",
+            collection_ratio_delta=0.5, new_collection_ratio=0.5,
+            posting_date="2026-12-14", event_key="EK", payment_entry="PE-1", payment_reference="PER-1",
+        )
+        target = frappe._dict(
+            name="T-1", target_metric="Collected Net Sales", beneficiary_type="Sales Partner",
+            sales_partner="PARTNER-1", target_credit_method="Full Value",
+        )
+        plan = SimpleNamespace(name="CP-A")
+        captured = []
+
+        def fake_payload(**kwargs):
+            captured.append(kwargs["item"].name)
+            return {"event_key": "K-" + kwargs["item"].name}
+
+        with patch.object(tp, "_load_allocation_event", return_value=ev), \
+             patch.object(tp.frappe, "get_doc", return_value=invoice), \
+             patch.object(tp.frappe.db, "exists", return_value=True), \
+             patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
+             patch.object(tp, "_load_plan_targets", return_value=(plan, [target])), \
+             patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()), \
+             patch.object(tp, "_item_matches_scope", return_value=True), \
+             patch.object(tp, "_throw_if_ambiguous_attribution"), \
+             patch.object(tp, "_build_collection_progress_payload", side_effect=fake_payload), \
+             patch.object(tp, "insert_progress_event", side_effect=lambda p: p):
+            tp.create_collection_target_progress_events_from_allocation("EV-1")
+        self.assertEqual(captured, ["ROW-1"])
+
+    def test_component_list_reaches_collection_payload_builder(self):
+        invoice = frappe._dict(
+            doctype="Sales Invoice", name="SI-1", docstatus=1, company="C1", posting_date="2026-12-14",
+            items=[SimpleNamespace(name="ROW-1", item_code="01111", uom="Nos")],
+        )
+        ev = frappe._dict(
+            name="EV-1", reference_doctype="Sales Invoice", reference_name="SI-1",
+            collection_ratio_delta=0.5, new_collection_ratio=0.5,
+            posting_date="2026-12-14", event_key="EK",
+        )
+        target = frappe._dict(
+            name="T-1", target_metric="Collected Net Sales", beneficiary_type="Sales Partner",
+            sales_partner="PARTNER-1", target_credit_method="Full Value",
+        )
+        plan = SimpleNamespace(name="CP-A")
+        captured = {}
+
+        def fake_payload(**kwargs):
+            captured.update(kwargs)
+            return {"event_key": "K"}
+
+        with patch.object(tp, "_load_allocation_event", return_value=ev), \
+             patch.object(tp.frappe, "get_doc", return_value=invoice), \
+             patch.object(tp.frappe.db, "exists", return_value=True), \
+             patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
+             patch.object(tp, "_load_plan_targets", return_value=(plan, [target])), \
+             patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()), \
+             patch.object(tp, "_item_matches_scope", return_value=True), \
+             patch.object(tp, "_throw_if_ambiguous_attribution"), \
+             patch.object(tp, "_build_collection_progress_payload", side_effect=fake_payload), \
+             patch.object(tp, "insert_progress_event", side_effect=lambda p: p):
+            tp.create_collection_target_progress_events_from_allocation("EV-1")
+        self.assertEqual(captured.get("component_ids"), ["ATTR-A"])
