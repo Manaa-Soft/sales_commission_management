@@ -1412,12 +1412,6 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     if contributor_source == "Plan Contributors":
         for pc in (getattr(plan, "contributors", None) or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
-            # External Sales Partners are sourced exclusively from the Sales
-            # Invoice (invoice_partner), never from Plan Contributors. Skip any
-            # legacy Sales Partner contributor rows so they are not frozen as
-            # commission beneficiaries.
-            if _pc_type == "Sales Partner":
-                continue
             _sp = getattr(pc, "sales_person", None)
             _emp = None
             if _sp:
@@ -1448,9 +1442,14 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
                 {
                     "sales_person": _sp,
                     "sales_partner": _partner,
-                    "contributor_type": getattr(pc, "contributor_type", "Sales Person"),
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
-                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "pool_code": (
+                        "EXTERNAL_PARTNER"
+                        if _pc_type == "Sales Partner"
+                        and (getattr(pc, "pool_code", None) or "INTERNAL_SALES") == "INTERNAL_SALES"
+                        else getattr(pc, "pool_code", None) or "INTERNAL_SALES"
+                    ),
                     "employee": _emp,
                     "employee_mapping_frozen": 1,
                     "supplier": _supplier,
@@ -2148,14 +2147,18 @@ def _build_dn_item_context(si_name, delivery_note):
         reps_raw = list(snapshot.get("contributors") or [])
     elif contributor_source == "Plan Contributors":
         for pc in (getattr(frozen_plan, "contributors", None) or []):
+            _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
+            _pool = getattr(pc, "pool_code", None) or "INTERNAL_SALES"
+            if _pc_type == "Sales Partner" and _pool == "INTERNAL_SALES":
+                _pool = "EXTERNAL_PARTNER"
             reps_raw.append(
                 {
                     "sales_person": getattr(pc, "sales_person", None),
                     "sales_partner": getattr(pc, "sales_partner", None),
-                    "contributor_type": getattr(pc, "contributor_type", "Sales Person") or "Sales Person",
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "commission_rate": flt(getattr(pc, "commission_rate", 0)),
-                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "pool_code": _pool,
                     "employee": None,
                     "_from_plan": True,
                 }
@@ -3325,7 +3328,10 @@ def _execute_frozen_component(
         == "Gross Profit"
     ) or (getattr(plan, "target_metric", None) == "Gross Profit")
 
-    if (component.get("beneficiary_type") or "Sales Person") == "Sales Partner":
+    if (
+        (component.get("beneficiary_type") or "Sales Person") == "Sales Partner"
+        and component.get("stack_group") == "EXTERNAL_PARTNER"
+    ):
         # External partner pool: invoice-level partner with its own frozen
         # rate, mirroring the legacy external pass (grant_commission only).
         if not getattr(item, "grant_commission", 1):

@@ -684,8 +684,14 @@ def resolve_item_components(
                     "rule_match_type": _get(rule, "match_type") or "All Items",
                 }
             )
+        _plan_partner_names = {
+            _get(rep, "sales_partner")
+            for comp in components
+            for rep in (comp.get("contributors") or [])
+            if (_get(rep, "contributor_type") or "Sales Person") == "Sales Partner"
+        }
         _partner_component = _build_external_partner_component(doc, row_name, winners)
-        if _partner_component:
+        if _partner_component and _get(_partner_component, "partner") not in _plan_partner_names:
             components.append(_partner_component)
         component_count += len(components)
         items_out[row_name] = {

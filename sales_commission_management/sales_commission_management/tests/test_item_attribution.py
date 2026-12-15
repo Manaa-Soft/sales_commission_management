@@ -419,6 +419,47 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
         self.assertIsNone(reps[1]["sales_person"])
         self.assertTrue(ia.validate_item_attribution_snapshot(snap))
 
+    def test_external_partner_component_not_duplicated_for_plan_partner(self):
+        versions = [_version("CPV-A", "CP-A", 1, "hA")]
+        configs = {
+            "CPV-A": _frozen_config(
+                "CP-A",
+                rules=[{"name": "R-A", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}],
+            )
+        }
+        configs["CPV-A"]["header"]["contributor_source"] = "Plan Contributors"
+        configs["CPV-A"]["contributors"] = [
+            {"contributor_type": "Sales Partner", "sales_partner": "PARTNER-1", "split_percentage": 100},
+        ]
+        doc = _doc([("ROW-1", "01111", "Products")])
+        doc.sales_partner = "PARTNER-1"
+        doc.commission_rate = 5
+        with patch.object(ia.frappe, "get_cached_value", return_value=None):
+            snap = self._snapshot(doc, versions, configs)
+        components = snap["items"]["ROW-1"]["components"]
+        # The plan contributor already pays this partner; no second pool.
+        self.assertEqual([c["stack_group"] for c in components], ["BASE"])
+
+    def test_external_partner_component_kept_for_a_different_partner(self):
+        versions = [_version("CPV-A", "CP-A", 1, "hA")]
+        configs = {
+            "CPV-A": _frozen_config(
+                "CP-A",
+                rules=[{"name": "R-A", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0}],
+            )
+        }
+        configs["CPV-A"]["header"]["contributor_source"] = "Plan Contributors"
+        configs["CPV-A"]["contributors"] = [
+            {"contributor_type": "Sales Partner", "sales_partner": "PARTNER-1", "split_percentage": 100},
+        ]
+        doc = _doc([("ROW-1", "01111", "Products")])
+        doc.sales_partner = "PARTNER-2"
+        doc.commission_rate = 5
+        with patch.object(ia.frappe, "get_cached_value", return_value=None):
+            snap = self._snapshot(doc, versions, configs)
+        groups = {c["stack_group"] for c in snap["items"]["ROW-1"]["components"]}
+        self.assertEqual(groups, {"BASE", "EXTERNAL_PARTNER"})
+
     def test_validation_rejects_tampered_component(self):
         versions, configs = self._plans()
         snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
@@ -1755,7 +1796,7 @@ class TestPlanContributorV7Execution(unittest.TestCase):
         doc.conversion_rate = 1
         return doc
 
-    def _component(self):
+    def _component(self, beneficiary_type="Sales Person"):
         return {
             "attribution_id": "ID-MIX",
             "plan": "CP-A",
@@ -1764,14 +1805,14 @@ class TestPlanContributorV7Execution(unittest.TestCase):
             "rule": "R-1",
             "stack_group": "BASE",
             "earning_event": "On Invoice Submit",
-            "beneficiary_type": "Sales Person",
+            "beneficiary_type": beneficiary_type,
             "contributors": [
                 {"sales_person": "SP-1", "sales_partner": None, "contributor_type": "Sales Person", "allocated_percentage": 60},
                 {"sales_person": None, "sales_partner": "PARTNER-1", "contributor_type": "Sales Partner", "allocated_percentage": 40},
             ],
         }
 
-    def _run(self, plan_beneficiary="Both"):
+    def _run(self, plan_beneficiary="Both", component_beneficiary="Sales Person"):
         from sales_commission_management.sales_commission_management.doctype.commission_entry import (
             commission_entry as ce,
         )
@@ -1802,7 +1843,7 @@ class TestPlanContributorV7Execution(unittest.TestCase):
              patch.object(ce, "_company_currency", return_value="YER"), \
              patch.object(ce, "_dn_group_state", return_value=state), \
              patch.object(ce, "_insert_entry", side_effect=fake_insert):
-            ce._execute_frozen_component(doc, doc.items[0], self._component(), {}, {})
+            ce._execute_frozen_component(doc, doc.items[0], self._component(component_beneficiary), {}, {})
         return inserts
 
     def test_both_contributor_types_earn_their_split(self):
@@ -1820,3 +1861,12 @@ class TestPlanContributorV7Execution(unittest.TestCase):
     def test_person_contributor_gated_by_plan_beneficiary_type(self):
         inserts = self._run(plan_beneficiary="Sales Partner")
         self.assertEqual([(a[4], a[5]) for a, _ in inserts], [("Sales Partner", "PARTNER-1")])
+
+    def test_partner_plan_component_with_partner_header_executes_contributor(self):
+        # A plan component carries the plan header's beneficiary_type and has
+        # no partner key: it must not be mistaken for the external component.
+        inserts = self._run(plan_beneficiary="Sales Partner", component_beneficiary="Sales Partner")
+        self.assertEqual(
+            [(a[4], a[5], a[12]) for a, _ in inserts],
+            [("Sales Partner", "PARTNER-1", 40.0)],
+        )
