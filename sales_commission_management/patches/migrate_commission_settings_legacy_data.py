@@ -139,6 +139,11 @@ def ensure():
 
     doctype = "Commission Settings"
 
+    # Whether a table-backed legacy record existed before issingle is flipped.
+    # A fresh site has no such table (Single values live in tabSingles), so the
+    # post-migration row check below must not query it.
+    legacy_table_existed = _table_exists(doctype)
+
     # 1. Read legacy rows and their child mappings BEFORE flipping issingle.
     #    (See module docstring for why this ordering is mandatory.)
     legacy_rows = _read_legacy_rows()
@@ -314,17 +319,20 @@ def ensure():
             (lname,),
         )
 
-    # Verify no rows remain in the legacy parent table at all.
-    remaining = frappe.db.sql(
-        "SELECT COUNT(*) AS c FROM `tabCommission Settings`"
-    )
-    remaining_count = (remaining[0][0] if remaining else 0)
-    if remaining_count:
-        frappe.throw(
-            "Commission Settings migration failed to remove {0} legacy row(s).".format(
-                remaining_count
-            )
+    # Verify no rows remain in the legacy parent table at all - only when such
+    # a table existed before this run. On a fresh site the DocType is already
+    # Single and there is nothing to remove or verify.
+    if legacy_table_existed:
+        remaining = frappe.db.sql(
+            "SELECT COUNT(*) AS c FROM `tabCommission Settings`"
         )
+        remaining_count = (remaining[0][0] if remaining else 0)
+        if remaining_count:
+            frappe.throw(
+                "Commission Settings migration failed to remove {0} legacy row(s).".format(
+                    remaining_count
+                )
+            )
 
     frappe.clear_cache(doctype=doctype)
 

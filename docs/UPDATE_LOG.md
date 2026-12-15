@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Fix: fresh-install migration queried a nonexistent legacy Commission Settings table
+- `migrate_commission_settings_legacy_data.ensure()` now records whether the legacy table existed before flipping `issingle`, and only verifies leftover rows when it did. A fresh site (Single DocType, values in `tabSingles`) completes instead of raising `(1146, "Table '...tabCommission Settings' doesn't exist")` during app installation; table-backed sites still migrate, verify and remove their rows.
+- Tests: new `tests/test_commission_settings_migration.py` 3 OK (fresh site without the table; table-backed migration with mappings and row removal; repeated run stable). The module is added to the CI matrix.
+- The previous v15/v16 CI run reached app installation for both frameworks - the Python matrix fix worked - and failed only here.
+
+## 2026-12-15
+
 ### CI matrix: supported Python versions
 - Frappe v15 requires Python >=3.11,<3.15 (matrix had 3.10) and Frappe v16 requires >=3.14,<3.15 (matrix had 3.11); the workflow now pairs version-15 with 3.11 and version-16 with 3.14. The hook-level insertion test was added to the CI module list (it skips cleanly when the site lacks its fixtures).
 - The failed run is not app evidence: both jobs stopped during bench initialization, before ERPNext/HRMS or the app were installed.
