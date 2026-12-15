@@ -60,6 +60,58 @@ class TestResolveJEPayableDebit(unittest.TestCase):
         gv.assert_not_called()
 
 
+class TestSummarizePayrollJEDisbursement(unittest.TestCase):
+    """P1: historical JE rows must use the same currency-safe resolver as current rows."""
+
+    def _row(self, **kwargs):
+        return SimpleNamespace(**kwargs)
+
+    def _sum(self, rows):
+        return payroll_payment._summarize_payroll_je_disbursement(
+            rows,
+            pe_name="PE-1",
+            salary_slips=[SimpleNamespace(name="SS-1", employee="EMP-1", currency="YER")],
+            distinct_employees={"EMP-1"},
+            payable_account="2120 - Payroll Payable - MS",
+            company="Manaa-soft",
+            company_currency="YER",
+        )
+
+    def test_base_debit_counts_for_total_and_employee(self):
+        rows = [self._row(account="2120 - Payroll Payable - MS", debit=150, debit_in_account_currency=999, party_type="Employee", party="EMP-1")]
+        self.assertEqual(self._sum(rows), (150.0, {"EMP-1": 150.0}))
+
+    def test_same_currency_fallback_counts_for_total_and_employee(self):
+        rows = [self._row(account="2120 - Payroll Payable - MS", debit=0, debit_in_account_currency=150, party_type="Employee", party="EMP-1")]
+
+        def fake_get_cached_value(doctype, name, fieldname):
+            if doctype == "Account":
+                return "YER"
+            if doctype == "Company":
+                return "YER"
+            return None
+
+        with patch.object(payroll_payment.frappe, "get_cached_value", side_effect=fake_get_cached_value):
+            self.assertEqual(self._sum(rows), (150.0, {"EMP-1": 150.0}))
+
+    def test_foreign_currency_fallback_is_rejected(self):
+        rows = [self._row(account="2120 - Payroll Payable - MS", debit=0, debit_in_account_currency=150, party_type="Employee", party="EMP-1")]
+
+        def fake_get_cached_value(doctype, name, fieldname):
+            if doctype == "Account":
+                return "USD"
+            if doctype == "Company":
+                return "YER"
+            return None
+
+        with patch.object(payroll_payment.frappe, "get_cached_value", side_effect=fake_get_cached_value):
+            self.assertEqual(self._sum(rows), (0.0, {}))
+
+    def test_rows_on_other_accounts_are_excluded(self):
+        rows = [self._row(account="OTHER - Account", debit=150, party_type="Employee", party="EMP-1")]
+        self.assertEqual(self._sum(rows), (0.0, {}))
+
+
 class TestIncrementalFractionsByEmployee(unittest.TestCase):
     """Step 3: per-employee incremental disbursement fraction F_e."""
 

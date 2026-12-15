@@ -469,6 +469,45 @@ def _resolve_payroll_je_party(pe_name, row, salary_slips, distinct_employees):
     )
 
 
+def _summarize_payroll_je_disbursement(
+    rows,
+    *,
+    pe_name,
+    salary_slips,
+    distinct_employees,
+    payable_account,
+    company=None,
+    company_currency=None,
+    accepted_rows=None,
+):
+    """Sum payable-side JE disbursement, in total and per employee.
+
+    Both the current and the historical Journal Entry paths use this so a row
+    whose amount lives only in ``debit_in_account_currency`` is treated
+    identically no matter when it was posted. ``accepted_rows`` optionally
+    collects the rows that passed the account/amount checks.
+    """
+    total = 0.0
+    by_employee = {}
+    for row in (rows or []):
+        if getattr(row, "account", None) != payable_account:
+            continue
+        amount = _resolve_je_payable_debit(
+            row, company=company, company_currency=company_currency
+        )
+        if amount <= 0:
+            continue
+        if accepted_rows is not None:
+            accepted_rows.append(row)
+        employee = _resolve_payroll_je_party(
+            pe_name, row, salary_slips, distinct_employees
+        )
+        total += amount
+        if employee:
+            by_employee[employee] = by_employee.get(employee, 0.0) + amount
+    return total, by_employee
+
+
 def _compute_incremental_fractions_by_employee(
     expected_payable_by_employee,
     prior_disbursed_by_employee,
@@ -638,27 +677,20 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
             current_disbursed_by_employee = {}
             current_pe_disbursed = 0.0
             _referencing_rows = []
-            for row in (getattr(doc, "accounts", None) or []):
-                if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
-                    _acct = getattr(row, "account", None)
-                    _d = _resolve_je_payable_debit(row, company=company, company_currency=company_currency)
-                    _party = getattr(row, "party", None)
-                    _party_type = getattr(row, "party_type", None)
-                    # Fail closed: require matching payable account and positive debit.
-                    if _acct != getattr(pe_doc, "payroll_payable_account", None):
-                        continue
-                    if _d <= 0:
-                        continue
-                    _referencing_rows.append(row)
-                    current_pe_disbursed += _d
-                    # Track per-employee with strict validation via shared resolver.
-                    _emp = _resolve_payroll_je_party(
-                        pe_name, row, salary_slips, _distinct_employees
-                    )
-                    if _emp:
-                        current_disbursed_by_employee[_emp] = (
-                            current_disbursed_by_employee.get(_emp, 0.0) + _d
-                        )
+            current_pe_disbursed, current_disbursed_by_employee = _summarize_payroll_je_disbursement(
+                [
+                    row for row in (getattr(doc, "accounts", None) or [])
+                    if getattr(row, "reference_type", None) == "Payroll Entry"
+                    and getattr(row, "reference_name", None) == pe_name
+                ],
+                pe_name=pe_name,
+                salary_slips=salary_slips,
+                distinct_employees=_distinct_employees,
+                payable_account=getattr(pe_doc, "payroll_payable_account", None),
+                company=company,
+                company_currency=company_currency,
+                accepted_rows=_referencing_rows,
+            )
             if current_pe_disbursed <= 0:
                 # No disbursement amount recorded for this entry; skip to avoid
                 # overstating payout.
@@ -766,27 +798,24 @@ def process_payroll_bank_entry_for_commission(doc, method=None):
                     raise
                 if bool(_prior_scope.get("scope") == "withheld") != bool(for_withheld_salaries):
                     continue
-                for row in (getattr(pje_doc, "accounts", None) or []):
-                    if getattr(row, "reference_type", None) == "Payroll Entry" and getattr(row, "reference_name", None) == pe_name:
-                        _acct = getattr(row, "account", None)
-                        _d = flt(getattr(row, "debit", 0))
-                        _party = getattr(row, "party", None)
-                        _party_type = getattr(row, "party_type", None)
-                        # Fail closed: require matching payable account and positive debit.
-                        if _acct != _payable_account:
-                            continue
-                        if _d <= 0:
-                            continue
-                        prior_pe_disbursed += _d
-                        # Strict per-employee attribution via shared resolver;
-                        # invalid rows raise instead of being dropped or
-                        # mis-attributed to the only employee.
-                        _emp = _resolve_payroll_je_party(
-                            pe_name, row, salary_slips, _distinct_employees
-                        )
-                        if _emp is None:
-                            continue
-                        prior_disbursed_by_employee[_emp] = prior_disbursed_by_employee.get(_emp, 0.0) + _d
+                _prior_total, _prior_by_employee = _summarize_payroll_je_disbursement(
+                    [
+                        row for row in (getattr(pje_doc, "accounts", None) or [])
+                        if getattr(row, "reference_type", None) == "Payroll Entry"
+                        and getattr(row, "reference_name", None) == pe_name
+                    ],
+                    pe_name=pe_name,
+                    salary_slips=salary_slips,
+                    distinct_employees=_distinct_employees,
+                    payable_account=_payable_account,
+                    company=company,
+                    company_currency=company_currency,
+                )
+                prior_pe_disbursed += _prior_total
+                for _emp, _amt in _prior_by_employee.items():
+                    prior_disbursed_by_employee[_emp] = (
+                        prior_disbursed_by_employee.get(_emp, 0.0) + _amt
+                    )
 
             # Per-employee HRMS-expected payable denominator (N_e).
             # Do NOT use Salary Slip.net_pay.
