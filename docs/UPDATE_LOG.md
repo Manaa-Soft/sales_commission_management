@@ -1,5 +1,24 @@
 ﻿## 2026-12-15
 
+### P1: Plan Version upgrade preflight
+- `freeze_commission_plan_version(plan, effective_from=None)` now accepts an explicit boundary and does not reuse a latest version that starts after it. `ensure_active_plan_versions(cutover)` audits every enabled plan, freezes missing or stale-schema versions with `effective_from = cutover`, re-validates the result, and raises one full report if any plan cannot be made v7-ready.
+- New patch `preflight_commission_plan_versions` runs after `set_commission_snapshot_required_from`: a successful migrate now implies every active plan has a usable current-schema version at the cutover, instead of merely applying the schema.
+- Tests/evidence (manaa-soft bench): test_plan_versioning 57 OK (explicit boundary; later version superseded; freeze missing at cutover; reuse ready; refreeze stale schema; abort on unfreezable; cutover required). Rollback-only real-site probe: cutover 2026-12-14, enabled plans Tialas F1 and Cadiar F1 ready, 0 frozen, 0 failed. The patch itself has not been applied by migrate yet.
+
+## 2026-12-15
+
+### P1: currency-safe debit for historical payroll JE rows
+- The current and historical Journal Entry disbursement loops now share `_summarize_payroll_je_disbursement`, which resolves each payable row with `_resolve_je_payable_debit` (base debit first; account-currency fallback only when the account currency equals company currency) and returns aggregate plus per-employee totals. The historical loop previously read raw `debit`, so a same-currency fallback row could be undercounted and inflate the next incremental payout.
+- Tests/evidence (manaa-soft bench): payout.test_payroll_payment 29 OK (base debit, same-currency fallback, foreign-currency rejection, wrong account, aggregate and per-employee).
+
+## 2026-12-15
+
+### P1: Sales Partner Plan Contributors in v7
+- `_freeze_contributors` now keeps both contributor identities (`sales_person`/`sales_partner`), the contributor type and the split; snapshot validation requires the identity that matches the type instead of always requiring a Sales Person. Plan contributor rows of type Sales Partner are no longer silently dropped from the v7 invoice, frozen-component or Delivery Note paths, and each contributor earns its split share as its own beneficiary type (Sales Person or Sales Partner), gated by the plan's Beneficiary Type. A partner contributor defaults to the EXTERNAL_PARTNER pool when the child-table default INTERNAL_SALES was not deliberately changed.
+- Tests/evidence (manaa-soft bench): test_item_attribution 108 OK (mixed contributors frozen with 60/40 splits; executor creates SP 60 + Partner 40 entries; beneficiary gating both ways); test_dn_per_item 24 OK (legacy DN path earns both contributors); regressions commission_entry 22, commission_plan 46.
+
+## 2026-12-15
+
 ### Target qualification lifecycle test: credit replay + return reversal
 - Continued the matched-basis lifecycle after 0f60e55: one Matched target now runs through the real payload builder with a real All Items rule for credit, deterministic replay, and linked-return reversal (the original credit event is read from the ledger).
 - Asserted: the qualified credit keeps its `target_config_hash` (basis included), replay produces the same `event_key` (idempotent identity), and the return produces a `Return Reversal` with `is_reversal=1`, `reverses_event` pointing at the original event, a negated credit (-100) and the same config hash.
@@ -8,7 +27,7 @@
 ## 2026-12-15
 
 ### Target qualification basis: positive real-rule test + resolver docstring
-- Added a positive Matched test using a real All Items rule on a live plan (no `_match_rule`/resolver mock) and asserting the target event is created although no Commission Entry exists for the invoice - the On Payment timing case.
+- Added a positive Matched test using a real All Items rule on a live plan (no `_match_rule`/resolver mock) and asserting the matched target reaches event collection although no Commission Entry exists for the invoice - the On Payment timing case. The collector itself is mocked in this test; real event insertion is covered separately.
 - `_resolve_eligible_commission_rule` docstring now states that the v7 executor deliberately does not use it (it executes the frozen Plan Version component rather than re-resolving against the live plan).
 - Tests/evidence (manaa-soft bench): test_target_progress_v7 26 OK. Remaining: v7 KPI attribution, full-month parity, target succession, remote CI.
 
