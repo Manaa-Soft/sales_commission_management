@@ -587,14 +587,34 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
 
 
     def _ensure_fiscal_years(self, company):
-        for fy_name in ("2025", "2026"):
-            if not frappe.db.exists("Fiscal Year", fy_name):
+        # Match by date coverage, not by name: test sites may already have a
+        # covering year under another name, and creating a second overlapping
+        # year would fail validation.
+        for probe_date in ("2025-06-15", "2026-06-15"):
+            covering = frappe.get_all(
+                "Fiscal Year",
+                filters={
+                    "year_start_date": ["<=", probe_date],
+                    "year_end_date": [">=", probe_date],
+                },
+                pluck="name",
+                limit=1,
+            )
+            if covering:
+                fy = frappe.get_doc("Fiscal Year", covering[0])
+                if not any(getattr(row, "company", None) == company for row in (fy.companies or [])):
+                    fy.append("companies", {"company": company})
+                    fy.flags.ignore_permissions = True
+                    fy.save(ignore_permissions=True)
                 continue
-            fy = frappe.get_doc("Fiscal Year", fy_name)
-            if not any(getattr(row, "company", None) == company for row in (fy.companies or [])):
-                fy.append("companies", {"company": company})
-                fy.flags.ignore_permissions = True
-                fy.save(ignore_permissions=True)
+            year = probe_date[:4]
+            frappe.get_doc({
+                "doctype": "Fiscal Year",
+                "year": year,
+                "year_start_date": "{0}-01-01".format(year),
+                "year_end_date": "{0}-12-31".format(year),
+                "companies": [{"company": company}],
+            }).insert(ignore_permissions=True)
     def setUp(self):
         import uuid
 
@@ -629,6 +649,16 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     "exchange_rate": rate,
                 }).insert(ignore_permissions=True)
 
+        # A fresh site has no Sales Person tree. Without a group root, the
+        # first test-created person becomes a non-group root and the next
+        # test cannot parent under it.
+        if not frappe.db.exists("Sales Person", {"is_group": 1}):
+            frappe.get_doc({
+                "doctype": "Sales Person",
+                "sales_person_name": "Test Sales Group",
+                "is_group": 1,
+            }).insert(ignore_permissions=True)
+
         sp_name = f"SP-{self.uid}"
         if not frappe.db.exists("Sales Person", sp_name):
             frappe.get_doc({
@@ -646,6 +676,15 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
 
         self._commission_item_created = not frappe.db.exists("Item", "Commission")
         if self._commission_item_created:
+            if not frappe.db.exists("UOM", "Nos"):
+                frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(ignore_permissions=True)
+            if not frappe.db.exists("Item Group", "All Item Groups"):
+                frappe.get_doc({
+                    "doctype": "Item Group",
+                    "item_group_name": "All Item Groups",
+                    "is_group": 1,
+                    "parent_item_group": "",
+                }).insert(ignore_permissions=True)
             frappe.get_doc({
                 "doctype": "Item",
                 "item_code": "Commission",

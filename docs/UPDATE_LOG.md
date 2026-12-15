@@ -7,6 +7,14 @@
 
 ## 2026-12-16
 
+### Fresh-site fixtures: Fiscal Years and Sales Person hierarchy
+- `test_supplier_payment` now ensures a Fiscal Year covers its 2025-06-15 invoice date (date-coverage match, company linked, created only when absent) instead of silently skipping missing years. A rollback probe reproduced the exact `FiscalYearError` by removing the covering year.
+- It also ensures a group Sales Person root, the `Nos` UOM and the root item group exist. On a fresh site the first test-created Sales Person became a non-group root and the next test could not parent under it (`must be a group node`).
+- The Phase 0 static source guard reads the module file directly instead of `inspect.getsource` of the imported function, whose line numbers no longer match after edits.
+- Evidence: rollback probe for the Fiscal Year cause; a pristine-site rerun follows on the VMS.
+
+## 2026-12-16
+
 ### CI on fresh v15/v16 sites: Warehouse Type master missing
 - Both framework jobs now initialize and install the app (the migration fix worked), then fail in `payout.test_supplier_payment`: creating a Company fixture triggers ERPNext's default warehouse creation, which links `Warehouse Type: Transit`, absent on a fresh site. The app's `before_tests` hook now ensures it once per test run, so Company-creating tests are self-sufficient instead of depending on production masters.
 - The same hook aliases `frappe.tests.IntegrationTestCase`/`UnitTestCase` to `FrappeTestCase` on Frappe v15, where those v16+ names do not exist and several test modules import them directly.
