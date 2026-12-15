@@ -1,5 +1,16 @@
 ﻿## 2026-12-15
 
+### Review follow-up round 2: attribution external branch, partner dedup, preflight edge cases
+- `_execute_frozen_component` no longer treats every Sales-Partner plan component as the external partner pool: the external branch requires the reserved EXTERNAL_PARTNER stack group, so plan components whose header is Sales Partner still reach their contributors.
+- `resolve_item_components` deduplicates the invoice-level external partner component against Sales Partner plan contributors: the same partner is paid once and the contributor entry wins, matching the Delivery Note and legacy behavior.
+- The preflight no longer false-fails for plans created after the cutover or expired before it, and never freezes at a future cutover: it freezes at today, so a later plan save supersedes it through version_no. Failure reports carry only the exception class (traceback goes to the log), and `refreeze_commission_plan_versions` accepts an explicit `effective_from` for the documented remediation.
+- Legacy invoice attribution keeps Sales Partner plan contributors, and the DN context normalizes a partner row's default INTERNAL_SALES pool to EXTERNAL_PARTNER.
+- Decision on the compensation-model difference: v7 pool distribution (`item_commission * split share`) is authoritative for new processing; the legacy partner-rate branch is frozen behavior for pre-cutover documents and is intentionally unchanged.
+- The hook test skips cleanly on a site without the required fixtures.
+- Tests/evidence (manaa-soft bench): item_attribution 111 OK; plan_versioning 62 OK; dn_per_item 24 OK; target_progress_hook 1 OK.
+
+## 2026-12-15
+
 ### P1 follow-up: migration semantics, compatibility and semgrep dispositions
 - `ensure_active_plan_versions` no longer backdates today's live plan configuration to a historical cutover: when a plan has no current-schema version effective at a cutover earlier than today, it is reported as failed for manual review instead of frozen. Repeated runs are idempotent (freeze once, then report ready).
 - The Delivery Note compatibility test now also makes the same Sales Partner the invoice-level external partner and proves the external pass does not duplicate the contributor entry (exactly two entries: Sales Person 60%, Sales Partner 40%).

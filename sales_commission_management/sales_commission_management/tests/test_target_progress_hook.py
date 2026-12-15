@@ -21,17 +21,25 @@ from sales_commission_management.sales_commission_management import target_progr
 
 
 class TestInvoiceHookInsertsProgressEvent(_BaseTestCase):
+    def _first(self, doctype, **filters):
+        names = frappe.get_all(
+            doctype, filters=filters or None, limit=1, pluck="name"
+        )
+        if not names:
+            self.skipTest(
+                "No {0} available on this site for the hook test.".format(doctype)
+            )
+        return names[0]
+
     def setUp(self):
         super().setUp()
-        self.company = frappe.get_all("Company", limit=1, pluck="name")[0]
+        self.company = self._first("Company")
         self.currency = frappe.get_cached_value(
             "Company", self.company, "default_currency"
         )
-        self.sales_person = frappe.get_all("Sales Person", limit=1, pluck="name")[0]
-        self.item = frappe.get_all("Item", limit=1, pluck="name")[0]
-        self.invoice = frappe.get_all(
-            "Sales Invoice", filters={"docstatus": 1}, limit=1, pluck="name"
-        )[0]
+        self.sales_person = self._first("Sales Person")
+        self.item = self._first("Item")
+        self.invoice = self._first("Sales Invoice", docstatus=1)
         self.plan = frappe.get_doc(
             {
                 "doctype": "Commission Plan",
