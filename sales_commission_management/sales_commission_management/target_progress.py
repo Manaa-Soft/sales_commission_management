@@ -426,10 +426,15 @@ def _resolve_source_attribution(doc, plan=None, item=None):
                 (c.get("beneficiary_type") or "") == "Sales Partner" for c in ordered
             )
             if plan_name is None or plan_has_partner or not invoice_has_partner:
+                # The partner pool has exactly one beneficiary component, so
+                # its genuine target allocation is the whole pool (100%).
+                # This is never the Sales Partner commission rate.
                 partner_info = {
                     "sales_partner": partner,
-                    "allocated_percentage": None,
-                    "allocation_source": "snapshot_partner_presence",
+                    "allocated_percentage": 100.0 if plan_has_partner else None,
+                    "allocation_source": (
+                        "single_partner_component" if plan_has_partner else "snapshot_partner_presence"
+                    ),
                 }
         first = ordered[0] if ordered else {}
         return {
@@ -871,10 +876,15 @@ def _attribution_from_v7_component(component, snapshot, include_partner=True):
     if include_partner:
         partner = ((snapshot.get("invoice") or {}).get("sales_partner") or "").strip()
         if partner:
+            is_partner_component = (component.get("beneficiary_type") or "") == "Sales Partner"
             partner_info = {
                 "sales_partner": partner,
-                "allocated_percentage": None,
-                "allocation_source": "snapshot_partner_presence",
+                # A partner component owns the whole partner pool; never
+                # substitute the Sales Partner commission rate here.
+                "allocated_percentage": 100.0 if is_partner_component else None,
+                "allocation_source": (
+                    "single_partner_component" if is_partner_component else "snapshot_partner_presence"
+                ),
             }
     return {
         "sales_person_allocations": sp_out,

@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 4d: genuine partner pool allocation
+- The external partner component is the only beneficiary of the partner pool, so its genuine target allocation is the whole pool (100%), recorded as `allocation_source = single_partner_component`. This is a pool share, never the Sales Partner commission rate: internal components keep presence-only (`None`) attribution, and no rate is substituted anywhere.
+- Applied both to per-item collection attribution and to invoice target events from frozen components.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 13 OK (partner component freezes 100% pool allocation, internal component stays presence-only, plus the earlier item-specific identity cases). Regressions: target reporting 8, target lock 3, item attribution 97, period 23, commission_entry 22, plan versioning 50 - all OK.
+- Remaining: Stage 8 enterprise reports, remote v15/v16 CI. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 4c.1: item-specific collection component identity
 - Collection target-progress attribution is now resolved per invoice item, not once per plan: `_resolve_source_attribution(doc, plan, item)` filters the frozen components to the current item row, so two items of the same plan store their own attribution ids instead of both inheriting the first component's id.
 - When one item has several stack groups of the same plan, the primary component is deterministic (BASE first, then stack group/attribution id) and the full ordered component list is returned (`component_ids`); the target event is still credited once per target/item.
