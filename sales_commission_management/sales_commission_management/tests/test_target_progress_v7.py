@@ -600,6 +600,8 @@ class TestMatchedQualificationLifecycle(unittest.TestCase):
         self.assertEqual(credit["company_currency_amount"], 100.0)
         self.assertEqual(credit["is_reversal"], 0)
         self.assertEqual(credit["event_type"], "Invoice Credit")
+        # Date fields must be persisted-shape (date), or a replay conflicts.
+        self.assertEqual(credit["exchange_rate_date"], tp.getdate("2026-12-15"))
         self.assertEqual(
             credit["target_config_hash"], tp._target_config_hash(self._target())
         )

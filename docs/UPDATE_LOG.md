@@ -1,5 +1,12 @@
 ﻿## 2026-12-15
 
+### Target progress hook-level insertion test (real DB) + exchange-rate date fix
+- New `IntegrationTestCase` runs the actual `create_invoice_target_progress_events` hook with the real `insert_progress_event`, real plan/target loading and real credit calculation, against a real Sales Invoice reference (only the invoice-side snapshot/attribution/rule boundaries are mocked; the transaction is rolled back).
+- It found a real replay bug: `exchange_rate_date` was persisted as a Date but rebuilt from the raw posting-date string, so a second hook run for the same invoice raised an integrity conflict. The credit result now normalizes it with `getdate`; both the invoice and collection payload builders inherit the fix.
+- Evidence (manaa-soft bench): test_target_progress_hook 1 OK (first insert, replay payload equality, idempotent replay, no Commission Entry created); test_target_progress_v7 28 OK.
+
+## 2026-12-15
+
 ### P1: Plan Version upgrade preflight
 - `freeze_commission_plan_version(plan, effective_from=None)` now accepts an explicit boundary and does not reuse a latest version that starts after it. `ensure_active_plan_versions(cutover)` audits every enabled plan, freezes missing or stale-schema versions with `effective_from = cutover`, re-validates the result, and raises one full report if any plan cannot be made v7-ready.
 - New patch `preflight_commission_plan_versions` runs after `set_commission_snapshot_required_from`: a successful migrate now implies every active plan has a usable current-schema version at the cutover, instead of merely applying the schema.
