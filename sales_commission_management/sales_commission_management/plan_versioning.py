@@ -143,17 +143,22 @@ def get_snapshot_required_from():
     return parsed_date
 
 
-def freeze_commission_plan_version(plan):
+def freeze_commission_plan_version(plan, effective_from=None):
     """Create and submit a new Commission Plan Version if config changed.
 
     Idempotent: when the latest submitted version already carries the
     current config hash, its name is returned unchanged. The plan row is
     locked FOR UPDATE first so concurrent saves serialize version numbering.
+
+    ``effective_from`` defaults to today. Upgrade preflight passes the
+    attribution cutover so the version boundary agrees with the legacy
+    boundary instead of the day the upgrade happens to run.
     """
     plan_name = _plan_get(plan, "name")
     if not plan_name:
         frappe.throw(_("Commission Plan is required to freeze a plan version."))
 
+    effective_from = getdate(effective_from) if effective_from else None
     config = build_plan_config_snapshot(plan)
     config_hash = compute_plan_config_hash(config)
 
@@ -169,7 +174,7 @@ def freeze_commission_plan_version(plan):
     latest = frappe.get_all(
         "Commission Plan Version",
         filters={"commission_plan": plan_name, "docstatus": 1},
-        fields=["name", "config_hash", "calc_version", "schema_version"],
+        fields=["name", "config_hash", "calc_version", "schema_version", "effective_from"],
         order_by="version_no desc",
         limit=1,
     )
@@ -184,10 +189,19 @@ def freeze_commission_plan_version(plan):
         # Reuse only when the frozen agreement AND the calculation contract
         # (calc/schema version) are identical: a calculation-engine bump must
         # never silently reuse a version created under an older contract.
+        # A version that starts AFTER the requested boundary cannot represent
+        # it either, so it is superseded by an earlier-dated one.
+        _latest_from = _row_value("effective_from")
+        _starts_in_time = (
+            effective_from is None
+            or not _latest_from
+            or getdate(_latest_from) <= effective_from
+        )
         if (
             _row_value("config_hash") == config_hash
             and str(_row_value("calc_version") or "") == str(PLAN_CALC_VERSION)
             and str(_row_value("schema_version") or "") == str(PLAN_VERSION_CONFIG_SCHEMA_VERSION)
+            and _starts_in_time
         ):
             return _row_value("name")
 
@@ -206,7 +220,7 @@ def freeze_commission_plan_version(plan):
             "naming_series": "CPV-.YYYY.-.####",
             "commission_plan": plan_name,
             "version_no": max_version_no + 1,
-            "effective_from": nowdate(),
+            "effective_from": effective_from or nowdate(),
             "effective_to": _plan_get(plan, "valid_to"),
             "config_hash": config_hash,
             "config_snapshot": frappe.as_json(config),
@@ -388,6 +402,62 @@ def refreeze_commission_plan_versions() -> dict:
             frappe.get_doc("Commission Plan", plan_name)
         )
     return results
+
+
+def ensure_active_plan_versions(cutover=None):
+    """Ensure every enabled plan has a current-schema version effective at cutover.
+
+    Missing or stale versions are frozen with ``effective_from = cutover`` so
+    the Plan Version boundary agrees with the attribution cutover instead of
+    the day the upgrade happens to run. Read-only for plans that are already
+    ready. Any plan that cannot be frozen is collected and the whole preflight
+    fails with one report, aborting migrate instead of leaving a site that
+    migrated but cannot process invoices.
+    """
+    cutover = getdate(cutover) if cutover else get_snapshot_required_from()
+    if not cutover:
+        frappe.throw(
+            _("Commission Plan Version preflight requires the snapshot cutover date.")
+        )
+    report = {"cutover": str(cutover), "ready": [], "frozen": [], "failed": {}}
+    for plan_name in frappe.get_all("Commission Plan", filters={"enabled": 1}, pluck="name"):
+        try:
+            version = resolve_effective_plan_version(plan_name, cutover)
+            if version:
+                try:
+                    get_plan_version_config(version.get("name"), require_current_schema=True)
+                    report["ready"].append(plan_name)
+                    continue
+                except PlanVersionValidationError:
+                    # Old-schema or corrupt version: supersede it at cutover.
+                    pass
+            plan = frappe.get_doc("Commission Plan", plan_name)
+            freeze_commission_plan_version(plan, effective_from=cutover)
+            version = resolve_effective_plan_version(plan_name, cutover)
+            if not version:
+                raise PlanVersionValidationError(
+                    _("No effective version for {0} after freezing.").format(plan_name),
+                    status="MISSING",
+                )
+            get_plan_version_config(version.get("name"), require_current_schema=True)
+            report["frozen"].append(plan_name)
+        except Exception as ex:
+            report["failed"][plan_name] = str(ex)
+    if report["failed"]:
+        frappe.throw(
+            _(
+                "Commission Plan Version preflight failed at cutover {0}. "
+                "Plans without a usable current-schema version: {1}. "
+                "Freeze them manually and re-run migrate."
+            ).format(
+                report["cutover"],
+                "; ".join(
+                    "{0}: {1}".format(name, err)
+                    for name, err in sorted(report["failed"].items())
+                ),
+            )
+        )
+    return report
 
 
 def validate_plan_version_reference(
