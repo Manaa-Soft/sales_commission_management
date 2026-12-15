@@ -199,6 +199,20 @@ def _resolve_active_plans_for_doc(doc):
     if customer and not territory:
         territory = frappe.db.get_value("Customer", customer, "territory")
 
+    # Item-level invoices carry several independent plan components: every
+    # component plan must be reconciled, in frozen component order.
+    v7_snapshot = _load_v7_item_snapshot(doc)
+    if v7_snapshot:
+        ordered = []
+        for row in (v7_snapshot.get("items") or {}).values():
+            if row.get("resolution_status") != "Resolved":
+                continue
+            for component in row.get("components") or []:
+                name = component.get("plan")
+                if name and name not in ordered:
+                    ordered.append(name)
+        return [frappe._dict(name=n) for n in ordered]
+
     from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
         get_applicable_commission_plans,
     )
@@ -360,30 +374,47 @@ def _resolve_source_attribution(doc, plan=None):
     """
     v7_snapshot = _load_v7_item_snapshot(doc)
     if v7_snapshot:
-        # Aggregate the frozen components for invoice-level consumers
-        # (collection target progress). A Sales Person appearing in several
-        # stack groups is counted once, never summed across groups.
-        sp_out = {}
+        # Per-component attribution: when a plan is requested, only that
+        # plan's frozen components may credit its targets (a Sales Person of
+        # another plan must never match). Without a plan, aggregate for
+        # invoice-level callers, counting each Sales Person once.
+        plan_name = getattr(plan, "name", None) if plan is not None else None
+        all_components = []
         for row in (v7_snapshot.get("items") or {}).values():
             if row.get("resolution_status") != "Resolved":
                 continue
-            for component in row.get("components") or []:
-                for contributor in component.get("contributors") or []:
-                    sp = (contributor.get("sales_person") or "").strip()
-                    if sp and sp not in sp_out:
-                        sp_out[sp] = _pct_or_none(contributor.get("allocated_percentage"))
+            all_components.extend(row.get("components") or [])
+        components = [
+            c for c in all_components if not plan_name or c.get("plan") == plan_name
+        ]
+        sp_out = {}
+        for component in components:
+            for contributor in component.get("contributors") or []:
+                sp = (contributor.get("sales_person") or "").strip()
+                if sp and sp not in sp_out:
+                    sp_out[sp] = _pct_or_none(contributor.get("allocated_percentage"))
         partner = ((v7_snapshot.get("invoice") or {}).get("sales_partner") or "").strip()
         partner_info = None
         if partner:
-            partner_info = {
-                "sales_partner": partner,
-                "allocated_percentage": None,
-                "allocation_source": "snapshot_partner_presence",
-            }
+            invoice_has_partner = any(
+                (c.get("beneficiary_type") or "") == "Sales Partner" for c in all_components
+            )
+            plan_has_partner = any(
+                (c.get("beneficiary_type") or "") == "Sales Partner" for c in components
+            )
+            if plan_name is None or plan_has_partner or not invoice_has_partner:
+                partner_info = {
+                    "sales_partner": partner,
+                    "allocated_percentage": None,
+                    "allocation_source": "snapshot_partner_presence",
+                }
+        first = components[0] if components else {}
         return {
             "sales_person_allocations": sp_out,
             "partner_info": partner_info,
             "source": "snapshot_v7",
+            "plan_version": first.get("plan_version"),
+            "attribution_id": first.get("attribution_id"),
         }
 
     snapshot = _load_invoice_attribution_snapshot(doc)
@@ -1454,6 +1485,8 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
                     matched_sources=matched_sources,
                     allocation_event=ev,
                     ratio_delta=effective_ratio_delta,
+                    plan_version=attribution.get("plan_version"),
+                    attribution_id=attribution.get("attribution_id"),
                 )
                 if missing_alloc_reason:
                     payload["calculation_status"] = "Incomplete"
@@ -1471,7 +1504,7 @@ def create_collection_target_progress_events_from_allocation(allocation_event_na
     return created
 
 
-def _build_collection_progress_payload(*, invoice, item, target, plan_name, allocation_pct, matched_sources, allocation_event, ratio_delta):
+def _build_collection_progress_payload(*, invoice, item, target, plan_name, allocation_pct, matched_sources, allocation_event, ratio_delta, plan_version=None, attribution_id=None):
     # Source metric is item net sales (same as Net Sales target metric), scaled by signed ratio delta.
     metric_result = _metric_source_amount(invoice, item, "Net Sales")
     metric_result["_item"] = item
@@ -1489,13 +1522,18 @@ def _build_collection_progress_payload(*, invoice, item, target, plan_name, allo
     source_doctype = getattr(invoice, "doctype", "Sales Invoice")
     source_document = getattr(invoice, "name", "")
     alloc_event_key = (allocation_event.get("event_key") or allocation_event.get("name") or "").strip()
-    source_event_key = build_progress_event_key({
+    _source_key_payload = {
         "source_doctype": source_doctype,
         "source_document": source_document,
         "source_row": source_row,
         "allocation_event_key": alloc_event_key,
         "event_family": "Collection Credit",
-    })
+    }
+    if attribution_id:
+        # Only item-level components add this segment, so legacy event keys
+        # stay byte-identical.
+        _source_key_payload["attribution_id"] = attribution_id
+    source_event_key = build_progress_event_key(_source_key_payload)
 
     identity = {
         "company": getattr(invoice, "company", None) or "",
@@ -1509,6 +1547,8 @@ def _build_collection_progress_payload(*, invoice, item, target, plan_name, allo
         "event_type": "Collection Credit" if flt(ratio_delta) >= 0 else "Collection Reversal",
         "source_event_key": source_event_key,
     }
+    if attribution_id:
+        identity["attribution_id"] = attribution_id
     event_key = build_progress_event_key(identity)
     event_type = "Collection Credit" if flt(ratio_delta) >= 0 else "Collection Reversal"
 
@@ -1521,6 +1561,8 @@ def _build_collection_progress_payload(*, invoice, item, target, plan_name, allo
         "posting_date": getdate(allocation_event.get("posting_date") or getattr(invoice, "posting_date", None) or getattr(invoice, "transaction_date", None)),
         "company": getattr(invoice, "company", None),
         "commission_plan": plan_name,
+        "plan_version": plan_version,
+        "attribution_id": attribution_id,
         "commission_target_row_id": target.get("name"),
         "beneficiary_type": target.get("beneficiary_type"),
         "sales_person": target.get("sales_person") if target.get("beneficiary_type") == "Sales Person" else None,

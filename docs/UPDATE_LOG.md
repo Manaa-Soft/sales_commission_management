@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 4c: per-component collection attribution
+- `_resolve_active_plans_for_doc()` now returns every plan component of a v7 invoice (frozen component order) instead of only the first plan; legacy invoices keep the single winning plan.
+- `_resolve_source_attribution()` is plan-scoped for v7: a plan's targets can only be credited by that plan's frozen components (a Sales Person of another plan can never match). Partner information is attached to the plan that owns the EXTERNAL_PARTNER component (or to all when no partner component exists), so partner targets are credited once.
+- Collection target-progress payloads carry `plan_version` and `attribution_id`; the deterministic source/event keys include the component identity only when present, keeping legacy keys byte-identical.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 8 OK (active plans include every component plan, attribution scoped to requested plan, partner info only on owning plan, legacy aggregation unchanged when no plan is requested). Regressions: target performance reporting 8, target progress lock 3, item attribution 96, period 23, commission_entry 22, plan versioning 50 - all OK.
+- Remaining: genuine partner allocation percentage, Stage 8 reports, remote v15/v16 CI. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 5d: schema projection correction in frozen discovery
 - The production discovery query now selects `schema_version`, and the guard requires an exact match with `PLAN_VERSION_CONFIG_SCHEMA_VERSION`: a missing or NULL schema is rejected for an applicable plan instead of silently skipping validation. Applicability checks still run first, so disabled/out-of-scope/expired plans with old schemas do not block unrelated invoices.
 - Regression tests added at the production-query level: the requested field list must include `schema_version`; applicable schema-6 rejected; applicable missing schema rejected; disabled schema-6 skipped; out-of-scope schema-6 skipped; applicable schema-7 resolves.

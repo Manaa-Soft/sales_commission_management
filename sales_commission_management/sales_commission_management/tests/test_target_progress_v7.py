@@ -113,3 +113,51 @@ class TestV7TargetEvents(unittest.TestCase):
         targets = [{"name": "T-C", "target_metric": "Collected Net Sales", "beneficiary_type": "Sales Person", "sales_person": "SP-1"}]
         events = self._run(_snapshot([_component("CP-A", "BASE")]), targets)
         self.assertEqual(events, [])
+
+
+class TestPerComponentCollectionAttribution(unittest.TestCase):
+    def _doc(self):
+        return frappe._dict(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[], sales_team=[])
+
+    def _snapshot(self):
+        return {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1", "sales_partner": "PARTNER-1"},
+            "items": {
+                "ROW-1": {
+                    "resolution_status": "Resolved",
+                    "components": [
+                        {"attribution_id": "ATTR-A", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]},
+                        {"attribution_id": "ATTR-B", "plan": "CP-B", "plan_version": "CPV-B", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-B", "allocated_percentage": 100}]},
+                    ],
+                }
+            },
+        }
+
+    def test_active_plans_include_every_component_plan(self):
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
+            plans = tp._resolve_active_plans_for_doc(self._doc())
+        self.assertEqual([p.get("name") for p in plans], ["CP-A", "CP-B"])
+
+    def test_attribution_is_scoped_to_the_requested_plan(self):
+        plan = SimpleNamespace(name="CP-A")
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
+            attribution = tp._resolve_source_attribution(self._doc(), plan=plan)
+        self.assertEqual(set(attribution["sales_person_allocations"]), {"SP-A"})
+        self.assertEqual(attribution["source"], "snapshot_v7")
+
+    def test_partner_info_only_on_partner_owning_plan(self):
+        snap = self._snapshot()
+        snap["items"]["ROW-1"]["components"].append(
+            {"attribution_id": "ATTR-P", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Partner", "contributors": []}
+        )
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=snap):
+            a = tp._resolve_source_attribution(self._doc(), plan=SimpleNamespace(name="CP-A"))
+            b = tp._resolve_source_attribution(self._doc(), plan=SimpleNamespace(name="CP-B"))
+        self.assertIsNotNone(a["partner_info"])
+        self.assertIsNone(b["partner_info"])
+
+    def test_legacy_attribution_unchanged_without_plan(self):
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
+            attribution = tp._resolve_source_attribution(self._doc())
+        self.assertEqual(set(attribution["sales_person_allocations"]), {"SP-A", "SP-B"})
