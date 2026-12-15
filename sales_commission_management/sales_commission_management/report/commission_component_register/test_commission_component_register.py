@@ -1,0 +1,82 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from sales_commission_management.sales_commission_management.report.commission_component_register import (
+    commission_component_register as report,
+)
+
+
+class TestCommissionComponentRegister(IntegrationTestCase):
+    def test_company_is_required(self):
+        with self.assertRaises(frappe.ValidationError):
+            report.get_data({})
+
+    def test_from_date_after_to_date_raises(self):
+        with self.assertRaises(frappe.ValidationError):
+            report.get_data(
+                {"company": "Test Company", "from_date": "2026-12-31", "to_date": "2026-01-01"}
+            )
+
+    def test_filter_mapping(self):
+        query = report._build_filters(
+            {
+                "company": "C1",
+                "from_date": "2026-01-01",
+                "to_date": "2026-12-31",
+                "plan": "CP-A",
+                "plan_version": "CPV-A",
+                "stack_group": "BASE",
+                "beneficiary_type": "Sales Person",
+                "sales_person": "SP-1",
+                "sales_partner": "PARTNER-1",
+                "status": "Payable",
+            }
+        )
+        self.assertEqual(query["company"], "C1")
+        self.assertEqual(query["posting_date"], ["between", ["2026-01-01", "2026-12-31"]])
+        for key, value in (
+            ("plan", "CP-A"),
+            ("plan_version", "CPV-A"),
+            ("stack_group", "BASE"),
+            ("beneficiary_type", "Sales Person"),
+            ("sales_person", "SP-1"),
+            ("sales_partner", "PARTNER-1"),
+            ("status", "Payable"),
+        ):
+            self.assertEqual(query[key], value)
+        self.assertEqual(query["docstatus"], ["!=", 2])
+
+    def test_open_ended_date_filters(self):
+        self.assertEqual(
+            report._build_filters({"company": "C1", "from_date": "2026-01-01"})["posting_date"],
+            [">=", "2026-01-01"],
+        )
+        self.assertEqual(
+            report._build_filters({"company": "C1", "to_date": "2026-12-31"})["posting_date"],
+            ["<=", "2026-12-31"],
+        )
+
+    def test_get_data_queries_component_fields(self):
+        captured = {}
+
+        def fake_get_all(doctype, filters=None, fields=None, order_by=None):
+            captured.update({"doctype": doctype, "filters": filters, "fields": fields, "order_by": order_by})
+            return [{"name": "CE-1", "attribution_id": "ATTR-A"}]
+
+        with patch.object(report.frappe, "get_all", side_effect=fake_get_all):
+            rows = report.get_data({"company": "C1", "plan": "CP-A"})
+
+        self.assertEqual(rows[0]["name"], "CE-1")
+        self.assertEqual(captured["doctype"], "Commission Entry")
+        for fieldname in ("attribution_id", "plan_version", "stack_group", "earned_commission", "outstanding_amount"):
+            self.assertIn(fieldname, captured["fields"])
+
+    def test_execute_returns_columns_and_data(self):
+        with patch.object(report, "get_data", return_value=[{"name": "CE-1"}]):
+            columns, data = report.execute({"company": "C1"})
+        self.assertTrue(any(c["fieldname"] == "attribution_id" for c in columns))
+        self.assertTrue(any(c["fieldname"] == "plan_version" for c in columns))
+        self.assertTrue(any(c["fieldname"] == "stack_group" for c in columns))
+        self.assertEqual(data, [{"name": "CE-1"}])

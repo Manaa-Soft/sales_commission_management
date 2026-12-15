@@ -110,6 +110,7 @@ jobs:
             sales_commission_management.sales_commission_management.doctype.commission_entry.test_commission_entry
             sales_commission_management.sales_commission_management.doctype.commission_entry.test_attribution_consistency
             sales_commission_management.sales_commission_management.doctype.commission_entry.test_phase0_cost_snapshot_hardening
+            sales_commission_management.sales_commission_management.report.commission_component_register.test_commission_component_register
           )
           for m in "${modules[@]}"; do
             echo "::group::$m"

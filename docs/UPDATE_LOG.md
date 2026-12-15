@@ -1,5 +1,13 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 8a: Commission Component Register report
+- New Script Report `Commission Component Register` (ref: Commission Entry; roles System Manager/Commission Manager/Accounts Manager): lists each Commission Entry with its frozen component identity (plan, Plan Version, stack group, attribution id), beneficiary (type, Sales Person/Partner, employee), item, source document, commission currency and earned/payable/settled/paid/outstanding amounts plus status. Filters: company (required), date range, plan, plan version, stack group, beneficiary type, sales person, sales partner, status. It is read-only and doubles as an acceptance tool for the v7 component fields.
+- Query layer is testable (`_build_filters`, `get_columns`, `get_data`, `execute`); invalid date range and missing company fail closed.
+- Tests/evidence (manaa-soft bench): report tests 6 OK (company required, date-range validation, full filter mapping, open-ended dates, component fields queried, execute returns component columns). Live read-only run on manaa-soft: 21 columns, 69 rows; legacy entries correctly show empty component fields. Added the report test module to the v15/v16 CI matrix.
+- Remaining Stage 8: payable aging, collection attribution and GL/component reconciliation reports; then remote v15/v16 CI and branch protection. Production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 4c.2: partner fallback isolation + component audit persistence
 - The invoice-level partner fallback now requires the current item to have at least one frozen component of the requested plan: an item the plan never touched can no longer receive that plan's partner target progress, even when another invoice item made the plan active.
 - Collection progress payloads persist the complete component list (`component_ids`) in `calculation_snapshot` alongside the primary attribution id, so a multi-stack item keeps full audit evidence.
