@@ -144,6 +144,28 @@ class TestEnsureDNItemsLinked(unittest.TestCase):
             self._ensure(self._dn([self._unlinked()]), None)
 
 
+class TestV7MissingComponentsDictRow(unittest.TestCase):
+    def test_get_all_style_row_without_doctype_still_checked(self):
+        row = {"name": "SI-1", "posting_date": "2026-12-14", "outstanding_amount": 0, "grand_total": 1000}
+        snap = {
+            "schema_version": 7,
+            "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+            "items": {"ROW-1": {"resolution_status": "Resolved", "components": [{"attribution_id": "A1", "earning_event": "On Invoice Submit"}]}},
+        }
+        full_invoice = SimpleNamespace(
+            doctype="Sales Invoice", name="SI-1", posting_date="2026-12-14",
+            items=[SimpleNamespace(name="ROW-1")],
+        )
+        with patch(
+            "sales_commission_management.sales_commission_management.item_attribution.load_item_attribution_snapshot",
+            return_value=snap,
+        ), patch.object(cp.frappe, "get_all", return_value=[]), patch.object(
+            cp.frappe, "get_doc", return_value=full_invoice
+        ):
+            missing = cp._v7_missing_components(frappe._dict(row), source_doctype="Sales Invoice")
+        self.assertEqual(missing, ["A1"])
+
+
 class TestDNComponentReconciliation(unittest.TestCase):
     def _dn(self):
         return SimpleNamespace(

@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 7c: mixed-plan period-close acceptance
+- Shared attribution resolver now reports item-level snapshots explicitly (`STATUS_ITEM_LEVEL`) instead of classifying them as CORRUPT for lacking a root-level plan; period close maps that to its `ITEM_LEVEL` reconciliation path.
+- `_v7_missing_components()` handles callers that pass `get_all` row dicts (no doctype attribute): it loads the full invoice for snapshot validation and takes an explicit source doctype, so component completeness is actually enforced (previously the lookup silently returned nothing for the Sales Invoice loop).
+- Mixed-plan acceptance probe (manaa-soft, rollback, isolated 2027-02 window with real documents and `set_posting_time`): one invoice with On Invoice Submit + On Payment + On Delivery plans; only the On Invoice Submit component earned at submit; payment and Delivery Note earned their plans; period close raised no unprocessed-invoice/DN complaint at each stage (it stops at the expected GL subledger reconciliation, which needs accrual); retiring one Commission Entry made close fail with "Sales Invoice(s) ... have not been processed"; cleanup verified (0 plans/versions/periods, flags restored).
+- Tests/evidence (manaa-soft bench): test_plan_versioning 50 OK (v7 is ITEM_LEVEL not corrupt; v6 without plan still CORRUPT), test_period_reconciliation 23 OK (dict-row component check). Regressions: item attribution 90, dn per item 23, target progress v7 4, commission entry 22, commission plan 46, payroll 25 - all OK.
+- Remaining: per-component collection attribution, genuine partner allocation percentage, Stage 8 reports + v15/v16 CI. Remote CI still unverified; production flag stays off.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 4b correction: per-target cumulative state, nested group depth, UOM inheritance
 - Cumulative numerator is now isolated per frozen target identity: `_compute_component_amounts()` keeps `state["target_progress"][<target row>]` with its own running metric and historical cumulative value (`_plan_cumulative_metric(..., target=...)`), so two items of one plan with different targets no longer share a numerator (previously item B saw item A's running 50 and reached 100% instead of 50%). Historical entries are attributed to the target by item scope, and each target's own `period_type` drives its period range.
 - Nested Item Group specificity: `_target_scope_rank()` now ranks matching groups by hierarchy depth (deepest wins) instead of giving every group the same rank, removing child-table-order dependence.

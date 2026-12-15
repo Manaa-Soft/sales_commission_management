@@ -371,6 +371,29 @@ class TestFrozenInputsInVersion(unittest.TestCase):
         self.assertIs(captured.get("uom"), frozen)
 
 
+class TestItemLevelSnapshotStatus(unittest.TestCase):
+    def test_v7_snapshot_is_item_level_not_corrupt(self):
+        raw = json.dumps(
+            {
+                "schema_version": 7,
+                "invoice": {"doctype": "Sales Invoice", "name": "SI-1"},
+                "items": {"ROW-1": {"resolution_status": "NO_MATCH", "components": []}},
+            }
+        )
+        res = attribution.resolve_frozen_attribution(
+            "Sales Invoice", "SI-1", snapshot=raw
+        )
+        self.assertEqual(res["status"], attribution.STATUS_ITEM_LEVEL)
+        self.assertFalse(attribution.is_blocking(res["status"]))
+
+    def test_v6_snapshot_without_plan_is_still_corrupt(self):
+        raw = json.dumps({"schema_version": 6, "earning_event": "On Payment"})
+        res = attribution.resolve_frozen_attribution(
+            "Sales Invoice", "SI-1", snapshot=raw
+        )
+        self.assertEqual(res["status"], attribution.STATUS_CORRUPT)
+
+
 class TestPlanVersionImmutability(unittest.TestCase):
     def _controller(self, docstatus):
         from sales_commission_management.sales_commission_management.doctype.commission_plan_version.commission_plan_version import (

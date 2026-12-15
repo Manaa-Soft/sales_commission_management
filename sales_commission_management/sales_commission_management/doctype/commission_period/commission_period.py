@@ -4,6 +4,7 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, getdate, now_datetime
 
 from sales_commission_management.sales_commission_management.attribution import (
+    STATUS_ITEM_LEVEL,
     STATUS_LEGACY_NO_SNAPSHOT,
     STATUS_VALID,
     is_blocking,
@@ -27,6 +28,10 @@ def _resolve_period_earning_event(source_doctype, source_name, company, eligibil
     """
     res = resolve_frozen_attribution(source_doctype, source_name)
     status = res.get("status")
+    if status == STATUS_ITEM_LEVEL:
+        # Item-level agreement: earning events live per component and are
+        # reconciled by _v7_missing_components().
+        return "ITEM_LEVEL", None
     if is_blocking(status):
         frappe.throw(
             _(
@@ -100,7 +105,15 @@ def _v7_missing_components(invoice, source_doctype=None, on_payment_due=None):
         load_item_attribution_snapshot,
     )
 
-    snapshot = load_item_attribution_snapshot(invoice)
+    # Callers may pass get_all rows (dicts without a doctype attribute). The
+    # snapshot validator requires the full document (exact item row set), so
+    # load it instead of validating against a stub.
+    snapshot_doc = invoice
+    if not getattr(invoice, "doctype", None):
+        if not source_doctype or not getattr(invoice, "name", None):
+            frappe.throw(_("Cannot resolve item attribution without a source doctype."))
+        snapshot_doc = frappe.get_doc(source_doctype, invoice.name)
+    snapshot = load_item_attribution_snapshot(snapshot_doc)
     if not snapshot:
         return []
     rows = frappe.get_all(
@@ -259,7 +272,7 @@ class CommissionPeriod(Document):
                 continue  # No applicable plan; skip
 
             if earning_event == "ITEM_LEVEL":
-                if _v7_missing_components(inv):
+                if _v7_missing_components(inv, source_doctype="Sales Invoice"):
                     unprocessed.append(inv.name)
                 continue
 

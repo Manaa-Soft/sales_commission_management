@@ -30,6 +30,9 @@ STATUS_MISSING_REQUIRED = "MISSING_REQUIRED"
 STATUS_CORRUPT = "CORRUPT"
 STATUS_UNREADABLE = "UNREADABLE"
 STATUS_AMBIGUOUS = "AMBIGUOUS"
+# Item-level (v7+) snapshots have no root-level plan: their agreement lives
+# per item component. Consumers must resolve them via item_attribution.
+STATUS_ITEM_LEVEL = "ITEM_LEVEL"
 
 
 # Map source doctypes to their frozen attribution snapshot field name.
@@ -148,6 +151,19 @@ def resolve_frozen_attribution(source_doctype, source_name, snapshot=None, snaps
         result["message"] = _("Attribution snapshot is not an object for {0} {1}.").format(
             source_doctype, source_name
         )
+        return result
+
+    # Item-level snapshots are a different contract: no root plan/version.
+    try:
+        _schema_version = int(parsed.get("schema_version") or 0)
+    except Exception:
+        _schema_version = 0
+    if _schema_version >= 7:
+        result["status"] = STATUS_ITEM_LEVEL
+        result["snapshot"] = parsed
+        result["message"] = _(
+            "Item-level attribution snapshot for {0} {1}; resolve via item attribution."
+        ).format(source_doctype, source_name)
         return result
 
     # Validate required keys.
