@@ -6272,6 +6272,22 @@ def _get_allocated_amount_in_transaction_currency_safe(
     return flt(allocated_amount / exchange_rate, 6)
 
 
+def _dn_entry_belongs_to_invoice(entry, item_names_for_invoice, dn_linked_invoice_count):
+    """Whether a Delivery Note Commission Entry belongs to the invoice.
+
+    Modern entries carry ``source_row`` (exact DN item row). Legacy entries
+    without it are only safe to attribute when the Delivery Note itself is
+    linked to a single invoice; on a multi-invoice DN they are unresolved and
+    must be excluded instead of being counted for every invoice.
+    """
+    source_row = getattr(entry, "source_row", None)
+    if source_row:
+        return bool(item_names_for_invoice) and source_row in item_names_for_invoice
+    if not item_names_for_invoice:
+        return True
+    return cint(dn_linked_invoice_count) == 1
+
+
 def _get_commission_entries_for_invoice(rdt, invoice, fields):
     """Return submitted Commission Entries belonging to one invoice.
 
@@ -6595,12 +6611,19 @@ def update_commission_payment_status(
                         "source_row",
                     ],
                 )
+                _dn_linked_invoice_count = frappe.db.sql(
+                    """
+                    SELECT COUNT(DISTINCT against_sales_invoice)
+                    FROM `tabDelivery Note Item`
+                    WHERE parent = %s AND against_sales_invoice IS NOT NULL
+                    """,
+                    dn_name,
+                )[0][0]
                 filtered_entries = []
                 for de in dn_entries:
-                    if item_names_for_invoice and getattr(de, "source_row", None):
-                        if de.source_row in item_names_for_invoice:
-                            filtered_entries.append(de)
-                    else:
+                    if _dn_entry_belongs_to_invoice(
+                        de, item_names_for_invoice, _dn_linked_invoice_count
+                    ):
                         filtered_entries.append(de)
                 # Avoid duplicates
                 existing_names = {e.name for e in entries}

@@ -36,6 +36,22 @@ class TestCollectionEntryScoping(unittest.TestCase):
                 or call["filters"].get("source_name") == "SI-TARGET"
             )
 
+    def test_dn_entry_without_source_row_on_multi_invoice_dn_is_excluded(self):
+        legacy = frappe._dict(name="CE-DN-LEGACY")
+        # Unresolved attribution on a DN shared by two invoices: unsafe.
+        self.assertFalse(ce._dn_entry_belongs_to_invoice(legacy, {"DNROW-1"}, 2))
+        # Single-invoice DN: the entry can only belong to that invoice.
+        self.assertTrue(ce._dn_entry_belongs_to_invoice(legacy, {"DNROW-1"}, 1))
+
+    def test_dn_entry_with_source_row_must_match_item(self):
+        row_entry = frappe._dict(name="CE-DN", source_row="DNROW-1")
+        self.assertTrue(ce._dn_entry_belongs_to_invoice(row_entry, {"DNROW-1"}, 2))
+        self.assertFalse(ce._dn_entry_belongs_to_invoice(row_entry, {"DNROW-9"}, 2))
+
+    def test_dn_entry_without_item_names_is_included(self):
+        legacy = frappe._dict(name="CE-DN-LEGACY")
+        self.assertTrue(ce._dn_entry_belongs_to_invoice(legacy, set(), 3))
+
     def test_pos_uses_source_fields_only(self):
         calls = []
 

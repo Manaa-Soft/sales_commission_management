@@ -1,7 +1,15 @@
 ﻿## 2026-12-15
 
+### P0 follow-up: legacy DN entry guard + historical collection reconciliation
+- Delivery Note entries without `source_row` are no longer blindly attributed: `_dn_entry_belongs_to_invoice()` includes them only when the Delivery Note is linked to a single invoice; on a multi-invoice DN they are unresolved and excluded. Tests: 5 OK in tests/test_collection_entry_scoping.py.
+- Read-only reconciliation of existing damage: of 2458 collection events, **2007 are mismatched** (the event's invoice differs from the parent Commission Entry's invoice), affecting **74 entries across 35 Payment Entries** (PE-00100..00168). Example: CE-2026-0013 (ACC-SINV-2026-00236) carries events for ACC-SINV-00337/00331/00272. These rows must be repaired by reconstructing each entry's events from its own payment allocations; they were NOT deleted automatically.
+- Remaining: the reviewed repair script and an end-to-end Payment Entry integration test.
+- Remote CI still unverified.
+
+## 2026-12-15
+
 ### P0 fix: collection events attached to unrelated invoices' Commission Entries
-- Root cause: `update_commission_payment_status()` scoped entries with `filters={"docstatus": 1}` plus `or_filters` for the invoice links. On the supported Frappe version `or_filters` was ignored by the query builder, so the query returned EVERY submitted Commission Entry; a single Payment Entry then appended collection events and recalculated statuses on other invoices' entries (observed: PE-00168 for ACC-SINV-2026-00338 attached events to 76 entries across many invoices, changing their status to Earned/Not Eligible after unreconcile).
+- Root cause: `update_commission_payment_status()` scoped entries with `filters={"docstatus": 1}` plus `or_filters` supplied as a list of dictionaries meant to represent grouped conditions. Frappe's filter normalization does not preserve those groups as intended (v15 reads only the first key of a dict; v16 expands mappings into individual tuples), so the query broadened to unrelated Commission Entries; a single Payment Entry then appended collection events and recalculated statuses on other invoices' entries (observed: PE-00168 for ACC-SINV-2026-00338 attached events to 76 entries across many invoices, changing their status to Earned/Not Eligible after unreconcile).
 - Fix: new `_get_commission_entries_for_invoice()` runs two explicit queries (modern `source_doctype/source_name` and legacy `sales_invoice`) and unions by name, never using `or_filters`; POS keeps the single source query. Regression test asserts no `or_filters`, both queries scoped to the invoice, and that a wider query's rows are never returned: tests/test_collection_entry_scoping.py 2 OK. Real-data check: invoice 00338 now resolves exactly CE-2026-0136/0137 (previously 76 entries).
 - Note on already-written data: collection events created on unrelated entries by earlier payments (PE-00166/00167/00168 and possibly others) remain in the database. They must be reconciled with a reviewed repair (recompute each entry's events from its own actual payment allocations) rather than silently deleted. The "Earned / Not Eligible after unreconcile" status itself is expected behavior: earning is not reversed, only collection eligibility.
 - Bench evidence: the two regression tests pass; no other module changed.
