@@ -4,13 +4,31 @@ from frappe.model.document import Document
 from frappe.utils import flt
 
 
+QUALIFICATION_BASIS_KPI = "Target Scope (KPI)"
+QUALIFICATION_BASIS_MATCHED = "Matched Commission Component"
+_ALLOWED_QUALIFICATION_BASES = (QUALIFICATION_BASIS_KPI, QUALIFICATION_BASIS_MATCHED)
+
+
 class CommissionTarget(Document):
     def validate(self):
+        self._validate_qualification_basis()
         self._validate_beneficiary()
         self._validate_metric_unit()
         self._validate_item_scope()
         self._validate_uniqueness()
         self._validate_immutable_after_progress_events()
+
+    def _validate_qualification_basis(self):
+        # Empty means the pre-upgrade default, not an error.
+        if not self.target_qualification_basis:
+            self.target_qualification_basis = QUALIFICATION_BASIS_KPI
+            return
+        if self.target_qualification_basis not in _ALLOWED_QUALIFICATION_BASES:
+            frappe.throw(
+                _("Invalid Target Qualification Basis: {0}.").format(
+                    self.target_qualification_basis
+                )
+            )
 
     def _validate_beneficiary(self):
         bt = self.beneficiary_type
@@ -71,7 +89,7 @@ class CommissionTarget(Document):
         credit_fields = [
             "beneficiary_type", "sales_person", "sales_partner", "target_metric", "period_type", "fiscal_year",
             "item_group", "item_code", "target_value", "target_currency", "target_uom",
-            "target_credit_method", "monthly_distribution",
+            "target_credit_method", "monthly_distribution", "target_qualification_basis",
         ]
         old_doc = self.get_doc_before_save()
         if not old_doc:

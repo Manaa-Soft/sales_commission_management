@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Target qualification basis (first slice: field, hash compatibility, immutability, legacy rule-match)
+- New `Commission Target.target_qualification_basis` Select: `Target Scope (KPI)` (default) or `Matched Commission Component`. Empty normalizes to the KPI default; invalid values are rejected.
+- Backward-compatible config hash: the basis enters `_target_config_hash()` only when it is NOT the KPI default, so existing progress events keep their historical hash and remain valid evidence. A Matched target hashes differently, and changing a target's basis after events are recorded is blocked by the existing credit-field immutability check (basis added to the protected list).
+- Legacy (pre-v7) target evaluation now honours `Matched Commission Component`: a target of that basis only credits an item when the owning plan has an applicable commission rule (`_match_rule`), never requiring that a Commission Entry already exists (On Payment entries may not exist yet). KPI targets keep the previous behaviour.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 21 OK (KPI/empty hash equality, Matched hash difference, default+invalid basis, matched target filtered out when no rule while KPI target still credits). Regressions: target performance reporting 8, commission_plan 46, item attribution 100 - all OK. Bench migrate OK.
+- Still open (by design, next reviewed change): v7 KPI attribution for items without a component of the target's plan, target succession/versioning, and `target_progress_cutover_date` remains blank.
+
+## 2026-12-15
+
 ### P0 follow-up: legacy DN entry guard + historical collection reconciliation
 - Delivery Note entries without `source_row` are no longer blindly attributed: `_dn_entry_belongs_to_invoice()` includes them only when the Delivery Note is linked to a single invoice; on a multi-invoice DN they are unresolved and excluded. Tests: 5 OK in tests/test_collection_entry_scoping.py.
 - Read-only reconciliation of existing damage: of 2458 collection events, **2007 are mismatched** (the event's invoice differs from the parent Commission Entry's invoice), affecting **74 entries across 35 Payment Entries** (PE-00100..00168). Example: CE-2026-0013 (ACC-SINV-2026-00236) carries events for ACC-SINV-00337/00331/00272. These rows must be repaired by reconstructing each entry's events from its own payment allocations; they were NOT deleted automatically.

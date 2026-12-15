@@ -360,3 +360,57 @@ class TestCollectionPayloadComponentAudit(unittest.TestCase):
         snapshot = json.loads(payload["calculation_snapshot"])
         self.assertEqual(snapshot["component_ids"], ["ATTR-BASE", "ATTR-SPECIALIST"])
         self.assertEqual(payload["attribution_id"], "ATTR-BASE")
+
+
+class TestQualificationBasis(unittest.TestCase):
+    def _base(self):
+        return frappe._dict(
+            beneficiary_type="Sales Person", sales_person="SP-1",
+            target_metric="Net Sales", target_value=100,
+            target_currency="YER", period_type="Monthly",
+        )
+
+    def test_kpi_and_empty_basis_keep_legacy_hash(self):
+        h_empty = tp._target_config_hash(self._base())
+        h_kpi = tp._target_config_hash(
+            frappe._dict(dict(self._base(), target_qualification_basis="Target Scope (KPI)"))
+        )
+        h_matched = tp._target_config_hash(
+            frappe._dict(dict(self._base(), target_qualification_basis="Matched Commission Component"))
+        )
+        self.assertEqual(h_empty, h_kpi)
+        self.assertNotEqual(h_empty, h_matched)
+
+    def test_basis_defaults_and_rejects_invalid(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_target.commission_target import (
+            CommissionTarget,
+        )
+
+        doc = CommissionTarget.__new__(CommissionTarget)
+        doc.target_qualification_basis = None
+        doc._validate_qualification_basis()
+        self.assertEqual(doc.target_qualification_basis, "Target Scope (KPI)")
+        doc.target_qualification_basis = "Bogus"
+        with self.assertRaises(frappe.ValidationError):
+            doc._validate_qualification_basis()
+
+    def test_matched_basis_requires_rule_in_legacy_path(self):
+        doc = frappe._dict(
+            doctype="Sales Invoice", name="SI-1",
+            items=[SimpleNamespace(name="ROW-1", item_code="ITEM-A", item_group=None)],
+        )
+        plan = frappe._dict(name="CP-A")
+        targets = [
+            frappe._dict(name="T-KPI", target_qualification_basis="Target Scope (KPI)"),
+            frappe._dict(name="T-MATCH", target_qualification_basis="Matched Commission Component"),
+        ]
+        captured = []
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=None), \
+             patch.object(tp, "_load_plan_targets", return_value=(plan, targets)), \
+             patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
+             patch.object(tp, "_resolve_source_attribution", return_value={"sales_person_allocations": {}, "partner_info": None}), \
+             patch.object(tp, "_throw_if_ambiguous_attribution"), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._match_rule", return_value=None), \
+             patch.object(tp, "_collect_target_events_for_attribution", side_effect=lambda *a, **k: captured.append([t.name for t in a[3]]) or []):
+            tp._iter_invoice_target_events(doc)
+        self.assertEqual(captured, [["T-KPI"]])

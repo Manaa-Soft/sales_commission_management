@@ -73,6 +73,11 @@ def _target_config_hash(target) -> str:
         "monthly_distribution": target.get("monthly_distribution") or "",
         "scope_type": _target_scope_type(target),
     }
+    _basis = (target.get("target_qualification_basis") or "").strip()
+    if _basis and _basis != "Target Scope (KPI)":
+        # Only a non-default basis enters the hash: pre-upgrade events were
+        # hashed without this field and must keep matching as valid evidence.
+        payload["target_qualification_basis"] = _basis
     return _sha256_hex(_canonical_json(payload))
 
 
@@ -1034,9 +1039,32 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
         for item in (doc.get("items") or []):
             if not getattr(item, "item_code", None):
                 continue
+            # Qualification basis: "Matched Commission Component" targets
+            # only credit items the owning plan has an applicable rule for.
+            # Rule matching is the authority; the eventual Commission Entry
+            # may legitimately not exist yet (On Payment).
+            item_targets = targets
+            if any(
+                (t.get("target_qualification_basis") or "Target Scope (KPI)")
+                == "Matched Commission Component"
+                for t in targets
+            ):
+                from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+                    _match_rule,
+                )
+
+                _rule = _match_rule(plan, getattr(item, "item_code", None), getattr(item, "item_group", None))
+                if not _rule:
+                    item_targets = [
+                        t for t in targets
+                        if (t.get("target_qualification_basis") or "Target Scope (KPI)")
+                        != "Matched Commission Component"
+                    ]
+            if not item_targets:
+                continue
             events.extend(
                 _collect_target_events_for_attribution(
-                    doc, item, plan, targets, attribution,
+                    doc, item, plan, item_targets, attribution,
                     sign=sign, event_type=event_type,
                     source_event_key_prefix=source_event_key_prefix,
                 )
