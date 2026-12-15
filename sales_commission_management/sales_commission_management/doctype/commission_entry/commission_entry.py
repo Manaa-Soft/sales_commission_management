@@ -465,7 +465,13 @@ def _event_key(
         candidate = base + "|" + segment
         if len(candidate) <= 140:
             return candidate
-        base = candidate
+        # Hash the FULL identity, never the shortened segment: two ids that
+        # share their first 12 characters must not collide.
+        import hashlib
+
+        full_identity = base + "|C:" + str(component_identity)
+        suffix = "|H:" + hashlib.sha256(full_identity.encode("utf-8")).hexdigest()[:16]
+        return base[: 140 - len(suffix)] + suffix
     if len(base) <= 140:
         return base
     import hashlib
@@ -3102,28 +3108,13 @@ def handle_delivery_note_return(doc, method=None):
 
 
 def _item_attribution_enabled():
-    """True when the item-level engine is the default (current behavior).
-
-    The former feature flag was removed: v7 is the engine for new documents.
-    Legacy v6 snapshots keep their own reader for historical documents; this
-    function no longer gates them.
-    """
-    try:
-        value = frappe.db.get_single_value(
-            "Commission Settings", "enable_item_attribution"
-        )
-    except Exception:
-        return True
-    if value is None:
-        return True
-    return bool(cint(value))
+    """v7 is the engine for new documents (the feature flag was removed)."""
+    return True
 
 
 def _item_attribution_applies(doc):
     """True when the v7 generation cutover applies to this document."""
     if getattr(doc, "doctype", "") not in ("Sales Invoice", "POS Invoice"):
-        return False
-    if not _item_attribution_enabled():
         return False
     cutover = get_snapshot_required_from()
     if cutover is None:

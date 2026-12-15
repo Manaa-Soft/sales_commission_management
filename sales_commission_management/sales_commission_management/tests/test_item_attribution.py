@@ -628,6 +628,28 @@ class TestEventKeyComponentIdentity(unittest.TestCase):
         self.assertEqual(one, again)
 
 
+    def test_long_key_component_prefix_collision_is_resolved(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            _event_key,
+        )
+
+        long_name = "X" * 60
+        shared_prefix = "abcdef123456"  # first 12 chars identical
+
+        def key(component_identity):
+            return _event_key(
+                "Sales Invoice", long_name, "ROW-1", "CP-A", "INTERNAL_SALES",
+                "Sales Person", long_name, "Invoice Earned",
+                component_identity=component_identity,
+            )
+
+        one = key(shared_prefix + "AAA")
+        two = key(shared_prefix + "BBB")
+        self.assertLessEqual(len(one), 140)
+        self.assertLessEqual(len(two), 140)
+        self.assertNotEqual(one, two)
+
+
 class TestItemAttributionGeneration(unittest.TestCase):
     def _si(self, posting="2026-12-14"):
         return SimpleNamespace(
@@ -636,39 +658,38 @@ class TestItemAttributionGeneration(unittest.TestCase):
             customer_group="G1", territory="T1", sales_partner=None,
         )
 
-    def _routing(self, enabled, cutover="2026-12-01"):
+    def _routing(self, posting="2026-12-14", cutover="2026-12-01"):
         from sales_commission_management.sales_commission_management.doctype.commission_entry import (
             commission_entry as ce,
         )
 
-        doc = self._si()
+        doc = self._si(posting)
         with patch.object(ce, "_source_enabled", return_value=True), \
              patch.object(ce, "_native_overlap_guard"), \
-             patch.object(ce, "_item_attribution_enabled", return_value=enabled), \
              patch.object(ce, "get_snapshot_required_from", return_value=cutover), \
              patch.object(ce, "generate_item_attribution_entries") as v7, \
              patch.object(ce, "_resolve_plan", return_value=None) as legacy:
             ce.generate_commission_entries(doc)
         return v7, legacy
 
-    def test_routes_to_v7_when_enabled(self):
-        v7, legacy = self._routing(True)
+    def test_routes_to_v7_by_default_after_cutover(self):
+        # No feature flag exists any more.
+        v7, legacy = self._routing()
         v7.assert_called_once()
         legacy.assert_not_called()
 
-    def test_routes_to_legacy_when_disabled(self):
-        v7, legacy = self._routing(False)
+    def test_pre_cutover_routes_to_legacy(self):
+        v7, legacy = self._routing(posting="2026-11-01")
         legacy.assert_called_once()
         v7.assert_not_called()
 
-    def test_enabled_without_cutover_fails_closed(self):
+    def test_missing_cutover_fails_closed(self):
         from sales_commission_management.sales_commission_management.doctype.commission_entry import (
             commission_entry as ce,
         )
 
         with patch.object(ce, "_source_enabled", return_value=True), \
              patch.object(ce, "_native_overlap_guard"), \
-             patch.object(ce, "_item_attribution_enabled", return_value=True), \
              patch.object(ce, "get_snapshot_required_from", return_value=None):
             with self.assertRaises(frappe.ValidationError):
                 ce.generate_commission_entries(self._si())
@@ -1270,8 +1291,7 @@ class TestPOSV7(unittest.TestCase):
             commission_entry as ce,
         )
 
-        with patch.object(ce, "_item_attribution_enabled", return_value=True), \
-             patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"):
+        with patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"):
             self.assertTrue(ce._item_attribution_applies(self._pos()))
 
     def test_pos_before_cutover_uses_legacy(self):
@@ -1279,8 +1299,7 @@ class TestPOSV7(unittest.TestCase):
             commission_entry as ce,
         )
 
-        with patch.object(ce, "_item_attribution_enabled", return_value=True), \
-             patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"):
+        with patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"):
             self.assertFalse(ce._item_attribution_applies(self._pos(posting="2026-11-01")))
 
     def test_pos_routes_to_v7_with_both_earning_events(self):
@@ -1291,7 +1310,6 @@ class TestPOSV7(unittest.TestCase):
         doc = self._pos()
         with patch.object(ce, "_source_enabled", return_value=True), \
              patch.object(ce, "_native_overlap_guard"), \
-             patch.object(ce, "_item_attribution_enabled", return_value=True), \
              patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"), \
              patch.object(ce, "generate_item_attribution_entries") as v7, \
              patch.object(ce, "_update_pos_collection_eligibility") as pos_eligibility:
@@ -1308,7 +1326,6 @@ class TestPOSV7(unittest.TestCase):
         doc = SimpleNamespace(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14", items=[])
         with patch.object(ce, "_source_enabled", return_value=True), \
              patch.object(ce, "_native_overlap_guard"), \
-             patch.object(ce, "_item_attribution_enabled", return_value=True), \
              patch.object(ce, "get_snapshot_required_from", return_value="2026-12-01"), \
              patch.object(ce, "generate_item_attribution_entries") as v7:
             ce.generate_commission_entries(doc)

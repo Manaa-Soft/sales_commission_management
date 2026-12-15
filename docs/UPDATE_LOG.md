@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Multi-plan stacking Stage 10a: v7-only routing cleanup + key collision fix
+- `_item_attribution_enabled()` is now a direct True (the removed setting is no longer read), and `_item_attribution_applies()` depends only on doctype + the posting-date cutover.
+- Routing tests no longer mock a feature flag: Sales/POS Invoice after cutover -> v7, before cutover -> legacy, missing cutover -> fail closed. Historical v6 snapshots keep the legacy reader; a v6 snapshot on a post-cutover invoice is explicitly rejected (existing test).
+- Long event keys: when the readable component segment does not fit, the 140-char compaction now hashes the FULL component identity instead of the 12-char prefix, so two ids sharing their first 12 characters cannot collide. Regression test added.
+- NOT removed: the historical v6 reader/executor. It is the only code able to interpret old snapshots (payment, returns, period close on historical invoices); deleting it would break them. Retiring it needs a separate decision after historical periods are archived.
+- Tests/evidence (manaa-soft bench): item attribution 100 OK; regressions commission_entry 22, dn per item 23, plan versioning 50, period 23, payroll 25 - all OK.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 10: v7 is the default (feature checkbox removed)
 - Removed `Commission Settings.enable_item_attribution` (field, field order and UI checkbox). `_item_attribution_enabled()` now returns True when the setting is absent, so the item-level engine applies to new Sales/POS Invoices on/after the snapshot cutover without any operator switch.
 - The legacy v6 reader/executor is intentionally NOT deleted: historical v6 snapshots (and pre-cutover documents) can only be interpreted by it, and deleting it would make old invoices unpayable/unreturnable. It is now only reachable for those historical documents.
