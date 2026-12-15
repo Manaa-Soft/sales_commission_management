@@ -2357,6 +2357,22 @@ def _assert_item_not_owned_by_other_plan(doc, winning_plan, item):
     )
 
 
+def _resolve_eligible_commission_rule(plan, item):
+    """Rule matching + item-level eligibility: one definition of eligibility.
+
+    Shared by commission generation and target qualification so the two can
+    never disagree (grant_commission exclusion, free-item inclusion, ...).
+    """
+    rule = _match_rule(
+        plan, getattr(item, "item_code", None), getattr(item, "item_group", None)
+    )
+    if not rule:
+        return None
+    if _should_skip_item_for_rule(item, rule):
+        return None
+    return rule
+
+
 def _should_skip_item_for_rule(item, rule):
     """Shared per-item rule eligibility (invoice, DN and item-level paths).
 

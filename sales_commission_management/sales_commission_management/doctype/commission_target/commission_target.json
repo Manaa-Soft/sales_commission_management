@@ -148,7 +148,7 @@
    "label": "Target Qualification Basis",
    "options": "Target Scope (KPI)\nMatched Commission Component",
    "default": "Target Scope (KPI)",
-   "description": "Target Scope (KPI): credit qualifying item sales regardless of commission rules. Matched Commission Component: credit only rows where the owning plan has an applicable commission rule. Frozen into the target config hash."
+   "description": "Target Scope (KPI): credit qualifying item sales regardless of commission rules. Matched Commission Component: credit only rows where the owning plan has an applicable commission rule. Frozen into the target config hash. NOTE: v7 item-level invoices currently use component-only attribution for both modes; KPI expansion is pending."
   },
   {
    "fieldname": "section_period",

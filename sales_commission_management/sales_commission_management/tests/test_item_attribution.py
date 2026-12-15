@@ -1645,6 +1645,35 @@ class TestProductionDiscoverySchemaProjection(unittest.TestCase):
         self.assertEqual(res["items"]["ROW-1"]["resolution_status"], "Resolved")
 
 
+class TestSharedEligibilityResolver(unittest.TestCase):
+    def _check(self, item):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        rule = SimpleNamespace(name="R-1")
+        with patch.object(ce, "_match_rule", return_value=rule):
+            return ce._resolve_eligible_commission_rule(SimpleNamespace(), item)
+
+    def test_matching_eligible_item_returns_rule(self):
+        rule = self._check(SimpleNamespace(grant_commission=1, rate=100, net_amount=100))
+        self.assertEqual(rule.name, "R-1")
+
+    def test_grant_commission_zero_blocks(self):
+        self.assertIsNone(self._check(SimpleNamespace(grant_commission=0, rate=100, net_amount=100)))
+
+    def test_free_item_blocks(self):
+        self.assertIsNone(self._check(SimpleNamespace(grant_commission=1, rate=0, price_list_rate=0, net_amount=0)))
+
+    def test_no_rule_blocks(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        with patch.object(ce, "_match_rule", return_value=None):
+            self.assertIsNone(ce._resolve_eligible_commission_rule(SimpleNamespace(), SimpleNamespace()))
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so

@@ -1050,10 +1050,10 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
                 for t in targets
             ):
                 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
-                    _match_rule,
+                    _resolve_eligible_commission_rule,
                 )
 
-                _rule = _match_rule(plan, getattr(item, "item_code", None), getattr(item, "item_group", None))
+                _rule = _resolve_eligible_commission_rule(plan, item)
                 if not _rule:
                     item_targets = [
                         t for t in targets

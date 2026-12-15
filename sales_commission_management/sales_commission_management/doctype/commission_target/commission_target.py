@@ -117,6 +117,13 @@ class CommissionTarget(Document):
             if f == "target_value":
                 if abs(flt(old_v) - flt(new_v)) > 1e-9:
                     changed.append(f)
+            elif f == "target_qualification_basis":
+                # Empty and the KPI default are the same policy: normalize both
+                # sides so a pre-upgrade blank row does not block unrelated saves.
+                if (old_v or QUALIFICATION_BASIS_KPI).strip() != (
+                    new_v or QUALIFICATION_BASIS_KPI
+                ).strip():
+                    changed.append(f)
             elif (old_v or "") != (new_v or ""):
                 changed.append(f)
         if not changed:

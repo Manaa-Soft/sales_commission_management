@@ -1,5 +1,14 @@
 ﻿## 2026-12-15
 
+### Target qualification basis correction: shared eligibility + normalized immutability
+- Matched qualification now uses the same eligibility definition as commission generation: new `_resolve_eligible_commission_rule(plan, item)` = rule match + `_should_skip_item_for_rule` (grant_commission exclusion, free-item inclusion). Target qualification no longer credits an item the generator would skip.
+- Immutability comparison normalizes empty vs the KPI default for `target_qualification_basis`, so a pre-upgrade blank row with existing progress events does not block saves of unrelated fields, while changing the basis to Matched still blocks.
+- The Target Qualification Basis description now states explicitly that v7 item-level invoices currently use component-only attribution for BOTH modes (KPI expansion pending), so the default is not mistaken for implemented KPI semantics.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 25 OK (matching rule permits Matched credit, ineligible item blocks it, blank historical basis allows an unrelated save, changing to Matched still raises); test_item_attribution 104 OK (shared resolver: eligible match, grant_commission=0, free item, no rule); commission_plan 46 OK. Bench migrate OK.
+- Still open: v7 KPI attribution from frozen invoice-level evidence, target succession/versioning, full-month parity; target_progress_cutover_date stays blank.
+
+## 2026-12-15
+
 ### Target qualification basis (first slice: field, hash compatibility, immutability, legacy rule-match)
 - New `Commission Target.target_qualification_basis` Select: `Target Scope (KPI)` (default) or `Matched Commission Component`. Empty normalizes to the KPI default; invalid values are rejected.
 - Backward-compatible config hash: the basis enters `_target_config_hash()` only when it is NOT the KPI default, so existing progress events keep their historical hash and remain valid evidence. A Matched target hashes differently, and changing a target's basis after events are recorded is blocked by the existing credit-field immutability check (basis added to the protected list).

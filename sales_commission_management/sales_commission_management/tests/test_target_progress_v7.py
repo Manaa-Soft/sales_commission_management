@@ -410,7 +410,74 @@ class TestQualificationBasis(unittest.TestCase):
              patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
              patch.object(tp, "_resolve_source_attribution", return_value={"sales_person_allocations": {}, "partner_info": None}), \
              patch.object(tp, "_throw_if_ambiguous_attribution"), \
-             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._match_rule", return_value=None), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_eligible_commission_rule", return_value=None), \
              patch.object(tp, "_collect_target_events_for_attribution", side_effect=lambda *a, **k: captured.append([t.name for t in a[3]]) or []):
             tp._iter_invoice_target_events(doc)
         self.assertEqual(captured, [["T-KPI"]])
+
+
+class TestMatchedBasisEligibility(unittest.TestCase):
+    def _run(self, eligible_rule):
+        doc = frappe._dict(
+            doctype="Sales Invoice", name="SI-1",
+            items=[SimpleNamespace(name="ROW-1", item_code="ITEM-A", item_group=None)],
+        )
+        plan = frappe._dict(name="CP-A")
+        targets = [
+            frappe._dict(name="T-KPI", target_qualification_basis="Target Scope (KPI)"),
+            frappe._dict(name="T-MATCH", target_qualification_basis="Matched Commission Component"),
+        ]
+        captured = []
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=None), \
+             patch.object(tp, "_load_plan_targets", return_value=(plan, targets)), \
+             patch.object(tp, "_resolve_active_plans_for_doc", return_value=[frappe._dict(name="CP-A")]), \
+             patch.object(tp, "_resolve_source_attribution", return_value={"sales_person_allocations": {}, "partner_info": None}), \
+             patch.object(tp, "_throw_if_ambiguous_attribution"), \
+             patch("sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry._resolve_eligible_commission_rule", return_value=eligible_rule), \
+             patch.object(tp, "_collect_target_events_for_attribution", side_effect=lambda *a, **k: captured.append([t.name for t in a[3]]) or []):
+            tp._iter_invoice_target_events(doc)
+        return captured
+
+    def test_matching_rule_permits_matched_credit(self):
+        self.assertEqual(self._run(SimpleNamespace(name="R-1")), [["T-KPI", "T-MATCH"]])
+
+    def test_ineligible_item_blocks_matched_credit(self):
+        self.assertEqual(self._run(None), [["T-KPI"]])
+
+
+class TestBlankBasisUnrelatedSave(unittest.TestCase):
+    def _fake(self, basis):
+        from sales_commission_management.sales_commission_management.doctype.commission_target.commission_target import (
+            CommissionTarget,
+        )
+
+        fields = {
+            "beneficiary_type": "Sales Person", "sales_person": "SP-1", "sales_partner": "",
+            "target_metric": "Net Sales", "period_type": "Monthly", "fiscal_year": "2026",
+            "item_group": "", "item_code": "", "target_value": 100.0,
+            "target_currency": "YER", "target_uom": "", "target_credit_method": "Full Value",
+            "monthly_distribution": "", "target_qualification_basis": basis,
+        }
+        old = frappe._dict(fields)
+        old["target_qualification_basis"] = ""
+        new = frappe._dict(fields)
+        new["name"] = "CT-1"
+        new["parent"] = "CP-1"
+        new["is_new"] = lambda: False
+        new["get_doc_before_save"] = lambda: old
+        return CommissionTarget, new
+
+    def test_blank_historical_basis_does_not_block_unrelated_save(self):
+        from unittest.mock import patch
+
+        Target, fake = self._fake("Target Scope (KPI)")
+        with patch("frappe.db.exists", return_value=True):
+            Target._validate_immutable_after_progress_events(fake)
+
+    def test_changing_basis_to_matched_still_blocks(self):
+        from unittest.mock import patch
+
+        Target, fake = self._fake("Matched Commission Component")
+        with patch("frappe.db.exists", return_value=True):
+            with self.assertRaises(frappe.ValidationError):
+                Target._validate_immutable_after_progress_events(fake)
