@@ -1,5 +1,11 @@
 ﻿## 2026-12-15
 
+### Correction: existing Commission Payable Aging report restored
+- The previous commit (4e078c1) mistakenly overwrote the pre-existing `Commission Payable Aging` report (which already had multi-currency fixes) with a new implementation. The original .py/.json/.js are restored unchanged, and the replacement test module was removed from the repo and CI. The `Commission Component Register` DocStatus label refinement from the same commit is kept.
+- Not delivered in this round: no new aging report work. The existing report must be reviewed on its own before any change.
+
+## 2026-12-15
+
 ### Multi-plan stacking Stage 8b: Commission Payable Aging + readable register status
 - New Script Report `Commission Payable Aging` (roles System Manager/Commission Manager/Accounts Manager): ages submitted Commission Entries with positive outstanding amounts as of a date, grouped by beneficiary (Sales Person/Partner), plan and commission currency, with Current / 1-30 / 31-60 / 61-90 / Over 90 buckets, total outstanding and entry count. Filters: company (required), as-on date (default today), plan, beneficiary type. Uses permission-aware `frappe.get_list` with `limit_page_length=0`; drafts are excluded (not payables) and cancelled entries too. Pure aggregation (`aggregate_aging`, `_aging_bucket`) is unit-tested; missing posting dates fail closed.
 - Register usability: DocStatus is now shown as Draft/Submitted instead of raw 0/1.
