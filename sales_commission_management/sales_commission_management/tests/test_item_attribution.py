@@ -1430,6 +1430,86 @@ class TestPerItemTargetResolution(unittest.TestCase):
         self.assertAlmostEqual(calc["after_att"], 100.0, places=6)
 
 
+class TestTargetStateIsolation(unittest.TestCase):
+    def _plan(self):
+        return SimpleNamespace(
+            name="CP-A",
+            target_metric="Quantity",
+            targets=[
+                SimpleNamespace(name="T-A", item_code="01111", item_group=None, target_metric="Quantity", target_value=100, target_uom="Box", period_type="Monthly"),
+                SimpleNamespace(name="T-B", item_code="S-C-1", item_group=None, target_metric="Quantity", target_value=100, target_uom="Bag", period_type="Quarterly"),
+            ],
+        )
+
+    def _item(self, code):
+        return SimpleNamespace(name="ROW-" + code, item_code=code, item_group="Products")
+
+    def test_running_metric_is_isolated_per_target(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        plan = self._plan()
+        rule = SimpleNamespace(
+            name="R-1", calculation_method="Percentage", rate_percentage=10,
+            basis="Net Total", fixed_amount=0, allow_negative_basis=0, use_slabs=0,
+        )
+        state = {
+            "slabs": [], "slab_method": "Progressive", "target_value": 9999,
+            "db_cumulative": 0, "running": [0.0], "fixed_applied": set(),
+            "quantity_uom": None, "commission_to_company_rate": 1.0,
+        }
+        doc = frappe._dict(doctype="Sales Invoice", name="SI-1", company="C1", posting_date="2026-12-14")
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]), \
+             patch.object(ce, "_calculate_basis", return_value=("Net Total", 100.0, 100.0, 1.0, "Nos", None)), \
+             patch.object(ce, "_target_metric_current_delta", return_value=50.0), \
+             patch.object(ce, "_plan_cumulative_metric", return_value=0.0) as cumulative, \
+             patch.object(ce, "_apply_floor_cap", side_effect=lambda a, r: a):
+            a = ce._compute_component_amounts(doc, self._item("01111"), plan, rule, state)
+            b = ce._compute_component_amounts(doc, self._item("S-C-1"), plan, rule, state)
+        # Each target accumulates only its own 50; the shared state must not
+        # make the second item 100%.
+        self.assertAlmostEqual(state["target_progress"]["T-A"]["running"][0], 50.0, places=6)
+        self.assertAlmostEqual(state["target_progress"]["T-B"]["running"][0], 50.0, places=6)
+        target_names = {kw.get("target").name for _a, kw in cumulative.call_args_list if kw.get("target")}
+        self.assertEqual(target_names, {"T-A", "T-B"})
+
+
+class TestTargetResolutionEdgeCases(unittest.TestCase):
+    def test_nested_item_group_uses_deepest_match(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        plan = SimpleNamespace(
+            name="CP-A", target_metric="Net Sales",
+            targets=[
+                SimpleNamespace(name="T-PROD", item_code=None, item_group="Products", target_metric="Net Sales", target_value=1, target_uom=None, period_type="Monthly"),
+                SimpleNamespace(name="T-SEEDS", item_code=None, item_group="Seeds", target_metric="Net Sales", target_value=2, target_uom=None, period_type="Monthly"),
+            ],
+        )
+        item = SimpleNamespace(name="ROW-1", item_code="01111", item_group="Seeds")
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products", "Seeds"]):
+            target = ce._resolve_target_for_item(plan, item)
+        self.assertEqual(target.name, "T-SEEDS")
+
+    def test_missing_uom_on_matched_target_does_not_borrow_another(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        plan = SimpleNamespace(
+            name="CP-A", target_metric="Quantity",
+            targets=[
+                SimpleNamespace(name="T-A", item_code="01111", item_group=None, target_metric="Quantity", target_value=1, target_uom=None, period_type="Monthly"),
+                SimpleNamespace(name="T-B", item_code="S-C-1", item_group=None, target_metric="Quantity", target_value=1, target_uom="Box", period_type="Monthly"),
+            ],
+        )
+        item = SimpleNamespace(name="ROW-1", item_code="01111", item_group="Products")
+        with patch.object(ce, "_item_group_path", return_value=["All Item Groups", "Products"]):
+            self.assertIsNone(ce._plan_quantity_target_uom(plan, item=item))
+
+
 class TestCandidateNormalization(unittest.TestCase):
     def test_name_only_frappedict_row_loads_full_plan(self):
         # frappe._dict returns None (not AttributeError) for missing keys, so

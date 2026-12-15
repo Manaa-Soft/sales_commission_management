@@ -687,13 +687,21 @@ def _target_matches_item(target, item):
     return True
 
 
-def _target_scope_rank(target):
-    """Lower is more specific: item > deeper item group > unscoped."""
+def _target_scope_rank(target, item=None):
+    """Sort key: lower is more specific (item > deeper item group > unscoped)."""
     if getattr(target, "item_code", None):
-        return 0
-    if getattr(target, "item_group", None):
-        return 1
-    return 2
+        return (0, 0)
+    target_group = getattr(target, "item_group", None)
+    if target_group:
+        depth = 0
+        if item is not None:
+            item_group = getattr(item, "item_group", None)
+            path = _item_group_path(item_group) if item_group else []
+            if target_group in (path or []):
+                # Deeper groups are more specific than their ancestors.
+                depth = path.index(target_group)
+        return (1, -depth)
+    return (2, 0)
 
 
 def _resolve_target_for_item(plan, item):
@@ -714,7 +722,7 @@ def _resolve_target_for_item(plan, item):
             continue
         if not _target_matches_item(target, item):
             continue
-        rank = _target_scope_rank(target)
+        rank = _target_scope_rank(target, item)
         if best_rank is None or rank < best_rank:
             best, best_rank = target, rank
     return best
@@ -731,8 +739,10 @@ def _plan_quantity_target_uom(plan, item=None):
         return None
     if item is not None:
         target = _resolve_target_for_item(plan, item)
-        if target is not None and getattr(target, "target_uom", None):
-            return getattr(target, "target_uom")
+        if target is not None:
+            # The matched row is authoritative: a row without a UOM must not
+            # borrow another scoped target's UOM. None means "no conversion".
+            return getattr(target, "target_uom", None) or None
     uoms = set()
     unscoped_with_uom = False
     for t in getattr(plan, "targets", None) or []:
@@ -2411,6 +2421,31 @@ def _compute_component_amounts(
         cost_result=cost_result,
         payment_entry=payment_entry,
     )
+    # Cumulative progress is kept per resolved target identity: two items of
+    # the same plan but different targets must never share a numerator (their
+    # target values and UOMs can differ). Falls back to the plan-group state
+    # when the item has no matching target row.
+    _target_row = _resolve_target_for_item(plan, item)
+    if _target_row is not None:
+        _target_state_key = getattr(_target_row, "name", None) or "__target__"
+        _per_target = state.setdefault("target_progress", {})
+        if _target_state_key not in _per_target:
+            _per_target[_target_state_key] = {
+                "running": [0.0],
+                "db_cumulative": _plan_cumulative_metric(
+                    plan,
+                    getattr(doc, "company", None),
+                    getattr(doc, "posting_date", None),
+                    payment_entry=payment_entry,
+                    target=_target_row,
+                ),
+            }
+        _running_metric = _per_target[_target_state_key]["running"]
+        _target_db_cumulative = _per_target[_target_state_key]["db_cumulative"]
+    else:
+        _running_metric = state["running"]
+        _target_db_cumulative = state["db_cumulative"]
+
     # Target attainment advances once per originating item and plan-group
     # state, even when several stack groups of the same plan/version match the
     # same item. Otherwise slab attainment would count the item twice.
@@ -2460,10 +2495,10 @@ def _compute_component_amounts(
             )
         if _item_target_value and _item_target_value > 0:
             prev_att = (
-                (state["db_cumulative"] + state["running"][0]) / _item_target_value * 100.0
+                (_target_db_cumulative + _running_metric[0]) / _item_target_value * 100.0
             )
             after_att = (
-                (state["db_cumulative"] + state["running"][0] + target_delta)
+                (_target_db_cumulative + _running_metric[0] + target_delta)
                 / _item_target_value
                 * 100.0
             )
@@ -2495,7 +2530,7 @@ def _compute_component_amounts(
     if commission_to_company_rate and commission_to_company_rate != 1.0:
         item_commission = flt(item_commission) / commission_to_company_rate
 
-    state["running"][0] += flt(target_delta)
+    _running_metric[0] += flt(target_delta)
 
     return {
         "basis_name": basis_name,
@@ -7138,7 +7173,7 @@ def _plan_target_value(plan, item=None):
     return flt(total)
 
 
-def _plan_cumulative_metric(plan, company, posting_date, payment_entry=None):
+def _plan_cumulative_metric(plan, company, posting_date, payment_entry=None, target=None):
     """Aggregate plan target metric from submitted Commission Entries in the
     period containing posting_date.
 
@@ -7151,11 +7186,15 @@ def _plan_cumulative_metric(plan, company, posting_date, payment_entry=None):
         return 0.0
 
     period_type = "Monthly"
-    for _t in getattr(plan, "targets", None) or []:
-        _pt = getattr(_t, "period_type", None)
-        if _pt:
-            period_type = _pt
-            break
+    if target is not None and getattr(target, "period_type", None):
+        # Target independence: each target owns its period.
+        period_type = getattr(target, "period_type")
+    else:
+        for _t in getattr(plan, "targets", None) or []:
+            _pt = getattr(_t, "period_type", None)
+            if _pt:
+                period_type = _pt
+                break
     pf, pt = _period_range(posting_date, period_type)
     target_metric = getattr(plan, "target_metric", None)
     if not target_metric:
@@ -7202,10 +7241,26 @@ def _plan_cumulative_metric(plan, company, posting_date, payment_entry=None):
                 "target_cogs_company_amount",
                 "beneficiary_allocation_pct",
                 "company_currency",
+                "item_code",
+                "item_group",
             ],
         )
     except Exception:
         return 0.0
+
+    if target is not None:
+        # Attribute historical entries to the same target identity: only the
+        # entries whose item falls under this target's scope count.
+        entries = [
+            e
+            for e in (entries or [])
+            if _target_matches_item(
+                target,
+                frappe._dict(
+                    item_code=e.get("item_code"), item_group=e.get("item_group")
+                ),
+            )
+        ]
 
     seen = set()
     total = 0.0

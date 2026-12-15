@@ -1,4 +1,13 @@
-﻿## 2026-12-14
+﻿## 2026-12-15
+
+### Multi-plan stacking Stage 4b correction: per-target cumulative state, nested group depth, UOM inheritance
+- Cumulative numerator is now isolated per frozen target identity: `_compute_component_amounts()` keeps `state["target_progress"][<target row>]` with its own running metric and historical cumulative value (`_plan_cumulative_metric(..., target=...)`), so two items of one plan with different targets no longer share a numerator (previously item B saw item A's running 50 and reached 100% instead of 50%). Historical entries are attributed to the target by item scope, and each target's own `period_type` drives its period range.
+- Nested Item Group specificity: `_target_scope_rank()` now ranks matching groups by hierarchy depth (deepest wins) instead of giving every group the same rank, removing child-table-order dependence.
+- Missing UOM: when an item resolves a target row that has no `target_uom`, `_plan_quantity_target_uom()` returns None ("no conversion") instead of falling through and borrowing a different scoped target's UOM.
+- Tests/evidence (manaa-soft bench): test_item_attribution 90 OK (adds per-target running isolation with two different target UOMs, nested group depth, missing-UOM non-inheritance). Regressions: commission_entry 22, commission_plan 46, dn_per_item 23, plan_versioning 48, period 22, target progress v7 4, payroll 25 - all OK.
+- Remaining: mixed-plan period-close acceptance probe, per-component collection attribution, genuine partner allocation percentage. Remote CI still unverified; production flag stays off.
+
+## 2026-12-14
 
 ### Multi-plan stacking Stage 4b/7b: per-item target denominators and DN component reconciliation
 - Target independence (first slice): `_resolve_target_for_item()` selects the most specific applied target row for an item (metric match; Item > Item Group > unscoped). `_plan_target_value(plan, item)` and `_plan_quantity_target_uom(plan, item)` now use that row's own denominator and UOM, and `_compute_component_amounts()` applies them to slab attainment and quantity conversion. Plan-wide aggregation remains the fallback when no item context or no matching target exists, so legacy behaviour is unchanged. Mixed-UOM plans are now allowed when every UOM-carrying target is item/item-group scoped (each item resolves its own UOM); unscoped mixed UOMs still fail closed.
