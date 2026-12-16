@@ -230,6 +230,73 @@ class TestSalesPositionRelationship(_OrganizationTestCase):
             self._relationship(valid_from="2026-06-30", valid_to="2026-01-01").insert()
 
 
+class TestSalesTerritoryAlignment(_OrganizationTestCase):
+    def setUp(self):
+        super().setUp()
+        self.position = self._position().insert().name
+        self.unit = self._unit().insert().name
+        self.territory = self._territory()
+
+    def _territory(self, name="Org Test Region"):
+        existing = frappe.db.get_value("Territory", {"territory_name": name}, "name")
+        if existing:
+            return existing
+        return (
+            frappe.get_doc({"doctype": "Territory", "territory_name": name})
+            .insert()
+            .name
+        )
+
+    def _alignment(self, **overrides):
+        values = {
+            "doctype": "Sales Territory Alignment",
+            "position": self.position,
+            "territory": self.territory,
+            "valid_from": "2026-01-01",
+            "valid_to": "2026-06-30",
+        }
+        values.update(overrides)
+        return frappe.get_doc(values)
+
+    def test_position_alignment_records_scope(self):
+        doc = self._alignment().insert()
+        self.assertEqual(doc.position, self.position)
+        self.assertEqual(doc.territory, self.territory)
+
+    def test_unit_alignment_records_scope(self):
+        doc = self._alignment(position=None, organization_unit=self.unit).insert()
+        self.assertEqual(doc.organization_unit, self.unit)
+
+    def test_requires_exactly_one_owner(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._alignment(organization_unit=self.unit).insert()
+        with self.assertRaises(frappe.ValidationError):
+            self._alignment(position=None).insert()
+
+    def test_territory_is_required(self):
+        with self.assertRaises(frappe.MandatoryError):
+            self._alignment(territory="").insert()
+
+    def test_rejects_overlapping_duplicate_scope(self):
+        self._alignment().insert()
+        with self.assertRaises(frappe.ValidationError):
+            self._alignment(valid_from="2026-06-01", valid_to="2026-12-31").insert()
+
+    def test_allows_overlap_with_narrower_scope(self):
+        self._alignment().insert()
+        doc = self._alignment(item_group="All Item Groups").insert()
+        self.assertEqual(doc.item_group, "All Item Groups")
+
+    def test_allows_same_scope_after_expiry(self):
+        self._alignment().insert()
+        doc = self._alignment(valid_from="2026-07-01", valid_to="2026-12-31").insert()
+        self.assertEqual(str(doc.valid_from), "2026-07-01")
+
+    def test_valid_to_cannot_precede_valid_from(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._alignment(valid_from="2026-06-30", valid_to="2026-01-01").insert()
+
+
 class TestSalesPositionAssignment(_OrganizationTestCase):
     def setUp(self):
         super().setUp()
