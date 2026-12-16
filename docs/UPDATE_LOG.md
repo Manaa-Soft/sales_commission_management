@@ -7,6 +7,13 @@
 
 ## 2026-12-16
 
+### Review round 4: legacy DN partner rate and executable hook test
+- The legacy Delivery Note contributor loop now mirrors the legacy Sales Invoice partner branch: a Sales Partner earns basis x its frozen partner rate x split (fixed amount, FX conversion and floor/cap preserved), while Sales Person contributors keep the rule-based pool split. v7 pool distribution is unchanged.
+- The target-progress hook integration test now creates the fixtures a fresh site lacks (company with a chart of accounts when none exists, covering fiscal year, sales-person hierarchy, UOM/item group/item, customer group/customer, price lists and a draft source invoice) instead of skipping. It executed on the VMS site: 1 OK.
+- Tests/evidence (manaa-soft bench): test_dn_per_item 26 OK, including the new regression where partner 5% versus rule 10% on basis 1000 yields 50 (previously 100).
+
+## 2026-12-16
+
 ### CI: install the payments app
 - ERPNext's test bootstrap links `Payment Gateway`, which lives in the `payments` app; a fresh CI site without it failed `test_commission_plan` setUpClass with `DocType Payment Gateway not found` on both framework versions. The workflow now gets and installs `payments` from the matching branch.
 - With the earlier bootstrap fixes, v15 now passes the HRMS adapter, payroll payment, salary allocation, recovery, supplier payment, plan versioning, settings migration, item attribution, target progress v7/hook, DN per item and period reconciliation before this point.

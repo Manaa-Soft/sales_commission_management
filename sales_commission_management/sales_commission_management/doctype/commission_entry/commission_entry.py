@@ -2813,9 +2813,33 @@ def process_delivery_note_item(
         split_share = (flt(_rep_get("allocated_percentage") or 0)) / 100.0
         if split_share <= 0:
             continue
-        rep_commission = item_commission * split_share
-        if rep_commission <= 0 and not _is_quantity_target:
-            continue
+        _rate_override = None
+        if _ctype == "Sales Partner":
+            # Mirror the legacy Sales Invoice partner branch: a partner earns
+            # from its own frozen rate, not from the internal rule rate.
+            _rate_override = flt(_rep_get("commission_rate"))
+            if _rate_override <= 0 and not flt(getattr(rule, "fixed_amount", 0)):
+                _rate_override = flt(
+                    getattr(rule, "rate_percentage", 0) or getattr(rule, "rate", 0)
+                )
+            rep_commission = basis_company * (_rate_override / 100.0) * split_share
+            if flt(getattr(rule, "fixed_amount", 0)):
+                rep_commission += (
+                    flt(getattr(rule, "fixed_amount", 0)) * flt(dn_item.qty) * split_share
+                )
+            if commission_to_company_rate and commission_to_company_rate != 1.0:
+                rep_commission = flt(rep_commission) / commission_to_company_rate
+            rep_commission = _apply_floor_cap(rep_commission, rule)
+            if (
+                rep_commission <= 0
+                and not flt(getattr(rule, "fixed_amount", 0))
+                and not _is_quantity_target
+            ):
+                continue
+        else:
+            rep_commission = item_commission * split_share
+            if rep_commission <= 0 and not _is_quantity_target:
+                continue
         if not beneficiary:
             continue
         _insert_entry(
@@ -2842,8 +2866,10 @@ def process_delivery_note_item(
             selected_slab_rate=_selected_slab_rate_val,
             attainment_before_pct=_prev_att_item,
             attainment_after_pct=_after_att_item,
+            commission_rate_override=_rate_override,
+            commission_rate_source="Plan Contributor" if _rate_override is not None else None,
             employee_override=_rep_get("employee"),
-            employee_override_present=isinstance(rep, dict) and "employee" in rep,
+            employee_override_present=_ctype == "Sales Person",
             cost_snapshot=_prorated_cost,
             cost_result=_cost_result,
             event_identity=_fixed_identity,
