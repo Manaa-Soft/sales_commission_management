@@ -7,6 +7,12 @@
 
 ## 2026-12-16
 
+### CI: install the payments app
+- ERPNext's test bootstrap links `Payment Gateway`, which lives in the `payments` app; a fresh CI site without it failed `test_commission_plan` setUpClass with `DocType Payment Gateway not found` on both framework versions. The workflow now gets and installs `payments` from the matching branch.
+- With the earlier bootstrap fixes, v15 now passes the HRMS adapter, payroll payment, salary allocation, recovery, supplier payment, plan versioning, settings migration, item attribution, target progress v7/hook, DN per item and period reconciliation before this point.
+
+## 2026-12-16
+
 ### CI follow-up: doc-event arity and Fiscal Year bootstrap
 - `process_supplier_payment_entry` accepts the optional `method` argument that Frappe passes to doc-event handlers (v15 raised `TypeError: takes 1 positional argument but 2 were given` on Payment Entry submit).
 - `before_tests` ensures a Fiscal Year covers today: ERPNext's own test bootstrap creates stock documents dated today and failed with `FiscalYearError` on a fresh v16 site.
