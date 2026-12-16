@@ -108,6 +108,10 @@ class TestReopenOperation(_BaseTestCase):
         self.assertNotIn("in_period_reopen", doc.flags)
         doc.reload()
         self.assertEqual(doc.status, "Reopened")
+        # All three audit values must survive the round trip, not just memory.
+        self.assertEqual(doc.reopen_reason, "month-end correction")
+        self.assertTrue(doc.reopened_by)
+        self.assertTrue(doc.reopened_on)
 
     def test_reopen_flag_is_cleared_when_save_fails(self):
         from unittest.mock import patch
@@ -124,6 +128,35 @@ class TestReopenOperation(_BaseTestCase):
         doc.reload()
         self.assertEqual(doc.status, "Reopened")
         self.assertEqual(doc.reopen_reason, "api reason")
+
+    def _call_api(self, http_method, docname, reason):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from frappe.handler import execute_cmd
+
+        cmd = (
+            "sales_commission_management.sales_commission_management."
+            "doctype.commission_period.commission_period.reopen_commission_period"
+        )
+        with patch.object(
+            frappe.local, "request", SimpleNamespace(method=http_method), create=True
+        ), patch.dict(frappe.form_dict, {"docname": docname, "reason": reason}):
+            return execute_cmd(cmd)
+
+    def test_api_accepts_post_and_rejects_get(self):
+        if not hasattr(frappe, "allowed_http_methods_for_whitelisted_func"):
+            self.skipTest("HTTP method metadata not available on this Frappe version")
+        doc = self._closed_period()
+        with self.assertRaises(frappe.PermissionError):
+            self._call_api("GET", doc.name, "reason")
+        doc.reload()
+        self.assertEqual(doc.status, "Closed")
+        self._call_api("POST", doc.name, " reason ")
+        doc.reload()
+        self.assertEqual(doc.status, "Reopened")
+        # The operation normalizes the reason before storing it.
+        self.assertEqual(doc.reopen_reason, "reason")
 
     def test_whitelisted_operation_rejects_unauthorized_role(self):
         from unittest.mock import patch

@@ -232,7 +232,7 @@ def reopen_commission_period(docname, reason=None):
     if not (reason or "").strip():
         frappe.throw(_("A reason is required to reopen a closed period."))
     doc = frappe.get_doc("Commission Period", docname)
-    doc.reopen_period(reason=reason)
+    doc.reopen_period(reason=(reason or "").strip())
     return doc.name
 
 
@@ -960,6 +960,7 @@ class CommissionPeriod(Document):
         self.save(ignore_permissions=True)
 
     def reopen_period(self, reason=None):
+        reason = (reason or "").strip()
         if not reason:
             frappe.throw(_("A reason is required to reopen a closed period."))
         if self.status != "Closed":

@@ -4639,7 +4639,7 @@ def _calculate_slab_amount(
             return 0.0
         rate = _rate(applicable) / 100.0
         fixed = _fixed(applicable)
-        return flt(basis_amount * rate + fixed, 2)
+        return flt(basis_amount * rate + fixed, _cp())
 
     # Progressive: marginal rates across attainment bands crossed by this invoice.
     before = flt(prev_attainment_pct or 0.0)
@@ -4657,7 +4657,7 @@ def _calculate_slab_amount(
             applicable = slabs[-1] if after > _from(slabs[-1]) else slabs[0]
         if not applicable:
             return 0.0
-        return flt(basis_amount * (_rate(applicable) / 100.0) + _fixed(applicable), 2)
+        return flt(basis_amount * (_rate(applicable) / 100.0) + _fixed(applicable), _cp())
 
     total_change = after - before
     total = 0.0
@@ -4685,7 +4685,7 @@ def _calculate_slab_amount(
             if _fixed(slab):
                 total += _fixed(slab)
             break
-    return flt(total, 2)
+    return flt(total, _cp())
 
 
 def _selected_slab_rate(slabs, method, attainment_pct):
@@ -5128,6 +5128,8 @@ def _get_return_adjustment_remaining_balances(original_entry):
 
 
 def _allocate_cancellation_excess(original_entry, excess, adjustment_balances):
+    _comm_precision = _cp(getattr(original_entry, "commission_currency", None))
+    _company_precision = _cp(getattr(original_entry, "company_currency", None))
     remaining = {
         "commission": max(0.0, flt(excess.get("commission"))),
         "basis": max(0.0, flt(excess.get("basis"))),
@@ -5139,13 +5141,13 @@ def _allocate_cancellation_excess(original_entry, excess, adjustment_balances):
         allocation = {
             "adjustment": adjustment["name"],
             "commission": flt(
-                min(remaining["commission"], adjustment["commission"]), 2
+                min(remaining["commission"], adjustment["commission"]), _comm_precision
             ),
             "basis": flt(
-                min(remaining["basis"], adjustment["basis"]), 2
+                min(remaining["basis"], adjustment["basis"]), _company_precision
             ),
             "accrued": flt(
-                min(remaining["accrued"], adjustment["accrued"]), 2
+                min(remaining["accrued"], adjustment["accrued"]), _comm_precision
             ),
             "qty": flt(
                 min(remaining["qty"], adjustment["qty"]), 6
@@ -5248,20 +5250,22 @@ def _validate_existing_cancellation_reversal(
     original_entry,
     allocation,
 ):
+    _comm_precision = _cp(getattr(original_entry, "commission_currency", None))
+    _company_precision = _cp(getattr(original_entry, "company_currency", None))
     if (
         existing_doc.reverses_entry != target_adjustment
         or existing_doc.original_entry != original_entry
         or abs(
             flt(existing_doc.earned_commission)
-            - flt(allocation["commission"], 2)
+            - flt(allocation["commission"], _comm_precision)
         ) > _RETURN_MONEY_TOLERANCE
         or abs(
             flt(existing_doc.commission_basis_amount)
-            - flt(allocation["basis"], 2)
+            - flt(allocation["basis"], _company_precision)
         ) > _RETURN_MONEY_TOLERANCE
         or abs(
             flt(existing_doc.accrued_amount)
-            - flt(allocation["accrued"], 2)
+            - flt(allocation["accrued"], _comm_precision)
         ) > _RETURN_MONEY_TOLERANCE
         or abs(
             flt(existing_doc.source_qty)

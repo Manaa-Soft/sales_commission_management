@@ -7,6 +7,14 @@
 
 ## 2026-12-16
 
+### Review round 8: slab/cancellation precision and the reopen API
+- Slab calculation (single, progressive, fallback) and cancellation allocation now round with the site precision instead of a fixed 2 decimals; the replay validation compares at the same precision.
+- The static precision guard is AST-based: any `flt(..., 2)` in the engine fails except the attainment percentage, regardless of expression shape.
+- Period reopen: the reason is normalized, the audit fields are asserted after reload, and an API-level test proves POST reopens while GET is rejected with the period unchanged.
+- Evidence (manaa-soft bench): commission_entry 22 + 17 OK; period governance 5 + 6 OK.
+
+## 2026-12-16
+
 ### Period reopen: Desk action and operation tests
 - New whitelisted `reopen_commission_period(docname, reason)` (POST) with an explicit role allowlist (System, Commission or Accounts Manager) and a mandatory reason; a "Reopen Period" button on closed Commission Periods prompts for it.
 - The operation itself is now tested against the database: audit fields recorded, the transient flag cleared after success and after a failed save, the whitelisted route reopens, and an unauthorized role is rejected. 4 integration tests plus 6 unit tests OK.

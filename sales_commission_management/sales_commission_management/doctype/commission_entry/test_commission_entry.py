@@ -604,6 +604,7 @@ class TestMonetaryRoundingPolicy(unittest.TestCase):
                     self.assertEqual(currency_precision(currency), precision, currency)
 
     def test_no_fixed_two_decimal_rounding_on_monetary_fields(self):
+        import ast
         import inspect
 
         from sales_commission_management.sales_commission_management.doctype.commission_entry import (
@@ -612,15 +613,111 @@ class TestMonetaryRoundingPolicy(unittest.TestCase):
 
         with open(inspect.getsourcefile(commission_entry), encoding="utf-8") as handle:
             src = handle.read()
-        for pattern in (
-            "flt(item_commission, 2)",
-            "flt(clawback_commission, 2)",
-            "flt(clawback_accrued, 2)",
-            "flt(clawback_company_basis, 2)",
-            "flt(clawback_basis, 2)",
-            'flt(alloc["commission"], 2)',
-            'flt(alloc["basis"], 2)',
-            'flt(alloc["accrued"], 2)',
-        ):
-            self.assertNotIn(pattern, src)
+        offenders = []
+        for node in ast.walk(ast.parse(src)):
+            if not isinstance(node, ast.Call):
+                continue
+            if getattr(node.func, "id", None) != "flt" or len(node.args) < 2:
+                continue
+            precision = node.args[1]
+            if isinstance(precision, ast.Constant) and precision.value == 2:
+                offenders.append(ast.get_source_segment(src, node))
+        # Attainment percentage is not money; any other 2-decimal rounding is
+        # a precision regression regardless of how the expression is written.
+        self.assertEqual(offenders, ["flt(pct, 2)"])
+
+
+class TestSlabAndCancellationPrecision(unittest.TestCase):
+    """Behavioral precision checks at site precisions 0, 2 and 3."""
+
+    PRECISIONS = (0, 2, 3)
+
+    def _slabs(self):
+        return [
+            SimpleNamespace(from_amount=0, to_amount=100, rate_percentage=10, fixed_bonus=0),
+            SimpleNamespace(from_amount=100, to_amount=None, rate_percentage=20, fixed_bonus=0),
+        ]
+
+    def _with_precision(self, precision):
+        from unittest.mock import patch
+
+        module = (
+            "sales_commission_management.sales_commission_management."
+            "doctype.commission_entry.commission_entry"
+        )
+        return patch(module + "._cp", return_value=precision)
+
+    def test_single_slab_rounds_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        basis = 123.4567
+        for precision in self.PRECISIONS:
+            with self._with_precision(precision):
+                amount = ce._calculate_slab_amount(
+                    basis, self._slabs(), method="Single", attainment_pct=50
+                )
+            self.assertEqual(amount, ce.flt(basis * 0.10, precision))
+
+    def test_progressive_slabs_round_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        basis = 123.4567
+        expected = basis * (100 / 150) * 0.10 + basis * (50 / 150) * 0.20
+        for precision in self.PRECISIONS:
+            with self._with_precision(precision):
+                amount = ce._calculate_slab_amount(
+                    basis,
+                    self._slabs(),
+                    method="Progressive",
+                    attainment_pct=150,
+                    prev_attainment_pct=0,
+                )
+            self.assertEqual(amount, ce.flt(expected, precision))
+
+    def test_progressive_fallback_rounds_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        basis = 123.4567
+        for precision in self.PRECISIONS:
+            with self._with_precision(precision):
+                amount = ce._calculate_slab_amount(
+                    basis,
+                    self._slabs(),
+                    method="Progressive",
+                    attainment_pct=50,
+                    prev_attainment_pct=50,
+                )
+            self.assertEqual(amount, ce.flt(basis * 0.10, precision))
+
+    def test_cancellation_allocation_rounds_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        original = SimpleNamespace(commission_currency="USD", company_currency="USD")
+        # Exact at each precision: with a fixed 2 decimals the 3-decimal case
+        # leaves a remainder and the allocation fails closed.
+        for precision, amount in ((0, 1.0), (2, 1.23), (3, 1.234)):
+            excess = {
+                "commission": amount, "basis": amount, "accrued": amount, "qty": 1,
+            }
+            adjustments = [
+                {
+                    "name": "ADJ-1", "commission": amount, "basis": amount,
+                    "accrued": amount, "qty": 1,
+                }
+            ]
+            with self._with_precision(precision):
+                allocated = ce._allocate_cancellation_excess(
+                    original, excess, adjustments
+                )
+            self.assertEqual(allocated[0]["commission"], amount, precision)
+            self.assertEqual(allocated[0]["basis"], amount, precision)
+            self.assertEqual(allocated[0]["accrued"], amount, precision)
 
