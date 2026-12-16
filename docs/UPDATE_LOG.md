@@ -8,7 +8,7 @@
 ## 2026-12-16
 
 ### License changed to GPL-3.0
-- license.txt now carries the GNU GPL v3 text with the Manaa-Soft copyright notice, pyproject declares `GPL-3.0-only`, and the README points at it. Historical audit documents keep their point-in-time statement.
+- license.txt now carries the GNU GPL v3 text with the Manaa-Soft copyright notice, and the README points at it. `pyproject.toml` uses the PEP 639 form: `license = "GPL-3.0-only"` (SPDX expression) plus `license-files = ["license.txt"]`, with setuptools >= 77 in the build requirements. Historical audit documents keep their point-in-time statement.
 
 ## 2026-12-16
 

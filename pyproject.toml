@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "sales_commission_management"
 version = "0.1.1"
 description = "Advanced multi-tier commission engine for ERPNext v15/v16"
 readme = "README.md"
-license = { text = "GPL-3.0-only" }
+license = "GPL-3.0-only"
+license-files = ["license.txt"]
 authors = [{ name = "Manaa-Soft", email = "manaamnaa2018@gmail.com" }]
 requires-python = ">=3.10"
 
