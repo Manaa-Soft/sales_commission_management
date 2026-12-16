@@ -15,11 +15,30 @@ import frappe
 
 
 def before_tests():
+    from frappe.utils import getdate, nowdate
+
     for name in ("Transit",):
         if not frappe.db.exists("Warehouse Type", name):
             frappe.get_doc({"doctype": "Warehouse Type", "name": name}).insert(
                 ignore_permissions=True
             )
+    # ERPNext's own test bootstrap creates stock documents dated today; a
+    # fresh site has no Fiscal Year covering it.
+    today = getdate(nowdate())
+    covering = frappe.get_all(
+        "Fiscal Year",
+        filters={"year_start_date": ["<=", today], "year_end_date": [">=", today]},
+        limit=1,
+    )
+    if not covering:
+        frappe.get_doc(
+            {
+                "doctype": "Fiscal Year",
+                "year": str(today.year),
+                "year_start_date": "{0}-01-01".format(today.year),
+                "year_end_date": "{0}-12-31".format(today.year),
+            }
+        ).insert(ignore_permissions=True)
     # A fresh site may have no Party Type masters; GL entries then reject a
     # perfectly valid Customer/Supplier party.
     if frappe.db.exists("DocType", "Party Type"):

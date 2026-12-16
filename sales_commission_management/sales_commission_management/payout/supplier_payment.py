@@ -1278,7 +1278,7 @@ def lock_commission_settlements(settlement_names):
     return locked
 
 
-def process_supplier_payment_entry(payment_entry):
+def process_supplier_payment_entry(payment_entry, method=None):
     """Process a submitted Pay / Supplier Payment Entry and generate one
     Commission Payout Event per eligible settlement item.
 

@@ -7,6 +7,13 @@
 
 ## 2026-12-16
 
+### CI follow-up: doc-event arity and Fiscal Year bootstrap
+- `process_supplier_payment_entry` accepts the optional `method` argument that Frappe passes to doc-event handlers (v15 raised `TypeError: takes 1 positional argument but 2 were given` on Payment Entry submit).
+- `before_tests` ensures a Fiscal Year covers today: ERPNext's own test bootstrap creates stock documents dated today and failed with `FiscalYearError` on a fresh v16 site.
+- Evidence (VMS fresh site): payout.test_supplier_payment 36 OK (1 skipped); the commission-plan setUpClass no longer raises FiscalYearError (it now stops at an HRMS island check that only fails because this local site has no built frontend assets - CI builds them).
+
+## 2026-12-16
+
 ### CI follow-up: leaf Customer Group and freeze-test clock
 - The supplier payment fixture now selects or creates a non-group Customer Group: a fresh site has only the group root, which Customer rejects.
 - The freeze-reuse unit test patches `nowdate`, which the effective-version lookup calls.
