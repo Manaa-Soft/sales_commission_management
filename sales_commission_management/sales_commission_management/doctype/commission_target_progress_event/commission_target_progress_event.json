@@ -152,6 +152,20 @@
    "search_index": 1
   },
   {
+   "fieldname": "attribution_source",
+   "fieldtype": "Data",
+   "label": "Attribution Source",
+   "read_only": 1,
+   "description": "Where the beneficiary attribution came from (frozen invoice sales team, plan contributors, live fallback, ...)."
+  },
+  {
+   "fieldname": "attribution_granularity",
+   "fieldtype": "Data",
+   "label": "Attribution Granularity",
+   "read_only": 1,
+   "description": "Invoice or Item. Invoice-level attribution is transaction-wide, not item-specific evidence."
+  },
+  {
    "fieldname": "commission_target_row_id",
    "label": "Commission Target Row ID",
    "fieldtype": "Data",

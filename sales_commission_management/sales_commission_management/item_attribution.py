@@ -787,6 +787,17 @@ def build_item_attribution_snapshot(
             # Frozen for audit: the external partner pool and its rate.
             "sales_partner": _get(doc, "sales_partner"),
             "commission_rate": _get(doc, "commission_rate"),
+            # Invoice-level attribution is transaction-wide, not item-specific.
+            # Target resolution reads this frozen copy instead of live rows.
+            "attribution_granularity": "Invoice",
+            "sales_team": [
+                {
+                    "sales_person": (_get(row, "sales_person") or "").strip(),
+                    "allocated_percentage": flt(_get(row, "allocated_percentage")),
+                }
+                for row in (_get(doc, "sales_team") or [])
+                if (_get(row, "sales_person") or "").strip()
+            ],
         },
         "cutover": str(resolved["invoice"].get("cutover") or ""),
         "items": items,
@@ -812,6 +823,22 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
     invoice = snapshot.get("invoice") or {}
     if not invoice.get("name") or not invoice.get("doctype"):
         frappe.throw(_("Item attribution snapshot is missing invoice identity."))
+    sales_team = invoice.get("sales_team")
+    if sales_team is not None:
+        if not isinstance(sales_team, list):
+            frappe.throw(
+                _("Item attribution snapshot invoice sales team must be a list.")
+            )
+        for team_row in sales_team:
+            if not isinstance(team_row, dict) or not (
+                team_row.get("sales_person") or ""
+            ).strip():
+                frappe.throw(
+                    _(
+                        "Item attribution snapshot invoice sales team row is "
+                        "missing Sales Person."
+                    )
+                )
     items = snapshot.get("items")
     if not isinstance(items, dict) or not items:
         frappe.throw(_("Item attribution snapshot has no item rows."))

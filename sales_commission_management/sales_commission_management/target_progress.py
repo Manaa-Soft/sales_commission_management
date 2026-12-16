@@ -204,19 +204,18 @@ def _resolve_active_plans_for_doc(doc):
     if customer and not territory:
         territory = frappe.db.get_value("Customer", customer, "territory")
 
-    # Item-level invoices carry several independent plan components: every
-    # component plan must be reconciled, in frozen component order.
+    # Plan applicability is independent of commission components: a plan with
+    # a KPI target but no matching rule must still be reconciled.
     v7_snapshot = _load_v7_item_snapshot(doc)
     if v7_snapshot:
-        ordered = []
-        for row in (v7_snapshot.get("items") or {}).values():
-            if row.get("resolution_status") != "Resolved":
-                continue
-            for component in row.get("components") or []:
-                name = component.get("plan")
-                if name and name not in ordered:
-                    ordered.append(name)
-        return [frappe._dict(name=n) for n in ordered]
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
+        return [
+            frappe._dict(name=getattr(candidate.get("plan"), "name", None))
+            for candidate in target_resolution.resolve_applicable_plan_versions(doc)
+        ]
 
     from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
         get_applicable_commission_plans,
@@ -985,6 +984,8 @@ def _collect_target_events_for_attribution(
             payload["event_key"] = build_progress_event_key(identity)
         payload["plan_version"] = attribution.get("plan_version")
         payload["attribution_id"] = attribution.get("attribution_id")
+        payload["attribution_source"] = attribution.get("source")
+        payload["attribution_granularity"] = attribution.get("attribution_granularity")
         events.append(payload)
     return events
 
@@ -992,33 +993,42 @@ def _collect_target_events_for_attribution(
 def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source_event_key_prefix=None):
     v7_snapshot = _load_v7_item_snapshot(doc)
     if v7_snapshot:
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
         events = []
-        for item in (doc.get("items") or []):
-            if not getattr(item, "item_code", None):
+        invoice_snapshot = v7_snapshot.get("invoice") or {}
+        for candidate in target_resolution.resolve_applicable_plan_versions(doc):
+            plan = candidate.get("plan")
+            version_name = candidate.get("version")
+            if plan is None:
                 continue
-            row = (v7_snapshot.get("items") or {}).get(getattr(item, "name", None)) or {}
-            if row.get("resolution_status") != "Resolved":
+            targets = target_resolution.load_frozen_targets(candidate)
+            if not targets:
                 continue
-            components = row.get("components") or []
-            has_partner_component = any(
-                (c.get("beneficiary_type") or "") == "Sales Partner" for c in components
+            attribution = target_resolution.resolve_target_beneficiaries(
+                doc, plan, invoice_snapshot=invoice_snapshot
             )
-            for component in components:
-                plan, targets = _load_plan_targets(component.get("plan"), raise_on_error=True)
-                if not plan or not targets:
+            _throw_if_ambiguous_attribution(attribution, doc)
+            for item in (doc.get("items") or []):
+                if not getattr(item, "item_code", None):
                     continue
-                attribution = _attribution_from_v7_component(
-                    component,
-                    v7_snapshot,
-                    include_partner=(
-                        (component.get("beneficiary_type") or "") == "Sales Partner"
-                        or not has_partner_component
-                    ),
+                row = (v7_snapshot.get("items") or {}).get(getattr(item, "name", None))
+                item_targets = target_resolution.qualify_targets_for_item(
+                    plan,
+                    targets,
+                    item,
+                    snapshot_row=row if row is not None else {},
+                    plan_version=version_name,
                 )
-                _throw_if_ambiguous_attribution(attribution, doc)
+                if not item_targets:
+                    continue
+                item_attribution = dict(attribution)
+                item_attribution["plan_version"] = version_name
                 events.extend(
                     _collect_target_events_for_attribution(
-                        doc, item, plan, targets, attribution,
+                        doc, item, plan, item_targets, item_attribution,
                         sign=sign, event_type=event_type,
                         source_event_key_prefix=source_event_key_prefix,
                     )
