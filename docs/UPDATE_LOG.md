@@ -7,6 +7,13 @@
 
 ## 2026-12-16
 
+### CI follow-up: leaf Customer Group and freeze-test clock
+- The supplier payment fixture now selects or creates a non-group Customer Group: a fresh site has only the group root, which Customer rejects.
+- The freeze-reuse unit test patches `nowdate`, which the effective-version lookup calls.
+- Tests/evidence (manaa-soft bench): plan_versioning 64 OK; supplier_payment 36 OK; item_attribution 115 OK; dn_per_item 25 OK.
+
+## 2026-12-16
+
 ### Review round 3: contributor pooling, freeze reuse, preflight hardening
 - Frozen Plan Contributors keep the partner identity in the legacy invoice snapshot, including the contributor's commission rate.
 - The Delivery Note contributor loop defines the Quantity-target flag before use; a zero-commission partner row previously raised `NameError`.

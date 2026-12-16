@@ -702,10 +702,21 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
 
         customer_name = f"Test Customer {self.uid}"
         if not frappe.db.exists("Customer", customer_name):
+            # A fresh site has only the group root; Customer rejects a group.
+            customer_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name")
+            if not customer_group:
+                root = frappe.db.get_value("Customer Group", {"is_group": 1}, "name")
+                customer_group = frappe.get_doc({
+                    "doctype": "Customer Group",
+                    "customer_group_name": "Test Customer Group",
+                    "parent_customer_group": root,
+                    "is_group": 0,
+                }).insert(ignore_permissions=True).name
             frappe.get_doc({
                 "doctype": "Customer",
                 "customer_name": customer_name,
                 "customer_type": "Company",
+                "customer_group": customer_group,
             }).insert(ignore_permissions=True)
         self.customer = customer_name
 

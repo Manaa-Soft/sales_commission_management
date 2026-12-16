@@ -211,6 +211,7 @@ class TestFreezeIdempotency(unittest.TestCase):
         plan = _fake_plan()
         plan_doc = SimpleNamespace(name="CP-1", valid_to=None, get=lambda f, d=None: plan.get(f, d))
         with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-14"), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value={"name": "CPV-EXISTING"}), \
              patch.object(plan_versioning, "get_plan_version_config", return_value=plan_versioning.build_plan_config_snapshot(plan)), \
              patch.object(plan_versioning.frappe, "get_doc") as get_doc:
