@@ -217,6 +217,25 @@ def _ensure_dn_items_linked(dn_doc):
         )
 
 
+PERIOD_REOPEN_ROLES = ("System Manager", "Commission Manager", "Accounts Manager")
+
+
+@frappe.whitelist(methods=["POST"])
+def reopen_commission_period(docname, reason=None):
+    """Reopen a closed period through the audited operation only."""
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
+    if not (set(PERIOD_REOPEN_ROLES) & set(frappe.get_roles())):
+        frappe.throw(
+            _("Not permitted to reopen Commission Periods."), frappe.PermissionError
+        )
+    if not (reason or "").strip():
+        frappe.throw(_("A reason is required to reopen a closed period."))
+    doc = frappe.get_doc("Commission Period", docname)
+    doc.reopen_period(reason=reason)
+    return doc.name
+
+
 class CommissionPeriod(Document):
     _IDENTITY_FIELDS = ("company", "period_type", "period_from", "period_to", "fiscal_year")
 

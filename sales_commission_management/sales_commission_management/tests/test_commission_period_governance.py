@@ -4,8 +4,14 @@ import unittest
 
 import frappe
 
+try:
+    from frappe.tests import IntegrationTestCase as _BaseTestCase
+except Exception:
+    from frappe.tests.utils import FrappeTestCase as _BaseTestCase
+
 from sales_commission_management.sales_commission_management.doctype.commission_period.commission_period import (
     CommissionPeriod,
+    reopen_commission_period,
 )
 
 
@@ -74,3 +80,60 @@ class TestClosedPeriodGovernance(unittest.TestCase):
     def test_open_period_can_change_boundaries(self):
         doc = self._doc(self._before(status="Open"), status="Open", period_to="2026-02-28")
         doc._validate_closed_immutability()
+
+
+class TestReopenOperation(_BaseTestCase):
+    """The real reopen operation, not a hand-built document."""
+
+    def _closed_period(self):
+        company = frappe.get_all("Company", limit=1, pluck="name")[0]
+        doc = frappe.get_doc({
+            "doctype": "Commission Period",
+            "company": company,
+            "period_type": "Monthly",
+            "period_from": "2026-01-01",
+            "period_to": "2026-01-31",
+        }).insert(ignore_permissions=True)
+        frappe.db.set_value("Commission Period", doc.name, "status", "Closed")
+        doc.reload()
+        return doc
+
+    def test_reopen_operation_records_audit_fields_and_clears_flag(self):
+        doc = self._closed_period()
+        doc.reopen_period("month-end correction")
+        self.assertEqual(doc.status, "Reopened")
+        self.assertEqual(doc.reopen_reason, "month-end correction")
+        self.assertTrue(doc.reopened_by)
+        self.assertTrue(doc.reopened_on)
+        self.assertNotIn("in_period_reopen", doc.flags)
+        doc.reload()
+        self.assertEqual(doc.status, "Reopened")
+
+    def test_reopen_flag_is_cleared_when_save_fails(self):
+        from unittest.mock import patch
+
+        doc = self._closed_period()
+        with patch.object(CommissionPeriod, "save", side_effect=RuntimeError("save failed")):
+            with self.assertRaises(RuntimeError):
+                doc.reopen_period("reason")
+        self.assertNotIn("in_period_reopen", doc.flags)
+
+    def test_whitelisted_operation_reopens(self):
+        doc = self._closed_period()
+        reopen_commission_period(doc.name, "api reason")
+        doc.reload()
+        self.assertEqual(doc.status, "Reopened")
+        self.assertEqual(doc.reopen_reason, "api reason")
+
+    def test_whitelisted_operation_rejects_unauthorized_role(self):
+        from unittest.mock import patch
+
+        doc = self._closed_period()
+        with patch(
+            "sales_commission_management.sales_commission_management.doctype.commission_period.commission_period.frappe.get_roles",
+            return_value=["Sales Person"],
+        ):
+            with self.assertRaises(frappe.PermissionError):
+                reopen_commission_period(doc.name, "reason")
+        doc.reload()
+        self.assertEqual(doc.status, "Closed")

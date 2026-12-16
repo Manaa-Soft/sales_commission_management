@@ -7,6 +7,13 @@
 
 ## 2026-12-16
 
+### Period reopen: Desk action and operation tests
+- New whitelisted `reopen_commission_period(docname, reason)` (POST) with an explicit role allowlist (System, Commission or Accounts Manager) and a mandatory reason; a "Reopen Period" button on closed Commission Periods prompts for it.
+- The operation itself is now tested against the database: audit fields recorded, the transient flag cleared after success and after a failed save, the whitelisted route reopens, and an unauthorized role is rejected. 4 integration tests plus 6 unit tests OK.
+- The Desk button itself has no automated UI test.
+
+## 2026-12-16
+
 ### Monetary precision policy documented and applied
 - Decision recorded in `docs/monetary-precision.md`: the app follows one site-wide accounting precision, matching the ERPNext General Ledger. `currency_precision(currency)` resolves it; the currency argument is contextual only, so USD, JPY and KWD share the site precision by design.
 - The remaining fixed two-decimal roundings in the return and cancellation paths now use the resolver too: basis fields (company currency) and the cancellation accrued amount (commission currency).
