@@ -33,3 +33,6 @@ Thumbs.db
 # Temp
 *.tmp
 *.bak
+
+# Agent workspace (SDD ledger and scratch)
+.superpowers/
