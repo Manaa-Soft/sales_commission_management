@@ -583,3 +583,44 @@ class TestCommissionEntryAuthority(unittest.TestCase):
             with self.assertRaises(frappe.ValidationError):
                 entry.on_trash()
 
+
+class TestMonetaryRoundingPolicy(unittest.TestCase):
+    """One documented accounting precision, applied to every monetary field."""
+
+    def test_resolver_is_site_wide_for_every_currency(self):
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.utils import (
+            currency_precision,
+        )
+
+        module = "sales_commission_management.sales_commission_management.utils"
+        for precision in (0, 2, 3):
+            def get_default(key, _p=precision):
+                return _p if key == "currency_precision" else "#,###.##"
+
+            with patch(module + ".frappe.db.get_default", side_effect=get_default):
+                for currency in ("USD", "JPY", "KWD"):
+                    self.assertEqual(currency_precision(currency), precision, currency)
+
+    def test_no_fixed_two_decimal_rounding_on_monetary_fields(self):
+        import inspect
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry,
+        )
+
+        with open(inspect.getsourcefile(commission_entry), encoding="utf-8") as handle:
+            src = handle.read()
+        for pattern in (
+            "flt(item_commission, 2)",
+            "flt(clawback_commission, 2)",
+            "flt(clawback_accrued, 2)",
+            "flt(clawback_company_basis, 2)",
+            "flt(clawback_basis, 2)",
+            'flt(alloc["commission"], 2)',
+            'flt(alloc["basis"], 2)',
+            'flt(alloc["accrued"], 2)',
+        ):
+            self.assertNotIn(pattern, src)
+

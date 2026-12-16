@@ -3282,8 +3282,8 @@ def handle_delivery_note_return(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
-                "company_basis_amount": flt(clawback_company_basis, 2),
-                "commission_basis_amount": flt(clawback_basis, 2),
+                "company_basis_amount": flt(clawback_company_basis, _cp(getattr(orig, "company_currency", None))),
+                "commission_basis_amount": flt(clawback_basis, _cp(getattr(orig, "company_currency", None))),
                 "target_net_sales_company_amount": _neg_scaled(
                     getattr(orig, "target_net_sales_company_amount", None)
                 ),
@@ -5594,8 +5594,8 @@ def handle_return_invoice(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
-                "company_basis_amount": flt(clawback_company_basis, 2),
-                "commission_basis_amount": flt(clawback_basis, 2),
+                "company_basis_amount": flt(clawback_company_basis, _cp(getattr(orig, "company_currency", None))),
+                "commission_basis_amount": flt(clawback_basis, _cp(getattr(orig, "company_currency", None))),
                 "target_net_sales_company_amount": flt(-abs(flt(orig_net or 0)), 6) if orig_net is not None else None,
                 "target_cogs_company_amount": flt(-abs(flt(orig_cogs or 0)), 6) if orig_cogs is not None else None,
                 "target_gross_profit_company_amount": (
@@ -5837,8 +5837,8 @@ def handle_return_invoice(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
-                "company_basis_amount": flt(clawback_company_basis, 2),
-                "commission_basis_amount": flt(clawback_basis, 2),
+                "company_basis_amount": flt(clawback_company_basis, _cp(getattr(orig, "company_currency", None))),
+                "commission_basis_amount": flt(clawback_basis, _cp(getattr(orig, "company_currency", None))),
                 "target_net_sales_company_amount": flt(-abs(returned_net_sales), 6),
                 "target_cogs_company_amount": (
                     flt(-abs(flt(returned_cogs)), 6) if returned_cogs is not None else None
@@ -6381,9 +6381,9 @@ def reconcile_return_cancellation(doc, method=None):
             comp.return_invoice = doc.name
             comp.posting_date = doc.posting_date
             comp.earned_commission = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
-            comp.commission_basis_amount = flt(alloc["basis"], 2)
+            comp.commission_basis_amount = flt(alloc["basis"], _cp(getattr(original, "company_currency", None)))
             comp.earned_delta = flt(alloc["commission"], 6)
-            comp.accrued_amount = flt(alloc["accrued"], 2)
+            comp.accrued_amount = flt(alloc["accrued"], _cp(getattr(original, "commission_currency", None)))
             comp.collection_eligible_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
             comp.payable_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
             comp.outstanding_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))

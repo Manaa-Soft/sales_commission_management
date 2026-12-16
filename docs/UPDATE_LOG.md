@@ -7,6 +7,13 @@
 
 ## 2026-12-16
 
+### Monetary precision policy documented and applied
+- Decision recorded in `docs/monetary-precision.md`: the app follows one site-wide accounting precision, matching the ERPNext General Ledger. `currency_precision(currency)` resolves it; the currency argument is contextual only, so USD, JPY and KWD share the site precision by design.
+- The remaining fixed two-decimal roundings in the return and cancellation paths now use the resolver too: basis fields (company currency) and the cancellation accrued amount (commission currency).
+- Tests: commission_entry policy/authority class 13 OK (resolver identical across USD/JPY/KWD at site precisions 0, 2 and 3; no fixed two-decimal rounding left on monetary fields); target independent snapshots 8 OK; commission settlement 9 OK.
+
+## 2026-12-16
+
 ### Review round 7: period reopen operation, trusted creation, reversal precision
 - Leaving a closed Commission Period now requires the `reopen_period()` operation itself: it sets a transient server flag and records user, timestamp and reason, and a direct status edit is rejected even with a reason. Tests: 6 OK.
 - Engine-created Commission Entries are marked with a transient `in_commission_generation` flag set around every internal insert (initial entry, DN/SI return clawbacks, cancellation clawback). Without it, a new non-adjustment entry is rejected regardless of source references; Manual Adjustment keeps its settings + role path. Commission Entry authority tests: 11 OK.
