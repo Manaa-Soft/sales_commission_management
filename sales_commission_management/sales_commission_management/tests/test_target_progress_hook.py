@@ -86,6 +86,13 @@ class TestInvoiceHookInsertsProgressEvent(_BaseTestCase):
             )
         uom = self._first("UOM")
         item_group = self._first("Item Group", is_group=1) or self._first("Item Group")
+        if not item_group:
+            item_group = frappe.get_doc({
+                "doctype": "Item Group",
+                "item_group_name": "All Item Groups",
+                "is_group": 1,
+                "parent_item_group": "",
+            }).insert(ignore_permissions=True).name
         return frappe.get_doc({
             "doctype": "Item",
             "item_code": "HOOK-TEST-ITEM",
