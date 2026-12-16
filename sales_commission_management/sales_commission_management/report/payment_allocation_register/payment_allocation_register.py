@@ -1,7 +1,8 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
@@ -12,7 +13,9 @@ from sales_commission_management.sales_commission_management.doctype.commission_
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    return _cols, _data
 
 
 def get_columns():
@@ -43,27 +46,37 @@ def get_columns():
             "width": 140,
         },
         {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
             "fieldname": "earned_commission",
             "label": _("Earned"),
             "fieldtype": "Currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
             "fieldname": "paid_amount",
             "label": _("Paid"),
             "fieldtype": "Currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "paid_delta",
             "label": _("Allocation"),
             "fieldtype": "Currency",
+            "options": "company_currency",
             "width": 100,
         },
         {
             "fieldname": "outstanding_amount",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
+            "options": "company_currency",
             "width": 110,
         },
         {
@@ -72,6 +85,15 @@ def get_columns():
             "fieldtype": "Data",
             "width": 100,
         },
+        {
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 
@@ -107,6 +129,9 @@ def get_data(filters):
             "beneficiary_type",
             "sales_person",
             "sales_partner",
+            "commission_currency",
+            "company_currency",
+            "commission_to_company_rate",
             "earned_commission",
             "paid_amount",
             "paid_delta",
@@ -125,10 +150,14 @@ def get_data(filters):
                 "sales_invoice": r.sales_invoice,
                 "beneficiary_type": r.beneficiary_type,
                 "beneficiary": r.sales_person or r.sales_partner,
-                "earned_commission": flt(r.earned_commission, 2),
-                "paid_amount": flt(r.paid_amount, 2),
-                "paid_delta": flt(r.paid_delta, 2),
-                "outstanding_amount": flt(r.outstanding_amount, 2),
+                "commission_currency": r.commission_currency,
+                "company_currency": r.company_currency,
+                "currency": r.company_currency,
+                "earned_commission": convert_to_company_currency(r.earned_commission, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "paid_amount": convert_to_company_currency(r.paid_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "paid_delta": convert_to_company_currency(r.paid_delta, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "outstanding_amount": convert_to_company_currency(r.outstanding_amount, r.commission_to_company_rate, r.commission_currency, r.company_currency),
+                "fx_status": _("Complete") if (r.commission_currency == r.company_currency or flt(r.commission_to_company_rate) > 0) else _("Missing FX snapshot"),
                 "status": r.status,
             }
         )

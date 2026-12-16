@@ -1,14 +1,17 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
+from sales_commission_management.sales_commission_management.report_utils import convert_to_company_currency
 from frappe import _
 from frappe.utils import flt
 
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    return _cols, _data
 
 
 def get_columns():
@@ -19,6 +22,13 @@ def get_columns():
             "fieldtype": "Link",
             "options": "Item Group",
             "width": 160,
+        },
+        {
+            "fieldname": "company",
+            "label": _("Company"),
+            "fieldtype": "Link",
+            "options": "Company",
+            "width": 120,
         },
         {"fieldname": "qty", "label": _("Qty"), "fieldtype": "Float", "width": 80},
         {
@@ -34,15 +44,23 @@ def get_columns():
             "width": 80,
         },
         {
+            "fieldname": "fx_status",
+            "label": _("FX Snapshot"),
+            "fieldtype": "Data",
+            "width": 130,
+        },
+        {
             "fieldname": "total_basis",
             "label": _("Total Basis"),
             "fieldtype": "Currency",
+            "options": "company_currency",
             "width": 120,
         },
         {
             "fieldname": "total_commission",
             "label": _("Total Commission"),
             "fieldtype": "Currency",
+            "options": "company_currency",
             "width": 130,
         },
         {
@@ -51,6 +69,15 @@ def get_columns():
             "fieldtype": "Percent",
             "width": 90,
         },
+        {
+            "fieldname": "company_currency",
+            "label": _("Company Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 
@@ -78,9 +105,16 @@ def get_data(filters):
         filters=flt_filters,
         fields=[
             "item_group",
+            "source_name",
+            "source_row",
+            "event_type",
             "source_qty",
             "commission_basis",
             "commission_rate",
+            "commission_currency",
+            "company",
+            "company_currency",
+            "commission_to_company_rate",
             "company_basis_amount",
             "earned_commission",
         ],
@@ -88,8 +122,9 @@ def get_data(filters):
     )
 
     agg = {}
+    seen_sales = set()
     for r in rows:
-        key = r.item_group or _("(none)")
+        key = (r.item_group or _("(none)"), r.company, r.company_currency)
         a = agg.setdefault(
             key,
             {
@@ -97,27 +132,47 @@ def get_data(filters):
                 "qty": 0.0,
                 "basis": r.commission_basis,
                 "rate": flt(r.commission_rate),
+                "company": r.company,
+                "company_currency": r.company_currency,
                 "total_basis": 0.0,
                 "total_commission": 0.0,
+                "fx_complete": True,
             },
         )
-        a["qty"] += flt(r.source_qty)
-        a["total_basis"] += flt(r.company_basis_amount)
-        a["total_commission"] += flt(r.earned_commission)
+        sales_key = (r.company, r.source_name, r.source_row, r.event_type)
+        if sales_key not in seen_sales:
+            seen_sales.add(sales_key)
+            a["qty"] += flt(r.source_qty)
+            a["total_basis"] += flt(r.company_basis_amount)
+        company_commission = convert_to_company_currency(
+            r.earned_commission, r.commission_to_company_rate,
+            r.commission_currency, r.company_currency
+        )
+        if company_commission is None:
+            a["fx_complete"] = False
+        else:
+            a["total_commission"] += company_commission
 
-    grand = sum(a["total_commission"] for a in agg.values()) or 1.0
+    grand_by_company_currency = {}
+    for a in agg.values():
+        group_key = (a["company"], a["company_currency"])
+        grand_by_company_currency[group_key] = grand_by_company_currency.get(group_key, 0.0) + a["total_commission"]
     data = []
     for a in agg.values():
         data.append(
             {
                 "item_group": a["item_group"],
-                "qty": flt(a["qty"], 2),
+                "qty": flt(a["qty"]),
                 "commission_basis": a["basis"],
                 "commission_rate": a["rate"],
-                "total_basis": flt(a["total_basis"], 2),
-                "total_commission": flt(a["total_commission"], 2),
-                "pct_of_total": flt(a["total_commission"] / grand * 100.0, 2),
+                "company": a.get("company"),
+                "company_currency": a.get("company_currency"),
+                "currency": a.get("company_currency"),
+                "total_basis": flt(a["total_basis"]),
+                "total_commission": flt(a["total_commission"]) if a["fx_complete"] else None,
+                "fx_status": _("Complete") if a["fx_complete"] else _("Missing FX snapshot"),
+                "pct_of_total": flt(a["total_commission"] / (grand_by_company_currency.get((a["company"], a["company_currency"])) or 1.0) * 100.0) if a["fx_complete"] else None,
             }
         )
-    data.sort(key=lambda d: d["total_commission"], reverse=True)
+    data.sort(key=lambda d: (d.get("company") or "", d.get("company_currency") or "", -(d.get("total_commission") or 0)))
     return data

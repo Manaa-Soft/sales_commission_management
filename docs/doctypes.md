@@ -54,7 +54,7 @@ Top-level document. Holds commission rules, slabs, contributors, and targets.
 | earning_event | Select | On Invoice Submit / On Delivery / On Payment |
 | payout_basis | Select | Accrued / On Collection |
 | hold_days | Int | Used only for hold-days policy |
-| target_metric | Select | Net Sales / Gross Profit / Quantity / Collected Net Sales |
+| target_metric | Select | Net Sales / Gross Profit / Net Profit / Quantity / Collected Net Sales (Net Profit is a COGS baseline until Phase B) |
 | stacking_policy | Select | No Stacking / Explicit Stack Groups |
 | commission_currency_policy | Select | Company / Transaction / Fixed Currency |
 | rules | Table → Commission Rule | Matching rules |
@@ -74,9 +74,9 @@ Permissions: System Manager (full).
 | item_code | Link → Item | Required when Item |
 | item_group | Link → Item Group | Required when Item Group |
 | priority | Int (default 10) | Tie-breaking priority |
-| basis | Select (reqd) | Net Total / Gross Profit / Fixed Amount |
+| basis | Select (reqd) | Net Total / Gross Profit / Net Profit / Fixed Amount (Net Profit is a COGS baseline until Phase B) |
 | calculation_method | Select | Percentage / Fixed Per Unit / Fixed Per Line / Fixed Per Invoice |
-| calculation_basis | Select | Net Sales / Gross Profit / Quantity / Fixed |
+| calculation_basis | Select | Net Sales / Gross Profit / Net Profit / Quantity / Fixed (synchronised with basis in validate()) |
 | rate_percentage | Percent | Applied to basis |
 | fixed_amount | Currency | Used for fixed methods |
 | fixed_currency | Link → Currency | Fixed commission currency |
@@ -127,7 +127,7 @@ Permissions: System Manager (full).
 | sales_person | Link → Sales Person | Individual internal target |
 | sales_partner | Link → Sales Partner | External partner target |
 | item_group | Link → Item Group | Optional product-family target |
-| target_metric | Select (reqd) | Net Sales / Gross Profit / Quantity / Collected Net Sales |
+| target_metric | Select (reqd) | Net Sales / Gross Profit / Net Profit / Quantity / Collected Net Sales (Net Profit is a COGS baseline until Phase B) |
 | target_value | Float (reqd) | Threshold |
 | target_currency | Link → Currency | Required for monetary targets |
 | target_uom | Link → UOM | Required for quantity targets |
@@ -197,7 +197,7 @@ Generated commission record. All fields read-only. Submitted entries cannot be m
 | accrual_batch | Link → Commission Accrual Batch | Accrual reference |
 | calculation_snapshot | Long Text | Read-only calculation explanation |
 | sales_invoice | Link → Sales Invoice | Source invoice |
-| commission_basis | Select | Net Total / Gross Profit / Fixed Amount |
+| commission_basis | Select | Net Total / Gross Profit / Net Profit / Fixed Amount (Net Profit is a COGS baseline until Phase B) |
 | commission_basis_amount | Currency | Basis × split share |
 | exchange_rate | Float | Exchange rate |
 | earned_commission | Currency | Final commission |
@@ -336,6 +336,93 @@ Child table on `Commission Entry` (`collection_events` field). Immutable audit r
 
 **Idempotency**: The unique `event_key` constraint prevents duplicate events. Repeated hook execution skips existing events.
 
+
+## Commission Target Progress Event (Stage 2, WIP)
+
+Standalone immutable DocType for per-target KPI progress movements (invoice credit, return/cancel reversals, collection credit/reversal). Not a commission/accrual/settlement record.
+
+Key fields: `event_key` (unique idempotency key), `source_event_key`, `event_type`, `calculation_status`, `posting_date`, `company`, `commission_plan`, `commission_target_row_id`, beneficiary fields, source document/row/payment/allocation refs, metric/currency/qty/credited values, `target_config_hash`, `is_reversal`, `reverses_event`, `attribution_snapshot`, `calculation_snapshot`.
+Rules:
+- Immutable after insert (no updates/deletes except controlled admin cleanup where explicitly allowed by controller policy).
+- Idempotent insert by event_key; conflicting payload => fail closed.
+- Collected Net Sales progress is generated from standalone allocation events only (not invoice submit/return invoice events).
+
+## Commission Collection Allocation Event (Stage 2, WIP)
+
+Standalone immutable ledger for customer collection allocation movements used by Collected Net Sales target progress. Not a commission/accrual/settlement record.
+
+Key fields: `event_key`, `allocation_operation_id`, `operation_type`, posting/reference/company fields, invoice/payment refs, previous/new allocation amounts, deltas, `collection_ratio_delta`, `new_collection_ratio`, `is_reversal`, `calculation_snapshot`.
+Rules:
+- Immutable/idempotent by event_key.
+- Generated from shared allocation-operation logic (no separate FX/allocation math path).
+- Standalone path supports invoices with zero Commission Entries.
+
+## Commission Settings (Stage 2 field)
+
+- `target_progress_cutover_date` (Date, optional): when set, target performance/achievement partitions buckets by this date (legacy before cutover, progress-event aggregation on/after cutover). Blank = legacy behavior. Read errors fail closed (missing schema field treated as pre-migration).
+
+## Commission Target Achievement (Stage 2, WIP)
+
+Aggregated target achievement snapshot per beneficiary/period. Child details link source documents.
+
+Key fields: `commission_plan`, `commission_target`, `beneficiary_type`, `beneficiary`, `target_metric`, `period`, `period_from`, `period_to`, `fiscal_year`, `target_value`, `target_currency`, `target_uom`, `actual_value`, `variance`, `achievement_pct`, `remaining`, `status`, `credit_method`, `incomplete`, `calculated_on`, `company`, `expected_progress_pct`, `pacing_variance_pct`, `data_source`, `details` (child table → Commission Target Achievement Detail).
+
+## Commission Target Achievement Detail (Stage 2, WIP)
+
+Per-target source-line detail rows within a target achievement record.
+
+Key fields: `commission_entry`, `source_doctype`, `source_document`, `source_row`, `posting_date`, `item_code`, `item_group`, `source_quantity`, `quantity_in_target_uom`, `net_sales`, `cogs`, `gross_profit`, `beneficiary_share`, `credited_achievement`, `adjustment_type`, `source_kind`, `progress_event`, `event_key`, `event_type`, `credited_amount`, `credited_quantity`, `target_currency`, `company_currency`, `target_uom`, `currency`, `is_excluded`, `exclusion_reason`.
+
 ## Native-overlap hook
 
-`Commission Settings.block_native_hrms_overlap` gates the `before_submit` hook `neutralize_native_commission` on `Sales Invoice` (and `before_update_after_submit` -> `neutralize_native_commission_on_update`), which zeroes native ERPNext commission fields on the Sales Team to prevent double counting. See `docs/hooks.md`.
+`Commission Settings.block_native_hrms_overlap` gates the `before_submit` hook `neutralize_native_commission` on `Sales Invoice` (and `before_update_after_submit` -> `neutralize_native_commission_on_update`), which zeroes native ERPNext commission fields on the Sales Team to prevent double counting. See `docs/hooks.md`.\n
+## Commission Payout Event (submittable, immutable)
+
+Immutable payout event ledger. Records actual commission disbursements with full FX snapshots and evidence levels.
+
+| Field | Type | Notes |
+|---|---|---|
+| event_key | Data | Deterministic idempotency key |
+| event_type | Select | Payout / Payout Reversal / Recovery / Recovery Reversal / Manual Adjustment |
+| posting_date | Date | Event posting date |
+| evidence_level | Select | Payroll Accrued / Payroll Bank Entry / Bank Reconciled / Manual Evidence / ERP Payment Voucher |
+| settlement | Link → Commission Settlement | Linked settlement |
+| settlement_item | Data | Settlement item row name |
+| commission_entry | Link → Commission Entry | Linked commission entry |
+| company | Link → Company | Company scope |
+| beneficiary_type | Data | Beneficiary type |
+| beneficiary | Data | Beneficiary |
+| source_doctype | Link | Source document type |
+| source_name | Dynamic Link | Source document |
+| source_row | Data | Source row identity |
+| reversal_of | Link → Commission Payout Event | Original event for reversals |
+| recovery_of | Link → Commission Payout Event | Original payout for recoveries |
+| source_currency | Link → Currency | Source currency |
+| source_amount | Currency | Source amount |
+| settlement_currency | Link → Currency | Settlement currency |
+| settlement_amount | Currency | Settlement amount |
+| commission_currency | Link → Currency | Commission currency |
+| commission_amount | Currency | Commission amount |
+| company_currency | Link → Currency | Company currency |
+| company_amount | Currency | Company amount |
+| salary_slip | Link → Salary Slip | Payroll Salary Slip reference |
+| payroll_entry | Link → Payroll Entry | Payroll Entry reference |
+| disbursement_date | Date | Actual disbursement date |
+| disbursement_amount | Currency | Actual disbursed amount |
+| remarks | Small Text | Audit remarks |
+| evidence_attachment | Attach | Supporting evidence file |
+
+## Attribution (module)
+
+Shared historical attribution resolver (`attribution.py`). Provides explicit statuses for frozen Commission Plan attribution snapshots:
+
+| Status | Meaning |
+|---|---|
+| VALID | Frozen snapshot is valid and complete |
+| LEGACY_NO_SNAPSHOT | Legacy document without attribution snapshot |
+| MISSING_REQUIRED | Required attribution snapshot is missing |
+| CORRUPT | Attribution snapshot is malformed |
+| UNREADABLE | Could not read attribution snapshot |
+| AMBIGUOUS | Attribution snapshot is ambiguous |
+
+Used by both commission_entry and commission_period flows for historical eligibility resolution.

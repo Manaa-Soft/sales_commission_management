@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -8,7 +8,9 @@ from frappe.utils import flt
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    return _cols, _data
 
 
 def get_columns():
@@ -61,18 +63,21 @@ def get_columns():
             "fieldname": "total_payable",
             "label": _("Total Payable"),
             "fieldtype": "Currency",
+            "options": "commission_currency",
             "width": 120,
         },
         {
             "fieldname": "total_paid",
             "label": _("Total Paid"),
             "fieldtype": "Currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
             "fieldname": "outstanding",
             "label": _("Outstanding"),
             "fieldtype": "Currency",
+            "options": "commission_currency",
             "width": 110,
         },
         {
@@ -88,6 +93,7 @@ def get_columns():
             "options": "settlement_document_type",
             "width": 140,
         },
+
     ]
 
 
@@ -121,6 +127,7 @@ def get_data(filters):
             "period_from",
             "period_to",
             "settlement_method",
+            "commission_currency",
             "total_payable",
             "total_paid",
             "outstanding",
@@ -146,9 +153,10 @@ def get_data(filters):
                 "period_from": r.period_from,
                 "period_to": r.period_to,
                 "settlement_method": r.settlement_method,
-                "total_payable": flt(r.total_payable, 2),
-                "total_paid": flt(r.total_paid, 2),
-                "outstanding": flt(r.outstanding, 2),
+                "commission_currency": r.commission_currency,
+                "total_payable": flt(r.total_payable),
+                "total_paid": flt(r.total_paid),
+                "outstanding": flt(r.outstanding),
                 "status": r.status,
                 "settlement_document_type": r.settlement_document_type,
                 "settlement_document": r.settlement_document,

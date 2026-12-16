@@ -8,10 +8,12 @@
 
 1. **Idempotency** — if `Commission Entry` records already exist for the invoice (not cancelled), skip.
 2. **Returns** — if `doc.is_return` is set, route to `handle_return_invoice` (proportional clawback).
-3. **Resolve plan** — `_resolve_plan(customer, customer_group, territory, company, posting_date)`:
-   - Enabled plans for the company whose `valid_from`/`valid_to` bracket the posting date.
-   - Scope match: `Specific Customer` > `Customer Group` > `Territory` > `All`, then higher `priority`.
-   - None → no commission.
+3. **Resolve plan**:
+   - **New documents (default, item-level v7):** each item resolves independently against all applicable plans; one plan can win per stack group and different plans can serve different items. Frozen Plan Versions (schema 7) are the only source of rules, slabs, targets, currency and contributor source. See `docs/superpowers/specs/2026-12-14-item-attribution-design.md`.
+   - **Historical/pre-cutover documents (legacy):** `_resolve_plan(customer, customer_group, territory, company, posting_date)`:
+     - Enabled plans for the company whose `valid_from`/`valid_to` bracket the posting date.
+     - Scope match: `Specific Customer` > `Customer Group` > `Territory` > `All`, then higher `priority`.
+     - None → no commission.
 4. **Contributors** — prefer the plan's `contributors` (split %, pool code, type); otherwise fall back to `doc.sales_team` (Sales Persons). An external `doc.sales_partner` with `commission_rate` creates an additional `EXTERNAL_PARTNER` entry.
 5. **Per item**:
    - Skip if `item.grant_commission == 0` (when rule `exclude_if_grant_commission_zero` is set).
@@ -20,7 +22,7 @@
    - Skip if no rule.
    - **Basis amount** (company currency):
      - `Net Total` → `item.base_net_amount` (fallback `item.net_amount`)
-     - `Gross Profit` → `base_net_amount - posted_cost`, where posted cost is resolved from the Stock Ledger Entry for the invoice/Delivery Note (fallback `valuation_rate * qty`, logged as `Commission Gross Profit Cost Source` when no traceable source exists)
+     - `Gross Profit` → `base_net_amount - posted_cost`, where posted cost is resolved from the Stock Ledger Entry for the invoice/Delivery Note; on miss it falls through to ERPNext-compatible historical valuation (`_get_incoming_rate`, FIFO/Moving Average/Standard Cost at the original invoice date/time) and, for non-stock items, the last purchase rate by Project/Cost Center. Unresolvable cost fails closed (no commission accrued) rather than inventing a cost.
      - `Fixed Amount` → `item.qty * rule.fixed_amount`
    - Skip if `basis_amount <= 0` (unless `allow_negative_basis`).
    - **Commission amount** (company currency):
@@ -57,6 +59,32 @@ When `block_native_hrms_overlap` is enabled, native ERPNext commission fields on
 
 Commission is always stored in company currency (`commission_basis_amount`, `earned_commission`). Transaction currency, company currency and exchange rate are persisted for audit. Plan `commission_currency_policy` (Company / Transaction / Fixed) selects the entry's `commission_currency`.
 
-## Immutability
+## Net Profit commission basis (architectural status)
+
+`Net Profit` is **not** an invoice-item basis. ERPNext calculates Net Profit
+from the General Ledger over a period (or reporting segment such as a Cost
+Center or Project) as `Total Income - Total Expenses`. It cannot be derived
+per invoice item, because overhead (rent, salaries, administration, etc.)
+is not attributable to a single item.
+
+Consequently:
+
+- Invoice-item commission rules using `Net Profit` basis are intentionally
+  blocked (`_calculate_basis` throws). Use `Gross Profit` or `Net Total`
+  for invoice-item commissions.
+- Commission on Net Profit must be computed at the period (or segment)
+  level by reusing ERPNext's Profit and Loss Statement engine with matching
+  filters, then allocated to beneficiaries per the approved distribution
+  policy. It must not be derived by subtracting an arbitrary overhead share
+  from a single invoice item.
+- `basis` and `calculation_basis` on `Commission Rule` are synchronised in
+  `CommissionPlan.validate()` (the parent controller). `Net Profit` maps to
+  `Net Profit` and is kept distinct from `Gross Profit` so historical
+  aggregation cannot silently mix them.
 
 Submitted `Commission Entry` records are immutable except for payment-tracking fields (`paid_amount`, `outstanding_amount`, `status`, `payable_amount`, `paid_delta`), which are written via `frappe.db.set_value`.
+
+
+## Stage 2 Target Progress (WIP, separate from commission calculation)
+
+Target KPI progress is being decoupled into immutable progress events (see docs/stage2-target-progress-ledger-status.md). This does **not** change commission calculation/accrual/settlement formulas. Collected Net Sales target progress is derived from collection allocation events (allocation delta / ratio delta), not from commission-entry amounts.

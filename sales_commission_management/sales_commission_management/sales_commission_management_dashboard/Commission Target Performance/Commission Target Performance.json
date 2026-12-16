@@ -1,0 +1,60 @@
+{
+ "cards": [
+  {
+   "card": "Active Targets"
+  },
+  {
+   "card": "Achieved Targets"
+  },
+  {
+   "card": "Targets At Risk"
+  },
+  {
+   "card": "Targets Not Started"
+  },
+  {
+   "card": "Incomplete Target Records"
+  },
+  {
+   "card": "Average Target Achievement"
+  }
+ ],
+ "charts": [
+  {
+   "chart": "Target vs Actual by Period",
+   "width": "Full"
+  },
+  {
+   "chart": "Target Status Distribution",
+   "width": "Half"
+  },
+  {
+   "chart": "Achievement by Sales Person",
+   "width": "Half"
+  },
+  {
+   "chart": "Achievement by Sales Partner",
+   "width": "Half"
+  },
+  {
+   "chart": "Target Achievement by Item Group",
+   "width": "Half"
+  },
+  {
+   "chart": "Target Performance by Commission Plan",
+   "width": "Full"
+  }
+ ],
+ "creation": "2026-01-01 00:00:00.000000",
+ "dashboard_name": "Commission Target Performance",
+ "docstatus": 0,
+ "doctype": "Dashboard",
+ "idx": 0,
+ "is_default": 0,
+ "is_standard": 1,
+ "modified": "2026-01-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Commission Management",
+ "name": "Commission Target Performance",
+ "owner": "Administrator"
+}

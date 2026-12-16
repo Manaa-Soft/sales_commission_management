@@ -1,4 +1,4 @@
-# Copyright (c) 2026, ECOSIRE and contributors
+# Copyright (c) 2026, Manaa-Soft and contributors
 # For license information, please see license.txt
 
 import frappe
@@ -7,7 +7,9 @@ from frappe import _
 
 def execute(filters=None):
     filters = filters or {}
-    return get_columns(), get_data(filters)
+    _cols = get_columns()
+    _data = get_data(filters)
+    return _cols, _data
 
 
 def get_columns():
@@ -48,6 +50,7 @@ def get_columns():
             "fieldname": "total_amount",
             "label": _("Total Amount"),
             "fieldtype": "Currency",
+            "options": "accounting_currency",
             "width": 120,
         },
         {
@@ -63,6 +66,15 @@ def get_columns():
             "options": "Journal Entry",
             "width": 140,
         },
+        {
+            "fieldname": "accounting_currency",
+            "label": _("Accounting Currency"),
+            "fieldtype": "Link",
+            "options": "Currency",
+            "hidden": 1,
+            "width": 80,
+        },
+
     ]
 
 
@@ -92,6 +104,7 @@ def get_data(filters):
             "period_from",
             "period_to",
             "accrual_date",
+            "accounting_currency",
             "total_amount",
             "status",
             "journal_entry",

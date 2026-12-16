@@ -7,16 +7,26 @@
  "field_order": [
   "naming_series",
   "beneficiary_type",
+  "column_break_1",
   "sales_person",
   "sales_partner",
+  "section_target",
   "item_group",
+  "item_code",
   "target_metric",
+  "column_break_2",
   "target_value",
   "target_currency",
   "target_uom",
+  "target_credit_method",
+  "target_qualification_basis",
+  "section_period",
+  "fiscal_year",
   "period_type",
   "monthly_distribution",
-  "attainment_percentage"
+  "column_break_3",
+  "attainment_percentage",
+  "attainment_status"
  ],
  "fields": [
   {
@@ -26,81 +36,169 @@
    "options": "CT-.YYYY.-.####",
    "default": "CT-.YYYY.-.####",
    "hidden": 1,
-   "reqd": 0
+   "reqd": 0,
+   "in_list_view": 1
   },
   {
    "fieldname": "beneficiary_type",
    "fieldtype": "Select",
    "label": "Beneficiary Type",
    "options": "Sales Person\nSales Partner",
-   "reqd": 1
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "sales_person",
    "fieldtype": "Link",
    "label": "Sales Person",
    "options": "Sales Person",
-   "depends_on": "eval:doc.beneficiary_type=='Sales Person'"
+   "depends_on": "eval:doc.beneficiary_type=='Sales Person'",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "in_global_search": 1
   },
   {
    "fieldname": "sales_partner",
    "fieldtype": "Link",
    "label": "Sales Partner",
    "options": "Sales Partner",
-   "depends_on": "eval:doc.beneficiary_type=='Sales Partner'"
+   "depends_on": "eval:doc.beneficiary_type=='Sales Partner'",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_target",
+   "fieldtype": "Section Break",
+   "label": "Target"
   },
   {
    "fieldname": "item_group",
    "fieldtype": "Link",
    "label": "Item Group",
-   "options": "Item Group"
+   "options": "Item Group",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item Code",
+   "options": "Item",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Optional exact item scope. When set, only this item contributes to the target.",
+   "in_global_search": 1
   },
   {
    "fieldname": "target_metric",
    "fieldtype": "Select",
    "label": "Target Metric",
-   "options": "Net Sales\nGross Profit\nQuantity\nCollected Net Sales",
-   "reqd": 1
+   "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "bold": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "target_value",
    "fieldtype": "Float",
    "label": "Target Value",
-   "reqd": 1
+   "reqd": 1,
+   "in_list_view": 1,
+   "bold": 1
   },
   {
    "fieldname": "target_currency",
    "fieldtype": "Link",
    "label": "Target Currency",
    "options": "Currency",
-   "depends_on": "eval:doc.target_metric=='Net Sales' || doc.target_metric=='Gross Profit' || doc.target_metric=='Collected Net Sales'"
+   "depends_on": "eval:doc.target_metric=='Net Sales' || doc.target_metric=='Gross Profit' || doc.target_metric=='Net Profit' || doc.target_metric=='Collected Net Sales'",
+   "in_list_view": 1
   },
   {
    "fieldname": "target_uom",
    "fieldtype": "Link",
    "label": "Target UOM",
    "options": "UOM",
-   "depends_on": "eval:doc.target_metric=='Quantity'"
+   "depends_on": "eval:doc.target_metric=='Quantity'",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "target_credit_method",
+   "fieldtype": "Select",
+   "label": "Target Credit Method",
+   "options": "Full Value\nAllocated Share",
+   "default": "Full Value",
+   "description": "Whether target attainment credits the full transaction value/quantity or only the beneficiary's allocated share."
+  },
+  {
+   "fieldname": "target_qualification_basis",
+   "fieldtype": "Select",
+   "label": "Target Qualification Basis",
+   "options": "Target Scope (KPI)\nMatched Commission Component",
+   "default": "Target Scope (KPI)",
+   "description": "Target Scope (KPI): credit qualifying item sales regardless of commission rules. Matched Commission Component: credit only rows where the owning plan has an applicable commission rule. Frozen into the target config hash. NOTE: v7 item-level invoices currently use component-only attribution for both modes; KPI expansion is pending."
+  },
+  {
+   "fieldname": "section_period",
+   "fieldtype": "Section Break",
+   "label": "Period"
+  },
+  {
+   "fieldname": "fiscal_year",
+   "fieldtype": "Link",
+   "label": "Fiscal Year",
+   "options": "Fiscal Year",
+   "in_list_view": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "period_type",
    "fieldtype": "Select",
-   "label": "Period Type",
+   "label": "Review Frequency",
    "options": "Monthly\nQuarterly\nYearly",
    "default": "Monthly",
-   "reqd": 1
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "How target achievement is reviewed/displayed. Target Value is the annual objective; monthly distribution spreads it across months."
   },
   {
    "fieldname": "monthly_distribution",
    "fieldtype": "Link",
    "label": "Monthly Distribution",
-   "options": "Monthly Distribution"
+   "options": "Monthly Distribution",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "attainment_percentage",
    "fieldtype": "Percent",
    "label": "Attainment Percentage",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "attainment_status",
+   "fieldtype": "Data",
+   "label": "Attainment Status",
+   "read_only": 1,
+   "in_list_view": 0
   }
  ],
  "istable": 1,
@@ -115,5 +213,8 @@
  "sort_order": "ASC",
  "states": [],
  "track_changes": 1,
- "autoname": "naming_series:"
+ "autoname": "naming_series:",
+ "naming_rule": "By \"Naming Series\" field",
+ "icon": "target",
+ "search_fields": "beneficiary_type, sales_person, sales_partner, item_group, item_code, target_metric, fiscal_year"
 }

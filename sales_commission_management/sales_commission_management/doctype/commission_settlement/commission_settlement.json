@@ -8,29 +8,64 @@
  "field_order": [
   "naming_series",
   "company",
+  "column_break_1",
   "beneficiary_type",
   "beneficiary",
+  "section_beneficiary",
   "sales_person",
   "sales_partner",
+  "column_break_2",
   "employee",
   "supplier",
+  "section_period",
   "period_from",
   "period_to",
+  "column_break_3",
   "commission_currency",
+  "company_currency",
+  "settlement_currency",
+  "section_fx",
+  "settlement_fx_from_currency",
+  "settlement_fx_to_currency",
+  "column_break_4",
+  "settlement_fx_rate",
+  "settlement_fx_date",
+  "settlement_fx_source",
+  "salary_fx_section",
+  "commission_to_salary_rate",
+  "salary_currency_amount",
+  "salary_fx_date",
+  "salary_fx_source",
+  "company_currency_equivalent",
+  "settlement_fx_override_reason",
+  "section_method",
   "settlement_method",
+  "column_break_5",
   "total_earned",
   "total_payable",
   "total_reserved",
   "total_paid",
   "outstanding",
+  "section_payout",
+  "actual_paid_amount",
+  "outstanding_payout_amount",
+  "recoverable_amount",
+  "column_break_6",
   "status",
+  "payout_status",
+  "section_document",
   "settlement_document_type",
   "settlement_document",
+  "column_break_7",
   "settlement_journal_entry",
+  "section_entries",
   "entries",
+  "section_approval",
   "approval_user",
   "approval_date",
-  "remarks"
+  "column_break_8",
+  "remarks",
+  "connections_tab"
  ],
  "fields": [
   {
@@ -47,34 +82,55 @@
    "fieldtype": "Link",
    "label": "Company",
    "options": "Company",
-   "reqd": 1
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "beneficiary_type",
    "fieldtype": "Select",
    "label": "Beneficiary Type",
    "options": "Sales Person\nSales Partner",
-   "reqd": 1
+   "reqd": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "beneficiary",
    "fieldtype": "Data",
    "label": "Beneficiary",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_beneficiary",
+   "fieldtype": "Section Break",
+   "label": "Beneficiary"
   },
   {
    "fieldname": "sales_person",
    "fieldtype": "Link",
    "label": "Sales Person",
    "options": "Sales Person",
-   "depends_on": "eval:doc.beneficiary_type=='Sales Person'"
+   "depends_on": "eval:doc.beneficiary_type=='Sales Person'",
+   "allow_in_quick_entry": 1
   },
   {
    "fieldname": "sales_partner",
    "fieldtype": "Link",
    "label": "Sales Partner",
    "options": "Sales Partner",
-   "depends_on": "eval:doc.beneficiary_type=='Sales Partner'"
+   "depends_on": "eval:doc.beneficiary_type=='Sales Partner'",
+   "allow_in_quick_entry": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "employee",
@@ -89,6 +145,11 @@
    "options": "Supplier"
   },
   {
+   "fieldname": "section_period",
+   "fieldtype": "Section Break",
+   "label": "Period"
+  },
+  {
    "fieldname": "period_from",
    "fieldtype": "Date",
    "label": "Period From"
@@ -99,16 +160,133 @@
    "label": "Period To"
   },
   {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break",
+   "label": null
+  },
+  {
    "fieldname": "commission_currency",
    "fieldtype": "Link",
    "label": "Commission Currency",
    "options": "Currency"
   },
   {
+   "fieldname": "company_currency",
+   "fieldtype": "Link",
+   "label": "Company Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settlement_currency",
+   "fieldtype": "Link",
+   "label": "Settlement Currency",
+   "options": "Currency",
+   "reqd": 0
+  },
+  {
+   "fieldname": "section_fx",
+   "fieldtype": "Section Break",
+   "label": "FX Snapshot"
+  },
+  {
+   "fieldname": "settlement_fx_from_currency",
+   "fieldtype": "Link",
+   "label": "Settlement FX From Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settlement_fx_to_currency",
+   "fieldtype": "Link",
+   "label": "Settlement FX To Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_4",
+   "fieldtype": "Column Break",
+   "label": null
+  },
+  {
+   "fieldname": "settlement_fx_rate",
+   "fieldtype": "Float",
+   "label": "Settlement FX Rate",
+   "read_only": 1,
+   "precision": "6"
+  },
+  {
+   "fieldname": "settlement_fx_date",
+   "fieldtype": "Date",
+   "label": "Settlement FX Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settlement_fx_source",
+   "fieldtype": "Data",
+   "label": "Settlement FX Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "salary_fx_section",
+   "fieldtype": "Section Break",
+   "label": "Commission-to-Salary FX Snapshot"
+  },
+  {
+   "fieldname": "commission_to_salary_rate",
+   "fieldtype": "Float",
+   "label": "Commission-to-Salary Rate",
+   "precision": 6,
+   "read_only": 1
+  },
+  {
+   "fieldname": "salary_currency_amount",
+   "fieldtype": "Currency",
+   "label": "Salary Currency Amount",
+   "options": "settlement_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "salary_fx_date",
+   "fieldtype": "Date",
+   "label": "Salary FX Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "salary_fx_source",
+   "fieldtype": "Data",
+   "label": "Salary FX Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_currency_equivalent",
+   "fieldtype": "Currency",
+   "label": "Company Currency Equivalent",
+   "options": "company_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settlement_fx_override_reason",
+   "fieldtype": "Small Text",
+   "label": "Settlement FX Override Reason"
+  },
+  {
+   "fieldname": "section_method",
+   "fieldtype": "Section Break",
+   "label": "Settlement Method"
+  },
+  {
    "fieldname": "settlement_method",
    "fieldtype": "Select",
    "label": "Settlement Method",
-   "options": "Additional Salary\nSupplier Purchase Invoice\nManual Approved Route"
+   "options": "Additional Salary\nSupplier Purchase Invoice\nManual Approved Route",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_5",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "total_earned",
@@ -122,7 +300,8 @@
    "fieldtype": "Currency",
    "label": "Total Payable",
    "read_only": 1,
-   "options": "commission_currency"
+   "options": "commission_currency",
+   "in_list_view": 1
   },
   {
    "fieldname": "total_reserved",
@@ -146,12 +325,61 @@
    "options": "commission_currency"
   },
   {
+   "fieldname": "section_payout",
+   "fieldtype": "Section Break",
+   "label": "Payout"
+  },
+  {
+   "fieldname": "actual_paid_amount",
+   "fieldtype": "Currency",
+   "label": "Actual Paid Amount",
+   "read_only": 1,
+   "options": "commission_currency",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "outstanding_payout_amount",
+   "fieldtype": "Currency",
+   "label": "Outstanding Payout Amount",
+   "read_only": 1,
+   "options": "commission_currency",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "recoverable_amount",
+   "fieldtype": "Currency",
+   "label": "Recoverable Amount",
+   "read_only": 1,
+   "options": "commission_currency"
+  },
+  {
+   "fieldname": "column_break_6",
+   "fieldtype": "Column Break",
+   "label": null
+  },
+  {
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
    "options": "Draft\nSubmitted\nApproved\nPartly Settled\nSettled\nCancelled",
    "default": "Draft",
-   "read_only": 1
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "payout_status",
+   "fieldtype": "Select",
+   "label": "Payout Status",
+   "options": "Not Paid\nPayroll Accrued\nDisbursement Recorded\nPartially Paid\nPaid\nRecovery Due\nRecovered\nCancelled",
+   "default": "Not Paid",
+   "read_only": 1,
+   "in_list_view": 0,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_document",
+   "fieldtype": "Section Break",
+   "label": "Documents"
   },
   {
    "fieldname": "settlement_document_type",
@@ -166,6 +394,11 @@
    "options": "settlement_document_type"
   },
   {
+   "fieldname": "column_break_7",
+   "fieldtype": "Column Break",
+   "label": null
+  },
+  {
    "fieldname": "settlement_journal_entry",
    "fieldtype": "Link",
    "label": "Settlement Journal Entry",
@@ -173,10 +406,20 @@
    "read_only": 1
   },
   {
+   "fieldname": "section_entries",
+   "fieldtype": "Section Break",
+   "label": "Entries"
+  },
+  {
    "fieldname": "entries",
    "fieldtype": "Table",
    "label": "Entries",
    "options": "Commission Settlement Item"
+  },
+  {
+   "fieldname": "section_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval"
   },
   {
    "fieldname": "approval_user",
@@ -189,17 +432,56 @@
    "fieldname": "approval_date",
    "fieldtype": "Datetime",
    "label": "Approval Date",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_8",
+   "fieldtype": "Column Break",
+   "label": null
   },
   {
    "fieldname": "remarks",
    "fieldtype": "Small Text",
    "label": "Remarks"
+  },
+  {
+   "fieldname": "connections_tab",
+   "fieldtype": "Tab Break",
+   "label": "Connections",
+   "show_dashboard": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
- "links": [],
+ "links": [
+  {
+   "group": "Payout",
+   "link_doctype": "Commission Payout Event",
+   "link_fieldname": "settlement"
+  },
+  {
+   "group": "Payout",
+   "link_doctype": "Payment Entry",
+   "link_fieldname": "commission_settlement"
+  },
+  {
+   "group": "Accounting & Settlement",
+   "link_doctype": "Journal Entry",
+   "link_fieldname": "commission_settlement"
+  },
+  {
+   "group": "Accounting & Settlement",
+   "link_doctype": "Purchase Invoice",
+   "link_fieldname": "commission_settlement"
+  },
+  {
+   "group": "Accounting & Settlement",
+   "link_doctype": "Additional Salary",
+   "link_fieldname": "commission_settlement"
+  }
+ ],
  "modified": "2026-01-01 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Commission Management",
@@ -207,6 +489,7 @@
  "owner": "Administrator",
  "permissions": [
   {
+   "role": "System Manager",
    "create": 1,
    "delete": 1,
    "email": 1,
@@ -214,14 +497,96 @@
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "System Manager",
    "share": 1,
-   "write": 1
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1
+  },
+  {
+   "role": "Commission Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 0
+  },
+  {
+   "role": "Sales Manager",
+   "create": 0,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Person",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Accounts User",
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
   }
  ],
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
  "track_changes": 1,
- "autoname": "naming_series:"
+ "autoname": "naming_series:",
+ "naming_rule": "By \"Naming Series\" field",
+ "icon": "wallet",
+ "title_field": null,
+ "search_fields": "company, beneficiary_type, status, payout_status",
+ "quick_entry": 1
 }

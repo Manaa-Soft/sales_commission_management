@@ -30,3 +30,10 @@ Conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`.
 
 Open an issue with reproduction steps, expected vs actual behavior, and Frappe/ERPNext versions.
 " filepath="C:\Users\lenovo\Downloads\Sales Commission Management for ERPNext\sales_commission_management\docs\contributing.md"
+
+## Stage 2 WIP guardrails
+
+- Keep Stage 2 (target progress ledger) separate from Stage 3 (slab/financial isolation).
+- Do not create Commission Entries/accruals/settlements from KPI progress events.
+- No Frappe/ERPNext core edits; fail closed on missing FX/allocation attribution evidence.
+- Do not enable production cutover without v15/v16 bench validation and Finance/Product sign-off.

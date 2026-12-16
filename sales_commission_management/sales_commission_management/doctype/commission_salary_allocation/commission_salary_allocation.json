@@ -1,0 +1,202 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "hash",
+ "creation": "2026-12-14 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "commission_settlement",
+  "settlement_item",
+  "allocation_sequence",
+  "commission_ledger_entry",
+  "additional_salary",
+  "column_break_1",
+  "employee",
+  "company",
+  "section_amounts",
+  "commission_amount",
+  "commission_currency",
+  "column_break_2",
+  "salary_amount",
+  "salary_currency",
+  "commission_to_salary_rate",
+  "section_resolution",
+  "salary_slip",
+  "salary_detail",
+  "salary_component",
+  "status"
+ ],
+ "fields": [
+  {
+   "fieldname": "commission_settlement",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Commission Settlement",
+   "options": "Commission Settlement",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "settlement_item",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Settlement Item",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "allocation_sequence",
+   "fieldtype": "Int",
+   "label": "Allocation Sequence",
+   "read_only": 1,
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "commission_ledger_entry",
+   "fieldtype": "Link",
+   "label": "Commission Entry",
+   "options": "Commission Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "additional_salary",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Additional Salary",
+   "options": "Additional Salary",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_amounts",
+   "fieldtype": "Section Break",
+   "label": "Amounts"
+  },
+  {
+   "fieldname": "commission_amount",
+   "fieldtype": "Currency",
+   "label": "Commission Amount",
+   "options": "commission_currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "commission_currency",
+   "fieldtype": "Link",
+   "label": "Commission Currency",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "salary_amount",
+   "fieldtype": "Currency",
+   "label": "Salary Amount",
+   "options": "salary_currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "salary_currency",
+   "fieldtype": "Link",
+   "label": "Salary Currency",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "commission_to_salary_rate",
+   "fieldtype": "Float",
+   "label": "Commission to Salary Rate",
+   "precision": "9",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_resolution",
+   "fieldtype": "Section Break",
+   "label": "Payroll Resolution"
+  },
+  {
+   "fieldname": "salary_slip",
+   "fieldtype": "Link",
+   "label": "Salary Slip",
+   "options": "Salary Slip",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "salary_detail",
+   "fieldtype": "Data",
+   "label": "Salary Detail Row",
+   "read_only": 1
+  },
+  {
+   "fieldname": "salary_component",
+   "fieldtype": "Link",
+   "label": "Salary Component",
+   "options": "Salary Component",
+   "read_only": 1
+  },
+  {
+   "default": "Allocated",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Allocated\nResolved\nPaid",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-14 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Commission Management",
+ "name": "Commission Salary Allocation",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Commission Admin"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Commission Manager"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

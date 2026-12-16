@@ -1,0 +1,287 @@
+{
+ "doctype": "DocType",
+ "name": "Commission Collection Allocation Event",
+ "module": "Sales Commission Management",
+ "engine": "InnoDB",
+ "autoname": "field:event_key",
+ "allow_rename": 0,
+ "track_changes": 0,
+ "editable_grid": 0,
+ "field_order": [
+  "event_key",
+  "allocation_operation_id",
+  "operation_type",
+  "posting_date",
+  "section_invoice",
+  "company",
+  "reference_doctype",
+  "reference_name",
+  "invoice_currency",
+  "company_currency",
+  "invoice_total_snapshot",
+  "section_payment",
+  "payment_entry",
+  "payment_reference",
+  "party_account_currency",
+  "previous_allocated_amount",
+  "new_allocated_amount",
+  "allocation_delta",
+  "invoice_currency_allocation_delta",
+  "company_currency_allocation_delta",
+  "source_exchange_rate",
+  "previous_collection_ratio",
+  "new_collection_ratio",
+  "collection_ratio_delta",
+  "section_audit",
+  "is_reversal",
+  "reverses_event",
+  "calculation_snapshot"
+ ],
+ "fields": [
+  {
+   "fieldname": "event_key",
+   "label": "Event Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "allocation_operation_id",
+   "label": "Allocation Operation ID",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "operation_type",
+   "label": "Operation Type",
+   "fieldtype": "Select",
+   "options": "Submit\nCancel\nUnreconcile\nReconcile\nAdjustment",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "label": "Posting Date",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_invoice",
+   "label": "Invoice",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "label": "Reference DocType",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "label": "Reference Document",
+   "fieldtype": "Dynamic Link",
+   "options": "reference_doctype",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "invoice_currency",
+   "label": "Invoice Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_currency",
+   "label": "Company Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_total_snapshot",
+   "label": "Invoice Total Snapshot",
+   "fieldtype": "Currency",
+   "options": "company_currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_payment",
+   "label": "Payment Allocation",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "payment_entry",
+   "label": "Payment Entry",
+   "fieldtype": "Link",
+   "options": "Payment Entry",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "payment_reference",
+   "label": "Payment Reference Row",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "party_account_currency",
+   "label": "Party Account Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_allocated_amount",
+   "label": "Previous Allocated Amount",
+   "fieldtype": "Currency",
+   "options": "party_account_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_allocated_amount",
+   "label": "New Allocated Amount",
+   "fieldtype": "Currency",
+   "options": "party_account_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "allocation_delta",
+   "label": "Allocation Delta",
+   "fieldtype": "Currency",
+   "options": "party_account_currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_currency_allocation_delta",
+   "label": "Invoice Currency Allocation Delta",
+   "fieldtype": "Currency",
+   "options": "invoice_currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company_currency_allocation_delta",
+   "label": "Company Currency Allocation Delta",
+   "fieldtype": "Currency",
+   "options": "company_currency",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_exchange_rate",
+   "label": "Source Exchange Rate",
+   "fieldtype": "Float",
+   "precision": "9",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_collection_ratio",
+   "label": "Previous Collection Ratio",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_collection_ratio",
+   "label": "New Collection Ratio",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "collection_ratio_delta",
+   "label": "Collection Ratio Delta",
+   "fieldtype": "Float",
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Signed incremental change in the invoice collection ratio, stored as a fraction (0.0 to 1.0), not a display Percent."
+  },
+  {
+   "fieldname": "section_audit",
+   "label": "Audit",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "is_reversal",
+   "label": "Is Reversal",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reverses_event",
+   "label": "Reverses Event",
+   "fieldtype": "Link",
+   "options": "Commission Collection Allocation Event",
+   "read_only": 1
+  },
+  {
+   "fieldname": "calculation_snapshot",
+   "label": "Calculation Snapshot",
+   "fieldtype": "Code",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Commission Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  }
+ ],
+ "links": [],
+ "sort_field": "posting_date",
+ "sort_order": "DESC",
+ "index_web_pages_for_search": 0
+}

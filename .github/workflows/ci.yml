@@ -1,0 +1,127 @@
+name: Test Suite
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Matrix over the supported Frappe/ERPNext/HRMS major versions (README: v15/v16).
+# Each job builds a throwaway bench on the matching branch and runs the app's
+# test modules against MariaDB + Redis. The branch/python pairs are declared
+# with `include` so a Frappe version is never combined with an unsupported
+# Python.
+jobs:
+  bench-tests:
+    name: Frappe ${{ matrix.frappe_branch }} (py${{ matrix.python_version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Current framework metadata: Frappe v15 requires Python >=3.11,<3.15;
+          # Frappe v16 requires >=3.14,<3.15.
+          - frappe_branch: version-15
+            python_version: "3.11"
+          - frappe_branch: version-16
+            python_version: "3.14"
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python_version }}
+
+      - name: Install bench
+        run: |
+          python -m pip install --upgrade pip
+          pip install frappe-bench
+
+      - name: Init bench
+        run: |
+          bench init --skip-redis-config-generation \
+            --frappe-branch ${{ matrix.frappe_branch }} \
+            --python "$(which python)" frappe-bench
+          cd frappe-bench
+          bench set-config -g db_host 127.0.0.1
+          bench set-config -g redis_cache redis://127.0.0.1:6379/0
+          bench set-config -g redis_queue redis://127.0.0.1:6379/1
+          bench set-config -g redis_socketio redis://127.0.0.1:6379/2
+
+      - name: Get apps
+        working-directory: frappe-bench
+        run: |
+          bench get-app erpnext --branch ${{ matrix.frappe_branch }}
+          bench get-app payments --branch ${{ matrix.frappe_branch }}
+          bench get-app hrms --branch ${{ matrix.frappe_branch }}
+          bench get-app "$GITHUB_WORKSPACE" --skip-assets
+
+      - name: Create site
+        working-directory: frappe-bench
+        run: |
+          bench new-site test.localhost \
+            --db-root-password root \
+            --admin-password admin \
+            --install-app erpnext \
+            --install-app payments \
+            --install-app hrms \
+            --install-app sales_commission_management \
+            --mariadb-user-host-login-scope='%'
+          bench --site test.localhost set-config allow_tests true
+
+      - name: Run app tests
+        working-directory: frappe-bench
+        shell: bash
+        run: |
+          set -e
+          modules=(
+            sales_commission_management.sales_commission_management.payout.test_hrms_payroll_adapter
+            sales_commission_management.sales_commission_management.payout.test_payroll_payment
+            sales_commission_management.sales_commission_management.payout.test_payroll_salary_allocation
+            sales_commission_management.sales_commission_management.payout.test_recovery
+            sales_commission_management.sales_commission_management.payout.test_supplier_payment
+            sales_commission_management.sales_commission_management.tests.test_plan_versioning
+            sales_commission_management.sales_commission_management.tests.test_commission_settings_migration
+            sales_commission_management.sales_commission_management.tests.test_commission_period_governance
+            sales_commission_management.sales_commission_management.tests.test_role_policy
+            sales_commission_management.sales_commission_management.tests.test_item_attribution
+            sales_commission_management.sales_commission_management.tests.test_target_progress_v7
+            sales_commission_management.sales_commission_management.tests.test_target_progress_hook
+            sales_commission_management.sales_commission_management.tests.test_dn_per_item
+            sales_commission_management.sales_commission_management.tests.test_period_reconciliation
+            sales_commission_management.sales_commission_management.doctype.commission_plan.test_commission_plan
+            sales_commission_management.sales_commission_management.doctype.commission_entry.test_commission_entry
+            sales_commission_management.sales_commission_management.doctype.commission_entry.test_attribution_consistency
+            sales_commission_management.sales_commission_management.doctype.commission_entry.test_phase0_cost_snapshot_hardening
+            sales_commission_management.sales_commission_management.report.commission_component_register.test_commission_component_register
+          )
+          for m in "${modules[@]}"; do
+            echo "::group::$m"
+            bench --site test.localhost run-tests --module "$m"
+            echo "::endgroup::"
+          done

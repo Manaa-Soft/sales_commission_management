@@ -29,7 +29,13 @@ sales_commission_management/
 │           ├── commission_settlement_item/
 │           ├── commission_accrual_batch/
 │           ├── commission_accrual_batch_item/
-│       ├── report/                     # 20 Script Reports (one folder per report)
+          ├── commission_collection_allocation_event/
+          ├── commission_gl_idempotency/
+          ├── commission_payout_event/
+          ├── commission_target_achievement/
+          ├── commission_target_achievement_detail/
+          ├── commission_target_progress_event/
+│       ├── report/                     # 29 Script Reports (one folder per report)
 │       │   ├── commission_register/
 │       │   ├── sales_person_commission_statement/
 │       │   ├── sales_partner_commission_statement/
@@ -63,20 +69,16 @@ sales_commission_management/
 2. Sales Invoice or POS Invoice is submitted.
 3. `generate_commission_entries(doc, method)` runs:
    - Native-overlap guard checks for overlapping HRMS commission payouts.
-    - Resolve applicable plan via `_resolve_plan(customer, customer_group, territory, company, posting_date)`.
-    - Read contributors from `doc.sales_team` plus `doc.sales_partner`.
-    - For each invoice item (skipping `grant_commission == 0`):
-      - Match a rule via `_match_rule(plan, item_code, item_group)`.
-     - Compute basis amount (Net Total / Gross Profit / Fixed Amount) in company currency.
-     - Compute commission amount (percentage / fixed per unit / fixed per line / slabs).
-     - Apply min/max caps.
-     - For each contributor: split by allocated percentage, insert + submit a `Commission Entry`.
+   - **New documents (default, v7):** each invoice item is resolved independently by `item_attribution.resolve_item_components` against every applicable Commission Plan. Plans compete inside a stack group (`BASE` for No Stacking, explicit `stack_group` otherwise); different groups earn together. The winning components are frozen on the invoice with their Plan Version, rule, contributors and earning event, then executed per component (On Invoice Submit at submit, On Payment at Payment Entry, On Delivery at Delivery Note, POS at submit). External Sales Partner commission is an independent `EXTERNAL_PARTNER` component.
+   - **Historical/pre-cutover documents:** the legacy single-plan resolver `_resolve_plan(customer, customer_group, territory, company, posting_date)` picks one plan, and `_match_rule(plan, item_code, item_group)` matches its rules. This path remains only to interpret old snapshots.
+   - Basis (Net Total / Gross Profit / Fixed Amount), commission (percentage / fixed per unit/line/invoice / slabs), floor/cap and currency conversion are shared by all paths via `_compute_component_amounts`. Each contributor gets its own `Commission Entry` carrying plan, Plan Version, stack group and attribution id.
 4. On cancellation, `reverse_commission_entries` creates negative (clawback) entries.
 5. On return invoice, `handle_return_invoice` creates proportional adjustments referencing the original invoice/entry.
 6. `Payment Entry` submit/cancel triggers `update_commission_payment_status`, which updates collection eligibility (`collection_eligible_amount`) — separate from actual payout (`settled_amount`).
 7. **Commission Settlement** documents fetch eligible entries (via `get_eligible_commission_entries`), reserve balances, and create Additional Salary (internal) or Purchase Invoice (external) documents. Cancellation reverses reservations and the accrued-liability Journal Entry.
 8. **Commission Accrual Batch** documents create a balanced Journal Entry (Dr Commission Expense / Cr Accrued Liability) for the selected entries.
 9. **Commission Period** documents support open/close/reopen with audit fields and mandatory reopen reason.
+10. **Commission Target Progress Event** (Stage 2) records append-only per-target KPI progress movements; **Commission Payout Event** tracks actual beneficiary payouts, reversals, recoveries, and recovery reversals; **Commission GL Idempotency** enforces DB-level uniqueness for recovery GL postings.
 
 ## Key design decisions
 
@@ -95,3 +97,12 @@ sales_commission_management/
 - `recompute_period_slabs()` is the daily slab-attainment recalculation hook.
 - Add new commission bases by extending the matching logic in `commission_entry`.
 - Add new settlement methods in `Commission Settlement`.
+
+
+## Stage 2 Target Progress Ledger (WIP)
+
+- New immutable ledgers: Commission Target Progress Event (KPI movements) and Commission Collection Allocation Event (collection allocation movements).
+- Invoice/POS submit/cancel hooks create/reverse KPI progress events (append-only). Collected Net Sales is driven by allocation events only.
+- 	arget_performance supports cutover partitioning via Commission Settings.target_progress_cutover_date (blank = legacy). Cutover read errors fail closed (missing schema field treated as pre-migration).
+- Guards: target config-hash mismatch/incomplete evidence marks bucket incomplete; credit-affecting target changes and target/plan deletion are blocked when progress-event history exists.
+- Stage 3 (slab/financial isolation/payout/accrual/settlement behavior) remains gated.
