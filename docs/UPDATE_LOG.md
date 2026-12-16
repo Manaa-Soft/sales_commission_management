@@ -7,6 +7,16 @@
 
 ## 2026-12-16
 
+### Review round 6: period close, role policy, settings permissions, precision
+- A closed Commission Period is now immutable: changing company, period type, boundaries or fiscal year - or leaving Closed - requires the explicit reopen with a reason (user and timestamp are recorded by reopen_period).
+- The privileged-role policy is centralized in `utils.PRIVILEGED_COMMISSION_ROLES` / `is_commission_privileged` and now includes Commission Manager; the API scope resolver, payout status, accrual batch and settlement eligibility all use it.
+- Commission Settings: Accounts User loses create/write, so system-wide financial controls stay with System/Commission/Accounts Managers.
+- Monetary rounding follows currency precision: `earned_commission` uses `_cp(commission_currency)`, and settlement totals use `_cp(currency)` resolved before rounding instead of a fixed 2 decimals.
+- Tests/evidence (manaa-soft bench): period governance 5 OK; role policy 5 OK; commission_entry 22 + 10 OK; commission_settlement 9 OK; commission API 6 OK.
+- Not changed: report-scale pagination and a smoke suite across all 29 reports remain design/follow-up work.
+
+## 2026-12-16
+
 ### License changed to GPL-3.0
 - license.txt now carries the GNU GPL v3 text with the Manaa-Soft copyright notice, and the README points at it. `pyproject.toml` uses the PEP 639 form: `license = "GPL-3.0-only"` (SPDX expression) plus `license-files = ["license.txt"]`, with setuptools >= 77 in the build requirements. Historical audit documents keep their point-in-time statement.
 

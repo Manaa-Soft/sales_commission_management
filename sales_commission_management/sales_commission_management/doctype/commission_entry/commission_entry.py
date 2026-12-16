@@ -1294,7 +1294,7 @@ def _insert_entry(
             "target_gross_profit_company_amount": target_gross_profit_company_amount,
             "beneficiary_allocation_pct": flt(beneficiary_allocation_pct, 6),
             "exchange_rate": exchange_rate,
-            "earned_commission": flt(item_commission, 2),
+            "earned_commission": flt(item_commission, _cp(commission_currency)),
             "payable_amount": 0,
             "collection_eligible_amount": 0,
             "settled_amount": 0,

@@ -218,10 +218,38 @@ def _ensure_dn_items_linked(dn_doc):
 
 
 class CommissionPeriod(Document):
+    _IDENTITY_FIELDS = ("company", "period_type", "period_from", "period_to", "fiscal_year")
+
     def validate(self):
         self._validate_dates()
+        self._validate_closed_immutability()
         if self.status == "Closed":
             self._check_reconciliation()
+
+    def _validate_closed_immutability(self):
+        """A closed period's identity is immutable until it is reopened.
+
+        Editing the company or boundaries of a closed period would silently
+        change what was reconciled and closed; the explicit reopen procedure
+        (reason, user, timestamp) must run first.
+        """
+        before = self.get_doc_before_save()
+        if not before or before.get("status") != "Closed":
+            return
+        changed = [
+            field
+            for field in self._IDENTITY_FIELDS
+            if (self.get(field) or None) != (before.get(field) or None)
+        ]
+        if self.status != "Closed" and not (self.get("reopen_reason") or "").strip():
+            changed.append("status")
+        if changed:
+            frappe.throw(
+                _(
+                    "Commission Period is closed; reopen it with a reason before "
+                    "changing {0}."
+                ).format(", ".join(changed))
+            )
 
     def before_submit(self):
         pass

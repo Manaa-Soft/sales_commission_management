@@ -55,3 +55,22 @@ def currency_precision(currency=None):
     except Exception:
         pass
     return 2
+
+
+# Roles allowed to act across beneficiaries on commission documents. One policy
+# for settlement, accrual, payout and API checks so they cannot drift apart.
+PRIVILEGED_COMMISSION_ROLES = (
+    "System Manager",
+    "Commission Manager",
+    "Accounts Manager",
+    "Sales Manager",
+)
+
+
+def is_commission_privileged(user=None):
+    """Whether ``user`` may act across beneficiaries on commission documents."""
+    try:
+        roles = set(frappe.get_roles(user or frappe.session.user))
+    except Exception:
+        return False
+    return bool(roles & set(PRIVILEGED_COMMISSION_ROLES))

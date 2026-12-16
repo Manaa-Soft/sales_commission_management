@@ -929,6 +929,8 @@ class CommissionSettlement(Document):
             )
             raise
     def _compute_totals(self):
+        currency = self.commission_currency or _company_currency(self.company)
+        precision = _cp(currency)
         total_earned = 0.0
         total_payable = 0.0
         total_reserved = 0.0
@@ -945,10 +947,10 @@ class CommissionSettlement(Document):
                 included = flt(raw)
             total_payable += included
             total_reserved += flt(row.reserved_amount)
-        self.total_earned = flt(total_earned, 2)
-        self.total_payable = flt(total_payable, 2)
-        self.total_reserved = flt(total_reserved, 2)
-        self.total_paid = flt(total_paid, 2)
+        self.total_earned = flt(total_earned, precision)
+        self.total_payable = flt(total_payable, precision)
+        self.total_reserved = flt(total_reserved, precision)
+        self.total_paid = flt(total_paid, precision)
         # P3.5: server-derived payout outstanding. Derive actual paid amount from
         # the Commission Payout Event ledger (net of reversals) rather than
         # from a manually typed value. Falls back to 0 when no events exist
@@ -956,9 +958,6 @@ class CommissionSettlement(Document):
         from sales_commission_management.sales_commission_management.payout.status import (
             compute_payout_status,
         )
-
-        currency = self.commission_currency or _company_currency(self.company)
-        precision = _cp(currency)
 
         if getattr(self, "name", None):
             ps = compute_payout_status(self)
@@ -1899,9 +1898,11 @@ def get_eligible_commission_entries(
     if frappe.session.user == "Guest":
         frappe.throw(_("Authentication required."), frappe.PermissionError)
 
-    privileged = {"System Manager", "Accounts Manager", "Sales Manager"}
-    user_roles = set(frappe.get_roles(frappe.session.user))
-    is_privileged = bool(privileged & user_roles)
+    from sales_commission_management.sales_commission_management.utils import (
+        is_commission_privileged,
+    )
+
+    is_privileged = is_commission_privileged()
 
     if not company or not beneficiary_type:
         frappe.throw(_("Company and beneficiary type are required."))
