@@ -41,14 +41,33 @@ class TestClosedPeriodGovernance(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             doc._validate_closed_immutability()
 
-    def test_reopen_with_reason_is_allowed(self):
+    def test_reopen_through_the_operation_is_allowed(self):
         doc = self._doc(
-            self._before(), status="Reopened", reopen_reason="month-end correction"
+            self._before(),
+            status="Reopened",
+            reopen_reason="month-end correction",
+            reopened_by="Administrator",
+            reopened_on="2026-02-01 10:00:00",
         )
+        doc.flags = frappe._dict(in_period_reopen=True)
         doc._validate_closed_immutability()
 
-    def test_status_change_without_reason_is_blocked(self):
-        doc = self._doc(self._before(), status="Reopened")
+    def test_direct_status_change_with_reason_is_blocked(self):
+        # Only reopen_period() may leave Closed, even with a reason typed in.
+        doc = self._doc(
+            self._before(),
+            status="Reopened",
+            reopen_reason="month-end correction",
+            reopened_by="Administrator",
+            reopened_on="2026-02-01 10:00:00",
+        )
+        doc.flags = frappe._dict()
+        with self.assertRaises(frappe.ValidationError):
+            doc._validate_closed_immutability()
+
+    def test_reopen_without_audit_fields_is_blocked(self):
+        doc = self._doc(self._before(), status="Reopened", reopen_reason="why")
+        doc.flags = frappe._dict(in_period_reopen=True)
         with self.assertRaises(frappe.ValidationError):
             doc._validate_closed_immutability()
 

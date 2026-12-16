@@ -154,6 +154,13 @@ class CommissionEntry(Document):
                     frappe.PermissionError,
                 )
             return
+        if not getattr(frappe.flags, "in_commission_generation", False):
+            frappe.throw(
+                _(
+                    "Commission Entries can only be created by the commission engine "
+                    "or through the Manual Adjustment path."
+                )
+            )
         required = (
             "source_doctype", "source_name", "event_key", "plan", "beneficiary_type",
         )
@@ -1357,15 +1364,20 @@ def _insert_entry(
             ),
         }
     )
+    _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+    frappe.flags.in_commission_generation = True
     try:
-        entry.insert(ignore_permissions=True)
-    except frappe.DuplicateEntryError:
-        existing = frappe.db.get_value(
-            "Commission Entry", {"event_key": ev_key, "docstatus": ["!=", 2]}, "name"
-        )
-        if existing:
-            return existing
-        raise
+        try:
+            entry.insert(ignore_permissions=True)
+        except frappe.DuplicateEntryError:
+            existing = frappe.db.get_value(
+                "Commission Entry", {"event_key": ev_key, "docstatus": ["!=", 2]}, "name"
+            )
+            if existing:
+                return existing
+            raise
+    finally:
+        frappe.flags.in_commission_generation = _previous_generation
     entry.submit()
     return entry.name
 
@@ -3290,23 +3302,27 @@ def handle_delivery_note_return(doc, method=None):
                 "earned_delta": flt(clawback_commission, 6),
                 "sales_invoice": None,
                 "exchange_rate": orig.conversion_rate_snapshot,
-                "earned_commission": flt(clawback_commission, 2),
-                "collection_eligible_amount": flt(clawback_commission, 2),
-                "payable_amount": flt(clawback_commission, 2),
-                "accrued_amount": flt(clawback_accrued, 2),
+                "earned_commission": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "collection_eligible_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "payable_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "accrued_amount": flt(clawback_accrued, _cp(getattr(orig, "commission_currency", None))),
                 "paid_amount": 0,
                 "settled_amount": 0,
-                "outstanding_amount": flt(clawback_commission, 2),
+                "outstanding_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
                 "status": "Reversed",
                 "remarks": "Clawback for Delivery Note return {0} against {1}".format(
                     doc.name, original_name
                 ),
             }
         )
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             entry.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         entry.submit()
 
 
@@ -5602,21 +5618,25 @@ def handle_return_invoice(doc, method=None):
                 "earned_delta": flt(clawback_commission, 6),
                 "sales_invoice": doc.name,
                 "exchange_rate": orig.conversion_rate_snapshot,
-                "earned_commission": flt(clawback_commission, 2),
-                "collection_eligible_amount": flt(clawback_commission, 2),
-                "payable_amount": flt(clawback_commission, 2),
-                "accrued_amount": flt(clawback_accrued, 2),
+                "earned_commission": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "collection_eligible_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "payable_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "accrued_amount": flt(clawback_accrued, _cp(getattr(orig, "commission_currency", None))),
                 "paid_amount": 0,
                 "settled_amount": 0,
-                "outstanding_amount": flt(clawback_commission, 2),
+                "outstanding_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
                 "status": "Reversed",
                 "remarks": f"Clawback for return {doc.name} against {original_name}",
             }
         )
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             entry.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         entry.submit()
 
     for orig in original_entries:
@@ -5837,21 +5857,25 @@ def handle_return_invoice(doc, method=None):
                 "earned_delta": flt(clawback_commission, 6),
                 "sales_invoice": doc.name,
                 "exchange_rate": orig.conversion_rate_snapshot,
-                "earned_commission": flt(clawback_commission, 2),
-                "collection_eligible_amount": flt(clawback_commission, 2),
-                "payable_amount": flt(clawback_commission, 2),
-                "accrued_amount": flt(clawback_accrued, 2),
+                "earned_commission": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "collection_eligible_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "payable_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "accrued_amount": flt(clawback_accrued, _cp(getattr(orig, "commission_currency", None))),
                 "paid_amount": 0,
                 "settled_amount": 0,
-                "outstanding_amount": flt(clawback_commission, 2),
+                "outstanding_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
                 "status": "Reversed" if ratio >= 0.999 else "Adjusted",
                 "remarks": f"Clawback for return {doc.name} against {original_name}",
             }
         )
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             entry.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         entry.submit()
 def reverse_commission_entries(doc, method=None):
     """Triggered on Sales Invoice cancellation: full clawback of all entries."""
@@ -6027,10 +6051,14 @@ def reverse_commission_entries(doc, method=None):
         clawback.remarks = f"Clawback due to cancellation of {doc.name}"
         clawback.reverses_entry = original.name
         clawback.original_entry = original.original_entry or original.name
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             clawback.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         clawback.submit()
 
         # Mark the original entry as reversed so it is excluded from settlement
@@ -6352,13 +6380,13 @@ def reconcile_return_cancellation(doc, method=None):
             comp.sales_invoice = doc.name
             comp.return_invoice = doc.name
             comp.posting_date = doc.posting_date
-            comp.earned_commission = flt(alloc["commission"], 2)
+            comp.earned_commission = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
             comp.commission_basis_amount = flt(alloc["basis"], 2)
             comp.earned_delta = flt(alloc["commission"], 6)
             comp.accrued_amount = flt(alloc["accrued"], 2)
-            comp.collection_eligible_amount = flt(alloc["commission"], 2)
-            comp.payable_amount = flt(alloc["commission"], 2)
-            comp.outstanding_amount = flt(alloc["commission"], 2)
+            comp.collection_eligible_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
+            comp.payable_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
+            comp.outstanding_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
             comp.source_qty = flt(alloc["qty"], 6)
             # Negate target-independent snapshots proportionally.
             adj_net = getattr(adj_doc, "target_net_sales_company_amount", None)

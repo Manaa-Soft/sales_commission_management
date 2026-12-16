@@ -7,6 +7,16 @@
 
 ## 2026-12-16
 
+### Review round 7: period reopen operation, trusted creation, reversal precision
+- Leaving a closed Commission Period now requires the `reopen_period()` operation itself: it sets a transient server flag and records user, timestamp and reason, and a direct status edit is rejected even with a reason. Tests: 6 OK.
+- Engine-created Commission Entries are marked with a transient `in_commission_generation` flag set around every internal insert (initial entry, DN/SI return clawbacks, cancellation clawback). Without it, a new non-adjustment entry is rejected regardless of source references; Manual Adjustment keeps its settings + role path. Commission Entry authority tests: 11 OK.
+- Return and cancellation amounts round with the originating entry's commission-currency precision instead of fixed 2 decimals (19 fields across the three return paths and the cancellation allocation).
+- CI now runs the period-governance and role-policy modules.
+- Evidence (manaa-soft bench): period governance 6 OK; commission_entry 22 + 11 OK; target independent snapshots 8 OK; commission_settlement 9 OK.
+- Still pending: v7 KPI attribution (feature) and report-scale pagination.
+
+## 2026-12-16
+
 ### Review round 6: period close, role policy, settings permissions, precision
 - A closed Commission Period is now immutable: changing company, period type, boundaries or fiscal year - or leaving Closed - requires the explicit reopen with a reason (user and timestamp are recorded by reopen_period).
 - The privileged-role policy is centralized in `utils.PRIVILEGED_COMMISSION_ROLES` / `is_commission_privileged` and now includes Commission Manager; the API scope resolver, payout status, accrual batch and settlement eligibility all use it.

@@ -107,6 +107,8 @@ jobs:
             sales_commission_management.sales_commission_management.payout.test_supplier_payment
             sales_commission_management.sales_commission_management.tests.test_plan_versioning
             sales_commission_management.sales_commission_management.tests.test_commission_settings_migration
+            sales_commission_management.sales_commission_management.tests.test_commission_period_governance
+            sales_commission_management.sales_commission_management.tests.test_role_policy
             sales_commission_management.sales_commission_management.tests.test_item_attribution
             sales_commission_management.sales_commission_management.tests.test_target_progress_v7
             sales_commission_management.sales_commission_management.tests.test_target_progress_hook

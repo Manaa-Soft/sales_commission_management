@@ -241,8 +241,17 @@ class CommissionPeriod(Document):
             for field in self._IDENTITY_FIELDS
             if (self.get(field) or None) != (before.get(field) or None)
         ]
-        if self.status != "Closed" and not (self.get("reopen_reason") or "").strip():
-            changed.append("status")
+        if self.status != "Closed":
+            if not getattr(self.flags, "in_period_reopen", False):
+                changed.append("status")
+            elif not (
+                (self.get("reopen_reason") or "").strip()
+                and self.get("reopened_by")
+                and self.get("reopened_on")
+            ):
+                frappe.throw(
+                    _("Reopening requires a reason and the recorded user and timestamp.")
+                )
         if changed:
             frappe.throw(
                 _(
@@ -940,4 +949,10 @@ class CommissionPeriod(Document):
         self.reopened_by = frappe.session.user
         self.reopened_on = now_datetime()
         self.reopen_reason = reason
-        self.save(ignore_permissions=True)
+        # The flag is the only way validate() accepts leaving Closed; it is
+        # set here and nowhere else, so a direct status edit is rejected.
+        self.flags.in_period_reopen = True
+        try:
+            self.save(ignore_permissions=True)
+        finally:
+            self.flags.pop("in_period_reopen", None)

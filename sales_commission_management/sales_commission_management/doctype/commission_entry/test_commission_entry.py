@@ -493,11 +493,15 @@ class TestCommissionEntryAuthority(unittest.TestCase):
             setattr(entry, key, value)
         return entry
 
-    def _validate(self, entry):
+    def _validate(self, entry, generation=True):
         import frappe
         from unittest.mock import patch
 
-        flags = frappe._dict(in_test=True, enforce_commission_entry_authority=True)
+        flags = frappe._dict(
+            in_test=True,
+            enforce_commission_entry_authority=True,
+            in_commission_generation=generation,
+        )
         with patch.object(frappe, "flags", flags):
             entry._validate_entry_authority()
 
@@ -522,6 +526,23 @@ class TestCommissionEntryAuthority(unittest.TestCase):
         )
         with patch.object(frappe.db, "exists", return_value=True):
             self._validate(entry)
+
+    def test_source_reference_without_generation_flag_is_rejected(self):
+        # A valid-looking source is not proof the engine generated the entry.
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(
+            event_type="Invoice Earned",
+            source_doctype="Sales Invoice",
+            source_name="SI-1",
+            event_key="KEY-1",
+            plan="CP-1",
+            beneficiary_type="Sales Person",
+        )
+        with patch.object(frappe.db, "exists", return_value=True):
+            with self.assertRaises(frappe.ValidationError):
+                self._validate(entry, generation=False)
 
     def test_manual_adjustment_requires_setting(self):
         import frappe
