@@ -622,7 +622,7 @@ def _compute_credited_value(target, metric_result, allocation_pct, doc):
         "credited_amount": None,
         "source_to_company_exchange_rate": None,
         "company_to_target_exchange_rate": None,
-        "exchange_rate_date": posting_date,
+        "exchange_rate_date": getdate(posting_date) if posting_date else None,
         "source_quantity": metric_result.get("source_quantity"),
         "source_uom": metric_result.get("source_uom"),
         "target_uom": target.get("target_uom"),

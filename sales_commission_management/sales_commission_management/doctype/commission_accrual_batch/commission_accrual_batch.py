@@ -682,9 +682,11 @@ def fetch_unaccrued_entries(company, period_from, period_to, exclude_batch=None)
     if frappe.session.user == "Guest":
         frappe.throw(_("Authentication required."), frappe.PermissionError)
 
-    privileged = {"System Manager", "Accounts Manager", "Sales Manager"}
-    user_roles = set(frappe.get_roles(frappe.session.user))
-    if not (privileged & user_roles):
+    from sales_commission_management.sales_commission_management.utils import (
+        is_commission_privileged,
+    )
+
+    if not is_commission_privileged():
         frappe.throw(_("Insufficient permissions for accrual operations."), frappe.PermissionError)
 
     if not company or not period_from or not period_to:

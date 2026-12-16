@@ -3,10 +3,28 @@ from unittest.mock import patch
 
 from frappe.tests import IntegrationTestCase
 import sales_commission_management.sales_commission_management.target_progress as _tp_hash_mod
-_tp_hash_mod._target_config_hash = lambda t: "FIXED_HASH"
 import sales_commission_management.sales_commission_management.target_performance as _tp_perf_mod
-if hasattr(_tp_perf_mod, "_target_config_hash"):
-    _tp_perf_mod._target_config_hash = lambda t: "FIXED_HASH"
+
+_HASH_PATCHERS = []
+
+
+def setUpModule():
+    # Module-scoped and restored afterwards: a bare assignment leaks the
+    # patched hash into every later test module in the same process.
+    _HASH_PATCHERS.append(
+        patch.object(_tp_hash_mod, "_target_config_hash", lambda t: "FIXED_HASH")
+    )
+    if hasattr(_tp_perf_mod, "_target_config_hash"):
+        _HASH_PATCHERS.append(
+            patch.object(_tp_perf_mod, "_target_config_hash", lambda t: "FIXED_HASH")
+        )
+    for patcher in _HASH_PATCHERS:
+        patcher.start()
+
+
+def tearDownModule():
+    while _HASH_PATCHERS:
+        _HASH_PATCHERS.pop().stop()
 
 
 from sales_commission_management.sales_commission_management.target_performance import compute_rows

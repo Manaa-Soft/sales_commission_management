@@ -381,20 +381,75 @@ class CommissionSettlement(Document):
                 if not row.beneficiary:
                     row.beneficiary = entry.sales_person or entry.sales_partner
 
-                if getattr(entry, "company", None) and self.company and                         entry.company != self.company:
+                if getattr(entry, "company", None) and self.company and entry.company != self.company:
                     frappe.throw(
                         _("Company mismatch for Commission Entry {0}.").format(entry_name)
                     )
-                entry_ben = entry.sales_person or entry.sales_partner
-                self_ben = self.sales_person or self.sales_partner
-                if entry_ben and self_ben and entry_ben != self_ben:
+                # One settlement, one beneficiary identity and one commission
+                # currency: every included entry must agree before submission.
+                entry_ben_type = (
+                    "Sales Partner" if getattr(entry, "sales_partner", None) else "Sales Person"
+                )
+                entry_ben = (
+                    entry.sales_partner
+                    if entry_ben_type == "Sales Partner"
+                    else entry.sales_person
+                )
+                settlement_ben_type = self.beneficiary_type or "Sales Person"
+                if entry_ben_type != settlement_ben_type:
                     frappe.throw(
-                        _("Beneficiary mismatch for Commission Entry {0}.").format(entry_name)
+                        _(
+                            "Beneficiary type mismatch for Commission Entry {0}: "
+                            "{1} vs settlement {2}."
+                        ).format(entry_name, entry_ben_type, settlement_ben_type)
                     )
-                entry_currency = getattr(entry, "commission_currency", None)
-                if self.commission_currency and entry_currency and                         self.commission_currency != entry_currency:
+                if (
+                    entry_ben
+                    and self.beneficiary
+                    and self.beneficiary != "(group)"
+                    and entry_ben != self.beneficiary
+                ):
                     frappe.throw(
-                        _("Currency mismatch for Commission Entry {0}.").format(entry_name)
+                        _(
+                            "Beneficiary mismatch for Commission Entry {0}: {1} vs settlement {2}."
+                        ).format(entry_name, entry_ben, self.beneficiary)
+                    )
+                if self.employee and entry_ben_type == "Sales Person":
+                    mapped_employee = frappe.db.get_value(
+                        "Sales Person", entry_ben, "employee"
+                    )
+                    if mapped_employee != self.employee:
+                        frappe.throw(
+                            _(
+                                "Employee mismatch for Commission Entry {0}: Sales Person {1} "
+                                "is not linked to settlement employee {2}."
+                            ).format(entry_name, entry_ben, self.employee)
+                        )
+                if self.supplier and entry_ben_type == "Sales Partner":
+                    mapped_supplier = frappe.db.get_value(
+                        "Sales Partner", entry_ben, "supplier"
+                    )
+                    if (mapped_supplier or None) != self.supplier:
+                        frappe.throw(
+                            _(
+                                "Supplier mismatch for Commission Entry {0}: Sales Partner {1} "
+                                "is not linked to settlement supplier {2}."
+                            ).format(entry_name, entry_ben, self.supplier)
+                        )
+                entry_currency = getattr(entry, "commission_currency", None)
+                if not entry_currency:
+                    frappe.throw(
+                        _(
+                            "Commission Entry {0} has no commission currency; it cannot be settled."
+                        ).format(entry_name)
+                    )
+                if not self.commission_currency:
+                    self.commission_currency = entry_currency
+                elif entry_currency != self.commission_currency:
+                    frappe.throw(
+                        _(
+                            "Currency mismatch for Commission Entry {0}: {1} vs settlement {2}."
+                        ).format(entry_name, entry_currency, self.commission_currency)
                     )
                 if self.period_from and getattr(entry, "posting_date", None):
                     if getdate(entry.posting_date) < getdate(self.period_from):
@@ -874,6 +929,8 @@ class CommissionSettlement(Document):
             )
             raise
     def _compute_totals(self):
+        currency = self.commission_currency or _company_currency(self.company)
+        precision = _cp(currency)
         total_earned = 0.0
         total_payable = 0.0
         total_reserved = 0.0
@@ -890,10 +947,10 @@ class CommissionSettlement(Document):
                 included = flt(raw)
             total_payable += included
             total_reserved += flt(row.reserved_amount)
-        self.total_earned = flt(total_earned, 2)
-        self.total_payable = flt(total_payable, 2)
-        self.total_reserved = flt(total_reserved, 2)
-        self.total_paid = flt(total_paid, 2)
+        self.total_earned = flt(total_earned, precision)
+        self.total_payable = flt(total_payable, precision)
+        self.total_reserved = flt(total_reserved, precision)
+        self.total_paid = flt(total_paid, precision)
         # P3.5: server-derived payout outstanding. Derive actual paid amount from
         # the Commission Payout Event ledger (net of reversals) rather than
         # from a manually typed value. Falls back to 0 when no events exist
@@ -901,9 +958,6 @@ class CommissionSettlement(Document):
         from sales_commission_management.sales_commission_management.payout.status import (
             compute_payout_status,
         )
-
-        currency = self.commission_currency or _company_currency(self.company)
-        precision = _cp(currency)
 
         if getattr(self, "name", None):
             ps = compute_payout_status(self)
@@ -1844,9 +1898,11 @@ def get_eligible_commission_entries(
     if frappe.session.user == "Guest":
         frappe.throw(_("Authentication required."), frappe.PermissionError)
 
-    privileged = {"System Manager", "Accounts Manager", "Sales Manager"}
-    user_roles = set(frappe.get_roles(frappe.session.user))
-    is_privileged = bool(privileged & user_roles)
+    from sales_commission_management.sales_commission_management.utils import (
+        is_commission_privileged,
+    )
+
+    is_privileged = is_commission_privileged()
 
     if not company or not beneficiary_type:
         frappe.throw(_("Company and beneficiary type are required."))

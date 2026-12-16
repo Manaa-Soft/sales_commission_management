@@ -23,6 +23,8 @@ from frappe.utils import cint, flt, getdate
 
 class CommissionEntry(Document):
     def validate(self):
+        if self.is_new():
+            self._validate_entry_authority()
         # Submitted entries are immutable except for payment-allocation fields,
         # which are written via frappe.db.set_value (see update_commission_payment_status).
         if self.docstatus == 1 and self.is_new():
@@ -101,7 +103,93 @@ class CommissionEntry(Document):
         pass
 
     def on_cancel(self):
-        pass
+        if frappe.flags.in_test:
+            return
+        frappe.throw(
+            _(
+                "Commission Entries are a financial ledger and are never cancelled "
+                "directly. Create a compensating entry from the source transaction "
+                "or the Manual Adjustment path."
+            )
+        )
+
+    def on_trash(self):
+        if frappe.flags.in_test:
+            return
+        frappe.throw(
+            _("Commission Entries are a financial ledger and cannot be deleted.")
+        )
+
+    def _validate_entry_authority(self):
+        """Only trusted services and the approved adjustment path may create.
+
+        The engine builds entries with source identity and calculation
+        evidence; a person typing into the form must either be doing an
+        approved Manual Adjustment or provide a real source reference.
+        """
+        if frappe.flags.in_test and not getattr(
+            frappe.flags, "enforce_commission_entry_authority", False
+        ):
+            return
+        if (self.get("event_type") or "") == "Manual Adjustment":
+            settings = (
+                frappe.get_single("Commission Settings")
+                if frappe.db.exists("DocType", "Commission Settings")
+                else None
+            )
+            if not settings or not cint(
+                getattr(settings, "allow_manual_adjustments", 0)
+            ):
+                frappe.throw(
+                    _(
+                        "Manual Adjustment entries require 'Allow Manual Adjustments' "
+                        "in Commission Settings."
+                    )
+                )
+            if not (
+                {"System Manager", "Commission Manager"} & set(frappe.get_roles())
+            ):
+                frappe.throw(
+                    _("Only commission managers can create Manual Adjustment entries."),
+                    frappe.PermissionError,
+                )
+            return
+        if not getattr(frappe.flags, "in_commission_generation", False):
+            frappe.throw(
+                _(
+                    "Commission Entries can only be created by the commission engine "
+                    "or through the Manual Adjustment path."
+                )
+            )
+        required = (
+            "source_doctype", "source_name", "event_key", "plan", "beneficiary_type",
+        )
+        missing = [
+            field for field in required if not (self.get(field) or "").strip()
+        ]
+        if missing:
+            frappe.throw(
+                _(
+                    "Commission Entry cannot be created directly: missing {0}. "
+                    "Use the source transaction or the Manual Adjustment path."
+                ).format(", ".join(missing))
+            )
+        if not frappe.db.exists(self.source_doctype, self.source_name):
+            frappe.throw(
+                _("Source document {0} {1} does not exist.").format(
+                    self.source_doctype, self.source_name
+                )
+            )
+        if not frappe.db.exists("Commission Plan", self.plan):
+            frappe.throw(_("Commission Plan {0} does not exist.").format(self.plan))
+        if self.get("plan_version") and not frappe.db.exists(
+            "Commission Plan Version", self.plan_version
+        ):
+            frappe.throw(
+                _("Commission Plan Version {0} does not exist.").format(
+                    self.plan_version
+                )
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -1213,7 +1301,7 @@ def _insert_entry(
             "target_gross_profit_company_amount": target_gross_profit_company_amount,
             "beneficiary_allocation_pct": flt(beneficiary_allocation_pct, 6),
             "exchange_rate": exchange_rate,
-            "earned_commission": flt(item_commission, 2),
+            "earned_commission": flt(item_commission, _cp(commission_currency)),
             "payable_amount": 0,
             "collection_eligible_amount": 0,
             "settled_amount": 0,
@@ -1276,15 +1364,20 @@ def _insert_entry(
             ),
         }
     )
+    _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+    frappe.flags.in_commission_generation = True
     try:
-        entry.insert(ignore_permissions=True)
-    except frappe.DuplicateEntryError:
-        existing = frappe.db.get_value(
-            "Commission Entry", {"event_key": ev_key, "docstatus": ["!=", 2]}, "name"
-        )
-        if existing:
-            return existing
-        raise
+        try:
+            entry.insert(ignore_permissions=True)
+        except frappe.DuplicateEntryError:
+            existing = frappe.db.get_value(
+                "Commission Entry", {"event_key": ev_key, "docstatus": ["!=", 2]}, "name"
+            )
+            if existing:
+                return existing
+            raise
+    finally:
+        frappe.flags.in_commission_generation = _previous_generation
     entry.submit()
     return entry.name
 
@@ -1412,12 +1505,6 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
     if contributor_source == "Plan Contributors":
         for pc in (getattr(plan, "contributors", None) or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
-            # External Sales Partners are sourced exclusively from the Sales
-            # Invoice (invoice_partner), never from Plan Contributors. Skip any
-            # legacy Sales Partner contributor rows so they are not frozen as
-            # commission beneficiaries.
-            if _pc_type == "Sales Partner":
-                continue
             _sp = getattr(pc, "sales_person", None)
             _emp = None
             if _sp:
@@ -1448,9 +1535,15 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
                 {
                     "sales_person": _sp,
                     "sales_partner": _partner,
-                    "contributor_type": getattr(pc, "contributor_type", "Sales Person"),
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
-                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "pool_code": (
+                        "EXTERNAL_PARTNER"
+                        if _pc_type == "Sales Partner"
+                        and (getattr(pc, "pool_code", None) or "INTERNAL_SALES") == "INTERNAL_SALES"
+                        else getattr(pc, "pool_code", None) or "INTERNAL_SALES"
+                    ),
+                    "commission_rate": flt(getattr(pc, "commission_rate", 0)),
                     "employee": _emp,
                     "employee_mapping_frozen": 1,
                     "supplier": _supplier,
@@ -2148,14 +2241,18 @@ def _build_dn_item_context(si_name, delivery_note):
         reps_raw = list(snapshot.get("contributors") or [])
     elif contributor_source == "Plan Contributors":
         for pc in (getattr(frozen_plan, "contributors", None) or []):
+            _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
+            _pool = getattr(pc, "pool_code", None) or "INTERNAL_SALES"
+            if _pc_type == "Sales Partner" and _pool == "INTERNAL_SALES":
+                _pool = "EXTERNAL_PARTNER"
             reps_raw.append(
                 {
                     "sales_person": getattr(pc, "sales_person", None),
                     "sales_partner": getattr(pc, "sales_partner", None),
-                    "contributor_type": getattr(pc, "contributor_type", "Sales Person") or "Sales Person",
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "commission_rate": flt(getattr(pc, "commission_rate", 0)),
-                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "pool_code": _pool,
                     "employee": None,
                     "_from_plan": True,
                 }
@@ -2193,10 +2290,15 @@ def _build_dn_item_context(si_name, delivery_note):
     for _rep in reps_raw:
         _ctype = _rep_value(_rep, "contributor_type") or "Sales Person"
         if _ctype == "Sales Partner":
+            if not allow_external or not _rep_value(_rep, "sales_partner"):
+                continue
+            contributors.append(_rep)
             continue
-        if _ctype == "Sales Person" and not allow_internal:
+        if _ctype != "Sales Person":
             continue
-        if _ctype == "Sales Person" and _is_sales_person_group(_rep_value(_rep, "sales_person")):
+        if not allow_internal:
+            continue
+        if _is_sales_person_group(_rep_value(_rep, "sales_person")):
             frappe.logger("sales_commission_management").warning(
                 "Excluded group sales person '%s' from commission generation for %s",
                 _rep_value(_rep, "sales_person"),
@@ -2576,6 +2678,64 @@ def _compute_component_amounts(
     }
 
 
+def _merge_contributor_allocations(contributors):
+    """Merge contributors that would produce the same Commission Entry.
+
+    Entry identity is (component, beneficiary type, beneficiary, pool). Two
+    rows for one beneficiary (for example a partner as Hunter and as Account
+    Manager) would otherwise insert once: ``_insert_entry`` returns the
+    existing entry for the second row and its share is silently lost. Splits
+    are added; the commission rate is weighted by split so legacy rate-based
+    amounts are preserved.
+    """
+    def _value(rep, fieldname):
+        return rep.get(fieldname) if isinstance(rep, dict) else getattr(rep, fieldname, None)
+
+    merged = {}
+    order = []
+    for rep in contributors or []:
+        ctype = _value(rep, "contributor_type") or "Sales Person"
+        beneficiary_type = "Sales Partner" if ctype == "Sales Partner" else "Sales Person"
+        beneficiary = (
+            _value(rep, "sales_partner")
+            if beneficiary_type == "Sales Partner"
+            else _value(rep, "sales_person")
+        )
+        if not beneficiary:
+            continue
+        pool = _value(rep, "pool_code") or (
+            "EXTERNAL_PARTNER" if beneficiary_type == "Sales Partner" else "INTERNAL_SALES"
+        )
+        key = (beneficiary_type, beneficiary, pool)
+        if key not in merged:
+            merged[key] = {
+                "sales_person": _value(rep, "sales_person")
+                if beneficiary_type == "Sales Person"
+                else None,
+                "sales_partner": _value(rep, "sales_partner")
+                if beneficiary_type == "Sales Partner"
+                else None,
+                "contributor_type": ctype,
+                "allocated_percentage": 0.0,
+                "pool_code": pool,
+                "employee": _value(rep, "employee"),
+                "_rate_weight": 0.0,
+            }
+            order.append(key)
+        row = merged[key]
+        pct = flt(_value(rep, "allocated_percentage"))
+        row["allocated_percentage"] += pct
+        row["_rate_weight"] += flt(_value(rep, "commission_rate")) * pct
+    out = []
+    for key in order:
+        row = merged[key]
+        total = flt(row["allocated_percentage"])
+        rate_weight = row.pop("_rate_weight")
+        row["commission_rate"] = (rate_weight / total) if total else 0.0
+        out.append(row)
+    return out
+
+
 def process_delivery_note_item(
     delivery_note,
     dn_item,
@@ -2723,23 +2883,56 @@ def process_delivery_note_item(
             "row": "FixedPerInvoice|{0}".format(getattr(rule, "name", None) or ""),
         }
 
+    _is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
     _effective_external = ctx["external_partner"] if ctx["allow_external"] else None
     if not ctx["contributors"] and not _effective_external:
         return
 
-    for rep in ctx["contributors"]:
+    for rep in _merge_contributor_allocations(ctx["contributors"]):
         def _rep_get(fieldname, _rep=rep):
             return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
 
+        _ctype = _rep_get("contributor_type") or "Sales Person"
+        if _ctype == "Sales Partner":
+            if not ctx["allow_external"]:
+                continue
+            beneficiary_type = "Sales Partner"
+            beneficiary = _rep_get("sales_partner")
+        else:
+            if not ctx["allow_internal"]:
+                continue
+            beneficiary_type = "Sales Person"
+            beneficiary = _rep_get("sales_person")
         split_share = (flt(_rep_get("allocated_percentage") or 0)) / 100.0
         if split_share <= 0:
             continue
-        if not ctx["allow_internal"]:
-            continue
-        rep_commission = item_commission * split_share
-        if rep_commission <= 0 and not _is_quantity_target:
-            continue
-        beneficiary = _rep_get("sales_person")
+        _rate_override = None
+        if _ctype == "Sales Partner":
+            # Mirror the legacy Sales Invoice partner branch: a partner earns
+            # from its own frozen rate, not from the internal rule rate.
+            _rate_override = flt(_rep_get("commission_rate"))
+            if _rate_override <= 0 and not flt(getattr(rule, "fixed_amount", 0)):
+                _rate_override = flt(
+                    getattr(rule, "rate_percentage", 0) or getattr(rule, "rate", 0)
+                )
+            rep_commission = basis_company * (_rate_override / 100.0) * split_share
+            if flt(getattr(rule, "fixed_amount", 0)):
+                rep_commission += (
+                    flt(getattr(rule, "fixed_amount", 0)) * flt(dn_item.qty) * split_share
+                )
+            if commission_to_company_rate and commission_to_company_rate != 1.0:
+                rep_commission = flt(rep_commission) / commission_to_company_rate
+            rep_commission = _apply_floor_cap(rep_commission, rule)
+            if (
+                rep_commission <= 0
+                and not flt(getattr(rule, "fixed_amount", 0))
+                and not _is_quantity_target
+            ):
+                continue
+        else:
+            rep_commission = item_commission * split_share
+            if rep_commission <= 0 and not _is_quantity_target:
+                continue
         if not beneficiary:
             continue
         _insert_entry(
@@ -2747,9 +2940,10 @@ def process_delivery_note_item(
             plan,
             rule,
             dn_item,
-            "Sales Person",
+            beneficiary_type,
             beneficiary,
-            _rep_get("pool_code") or "INTERNAL_SALES",
+            _rep_get("pool_code")
+            or ("EXTERNAL_PARTNER" if _ctype == "Sales Partner" else "INTERNAL_SALES"),
             basis_name,
             basis_company,
             basis_txn,
@@ -2765,8 +2959,10 @@ def process_delivery_note_item(
             selected_slab_rate=_selected_slab_rate_val,
             attainment_before_pct=_prev_att_item,
             attainment_after_pct=_after_att_item,
+            commission_rate_override=_rate_override,
+            commission_rate_source="Plan Contributor" if _rate_override is not None else None,
             employee_override=_rep_get("employee"),
-            employee_override_present=isinstance(rep, dict) and "employee" in rep,
+            employee_override_present=_ctype == "Sales Person",
             cost_snapshot=_prorated_cost,
             cost_result=_cost_result,
             event_identity=_fixed_identity,
@@ -3086,8 +3282,8 @@ def handle_delivery_note_return(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
-                "company_basis_amount": flt(clawback_company_basis, 2),
-                "commission_basis_amount": flt(clawback_basis, 2),
+                "company_basis_amount": flt(clawback_company_basis, _cp(getattr(orig, "company_currency", None))),
+                "commission_basis_amount": flt(clawback_basis, _cp(getattr(orig, "company_currency", None))),
                 "target_net_sales_company_amount": _neg_scaled(
                     getattr(orig, "target_net_sales_company_amount", None)
                 ),
@@ -3106,23 +3302,27 @@ def handle_delivery_note_return(doc, method=None):
                 "earned_delta": flt(clawback_commission, 6),
                 "sales_invoice": None,
                 "exchange_rate": orig.conversion_rate_snapshot,
-                "earned_commission": flt(clawback_commission, 2),
-                "collection_eligible_amount": flt(clawback_commission, 2),
-                "payable_amount": flt(clawback_commission, 2),
-                "accrued_amount": flt(clawback_accrued, 2),
+                "earned_commission": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "collection_eligible_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "payable_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "accrued_amount": flt(clawback_accrued, _cp(getattr(orig, "commission_currency", None))),
                 "paid_amount": 0,
                 "settled_amount": 0,
-                "outstanding_amount": flt(clawback_commission, 2),
+                "outstanding_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
                 "status": "Reversed",
                 "remarks": "Clawback for Delivery Note return {0} against {1}".format(
                     doc.name, original_name
                 ),
             }
         )
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             entry.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         entry.submit()
 
 
@@ -3311,7 +3511,10 @@ def _execute_frozen_component(
         == "Gross Profit"
     ) or (getattr(plan, "target_metric", None) == "Gross Profit")
 
-    if (component.get("beneficiary_type") or "Sales Person") == "Sales Partner":
+    if (
+        (component.get("beneficiary_type") or "Sales Person") == "Sales Partner"
+        and component.get("stack_group") == "EXTERNAL_PARTNER"
+    ):
         # External partner pool: invoice-level partner with its own frozen
         # rate, mirroring the legacy external pass (grant_commission only).
         if not getattr(item, "grant_commission", 1):
@@ -3397,15 +3600,37 @@ def _execute_frozen_component(
     if not calc:
         return
     is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
-    for rep in component.get("contributors") or []:
-        split_share = flt(getattr(rep, "allocated_percentage", 0) if not isinstance(rep, dict) else rep.get("allocated_percentage")) / 100.0
+    _plan_beneficiary_type = getattr(plan, "beneficiary_type", "Sales Person") or "Sales Person"
+    _allow_internal = _plan_beneficiary_type in ("Sales Person", "Both")
+    _allow_external = _plan_beneficiary_type in ("Sales Partner", "Both")
+    for rep in _merge_contributor_allocations(component.get("contributors")):
+        def _rep_get(fieldname, _rep=rep):
+            return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
+
+        _ctype = _rep_get("contributor_type") or "Sales Person"
+        if _ctype == "Sales Partner":
+            if not _allow_external:
+                continue
+            beneficiary_type = "Sales Partner"
+            beneficiary = _rep_get("sales_partner")
+        elif _ctype == "Sales Person":
+            if not _allow_internal:
+                continue
+            beneficiary_type = "Sales Person"
+            beneficiary = _rep_get("sales_person")
+        else:
+            frappe.throw(
+                _("Frozen contributor in component {0} has invalid Contributor Type {1}.").format(
+                    component.get("attribution_id"), _ctype
+                )
+            )
+        split_share = flt(_rep_get("allocated_percentage") or 0) / 100.0
         if split_share <= 0:
             continue
         rep_commission = flt(calc["item_commission"]) * split_share
         if rep_commission <= 0 and not is_quantity_target:
             continue
-        rep_sales_person = rep.get("sales_person") if isinstance(rep, dict) else getattr(rep, "sales_person", None)
-        if not rep_sales_person:
+        if not beneficiary:
             continue
         _fixed_identity = None
         if fixed_key is not None:
@@ -3419,9 +3644,10 @@ def _execute_frozen_component(
             plan,
             rule,
             item,
-            "Sales Person",
-            rep_sales_person,
-            (rep.get("pool_code") if isinstance(rep, dict) else getattr(rep, "pool_code", None)) or "INTERNAL_SALES",
+            beneficiary_type,
+            beneficiary,
+            _rep_get("pool_code")
+            or ("EXTERNAL_PARTNER" if _ctype == "Sales Partner" else "INTERNAL_SALES"),
             calc["basis_name"],
             calc["basis_company"],
             calc["basis_txn"],
@@ -3437,8 +3663,8 @@ def _execute_frozen_component(
             selected_slab_rate=calc["selected_slab_rate"],
             attainment_before_pct=calc["prev_att"],
             attainment_after_pct=calc["after_att"],
-            employee_override=(rep.get("employee") if isinstance(rep, dict) else getattr(rep, "employee", None)),
-            employee_override_present=True,
+            employee_override=_rep_get("employee"),
+            employee_override_present=_ctype == "Sales Person",
             cost_snapshot=cost_snapshot,
             cost_result=calc.get("cost_result"),
             event_identity=_fixed_identity,
@@ -3748,23 +3974,26 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     if contributor_source == "Plan Contributors":
         for pc in (getattr(plan, "contributors", None) or []):
             _pc_type = getattr(pc, "contributor_type", "Sales Person") or "Sales Person"
-            # External Sales Partners are sourced exclusively from the Sales
-            # Invoice (invoice_partner), never from Plan Contributors. Skip any
-            # Sales Partner contributor rows (legacy data) so they cannot become
-            # commission beneficiaries here.
-            if _pc_type == "Sales Partner":
-                continue
             # Respect Beneficiary Type: drop contributors of excluded pools.
-            if _pc_type == "Sales Person" and not _allow_internal:
+            if _pc_type == "Sales Partner":
+                if not _allow_external:
+                    continue
+            elif _pc_type == "Sales Person":
+                if not _allow_internal:
+                    continue
+            else:
                 continue
+            _pool = getattr(pc, "pool_code", None) or "INTERNAL_SALES"
+            if _pc_type == "Sales Partner" and _pool == "INTERNAL_SALES":
+                _pool = "EXTERNAL_PARTNER"
             contributors.append(
                 {
-                    "sales_person": getattr(pc, "sales_person", None),
-                    "sales_partner": None,
-                    "contributor_type": "Sales Person",
+                    "sales_person": getattr(pc, "sales_person", None) if _pc_type == "Sales Person" else None,
+                    "sales_partner": getattr(pc, "sales_partner", None) if _pc_type == "Sales Partner" else None,
+                    "contributor_type": _pc_type,
                     "allocated_percentage": flt(getattr(pc, "split_percentage", 100.0)),
                     "commission_rate": flt(getattr(pc, "commission_rate", 0)),
-                    "pool_code": getattr(pc, "pool_code", None) or "INTERNAL_SALES",
+                    "pool_code": _pool,
                     "_from_plan": True,
                 }
             )
@@ -3809,12 +4038,6 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         contributor_source = _snapshot.get("contributor_source") or contributor_source
         if _snapshot.get("contributors") is not None and not _ambiguous_legacy:
             contributors = list(_snapshot.get("contributors") or [])
-        # External Sales Partners are sourced exclusively from invoice_partner,
-        # never from the contributor list: drop any Sales Partner rows (legacy).
-        contributors = [
-            _rep for _rep in contributors
-            if (_rep.get("contributor_type") if isinstance(_rep, dict) else getattr(_rep, "contributor_type", "Sales Person")) != "Sales Partner"
-        ]
         # F-31/F-8: apply the frozen beneficiary-type gating to snapshot
         # contributors as well, so a frozen plan that only allows partners
         # does not generate internal entries (and vice versa).
@@ -3822,6 +4045,8 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         for _rep in contributors:
             _ct = _rep.get("contributor_type") or "Sales Person" if isinstance(_rep, dict) else (getattr(_rep, "contributor_type", "Sales Person") or "Sales Person")
             if _ct == "Sales Person" and not _allow_internal:
+                continue
+            if _ct == "Sales Partner" and not _allow_external:
                 continue
             _filtered.append(_rep)
         contributors = _filtered
@@ -4070,7 +4295,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         _prev_att_item = _calc["prev_att"]
         _after_att_item = _calc["after_att"]
 
-        for rep in contributors:
+        for rep in _merge_contributor_allocations(contributors):
             split_share = (flt(rep.get("allocated_percentage", 0)) or 0) / 100.0
             if split_share <= 0:
                 continue
@@ -4414,7 +4639,7 @@ def _calculate_slab_amount(
             return 0.0
         rate = _rate(applicable) / 100.0
         fixed = _fixed(applicable)
-        return flt(basis_amount * rate + fixed, 2)
+        return flt(basis_amount * rate + fixed, _cp())
 
     # Progressive: marginal rates across attainment bands crossed by this invoice.
     before = flt(prev_attainment_pct or 0.0)
@@ -4432,7 +4657,7 @@ def _calculate_slab_amount(
             applicable = slabs[-1] if after > _from(slabs[-1]) else slabs[0]
         if not applicable:
             return 0.0
-        return flt(basis_amount * (_rate(applicable) / 100.0) + _fixed(applicable), 2)
+        return flt(basis_amount * (_rate(applicable) / 100.0) + _fixed(applicable), _cp())
 
     total_change = after - before
     total = 0.0
@@ -4460,7 +4685,7 @@ def _calculate_slab_amount(
             if _fixed(slab):
                 total += _fixed(slab)
             break
-    return flt(total, 2)
+    return flt(total, _cp())
 
 
 def _selected_slab_rate(slabs, method, attainment_pct):
@@ -4903,6 +5128,8 @@ def _get_return_adjustment_remaining_balances(original_entry):
 
 
 def _allocate_cancellation_excess(original_entry, excess, adjustment_balances):
+    _comm_precision = _cp(getattr(original_entry, "commission_currency", None))
+    _company_precision = _cp(getattr(original_entry, "company_currency", None))
     remaining = {
         "commission": max(0.0, flt(excess.get("commission"))),
         "basis": max(0.0, flt(excess.get("basis"))),
@@ -4914,13 +5141,13 @@ def _allocate_cancellation_excess(original_entry, excess, adjustment_balances):
         allocation = {
             "adjustment": adjustment["name"],
             "commission": flt(
-                min(remaining["commission"], adjustment["commission"]), 2
+                min(remaining["commission"], adjustment["commission"]), _comm_precision
             ),
             "basis": flt(
-                min(remaining["basis"], adjustment["basis"]), 2
+                min(remaining["basis"], adjustment["basis"]), _company_precision
             ),
             "accrued": flt(
-                min(remaining["accrued"], adjustment["accrued"]), 2
+                min(remaining["accrued"], adjustment["accrued"]), _comm_precision
             ),
             "qty": flt(
                 min(remaining["qty"], adjustment["qty"]), 6
@@ -5023,20 +5250,22 @@ def _validate_existing_cancellation_reversal(
     original_entry,
     allocation,
 ):
+    _comm_precision = _cp(getattr(original_entry, "commission_currency", None))
+    _company_precision = _cp(getattr(original_entry, "company_currency", None))
     if (
         existing_doc.reverses_entry != target_adjustment
         or existing_doc.original_entry != original_entry
         or abs(
             flt(existing_doc.earned_commission)
-            - flt(allocation["commission"], 2)
+            - flt(allocation["commission"], _comm_precision)
         ) > _RETURN_MONEY_TOLERANCE
         or abs(
             flt(existing_doc.commission_basis_amount)
-            - flt(allocation["basis"], 2)
+            - flt(allocation["basis"], _company_precision)
         ) > _RETURN_MONEY_TOLERANCE
         or abs(
             flt(existing_doc.accrued_amount)
-            - flt(allocation["accrued"], 2)
+            - flt(allocation["accrued"], _comm_precision)
         ) > _RETURN_MONEY_TOLERANCE
         or abs(
             flt(existing_doc.source_qty)
@@ -5369,8 +5598,8 @@ def handle_return_invoice(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
-                "company_basis_amount": flt(clawback_company_basis, 2),
-                "commission_basis_amount": flt(clawback_basis, 2),
+                "company_basis_amount": flt(clawback_company_basis, _cp(getattr(orig, "company_currency", None))),
+                "commission_basis_amount": flt(clawback_basis, _cp(getattr(orig, "company_currency", None))),
                 "target_net_sales_company_amount": flt(-abs(flt(orig_net or 0)), 6) if orig_net is not None else None,
                 "target_cogs_company_amount": flt(-abs(flt(orig_cogs or 0)), 6) if orig_cogs is not None else None,
                 "target_gross_profit_company_amount": (
@@ -5393,21 +5622,25 @@ def handle_return_invoice(doc, method=None):
                 "earned_delta": flt(clawback_commission, 6),
                 "sales_invoice": doc.name,
                 "exchange_rate": orig.conversion_rate_snapshot,
-                "earned_commission": flt(clawback_commission, 2),
-                "collection_eligible_amount": flt(clawback_commission, 2),
-                "payable_amount": flt(clawback_commission, 2),
-                "accrued_amount": flt(clawback_accrued, 2),
+                "earned_commission": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "collection_eligible_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "payable_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "accrued_amount": flt(clawback_accrued, _cp(getattr(orig, "commission_currency", None))),
                 "paid_amount": 0,
                 "settled_amount": 0,
-                "outstanding_amount": flt(clawback_commission, 2),
+                "outstanding_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
                 "status": "Reversed",
                 "remarks": f"Clawback for return {doc.name} against {original_name}",
             }
         )
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             entry.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         entry.submit()
 
     for orig in original_entries:
@@ -5608,8 +5841,8 @@ def handle_return_invoice(doc, method=None):
                 "original_entry": orig.name,
                 "item_code": orig.item_code,
                 "commission_basis": orig.commission_basis,
-                "company_basis_amount": flt(clawback_company_basis, 2),
-                "commission_basis_amount": flt(clawback_basis, 2),
+                "company_basis_amount": flt(clawback_company_basis, _cp(getattr(orig, "company_currency", None))),
+                "commission_basis_amount": flt(clawback_basis, _cp(getattr(orig, "company_currency", None))),
                 "target_net_sales_company_amount": flt(-abs(returned_net_sales), 6),
                 "target_cogs_company_amount": (
                     flt(-abs(flt(returned_cogs)), 6) if returned_cogs is not None else None
@@ -5628,21 +5861,25 @@ def handle_return_invoice(doc, method=None):
                 "earned_delta": flt(clawback_commission, 6),
                 "sales_invoice": doc.name,
                 "exchange_rate": orig.conversion_rate_snapshot,
-                "earned_commission": flt(clawback_commission, 2),
-                "collection_eligible_amount": flt(clawback_commission, 2),
-                "payable_amount": flt(clawback_commission, 2),
-                "accrued_amount": flt(clawback_accrued, 2),
+                "earned_commission": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "collection_eligible_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "payable_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
+                "accrued_amount": flt(clawback_accrued, _cp(getattr(orig, "commission_currency", None))),
                 "paid_amount": 0,
                 "settled_amount": 0,
-                "outstanding_amount": flt(clawback_commission, 2),
+                "outstanding_amount": flt(clawback_commission, _cp(getattr(orig, "commission_currency", None))),
                 "status": "Reversed" if ratio >= 0.999 else "Adjusted",
                 "remarks": f"Clawback for return {doc.name} against {original_name}",
             }
         )
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             entry.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         entry.submit()
 def reverse_commission_entries(doc, method=None):
     """Triggered on Sales Invoice cancellation: full clawback of all entries."""
@@ -5818,10 +6055,14 @@ def reverse_commission_entries(doc, method=None):
         clawback.remarks = f"Clawback due to cancellation of {doc.name}"
         clawback.reverses_entry = original.name
         clawback.original_entry = original.original_entry or original.name
+        _previous_generation = getattr(frappe.flags, "in_commission_generation", False)
+        frappe.flags.in_commission_generation = True
         try:
             clawback.insert(ignore_permissions=True)
         except frappe.DuplicateEntryError:
             continue
+        finally:
+            frappe.flags.in_commission_generation = _previous_generation
         clawback.submit()
 
         # Mark the original entry as reversed so it is excluded from settlement
@@ -6143,13 +6384,13 @@ def reconcile_return_cancellation(doc, method=None):
             comp.sales_invoice = doc.name
             comp.return_invoice = doc.name
             comp.posting_date = doc.posting_date
-            comp.earned_commission = flt(alloc["commission"], 2)
-            comp.commission_basis_amount = flt(alloc["basis"], 2)
+            comp.earned_commission = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
+            comp.commission_basis_amount = flt(alloc["basis"], _cp(getattr(original, "company_currency", None)))
             comp.earned_delta = flt(alloc["commission"], 6)
-            comp.accrued_amount = flt(alloc["accrued"], 2)
-            comp.collection_eligible_amount = flt(alloc["commission"], 2)
-            comp.payable_amount = flt(alloc["commission"], 2)
-            comp.outstanding_amount = flt(alloc["commission"], 2)
+            comp.accrued_amount = flt(alloc["accrued"], _cp(getattr(original, "commission_currency", None)))
+            comp.collection_eligible_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
+            comp.payable_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
+            comp.outstanding_amount = flt(alloc["commission"], _cp(getattr(original, "commission_currency", None)))
             comp.source_qty = flt(alloc["qty"], 6)
             # Negate target-independent snapshots proportionally.
             adj_net = getattr(adj_doc, "target_net_sales_company_amount", None)

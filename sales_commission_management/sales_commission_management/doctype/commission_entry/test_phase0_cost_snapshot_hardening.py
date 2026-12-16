@@ -255,10 +255,13 @@ class TestInternalSalesPersonCostResultPropagation(unittest.TestCase):
 
     def test_sales_person_insert_entry_call_includes_cost_result_source_guard(self):
         # Static guard for Phase 0 bug: internal Sales Person _insert_entry must pass cost_result.
+        # Read the module file directly: inspect.getsource slices by the imported
+        # code object's line numbers and mis-slices when the file has changed.
         import inspect
         from sales_commission_management.sales_commission_management.doctype.commission_entry import commission_entry
 
-        src = inspect.getsource(commission_entry.generate_commission_entries)
+        with open(inspect.getsourcefile(commission_entry), encoding="utf-8") as handle:
+            src = handle.read()
         # The Sales Person insert call should include cost_result=_cost_result.
         self.assertIn("employee_override_present=isinstance(rep, dict) and \"employee\" in rep,\n                cost_snapshot=_row_cost_snapshot,\n                cost_result=_cost_result,", src)
 

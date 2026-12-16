@@ -1,7 +1,198 @@
 ﻿## 2026-12-15
 
+### Fix: fresh-install migration queried a nonexistent legacy Commission Settings table
+- `migrate_commission_settings_legacy_data.ensure()` now records whether the legacy table existed before flipping `issingle`, and only verifies leftover rows when it did. A fresh site (Single DocType, values in `tabSingles`) completes instead of raising `(1146, "Table '...tabCommission Settings' doesn't exist")` during app installation; table-backed sites still migrate, verify and remove their rows.
+- Tests: new `tests/test_commission_settings_migration.py` 3 OK (fresh site without the table; table-backed migration with mappings and row removal; repeated run stable). The module is added to the CI matrix.
+- The previous v15/v16 CI run reached app installation for both frameworks - the Python matrix fix worked - and failed only here.
+
+## 2026-12-16
+
+### Review round 8: slab/cancellation precision and the reopen API
+- Slab calculation (single, progressive, fallback) and cancellation allocation now round with the site precision instead of a fixed 2 decimals; the replay validation compares at the same precision.
+- The static precision guard is AST-based: any `flt(..., 2)` in the engine fails except the attainment percentage, regardless of expression shape.
+- Period reopen: the reason is normalized, the audit fields are asserted after reload, and an API-level test proves POST reopens while GET is rejected with the period unchanged.
+- Evidence (manaa-soft bench): commission_entry 22 + 17 OK; period governance 5 + 6 OK.
+
+## 2026-12-16
+
+### Period reopen: Desk action and operation tests
+- New whitelisted `reopen_commission_period(docname, reason)` (POST) with an explicit role allowlist (System, Commission or Accounts Manager) and a mandatory reason; a "Reopen Period" button on closed Commission Periods prompts for it.
+- The operation itself is now tested against the database: audit fields recorded, the transient flag cleared after success and after a failed save, the whitelisted route reopens, and an unauthorized role is rejected. 4 integration tests plus 6 unit tests OK.
+- The Desk button itself has no automated UI test.
+
+## 2026-12-16
+
+### Monetary precision policy documented and applied
+- Decision recorded in `docs/monetary-precision.md`: the app follows one site-wide accounting precision, matching the ERPNext General Ledger. `currency_precision(currency)` resolves it; the currency argument is contextual only, so USD, JPY and KWD share the site precision by design.
+- The remaining fixed two-decimal roundings in the return and cancellation paths now use the resolver too: basis fields (company currency) and the cancellation accrued amount (commission currency).
+- Tests: commission_entry policy/authority class 13 OK (resolver identical across USD/JPY/KWD at site precisions 0, 2 and 3; no fixed two-decimal rounding left on monetary fields); target independent snapshots 8 OK; commission settlement 9 OK.
+
+## 2026-12-16
+
+### Review round 7: period reopen operation, trusted creation, reversal precision
+- Leaving a closed Commission Period now requires the `reopen_period()` operation itself: it sets a transient server flag and records user, timestamp and reason, and a direct status edit is rejected even with a reason. Tests: 6 OK.
+- Engine-created Commission Entries are marked with a transient `in_commission_generation` flag set around every internal insert (initial entry, DN/SI return clawbacks, cancellation clawback). Without it, a new non-adjustment entry is rejected regardless of source references; Manual Adjustment keeps its settings + role path. Commission Entry authority tests: 11 OK.
+- Return and cancellation amounts round with the originating entry's commission-currency precision instead of fixed 2 decimals (19 fields across the three return paths and the cancellation allocation).
+- CI now runs the period-governance and role-policy modules.
+- Evidence (manaa-soft bench): period governance 6 OK; commission_entry 22 + 11 OK; target independent snapshots 8 OK; commission_settlement 9 OK.
+- Still pending: v7 KPI attribution (feature) and report-scale pagination.
+
+## 2026-12-16
+
+### Review round 6: period close, role policy, settings permissions, precision
+- A closed Commission Period is now immutable: changing company, period type, boundaries or fiscal year - or leaving Closed - requires the explicit reopen with a reason (user and timestamp are recorded by reopen_period).
+- The privileged-role policy is centralized in `utils.PRIVILEGED_COMMISSION_ROLES` / `is_commission_privileged` and now includes Commission Manager; the API scope resolver, payout status, accrual batch and settlement eligibility all use it.
+- Commission Settings: Accounts User loses create/write, so system-wide financial controls stay with System/Commission/Accounts Managers.
+- Monetary rounding follows currency precision: `earned_commission` uses `_cp(commission_currency)`, and settlement totals use `_cp(currency)` resolved before rounding instead of a fixed 2 decimals.
+- Tests/evidence (manaa-soft bench): period governance 5 OK; role policy 5 OK; commission_entry 22 + 10 OK; commission_settlement 9 OK; commission API 6 OK.
+- Not changed: report-scale pagination and a smoke suite across all 29 reports remain design/follow-up work.
+
+## 2026-12-16
+
+### License changed to GPL-3.0
+- license.txt now carries the GNU GPL v3 text with the Manaa-Soft copyright notice, and the README points at it. `pyproject.toml` uses the PEP 639 form: `license = "GPL-3.0-only"` (SPDX expression) plus `license-files = ["license.txt"]`, with setuptools >= 77 in the build requirements. Historical audit documents keep their point-in-time statement.
+
+## 2026-12-16
+
+### Review round 5: financial-control findings
+- Commission Entry is treated as an append-only ledger: no role has cancel or delete, Accounts roles are read-only, and the controller enforces entry authority on creation. A new entry needs source identity (source doctype/name, event key, plan, beneficiary type) with the source, plan and plan version existing, or an approved Manual Adjustment (Allow Manual Adjustments plus a commission manager role). Direct cancel and delete are refused; corrections stay compensating entries.
+- Commission Settlement validation enforces one beneficiary identity (type and beneficiary) across every entry, checks the employee/supplier mapping, and requires one commission currency: it is taken from the first entry when blank and any mismatching entry is rejected before totals are summed.
+- Commission Plan gains the `commission_currency` field, mandatory when the policy is Fixed Currency, so Fixed Currency no longer silently falls back to company currency; the field is already part of the frozen plan header.
+- Tests/evidence (manaa-soft bench): commission_entry 22 + 10 OK; commission_plan 47 OK; commission_settlement 9 OK; settlement fx repair 9 OK; dn_per_item 26 OK.
+
+## 2026-12-16
+
+### Review round 4: legacy DN partner rate and executable hook test
+- The legacy Delivery Note contributor loop now mirrors the legacy Sales Invoice partner branch: a Sales Partner earns basis x its frozen partner rate x split (fixed amount, FX conversion and floor/cap preserved), while Sales Person contributors keep the rule-based pool split. v7 pool distribution is unchanged.
+- The target-progress hook integration test now creates the fixtures a fresh site lacks (company with a chart of accounts when none exists, covering fiscal year, sales-person hierarchy, UOM/item group/item, customer group/customer, price lists and a draft source invoice) instead of skipping. It executed on the VMS site: 1 OK.
+- Tests/evidence (manaa-soft bench): test_dn_per_item 26 OK, including the new regression where partner 5% versus rule 10% on basis 1000 yields 50 (previously 100).
+- Added a database-backed test of the legacy table-backed migration: a session-scoped temporary table under the legacy name runs the migration's real SQL, asserting the legacy parent and child rows are removed and the mapping is merged into the Single. Verified on SQLite (ci-fresh) and MariaDB (manaa-soft).
+
+## 2026-12-16
+
+### CI: install the payments app
+- ERPNext's test bootstrap links `Payment Gateway`, which lives in the `payments` app; a fresh CI site without it failed `test_commission_plan` setUpClass with `DocType Payment Gateway not found` on both framework versions. The workflow now gets and installs `payments` from the matching branch.
+- With the earlier bootstrap fixes, v15 now passes the HRMS adapter, payroll payment, salary allocation, recovery, supplier payment, plan versioning, settings migration, item attribution, target progress v7/hook, DN per item and period reconciliation before this point.
+
+## 2026-12-16
+
+### CI follow-up: doc-event arity and Fiscal Year bootstrap
+- `process_supplier_payment_entry` accepts the optional `method` argument that Frappe passes to doc-event handlers (v15 raised `TypeError: takes 1 positional argument but 2 were given` on Payment Entry submit).
+- `before_tests` ensures a Fiscal Year covers today: ERPNext's own test bootstrap creates stock documents dated today and failed with `FiscalYearError` on a fresh v16 site.
+- Evidence (VMS fresh site): payout.test_supplier_payment 36 OK (1 skipped); the commission-plan setUpClass no longer raises FiscalYearError (it now stops at an HRMS island check that only fails because this local site has no built frontend assets - CI builds them).
+
+## 2026-12-16
+
+### CI follow-up: leaf Customer Group and freeze-test clock
+- The supplier payment fixture now selects or creates a non-group Customer Group: a fresh site has only the group root, which Customer rejects.
+- The freeze-reuse unit test patches `nowdate`, which the effective-version lookup calls.
+- Tests/evidence (manaa-soft bench): plan_versioning 64 OK; supplier_payment 36 OK; item_attribution 115 OK; dn_per_item 25 OK.
+
+## 2026-12-16
+
+### Review round 3: contributor pooling, freeze reuse, preflight hardening
+- Frozen Plan Contributors keep the partner identity in the legacy invoice snapshot, including the contributor's commission rate.
+- The Delivery Note contributor loop defines the Quantity-target flag before use; a zero-commission partner row previously raised `NameError`.
+- Contributor rows are merged by (beneficiary type, beneficiary, pool) before insertion in the v7, DN and legacy loops: duplicate rows for one beneficiary no longer lose their share to the shared entry identity, and partner rates are split-weighted.
+- External-partner deduplication only counts contributors whose plan allows Sales Partner beneficiaries, so a disallowed contributor cannot suppress the external pool.
+- Plan Version reuse is decided by the version effective at the requested date instead of the highest version number; the preflight requires a non-empty configuration, validates today's effective version as well as the cutover one, and treats a plan as postdating the cutover from its creation date, not its first version date.
+- The fiscal-year test helper leaves a covering year with an empty companies table global instead of restricting it to the test company.
+- `docs/semgrep-dispositions.md` corrected: `PlanVersionValidationError` can carry raw driver text.
+- Evidence: all changed modules compile; bench validation of this batch follows the full-suite run on the VMS.
+
+## 2026-12-16
+
+### Fresh-site fixtures: Fiscal Years and Sales Person hierarchy
+- `test_supplier_payment` now ensures a Fiscal Year covers its 2025-06-15 invoice date (date-coverage match, company linked, created only when absent) instead of silently skipping missing years. A rollback probe reproduced the exact `FiscalYearError` by removing the covering year.
+- It also ensures a group Sales Person root, the `Nos` UOM and the root item group exist. On a fresh site the first test-created Sales Person became a non-group root and the next test could not parent under it (`must be a group node`).
+- The Phase 0 static source guard reads the module file directly instead of `inspect.getsource` of the imported function, whose line numbers no longer match after edits.
+- A fresh site also lacks `Party Type` masters, so GL entries for a valid Customer raised "Customer is not a valid Party Type"; the `before_tests` bootstrap now ensures Customer/Supplier/Employee party types.
+- Evidence: rollback probes for the Fiscal Year cause and the Company chart; after the fixes `payout.test_supplier_payment` passes on the VMS fresh site (36 OK, 1 skipped). A full-suite rerun on the exact review checkout follows.
+
+## 2026-12-16
+
+### CI on fresh v15/v16 sites: Warehouse Type master missing
+- Both framework jobs now initialize and install the app (the migration fix worked), then fail in `payout.test_supplier_payment`: creating a Company fixture triggers ERPNext's default warehouse creation, which links `Warehouse Type: Transit`, absent on a fresh site. The app's `before_tests` hook now ensures it once per test run, so Company-creating tests are self-sufficient instead of depending on production masters.
+- The same hook aliases `frappe.tests.IntegrationTestCase`/`UnitTestCase` to `FrappeTestCase` on Frappe v15, where those v16+ names do not exist and several test modules import them directly.
+- Evidence: the failing module passes on manaa-soft; the fix is exercised by the next CI run on both framework versions.
+
+## 2026-12-15
+
+### CI matrix: supported Python versions
+- Frappe v15 requires Python >=3.11,<3.15 (matrix had 3.10) and Frappe v16 requires >=3.14,<3.15 (matrix had 3.11); the workflow now pairs version-15 with 3.11 and version-16 with 3.14. The hook-level insertion test was added to the CI module list (it skips cleanly when the site lacks its fixtures).
+- The failed run is not app evidence: both jobs stopped during bench initialization, before ERPNext/HRMS or the app were installed.
+
+## 2026-12-15
+
+### Final review-position follow-up: deterministic hook selection + partner policy
+- The hook test now selects its site references deterministically (`order_by name asc`) and skips explicitly when they are absent; a dedicated fixture remains a test-quality follow-up, not a production defect.
+- `docs/partner-contributor-compensation-policy.md` records the four-part policy: the v7 pool model is authoritative, legacy behavior is frozen, historical entries are never recalculated with the new model, and v7 cannot pay the same partner twice.
+- Evidence (manaa-soft bench): test_target_progress_hook 1 OK.
+
+## 2026-12-15
+
+### Full-suite discovery run: 688 tests green
+- The complete app suite under normal discovery on the manaa-soft bench (v17 develop): 3 unit + 323 integration + 362 unspecified-category tests, all OK.
+- Two failures from the first discovery run were investigated, not waved away: one was a source-inspection test reading commission_entry.py while the checkout was being edited mid-run (passes alone and after a stable re-run), the other was two test modules leaking a monkeypatched `_target_config_hash` into later modules (fixed with module-scoped patchers).
+- This is v17 develop only; the v15/v16 matrix remains pending.
+
+## 2026-12-15
+
+### Review follow-up round 2: attribution external branch, partner dedup, preflight edge cases
+- `_execute_frozen_component` no longer treats every Sales-Partner plan component as the external partner pool: the external branch requires the reserved EXTERNAL_PARTNER stack group, so plan components whose header is Sales Partner still reach their contributors.
+- `resolve_item_components` deduplicates the invoice-level external partner component against Sales Partner plan contributors: the same partner is paid once and the contributor entry wins, matching the Delivery Note and legacy behavior.
+- The preflight no longer false-fails for plans created after the cutover or expired before it, and never freezes at a future cutover: it freezes at today, so a later plan save supersedes it through version_no. Failure reports carry only the exception class (traceback goes to the log), and `refreeze_commission_plan_versions` accepts an explicit `effective_from` for the documented remediation.
+- Legacy invoice attribution keeps Sales Partner plan contributors, and the DN context normalizes a partner row's default INTERNAL_SALES pool to EXTERNAL_PARTNER.
+- Decision on the compensation-model difference: v7 pool distribution (`item_commission * split share`) is authoritative for new processing; the legacy partner-rate branch is frozen behavior for pre-cutover documents and is intentionally unchanged.
+- The hook test skips cleanly on a site without the required fixtures.
+- Tests/evidence (manaa-soft bench): item_attribution 111 OK; plan_versioning 62 OK; dn_per_item 24 OK; target_progress_hook 1 OK.
+
+## 2026-12-15
+
+### P1 follow-up: migration semantics, compatibility and semgrep dispositions
+- `ensure_active_plan_versions` no longer backdates today's live plan configuration to a historical cutover: when a plan has no current-schema version effective at a cutover earlier than today, it is reported as failed for manual review instead of frozen. Repeated runs are idempotent (freeze once, then report ready).
+- The Delivery Note compatibility test now also makes the same Sales Partner the invoice-level external partner and proves the external pass does not duplicate the contributor entry (exactly two entries: Sales Person 60%, Sales Partner 40%).
+- The hook-level insertion test sets `earning_event = On Payment` explicitly on the plan (Matched target), and lives in a `test_*.py` module for normal discovery.
+- Semgrep dispositions for the five pre-existing findings are recorded in `docs/semgrep-dispositions.md`: the two SQL findings are trusted identifiers (one is a literal ternary), the three exception-format findings are accepted with a sanitized-message follow-up.
+- Tests/evidence (manaa-soft bench): plan_versioning 59 OK; dn_per_item 24 OK; target_progress_hook 1 OK.
+
+## 2026-12-15
+
+### Target progress hook-level insertion test (real DB) + exchange-rate date fix
+- New `IntegrationTestCase` runs the actual `create_invoice_target_progress_events` hook with the real `insert_progress_event`, real plan/target loading and real credit calculation, against a real Sales Invoice reference (only the invoice-side snapshot/attribution/rule boundaries are mocked; the transaction is rolled back).
+- It found a real replay bug: `exchange_rate_date` was persisted as a Date but rebuilt from the raw posting-date string, so a second hook run for the same invoice raised an integrity conflict. The credit result now normalizes it with `getdate`; both the invoice and collection payload builders inherit the fix.
+- Evidence (manaa-soft bench): test_target_progress_hook 1 OK (first insert, replay payload equality, idempotent replay, no Commission Entry created); test_target_progress_v7 28 OK.
+
+## 2026-12-15
+
+### P1: Plan Version upgrade preflight
+- `freeze_commission_plan_version(plan, effective_from=None)` now accepts an explicit boundary and does not reuse a latest version that starts after it. `ensure_active_plan_versions(cutover)` audits every enabled plan, freezes missing or stale-schema versions with `effective_from = cutover`, re-validates the result, and raises one full report if any plan cannot be made v7-ready.
+- New patch `preflight_commission_plan_versions` runs after `set_commission_snapshot_required_from`: a successful migrate now implies every active plan has a usable current-schema version at the cutover, instead of merely applying the schema.
+- Tests/evidence (manaa-soft bench): test_plan_versioning 57 OK (explicit boundary; later version superseded; freeze missing at cutover; reuse ready; refreeze stale schema; abort on unfreezable; cutover required). Rollback-only real-site probe: cutover 2026-12-14, enabled plans Tialas F1 and Cadiar F1 ready, 0 frozen, 0 failed. The patch itself has not been applied by migrate yet.
+
+## 2026-12-15
+
+### P1: currency-safe debit for historical payroll JE rows
+- The current and historical Journal Entry disbursement loops now share `_summarize_payroll_je_disbursement`, which resolves each payable row with `_resolve_je_payable_debit` (base debit first; account-currency fallback only when the account currency equals company currency) and returns aggregate plus per-employee totals. The historical loop previously read raw `debit`, so a same-currency fallback row could be undercounted and inflate the next incremental payout.
+- Tests/evidence (manaa-soft bench): payout.test_payroll_payment 29 OK (base debit, same-currency fallback, foreign-currency rejection, wrong account, aggregate and per-employee).
+
+## 2026-12-15
+
+### P1: Sales Partner Plan Contributors in v7
+- `_freeze_contributors` now keeps both contributor identities (`sales_person`/`sales_partner`), the contributor type and the split; snapshot validation requires the identity that matches the type instead of always requiring a Sales Person. Plan contributor rows of type Sales Partner are no longer silently dropped from the v7 invoice, frozen-component or Delivery Note paths, and each contributor earns its split share as its own beneficiary type (Sales Person or Sales Partner), gated by the plan's Beneficiary Type. A partner contributor defaults to the EXTERNAL_PARTNER pool when the child-table default INTERNAL_SALES was not deliberately changed.
+- Tests/evidence (manaa-soft bench): test_item_attribution 108 OK (mixed contributors frozen with 60/40 splits; executor creates SP 60 + Partner 40 entries; beneficiary gating both ways); test_dn_per_item 24 OK (legacy DN path earns both contributors); regressions commission_entry 22, commission_plan 46.
+
+## 2026-12-15
+
+### Target qualification lifecycle test: credit replay + return reversal
+- Continued the matched-basis lifecycle after 0f60e55: one Matched target now runs through the real payload builder with a real All Items rule for credit, deterministic replay, and linked-return reversal (the original credit event is read from the ledger).
+- Asserted: the qualified credit keeps its `target_config_hash` (basis included), replay produces the same `event_key` (idempotent identity), and the return produces a `Return Reversal` with `is_reversal=1`, `reverses_event` pointing at the original event, a negated credit (-100) and the same config hash.
+- Tests/evidence (manaa-soft bench): test_target_progress_v7 28 OK.
+
+## 2026-12-15
+
 ### Target qualification basis: positive real-rule test + resolver docstring
-- Added a positive Matched test using a real All Items rule on a live plan (no `_match_rule`/resolver mock) and asserting the target event is created although no Commission Entry exists for the invoice - the On Payment timing case.
+- Added a positive Matched test using a real All Items rule on a live plan (no `_match_rule`/resolver mock) and asserting the matched target reaches event collection although no Commission Entry exists for the invoice - the On Payment timing case. The collector itself is mocked in this test; real event insertion is covered separately.
 - `_resolve_eligible_commission_rule` docstring now states that the v7 executor deliberately does not use it (it executes the frozen Plan Version component rather than re-resolving against the live plan).
 - Tests/evidence (manaa-soft bench): test_target_progress_v7 26 OK. Remaining: v7 KPI attribution, full-month parity, target succession, remote CI.
 

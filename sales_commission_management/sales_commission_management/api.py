@@ -58,9 +58,11 @@ def _resolve_sales_person_scope(sales_person):
     Privileged roles may query any (or all) Sales Persons. Other users are
     restricted to their linked Sales Person. Returns (scoped_sales_person, allowed).
     """
-    privileged = {"System Manager", "Accounts Manager", "Sales Manager"}
-    user_roles = set(frappe.get_roles(frappe.session.user))
-    if privileged & user_roles:
+    from sales_commission_management.sales_commission_management.utils import (
+        is_commission_privileged,
+    )
+
+    if is_commission_privileged():
         return sales_person, True
 
     # Resolve the session user to its User record name, since User autoname may

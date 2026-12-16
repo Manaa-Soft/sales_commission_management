@@ -660,17 +660,12 @@ reconcile_commission_entries = reconcile_commission_entry_payout_projections
 
 
 
-# ---------------------------------------------------------------------------
-# Privileged roles that may read any settlement's payout status.
-# ---------------------------------------------------------------------------
-_PRIVILEGED_ROLES = {"System Manager", "Accounts Manager", "Sales Manager"}
-
-
 def _is_privileged_user():
-    try:
-        return bool(set(frappe.get_roles(frappe.session.user)) & _PRIVILEGED_ROLES)
-    except Exception:
-        return False
+    from sales_commission_management.sales_commission_management.utils import (
+        is_commission_privileged,
+    )
+
+    return is_commission_privileged()
 
 
 def _enforce_settlement_read_access(sett_name, sett_doc):

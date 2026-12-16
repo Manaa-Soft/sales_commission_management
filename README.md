@@ -138,4 +138,4 @@ See `docs/` for developer documentation:
 
 ## License
 
-MIT — see `license.txt`.
+GPL-3.0 — see `license.txt`.

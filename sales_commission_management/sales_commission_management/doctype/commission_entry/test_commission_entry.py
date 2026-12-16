@@ -1,3 +1,6 @@
+import unittest
+from types import SimpleNamespace
+
 from frappe.tests import IntegrationTestCase
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
@@ -433,4 +436,288 @@ class TestCommissionEngine(IntegrationTestCase):
         ) as mock_get_all:
             self.assertIsNone(_resolve_posted_cost(item, "Test Co", "USD"))
             mock_get_all.assert_not_called()
+
+
+class TestCommissionCurrencyResolution(unittest.TestCase):
+    """Fixed Currency must resolve the plan's currency, not company currency."""
+
+    def _resolve(self, policy, plan_currency=None, company_currency="YER", txn_currency="YER", exchange_rate=1.0):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        plan = SimpleNamespace(
+            commission_currency_policy=policy, commission_currency=plan_currency
+        )
+        doc = SimpleNamespace(currency=txn_currency, posting_date="2026-01-01")
+        with patch("erpnext.setup.utils.get_exchange_rate", return_value=0.5):
+            return ce._resolve_commission_currency(
+                plan, doc, company_currency, txn_currency, exchange_rate
+            )
+
+    def test_company_currency_policy(self):
+        self.assertEqual(self._resolve("Company Currency"), ("YER", 1.0))
+
+    def test_transaction_currency_policy(self):
+        self.assertEqual(
+            self._resolve("Transaction Currency", txn_currency="USD", exchange_rate=2.5),
+            ("USD", 2.5),
+        )
+
+    def test_fixed_currency_policy_uses_plan_currency_and_real_rate(self):
+        self.assertEqual(
+            self._resolve("Fixed Currency", plan_currency="USD"),
+            ("USD", 0.5),
+        )
+
+    def test_fixed_currency_without_plan_currency_falls_back(self):
+        # Legacy rows may predate the plan field; the fallback is explicit.
+        self.assertEqual(
+            self._resolve("Fixed Currency", plan_currency=None), ("YER", 1.0)
+        )
+
+
+class TestCommissionEntryAuthority(unittest.TestCase):
+    """The earning ledger only accepts trusted sources or approved adjustments."""
+
+    def _entry(self, **fields):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            CommissionEntry,
+        )
+
+        entry = CommissionEntry.__new__(CommissionEntry)
+        for key, value in fields.items():
+            setattr(entry, key, value)
+        return entry
+
+    def _validate(self, entry, generation=True):
+        import frappe
+        from unittest.mock import patch
+
+        flags = frappe._dict(
+            in_test=True,
+            enforce_commission_entry_authority=True,
+            in_commission_generation=generation,
+        )
+        with patch.object(frappe, "flags", flags):
+            entry._validate_entry_authority()
+
+    def test_missing_source_identity_is_rejected(self):
+        import frappe
+
+        entry = self._entry(event_type="Invoice Earned", source_doctype="Sales Invoice")
+        with self.assertRaises(frappe.ValidationError):
+            self._validate(entry)
+
+    def test_real_source_reference_is_accepted(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(
+            event_type="Invoice Earned",
+            source_doctype="Sales Invoice",
+            source_name="SI-1",
+            event_key="KEY-1",
+            plan="CP-1",
+            beneficiary_type="Sales Person",
+        )
+        with patch.object(frappe.db, "exists", return_value=True):
+            self._validate(entry)
+
+    def test_source_reference_without_generation_flag_is_rejected(self):
+        # A valid-looking source is not proof the engine generated the entry.
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(
+            event_type="Invoice Earned",
+            source_doctype="Sales Invoice",
+            source_name="SI-1",
+            event_key="KEY-1",
+            plan="CP-1",
+            beneficiary_type="Sales Person",
+        )
+        with patch.object(frappe.db, "exists", return_value=True):
+            with self.assertRaises(frappe.ValidationError):
+                self._validate(entry, generation=False)
+
+    def test_manual_adjustment_requires_setting(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(event_type="Manual Adjustment")
+        with patch.object(frappe, "get_single", return_value=SimpleNamespace(allow_manual_adjustments=0)):
+            with self.assertRaises(frappe.ValidationError):
+                self._validate(entry)
+
+    def test_manual_adjustment_requires_manager_role(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(event_type="Manual Adjustment")
+        with patch.object(frappe, "get_single", return_value=SimpleNamespace(allow_manual_adjustments=1)), \
+             patch.object(frappe, "get_roles", return_value=["Sales Person"]):
+            with self.assertRaises(frappe.PermissionError):
+                self._validate(entry)
+
+    def test_manual_adjustment_allowed_for_commission_manager(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(event_type="Manual Adjustment")
+        with patch.object(frappe, "get_single", return_value=SimpleNamespace(allow_manual_adjustments=1)), \
+             patch.object(frappe, "get_roles", return_value=["Commission Manager"]):
+            self._validate(entry)
+
+    def test_direct_cancel_and_delete_are_blocked(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry()
+        with patch.object(frappe, "flags", frappe._dict(in_test=False)):
+            with self.assertRaises(frappe.ValidationError):
+                entry.on_cancel()
+            with self.assertRaises(frappe.ValidationError):
+                entry.on_trash()
+
+
+class TestMonetaryRoundingPolicy(unittest.TestCase):
+    """One documented accounting precision, applied to every monetary field."""
+
+    def test_resolver_is_site_wide_for_every_currency(self):
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.utils import (
+            currency_precision,
+        )
+
+        module = "sales_commission_management.sales_commission_management.utils"
+        for precision in (0, 2, 3):
+            def get_default(key, _p=precision):
+                return _p if key == "currency_precision" else "#,###.##"
+
+            with patch(module + ".frappe.db.get_default", side_effect=get_default):
+                for currency in ("USD", "JPY", "KWD"):
+                    self.assertEqual(currency_precision(currency), precision, currency)
+
+    def test_no_fixed_two_decimal_rounding_on_monetary_fields(self):
+        import ast
+        import inspect
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry,
+        )
+
+        with open(inspect.getsourcefile(commission_entry), encoding="utf-8") as handle:
+            src = handle.read()
+        offenders = []
+        for node in ast.walk(ast.parse(src)):
+            if not isinstance(node, ast.Call):
+                continue
+            if getattr(node.func, "id", None) != "flt" or len(node.args) < 2:
+                continue
+            precision = node.args[1]
+            if isinstance(precision, ast.Constant) and precision.value == 2:
+                offenders.append(ast.get_source_segment(src, node))
+        # Attainment percentage is not money; any other 2-decimal rounding is
+        # a precision regression regardless of how the expression is written.
+        self.assertEqual(offenders, ["flt(pct, 2)"])
+
+
+class TestSlabAndCancellationPrecision(unittest.TestCase):
+    """Behavioral precision checks at site precisions 0, 2 and 3."""
+
+    PRECISIONS = (0, 2, 3)
+
+    def _slabs(self):
+        return [
+            SimpleNamespace(from_amount=0, to_amount=100, rate_percentage=10, fixed_bonus=0),
+            SimpleNamespace(from_amount=100, to_amount=None, rate_percentage=20, fixed_bonus=0),
+        ]
+
+    def _with_precision(self, precision):
+        from unittest.mock import patch
+
+        module = (
+            "sales_commission_management.sales_commission_management."
+            "doctype.commission_entry.commission_entry"
+        )
+        return patch(module + "._cp", return_value=precision)
+
+    def test_single_slab_rounds_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        basis = 123.4567
+        for precision in self.PRECISIONS:
+            with self._with_precision(precision):
+                amount = ce._calculate_slab_amount(
+                    basis, self._slabs(), method="Single", attainment_pct=50
+                )
+            self.assertEqual(amount, ce.flt(basis * 0.10, precision))
+
+    def test_progressive_slabs_round_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        basis = 123.4567
+        expected = basis * (100 / 150) * 0.10 + basis * (50 / 150) * 0.20
+        for precision in self.PRECISIONS:
+            with self._with_precision(precision):
+                amount = ce._calculate_slab_amount(
+                    basis,
+                    self._slabs(),
+                    method="Progressive",
+                    attainment_pct=150,
+                    prev_attainment_pct=0,
+                )
+            self.assertEqual(amount, ce.flt(expected, precision))
+
+    def test_progressive_fallback_rounds_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        basis = 123.4567
+        for precision in self.PRECISIONS:
+            with self._with_precision(precision):
+                amount = ce._calculate_slab_amount(
+                    basis,
+                    self._slabs(),
+                    method="Progressive",
+                    attainment_pct=50,
+                    prev_attainment_pct=50,
+                )
+            self.assertEqual(amount, ce.flt(basis * 0.10, precision))
+
+    def test_cancellation_allocation_rounds_at_site_precision(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        original = SimpleNamespace(commission_currency="USD", company_currency="USD")
+        # Exact at each precision: with a fixed 2 decimals the 3-decimal case
+        # leaves a remainder and the allocation fails closed.
+        for precision, amount in ((0, 1.0), (2, 1.23), (3, 1.234)):
+            excess = {
+                "commission": amount, "basis": amount, "accrued": amount, "qty": 1,
+            }
+            adjustments = [
+                {
+                    "name": "ADJ-1", "commission": amount, "basis": amount,
+                    "accrued": amount, "qty": 1,
+                }
+            ]
+            with self._with_precision(precision):
+                allocated = ce._allocate_cancellation_excess(
+                    original, excess, adjustments
+                )
+            self.assertEqual(allocated[0]["commission"], amount, precision)
+            self.assertEqual(allocated[0]["basis"], amount, precision)
+            self.assertEqual(allocated[0]["accrued"], amount, precision)
 

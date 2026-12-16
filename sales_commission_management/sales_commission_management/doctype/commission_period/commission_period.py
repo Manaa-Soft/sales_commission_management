@@ -217,11 +217,67 @@ def _ensure_dn_items_linked(dn_doc):
         )
 
 
+PERIOD_REOPEN_ROLES = ("System Manager", "Commission Manager", "Accounts Manager")
+
+
+@frappe.whitelist(methods=["POST"])
+def reopen_commission_period(docname, reason=None):
+    """Reopen a closed period through the audited operation only."""
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
+    if not (set(PERIOD_REOPEN_ROLES) & set(frappe.get_roles())):
+        frappe.throw(
+            _("Not permitted to reopen Commission Periods."), frappe.PermissionError
+        )
+    if not (reason or "").strip():
+        frappe.throw(_("A reason is required to reopen a closed period."))
+    doc = frappe.get_doc("Commission Period", docname)
+    doc.reopen_period(reason=(reason or "").strip())
+    return doc.name
+
+
 class CommissionPeriod(Document):
+    _IDENTITY_FIELDS = ("company", "period_type", "period_from", "period_to", "fiscal_year")
+
     def validate(self):
         self._validate_dates()
+        self._validate_closed_immutability()
         if self.status == "Closed":
             self._check_reconciliation()
+
+    def _validate_closed_immutability(self):
+        """A closed period's identity is immutable until it is reopened.
+
+        Editing the company or boundaries of a closed period would silently
+        change what was reconciled and closed; the explicit reopen procedure
+        (reason, user, timestamp) must run first.
+        """
+        before = self.get_doc_before_save()
+        if not before or before.get("status") != "Closed":
+            return
+        changed = [
+            field
+            for field in self._IDENTITY_FIELDS
+            if (self.get(field) or None) != (before.get(field) or None)
+        ]
+        if self.status != "Closed":
+            if not getattr(self.flags, "in_period_reopen", False):
+                changed.append("status")
+            elif not (
+                (self.get("reopen_reason") or "").strip()
+                and self.get("reopened_by")
+                and self.get("reopened_on")
+            ):
+                frappe.throw(
+                    _("Reopening requires a reason and the recorded user and timestamp.")
+                )
+        if changed:
+            frappe.throw(
+                _(
+                    "Commission Period is closed; reopen it with a reason before "
+                    "changing {0}."
+                ).format(", ".join(changed))
+            )
 
     def before_submit(self):
         pass
@@ -904,6 +960,7 @@ class CommissionPeriod(Document):
         self.save(ignore_permissions=True)
 
     def reopen_period(self, reason=None):
+        reason = (reason or "").strip()
         if not reason:
             frappe.throw(_("A reason is required to reopen a closed period."))
         if self.status != "Closed":
@@ -912,4 +969,10 @@ class CommissionPeriod(Document):
         self.reopened_by = frappe.session.user
         self.reopened_on = now_datetime()
         self.reopen_reason = reason
-        self.save(ignore_permissions=True)
+        # The flag is the only way validate() accepts leaving Closed; it is
+        # set here and nowhere else, so a direct status edit is rejected.
+        self.flags.in_period_reopen = True
+        try:
+            self.save(ignore_permissions=True)
+        finally:
+            self.flags.pop("in_period_reopen", None)

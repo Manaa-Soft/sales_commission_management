@@ -23,10 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Current framework metadata: Frappe v15 requires Python >=3.11,<3.15;
+          # Frappe v16 requires >=3.14,<3.15.
           - frappe_branch: version-15
-            python_version: "3.10"
-          - frappe_branch: version-16
             python_version: "3.11"
+          - frappe_branch: version-16
+            python_version: "3.14"
     services:
       mariadb:
         image: mariadb:10.6
@@ -75,6 +77,7 @@ jobs:
         working-directory: frappe-bench
         run: |
           bench get-app erpnext --branch ${{ matrix.frappe_branch }}
+          bench get-app payments --branch ${{ matrix.frappe_branch }}
           bench get-app hrms --branch ${{ matrix.frappe_branch }}
           bench get-app "$GITHUB_WORKSPACE" --skip-assets
 
@@ -85,6 +88,7 @@ jobs:
             --db-root-password root \
             --admin-password admin \
             --install-app erpnext \
+            --install-app payments \
             --install-app hrms \
             --install-app sales_commission_management \
             --mariadb-user-host-login-scope='%'
@@ -102,8 +106,12 @@ jobs:
             sales_commission_management.sales_commission_management.payout.test_recovery
             sales_commission_management.sales_commission_management.payout.test_supplier_payment
             sales_commission_management.sales_commission_management.tests.test_plan_versioning
+            sales_commission_management.sales_commission_management.tests.test_commission_settings_migration
+            sales_commission_management.sales_commission_management.tests.test_commission_period_governance
+            sales_commission_management.sales_commission_management.tests.test_role_policy
             sales_commission_management.sales_commission_management.tests.test_item_attribution
             sales_commission_management.sales_commission_management.tests.test_target_progress_v7
+            sales_commission_management.sales_commission_management.tests.test_target_progress_hook
             sales_commission_management.sales_commission_management.tests.test_dn_per_item
             sales_commission_management.sales_commission_management.tests.test_period_reconciliation
             sales_commission_management.sales_commission_management.doctype.commission_plan.test_commission_plan
