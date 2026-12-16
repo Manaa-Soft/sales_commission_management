@@ -11,6 +11,7 @@
 - The legacy Delivery Note contributor loop now mirrors the legacy Sales Invoice partner branch: a Sales Partner earns basis x its frozen partner rate x split (fixed amount, FX conversion and floor/cap preserved), while Sales Person contributors keep the rule-based pool split. v7 pool distribution is unchanged.
 - The target-progress hook integration test now creates the fixtures a fresh site lacks (company with a chart of accounts when none exists, covering fiscal year, sales-person hierarchy, UOM/item group/item, customer group/customer, price lists and a draft source invoice) instead of skipping. It executed on the VMS site: 1 OK.
 - Tests/evidence (manaa-soft bench): test_dn_per_item 26 OK, including the new regression where partner 5% versus rule 10% on basis 1000 yields 50 (previously 100).
+- Added a database-backed test of the legacy table-backed migration: a session-scoped temporary table under the legacy name runs the migration's real SQL, asserting the legacy parent and child rows are removed and the mapping is merged into the Single. Verified on SQLite (ci-fresh) and MariaDB (manaa-soft).
 
 ## 2026-12-16
 
