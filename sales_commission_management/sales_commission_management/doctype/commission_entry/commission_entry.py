@@ -1450,6 +1450,7 @@ def _freeze_invoice_attribution(doc, plan, contributor_source):
                         and (getattr(pc, "pool_code", None) or "INTERNAL_SALES") == "INTERNAL_SALES"
                         else getattr(pc, "pool_code", None) or "INTERNAL_SALES"
                     ),
+                    "commission_rate": flt(getattr(pc, "commission_rate", 0)),
                     "employee": _emp,
                     "employee_mapping_frozen": 1,
                     "supplier": _supplier,
@@ -2584,6 +2585,64 @@ def _compute_component_amounts(
     }
 
 
+def _merge_contributor_allocations(contributors):
+    """Merge contributors that would produce the same Commission Entry.
+
+    Entry identity is (component, beneficiary type, beneficiary, pool). Two
+    rows for one beneficiary (for example a partner as Hunter and as Account
+    Manager) would otherwise insert once: ``_insert_entry`` returns the
+    existing entry for the second row and its share is silently lost. Splits
+    are added; the commission rate is weighted by split so legacy rate-based
+    amounts are preserved.
+    """
+    def _value(rep, fieldname):
+        return rep.get(fieldname) if isinstance(rep, dict) else getattr(rep, fieldname, None)
+
+    merged = {}
+    order = []
+    for rep in contributors or []:
+        ctype = _value(rep, "contributor_type") or "Sales Person"
+        beneficiary_type = "Sales Partner" if ctype == "Sales Partner" else "Sales Person"
+        beneficiary = (
+            _value(rep, "sales_partner")
+            if beneficiary_type == "Sales Partner"
+            else _value(rep, "sales_person")
+        )
+        if not beneficiary:
+            continue
+        pool = _value(rep, "pool_code") or (
+            "EXTERNAL_PARTNER" if beneficiary_type == "Sales Partner" else "INTERNAL_SALES"
+        )
+        key = (beneficiary_type, beneficiary, pool)
+        if key not in merged:
+            merged[key] = {
+                "sales_person": _value(rep, "sales_person")
+                if beneficiary_type == "Sales Person"
+                else None,
+                "sales_partner": _value(rep, "sales_partner")
+                if beneficiary_type == "Sales Partner"
+                else None,
+                "contributor_type": ctype,
+                "allocated_percentage": 0.0,
+                "pool_code": pool,
+                "employee": _value(rep, "employee"),
+                "_rate_weight": 0.0,
+            }
+            order.append(key)
+        row = merged[key]
+        pct = flt(_value(rep, "allocated_percentage"))
+        row["allocated_percentage"] += pct
+        row["_rate_weight"] += flt(_value(rep, "commission_rate")) * pct
+    out = []
+    for key in order:
+        row = merged[key]
+        total = flt(row["allocated_percentage"])
+        rate_weight = row.pop("_rate_weight")
+        row["commission_rate"] = (rate_weight / total) if total else 0.0
+        out.append(row)
+    return out
+
+
 def process_delivery_note_item(
     delivery_note,
     dn_item,
@@ -2731,11 +2790,12 @@ def process_delivery_note_item(
             "row": "FixedPerInvoice|{0}".format(getattr(rule, "name", None) or ""),
         }
 
+    _is_quantity_target = getattr(plan, "target_metric", None) == "Quantity"
     _effective_external = ctx["external_partner"] if ctx["allow_external"] else None
     if not ctx["contributors"] and not _effective_external:
         return
 
-    for rep in ctx["contributors"]:
+    for rep in _merge_contributor_allocations(ctx["contributors"]):
         def _rep_get(fieldname, _rep=rep):
             return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
 
@@ -3420,7 +3480,7 @@ def _execute_frozen_component(
     _plan_beneficiary_type = getattr(plan, "beneficiary_type", "Sales Person") or "Sales Person"
     _allow_internal = _plan_beneficiary_type in ("Sales Person", "Both")
     _allow_external = _plan_beneficiary_type in ("Sales Partner", "Both")
-    for rep in component.get("contributors") or []:
+    for rep in _merge_contributor_allocations(component.get("contributors")):
         def _rep_get(fieldname, _rep=rep):
             return _rep.get(fieldname) if isinstance(_rep, dict) else getattr(_rep, fieldname, None)
 
@@ -4112,7 +4172,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         _prev_att_item = _calc["prev_att"]
         _after_att_item = _calc["after_att"]
 
-        for rep in contributors:
+        for rep in _merge_contributor_allocations(contributors):
             split_share = (flt(rep.get("allocated_percentage", 0)) or 0) / 100.0
             if split_share <= 0:
                 continue

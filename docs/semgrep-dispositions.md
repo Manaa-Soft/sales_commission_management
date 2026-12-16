@@ -42,11 +42,13 @@ _("Could not read Commission Plan Version {0}: {1}").format(plan_version_name, e
 
 **Disposition: accepted with a follow-up.** `str(ex)` is rendered anyway; the real question is
 exception-detail exposure. The messages surface through `frappe.throw` to users processing
-commissions. For our own `PlanVersionValidationError` and JSON parse errors the text is
-sanitized; for a database error the driver text can include table or SQL fragments. Severity
-is low on an ERP site where these users already see framework errors, but the clean fix is to
-log `frappe.get_traceback()` and show a generic message with the version name. Kept in the
-baseline until that follow-up lands.
+commissions. Our own validation messages and JSON parse errors are controlled text, but this is
+**not a general sanitization guarantee**: a database read failure is wrapped in
+`PlanVersionValidationError` together with the raw driver exception (plan_versioning.py), so it
+can carry table or SQL fragments whenever a handler surfaces it to a user. Severity is low on an
+ERP site where these users already see framework errors, but the clean fix is to log
+`frappe.get_traceback()` and show a generic message with the version name. Kept in the baseline
+until that follow-up lands.
 
 ## Rule for future scans
 

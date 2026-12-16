@@ -114,9 +114,6 @@ class TestPlanVersioningStage2(unittest.TestCase):
 
     def test_freeze_reuses_only_when_calc_and_schema_versions_match(self):
         plan = _fake_plan()
-        cfg_hash = plan_versioning.compute_plan_config_hash(
-            plan_versioning.build_plan_config_snapshot(plan)
-        )
         plan_doc = SimpleNamespace(name="CP-1", valid_to=None, get=lambda f, d=None: plan.get(f, d))
         created = {}
 
@@ -134,14 +131,11 @@ class TestPlanVersioningStage2(unittest.TestCase):
                 return []
             if pluck == "version_no":
                 return [1]
-            return [{
-                "name": "CPV-OLD",
-                "config_hash": cfg_hash,
-                "calc_version": "stale-calc",
-                "schema_version": 5,
-            }]
+            return []
 
         with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value={"name": "CPV-OLD"}), \
+             patch.object(plan_versioning, "get_plan_version_config", side_effect=plan_versioning.PlanVersionValidationError("old schema", status="UNSUPPORTED_SCHEMA")), \
              patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=_FakeVersionDoc()), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-14"), \
@@ -215,26 +209,25 @@ class TestStage2_1Hardening(unittest.TestCase):
 class TestFreezeIdempotency(unittest.TestCase):
     def test_freeze_returns_existing_version_when_hash_unchanged(self):
         plan = _fake_plan()
-        cfg_hash = plan_versioning.compute_plan_config_hash(
-            plan_versioning.build_plan_config_snapshot(plan)
-        )
         plan_doc = SimpleNamespace(name="CP-1", valid_to=None, get=lambda f, d=None: plan.get(f, d))
-
-        def fake_get_all(doctype, filters=None, fields=None, order_by=None, limit=None, pluck=None, **kw):
-            if pluck == "name":
-                return ["CPV-EXISTING"]
-            return [{
-                "name": "CPV-EXISTING",
-                "config_hash": cfg_hash,
-                "calc_version": plan_versioning.PLAN_CALC_VERSION,
-                "schema_version": plan_versioning.PLAN_VERSION_CONFIG_SCHEMA_VERSION,
-            }]
-
         with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
-             patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value={"name": "CPV-EXISTING"}), \
+             patch.object(plan_versioning, "get_plan_version_config", return_value=plan_versioning.build_plan_config_snapshot(plan)), \
              patch.object(plan_versioning.frappe, "get_doc") as get_doc:
             name = plan_versioning.freeze_commission_plan_version(plan_doc)
         self.assertEqual(name, "CPV-EXISTING")
+        get_doc.assert_not_called()
+
+    def test_freeze_reuses_the_version_effective_at_the_requested_date(self):
+        plan = _fake_plan()
+        plan_doc = SimpleNamespace(name="CP-1", valid_to=None, get=lambda f, d=None: plan.get(f, d))
+        with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value={"name": "CPV-EFFECTIVE"}) as resolve, \
+             patch.object(plan_versioning, "get_plan_version_config", return_value=plan_versioning.build_plan_config_snapshot(plan)), \
+             patch.object(plan_versioning.frappe, "get_doc") as get_doc:
+            name = plan_versioning.freeze_commission_plan_version(plan_doc, effective_from="2026-01-01")
+        self.assertEqual(name, "CPV-EFFECTIVE")
+        resolve.assert_called_once_with("CP-1", plan_versioning.getdate("2026-01-01"))
         get_doc.assert_not_called()
 
     def test_freeze_creates_next_version_when_hash_changed(self):
@@ -257,13 +250,14 @@ class TestFreezeIdempotency(unittest.TestCase):
                 return []
             if pluck == "version_no":
                 return [3]
-            return [{"name": "CPV-OLD", "config_hash": "stale-hash", "version_no": 3}]
+            return []
 
         def fake_get_doc(payload=None, *a, **kw):
             created["payload"] = payload
             return fake_doc
 
         with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \
              patch.object(plan_versioning.frappe, "get_doc", side_effect=fake_get_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-14"), \
@@ -709,6 +703,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
             return _FakeVersionDoc()
 
         with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \
              patch.object(plan_versioning.frappe, "get_doc", side_effect=fake_get_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-14"), \
@@ -721,56 +716,12 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         payload = self._freeze_payload(effective_from="2026-01-01")
         self.assertEqual(str(payload["effective_from"]), "2026-01-01")
 
-    def test_freeze_does_not_reuse_version_starting_after_cutover(self):
-        plan = _fake_plan()
-        cfg_hash = plan_versioning.compute_plan_config_hash(
-            plan_versioning.build_plan_config_snapshot(plan)
-        )
-        plan_doc = SimpleNamespace(name="CP-1", valid_to=None, get=lambda f, d=None: plan.get(f, d))
-        created = {}
-
-        class _FakeVersionDoc:
-            name = "CPV-NEW"
-
-            def insert(self, **kw):
-                created["inserted"] = True
-
-            def submit(self):
-                created["submitted"] = True
-
-        def fake_get_all(doctype, filters=None, fields=None, order_by=None, limit=None, pluck=None, **kw):
-            if pluck == "name":
-                return []
-            if pluck == "version_no":
-                return [1]
-            return [{
-                "name": "CPV-LATER",
-                "config_hash": cfg_hash,
-                "calc_version": plan_versioning.PLAN_CALC_VERSION,
-                "schema_version": plan_versioning.PLAN_VERSION_CONFIG_SCHEMA_VERSION,
-                "effective_from": "2026-12-14",
-            }]
-
-        def fake_get_doc(payload=None, *a, **kw):
-            created["payload"] = payload
-            return _FakeVersionDoc()
-
-        with patch.object(plan_versioning.frappe.db, "sql", return_value=[(1,)]), \
-             patch.object(plan_versioning.frappe, "get_all", side_effect=fake_get_all), \
-             patch.object(plan_versioning.frappe, "get_doc", side_effect=fake_get_doc), \
-             patch.object(plan_versioning, "nowdate", return_value="2026-12-14"), \
-             patch.object(plan_versioning, "now_datetime", return_value="2026-12-14 10:00:00"), \
-             patch.object(plan_versioning.frappe, "session", SimpleNamespace(user="tester@example.com")):
-            plan_versioning.freeze_commission_plan_version(plan_doc, effective_from="2026-01-01")
-        self.assertEqual(str(created["payload"]["effective_from"]), "2026-01-01")
-
     def test_preflight_freezes_missing_plans_at_cutover(self):
         plan_doc = SimpleNamespace(name="CP-1")
         versions = iter([None, {"name": "CPV-1"}])
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
@@ -781,6 +732,7 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
 
     def test_preflight_reuses_ready_plan(self):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value={"name": "CPV-1"}), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version") as freeze:
@@ -805,7 +757,6 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", side_effect=fake_config), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-NEW") as freeze:
@@ -814,12 +765,11 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         self.assertEqual(report["frozen"], ["CP-1"])
 
     def test_preflight_allows_plan_created_after_historical_cutover(self):
-        plan_doc = SimpleNamespace(name="CP-1")
+        plan_doc = SimpleNamespace(name="CP-1", creation="2026-06-01 10:00:00")
         versions = iter([None, {"name": "CPV-1"}])
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value="2026-06-01"), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
@@ -844,7 +794,6 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-1") as freeze:
@@ -857,7 +806,6 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
              patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning, "freeze_commission_plan_version") as freeze:
             with self.assertRaises(frappe.ValidationError) as ctx:
@@ -878,7 +826,6 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=resolve), \
              patch.object(plan_versioning, "get_plan_version_config", return_value={"plan": "CP-1"}), \
              patch.object(plan_versioning, "freeze_commission_plan_version", side_effect=freeze) as freeze_mock:
@@ -893,13 +840,52 @@ class TestUpgradeVersionPreflight(unittest.TestCase):
         with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
              patch.object(plan_versioning.frappe, "get_doc", return_value=SimpleNamespace(name="CP-1")), \
              patch.object(plan_versioning, "nowdate", return_value="2026-01-01"), \
-             patch.object(plan_versioning, "_first_version_effective_from", return_value=None), \
              patch.object(plan_versioning, "resolve_effective_plan_version", return_value=None), \
              patch.object(plan_versioning, "freeze_commission_plan_version", side_effect=RuntimeError("cannot freeze")):
             with self.assertRaises(frappe.ValidationError) as ctx:
                 plan_versioning.ensure_active_plan_versions("2026-01-01")
         self.assertIn("CP-1", str(ctx.exception))
         self.assertIn("RuntimeError", str(ctx.exception))
+
+    def test_preflight_refreezes_when_today_version_is_unsupported(self):
+        plan_doc = SimpleNamespace(name="CP-1")
+        versions = iter([{"name": "CPV-CUTOVER"}, {"name": "CPV-TODAY"}, {"name": "CPV-NEW"}])
+        configs = iter([
+            {"plan": "CP-1"},
+            plan_versioning.PlanVersionValidationError("today old schema", status="UNSUPPORTED_SCHEMA"),
+            {"plan": "CP-1"},
+        ])
+
+        def fake_config(*a, **kw):
+            value = next(configs)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
+             patch.object(plan_versioning, "get_plan_version_config", side_effect=fake_config), \
+             patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-NEW") as freeze:
+            report = plan_versioning.ensure_active_plan_versions("2026-12-15")
+        freeze.assert_called_once()
+        self.assertEqual(report["frozen"], ["CP-1"])
+
+    def test_preflight_treats_missing_config_as_not_ready(self):
+        plan_doc = SimpleNamespace(name="CP-1")
+        versions = iter([{"name": "CPV-EMPTY"}, {"name": "CPV-NEW"}])
+        configs = iter([None, {"plan": "CP-1"}])
+
+        with patch.object(plan_versioning.frappe, "get_all", return_value=["CP-1"]), \
+             patch.object(plan_versioning.frappe, "get_doc", return_value=plan_doc), \
+             patch.object(plan_versioning, "nowdate", return_value="2026-12-15"), \
+             patch.object(plan_versioning, "resolve_effective_plan_version", side_effect=lambda *a: next(versions)), \
+             patch.object(plan_versioning, "get_plan_version_config", side_effect=lambda *a, **kw: next(configs)), \
+             patch.object(plan_versioning, "freeze_commission_plan_version", return_value="CPV-NEW") as freeze:
+            report = plan_versioning.ensure_active_plan_versions("2026-12-15")
+        freeze.assert_called_once()
+        self.assertEqual(report["frozen"], ["CP-1"])
 
     def test_preflight_requires_cutover(self):
         with patch.object(plan_versioning, "get_snapshot_required_from", return_value=None):

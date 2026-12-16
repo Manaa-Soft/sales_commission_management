@@ -440,6 +440,38 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
         # The plan contributor already pays this partner; no second pool.
         self.assertEqual([c["stack_group"] for c in components], ["BASE"])
 
+    def test_external_partner_kept_when_plan_disallows_partner_contributor(self):
+        versions = [
+            _version("CPV-A", "CP-A", 1, "hA"),
+            _version("CPV-B", "CP-B", 1, "hB"),
+        ]
+        configs = {
+            "CPV-A": _frozen_config(
+                "CP-A",
+                stack="Explicit Stack Groups",
+                rules=[{"name": "R-A", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "stack_group": "BASE"}],
+            ),
+            "CPV-B": _frozen_config(
+                "CP-B",
+                stack="Explicit Stack Groups",
+                rules=[{"name": "R-B", "idx": 1, "enabled": 1, "match_type": "All Items", "priority": 0, "stack_group": "SPECIALIST"}],
+            ),
+        }
+        # CP-A cannot pay its partner contributor, so the external component
+        # for the same partner must not be suppressed.
+        configs["CPV-A"]["header"]["contributor_source"] = "Plan Contributors"
+        configs["CPV-A"]["header"]["beneficiary_type"] = "Sales Person"
+        configs["CPV-A"]["contributors"] = [
+            {"contributor_type": "Sales Partner", "sales_partner": "PARTNER-1", "split_percentage": 100},
+        ]
+        doc = _doc([("ROW-1", "01111", "Products")])
+        doc.sales_partner = "PARTNER-1"
+        doc.commission_rate = 5
+        with patch.object(ia.frappe, "get_cached_value", return_value=None):
+            snap = self._snapshot(doc, versions, configs)
+        groups = {c["stack_group"] for c in snap["items"]["ROW-1"]["components"]}
+        self.assertIn("EXTERNAL_PARTNER", groups)
+
     def test_external_partner_component_kept_for_a_different_partner(self):
         versions = [_version("CPV-A", "CP-A", 1, "hA")]
         configs = {
@@ -1870,3 +1902,38 @@ class TestPlanContributorV7Execution(unittest.TestCase):
             [(a[4], a[5], a[12]) for a, _ in inserts],
             [("Sales Partner", "PARTNER-1", 40.0)],
         )
+
+
+class TestMergeContributorAllocations(unittest.TestCase):
+    """One beneficiary must not lose a share to a duplicate entry identity."""
+
+    def _merge(self, rows):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        return ce._merge_contributor_allocations(rows)
+
+    def test_same_partner_two_roles_merges_split(self):
+        rows = self._merge([
+            {"sales_partner": "P-1", "contributor_type": "Sales Partner", "allocated_percentage": 30, "pool_code": "EXTERNAL_PARTNER"},
+            {"sales_partner": "P-1", "contributor_type": "Sales Partner", "allocated_percentage": 30, "pool_code": "EXTERNAL_PARTNER"},
+            {"sales_person": "SP-1", "contributor_type": "Sales Person", "allocated_percentage": 40, "pool_code": "INTERNAL_SALES"},
+        ])
+        self.assertEqual([r["allocated_percentage"] for r in rows], [60.0, 40.0])
+        self.assertEqual([r["sales_partner"] for r in rows], ["P-1", None])
+
+    def test_different_pools_are_not_merged(self):
+        rows = self._merge([
+            {"sales_partner": "P-1", "contributor_type": "Sales Partner", "allocated_percentage": 30, "pool_code": "EXTERNAL_PARTNER"},
+            {"sales_partner": "P-1", "contributor_type": "Sales Partner", "allocated_percentage": 30, "pool_code": "PARTNER_BONUS"},
+        ])
+        self.assertEqual(len(rows), 2)
+
+    def test_partner_rate_is_weighted_by_split(self):
+        rows = self._merge([
+            {"sales_partner": "P-1", "contributor_type": "Sales Partner", "allocated_percentage": 30, "commission_rate": 5, "pool_code": "EXTERNAL_PARTNER"},
+            {"sales_partner": "P-1", "contributor_type": "Sales Partner", "allocated_percentage": 30, "commission_rate": 10, "pool_code": "EXTERNAL_PARTNER"},
+        ])
+        self.assertEqual(rows[0]["allocated_percentage"], 60.0)
+        self.assertEqual(rows[0]["commission_rate"], 7.5)

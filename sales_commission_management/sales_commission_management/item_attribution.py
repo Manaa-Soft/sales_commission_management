@@ -687,6 +687,7 @@ def resolve_item_components(
         _plan_partner_names = {
             _get(rep, "sales_partner")
             for comp in components
+            if (_get(comp, "beneficiary_type") or "Sales Person") in ("Sales Partner", "Both")
             for rep in (comp.get("contributors") or [])
             if (_get(rep, "contributor_type") or "Sales Person") == "Sales Partner"
         }

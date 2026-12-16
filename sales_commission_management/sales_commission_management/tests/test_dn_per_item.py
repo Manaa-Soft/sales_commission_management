@@ -316,6 +316,24 @@ class TestProcessDeliveryNoteRouting(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             self._run_dn(items, resolver, lambda v: _config("CP-A"))
 
+    def test_zero_commission_partner_contributor_does_not_crash(self):
+        configs = {"CPV-CP-A": _config("CP-A", rate=10.0, beneficiary_type="Both")}
+        snaps = {
+            "SI-1": _snapshot(
+                "CP-A",
+                contributors=[
+                    {"sales_person": None, "sales_partner": "PARTNER-1", "contributor_type": "Sales Partner", "allocated_percentage": 100, "pool_code": "EXTERNAL_PARTNER", "employee": None},
+                ],
+            )
+        }
+
+        def resolver(doctype, name, **kw):
+            return {"status": "VALID", "plan": "CP-A", "plan_version": "CPV-CP-A", "snapshot": snaps[name], "message": ""}
+
+        # Zero commission reaches the quantity-target flag; it must be defined.
+        inserts = self._run_dn([_dn_item("DNR-1", "SI-1", "SIROW-1", amount=0)], resolver, lambda v: configs[v])
+        self.assertEqual(inserts, [])
+
     def test_partner_plan_contributor_earns_in_legacy_dn_path(self):
         configs = {"CPV-CP-A": _config("CP-A", rate=10.0, beneficiary_type="Both")}
         snap = _snapshot(

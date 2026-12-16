@@ -171,39 +171,19 @@ def freeze_commission_plan_version(plan, effective_from=None):
             _("Commission Plan {0} not found; cannot freeze plan version.").format(plan_name)
         )
 
-    latest = frappe.get_all(
-        "Commission Plan Version",
-        filters={"commission_plan": plan_name, "docstatus": 1},
-        fields=["name", "config_hash", "calc_version", "schema_version", "effective_from"],
-        order_by="version_no desc",
-        limit=1,
-    )
-    if latest:
-        latest_row = latest[0]
-
-        def _row_value(fieldname):
-            if isinstance(latest_row, dict):
-                return latest_row.get(fieldname)
-            return getattr(latest_row, fieldname, None)
-
-        # Reuse only when the frozen agreement AND the calculation contract
-        # (calc/schema version) are identical: a calculation-engine bump must
-        # never silently reuse a version created under an older contract.
-        # A version that starts AFTER the requested boundary cannot represent
-        # it either, so it is superseded by an earlier-dated one.
-        _latest_from = _row_value("effective_from")
-        _starts_in_time = (
-            effective_from is None
-            or not _latest_from
-            or getdate(_latest_from) <= effective_from
-        )
-        if (
-            _row_value("config_hash") == config_hash
-            and str(_row_value("calc_version") or "") == str(PLAN_CALC_VERSION)
-            and str(_row_value("schema_version") or "") == str(PLAN_VERSION_CONFIG_SCHEMA_VERSION)
-            and _starts_in_time
-        ):
-            return _row_value("name")
+    # Reuse only the agreement effective at the requested boundary. The
+    # highest version number is not necessarily the version a document on that
+    # date selects: a later backfill can be numbered above an older version.
+    on_date = effective_from or getdate(nowdate())
+    effective = resolve_effective_plan_version(plan_name, on_date)
+    if effective:
+        effective_name = effective.get("name")
+        try:
+            frozen = get_plan_version_config(effective_name, require_current_schema=True)
+        except PlanVersionValidationError:
+            frozen = None
+        if frozen and compute_plan_config_hash(frozen) == config_hash:
+            return effective_name
 
     existing_numbers = frappe.get_all(
         "Commission Plan Version",
@@ -407,18 +387,6 @@ def refreeze_commission_plan_versions(effective_from=None) -> dict:
     return results
 
 
-def _first_version_effective_from(plan_name):
-    """Earliest effective_from among submitted versions of a plan, or None."""
-    rows = frappe.get_all(
-        "Commission Plan Version",
-        filters={"commission_plan": plan_name, "docstatus": 1},
-        pluck="effective_from",
-        order_by="effective_from asc",
-        limit=1,
-    )
-    return rows[0] if rows else None
-
-
 def ensure_active_plan_versions(cutover=None):
     """Ensure every enabled plan has a current-schema version effective at cutover.
 
@@ -452,9 +420,21 @@ def ensure_active_plan_versions(cutover=None):
             version = resolve_effective_plan_version(plan_name, cutover)
             if version:
                 try:
-                    get_plan_version_config(version.get("name"), require_current_schema=True)
-                    report["ready"].append(plan_name)
-                    continue
+                    if get_plan_version_config(version.get("name"), require_current_schema=True):
+                        # The historical boundary is necessary but not
+                        # sufficient: current invoices select today's version.
+                        current = resolve_effective_plan_version(plan_name, getdate(nowdate()))
+                        if current and not get_plan_version_config(
+                            current.get("name"), require_current_schema=True
+                        ):
+                            raise PlanVersionValidationError(
+                                _("Current Commission Plan Version {0} has no usable configuration.").format(
+                                    current.get("name")
+                                ),
+                                status="MISSING",
+                            )
+                        report["ready"].append(plan_name)
+                        continue
                 except PlanVersionValidationError:
                     # Old-schema or corrupt version: supersede it below.
                     pass
@@ -464,8 +444,8 @@ def ensure_active_plan_versions(cutover=None):
                 # Could not match a document at or after the cutover.
                 report["not_applicable"].append(plan_name)
                 continue
-            first_from = _first_version_effective_from(plan_name)
-            postdates_cutover = bool(first_from) and getdate(first_from) > cutover
+            created_on = getattr(plan, "creation", None)
+            postdates_cutover = bool(created_on) and getdate(created_on) > cutover
             today = getdate(nowdate())
             if cutover < today and not postdates_cutover:
                 raise PlanVersionValidationError(
@@ -488,7 +468,13 @@ def ensure_active_plan_versions(cutover=None):
                     _("No effective version for {0} after freezing.").format(plan_name),
                     status="MISSING",
                 )
-            get_plan_version_config(version.get("name"), require_current_schema=True)
+            if not get_plan_version_config(version.get("name"), require_current_schema=True):
+                raise PlanVersionValidationError(
+                    _("Commission Plan Version {0} has no configuration after freezing.").format(
+                        version.get("name")
+                    ),
+                    status="MISSING",
+                )
             report["frozen"].append(plan_name)
         except PlanVersionValidationError as ex:
             report["failed"][plan_name] = str(ex)

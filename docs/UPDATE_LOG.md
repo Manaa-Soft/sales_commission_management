@@ -7,6 +7,18 @@
 
 ## 2026-12-16
 
+### Review round 3: contributor pooling, freeze reuse, preflight hardening
+- Frozen Plan Contributors keep the partner identity in the legacy invoice snapshot, including the contributor's commission rate.
+- The Delivery Note contributor loop defines the Quantity-target flag before use; a zero-commission partner row previously raised `NameError`.
+- Contributor rows are merged by (beneficiary type, beneficiary, pool) before insertion in the v7, DN and legacy loops: duplicate rows for one beneficiary no longer lose their share to the shared entry identity, and partner rates are split-weighted.
+- External-partner deduplication only counts contributors whose plan allows Sales Partner beneficiaries, so a disallowed contributor cannot suppress the external pool.
+- Plan Version reuse is decided by the version effective at the requested date instead of the highest version number; the preflight requires a non-empty configuration, validates today's effective version as well as the cutover one, and treats a plan as postdating the cutover from its creation date, not its first version date.
+- The fiscal-year test helper leaves a covering year with an empty companies table global instead of restricting it to the test company.
+- `docs/semgrep-dispositions.md` corrected: `PlanVersionValidationError` can carry raw driver text.
+- Evidence: all changed modules compile; bench validation of this batch follows the full-suite run on the VMS.
+
+## 2026-12-16
+
 ### Fresh-site fixtures: Fiscal Years and Sales Person hierarchy
 - `test_supplier_payment` now ensures a Fiscal Year covers its 2025-06-15 invoice date (date-coverage match, company linked, created only when absent) instead of silently skipping missing years. A rollback probe reproduced the exact `FiscalYearError` by removing the covering year.
 - It also ensures a group Sales Person root, the `Nos` UOM and the root item group exist. On a fresh site the first test-created Sales Person became a non-group root and the next test could not parent under it (`must be a group node`).

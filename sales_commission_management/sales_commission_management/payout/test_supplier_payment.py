@@ -602,7 +602,12 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             )
             if covering:
                 fy = frappe.get_doc("Fiscal Year", covering[0])
-                if not any(getattr(row, "company", None) == company for row in (fy.companies or [])):
+                companies = fy.companies or []
+                # An empty companies table means the year applies globally;
+                # appending one company would restrict it for everyone else.
+                if companies and not any(
+                    getattr(row, "company", None) == company for row in companies
+                ):
                     fy.append("companies", {"company": company})
                     fy.flags.ignore_permissions = True
                     fy.save(ignore_permissions=True)
