@@ -381,20 +381,75 @@ class CommissionSettlement(Document):
                 if not row.beneficiary:
                     row.beneficiary = entry.sales_person or entry.sales_partner
 
-                if getattr(entry, "company", None) and self.company and                         entry.company != self.company:
+                if getattr(entry, "company", None) and self.company and entry.company != self.company:
                     frappe.throw(
                         _("Company mismatch for Commission Entry {0}.").format(entry_name)
                     )
-                entry_ben = entry.sales_person or entry.sales_partner
-                self_ben = self.sales_person or self.sales_partner
-                if entry_ben and self_ben and entry_ben != self_ben:
+                # One settlement, one beneficiary identity and one commission
+                # currency: every included entry must agree before submission.
+                entry_ben_type = (
+                    "Sales Partner" if getattr(entry, "sales_partner", None) else "Sales Person"
+                )
+                entry_ben = (
+                    entry.sales_partner
+                    if entry_ben_type == "Sales Partner"
+                    else entry.sales_person
+                )
+                settlement_ben_type = self.beneficiary_type or "Sales Person"
+                if entry_ben_type != settlement_ben_type:
                     frappe.throw(
-                        _("Beneficiary mismatch for Commission Entry {0}.").format(entry_name)
+                        _(
+                            "Beneficiary type mismatch for Commission Entry {0}: "
+                            "{1} vs settlement {2}."
+                        ).format(entry_name, entry_ben_type, settlement_ben_type)
                     )
-                entry_currency = getattr(entry, "commission_currency", None)
-                if self.commission_currency and entry_currency and                         self.commission_currency != entry_currency:
+                if (
+                    entry_ben
+                    and self.beneficiary
+                    and self.beneficiary != "(group)"
+                    and entry_ben != self.beneficiary
+                ):
                     frappe.throw(
-                        _("Currency mismatch for Commission Entry {0}.").format(entry_name)
+                        _(
+                            "Beneficiary mismatch for Commission Entry {0}: {1} vs settlement {2}."
+                        ).format(entry_name, entry_ben, self.beneficiary)
+                    )
+                if self.employee and entry_ben_type == "Sales Person":
+                    mapped_employee = frappe.db.get_value(
+                        "Sales Person", entry_ben, "employee"
+                    )
+                    if mapped_employee != self.employee:
+                        frappe.throw(
+                            _(
+                                "Employee mismatch for Commission Entry {0}: Sales Person {1} "
+                                "is not linked to settlement employee {2}."
+                            ).format(entry_name, entry_ben, self.employee)
+                        )
+                if self.supplier and entry_ben_type == "Sales Partner":
+                    mapped_supplier = frappe.db.get_value(
+                        "Sales Partner", entry_ben, "supplier"
+                    )
+                    if (mapped_supplier or None) != self.supplier:
+                        frappe.throw(
+                            _(
+                                "Supplier mismatch for Commission Entry {0}: Sales Partner {1} "
+                                "is not linked to settlement supplier {2}."
+                            ).format(entry_name, entry_ben, self.supplier)
+                        )
+                entry_currency = getattr(entry, "commission_currency", None)
+                if not entry_currency:
+                    frappe.throw(
+                        _(
+                            "Commission Entry {0} has no commission currency; it cannot be settled."
+                        ).format(entry_name)
+                    )
+                if not self.commission_currency:
+                    self.commission_currency = entry_currency
+                elif entry_currency != self.commission_currency:
+                    frappe.throw(
+                        _(
+                            "Currency mismatch for Commission Entry {0}: {1} vs settlement {2}."
+                        ).format(entry_name, entry_currency, self.commission_currency)
                     )
                 if self.period_from and getattr(entry, "posting_date", None):
                     if getdate(entry.posting_date) < getdate(self.period_from):

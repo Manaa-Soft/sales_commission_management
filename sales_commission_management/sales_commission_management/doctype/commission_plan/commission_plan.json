@@ -208,6 +208,15 @@
       "default": "Company Currency"
     },
     {
+      "depends_on": "eval:doc.commission_currency_policy=='Fixed Currency'",
+      "description": "Currency the commission is booked in when the policy is Fixed Currency.",
+      "fieldname": "commission_currency",
+      "fieldtype": "Link",
+      "label": "Commission Currency",
+      "mandatory_depends_on": "eval:doc.commission_currency_policy=='Fixed Currency'",
+      "options": "Currency"
+    },
+    {
       "fieldname": "section_rules",
       "fieldtype": "Section Break",
       "label": "Rules"

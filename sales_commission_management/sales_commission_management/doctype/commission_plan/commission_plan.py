@@ -70,6 +70,7 @@ def _validate_contributor_configuration(plan):
 class CommissionPlan(Document):
     def validate(self):
         _validate_contributor_configuration(self)
+        self._validate_commission_currency()
         # Frappe runs validate() on the parent document only; child table rows'
         # custom validate() methods are not invoked during the normal parent
         # save lifecycle. Synchronise the Commission Rule basis fields here so
@@ -79,6 +80,13 @@ class CommissionPlan(Document):
         self._validate_target_rows()
         # Enforce a single plan-wide target configuration (metric, period, UOM).
         _validate_plan_target_consistency(self)
+
+    def _validate_commission_currency(self):
+        policy = (self.get("commission_currency_policy") or "Company Currency").strip()
+        if policy == "Fixed Currency" and not self.get("commission_currency"):
+            frappe.throw(
+                _("Commission Currency is required when the policy is Fixed Currency.")
+            )
 
     def on_update(self):
         # P0 Step 4: freeze an immutable Commission Plan Version whenever the

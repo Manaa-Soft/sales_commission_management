@@ -7,6 +7,14 @@
 
 ## 2026-12-16
 
+### Review round 5: financial-control findings
+- Commission Entry is treated as an append-only ledger: no role has cancel or delete, Accounts roles are read-only, and the controller enforces entry authority on creation. A new entry needs source identity (source doctype/name, event key, plan, beneficiary type) with the source, plan and plan version existing, or an approved Manual Adjustment (Allow Manual Adjustments plus a commission manager role). Direct cancel and delete are refused; corrections stay compensating entries.
+- Commission Settlement validation enforces one beneficiary identity (type and beneficiary) across every entry, checks the employee/supplier mapping, and requires one commission currency: it is taken from the first entry when blank and any mismatching entry is rejected before totals are summed.
+- Commission Plan gains the `commission_currency` field, mandatory when the policy is Fixed Currency, so Fixed Currency no longer silently falls back to company currency; the field is already part of the frozen plan header.
+- Tests/evidence (manaa-soft bench): commission_entry 22 + 10 OK; commission_plan 47 OK; commission_settlement 9 OK; settlement fx repair 9 OK; dn_per_item 26 OK.
+
+## 2026-12-16
+
 ### Review round 4: legacy DN partner rate and executable hook test
 - The legacy Delivery Note contributor loop now mirrors the legacy Sales Invoice partner branch: a Sales Partner earns basis x its frozen partner rate x split (fixed amount, FX conversion and floor/cap preserved), while Sales Person contributors keep the rule-based pool split. v7 pool distribution is unchanged.
 - The target-progress hook integration test now creates the fixtures a fresh site lacks (company with a chart of accounts when none exists, covering fiscal year, sales-person hierarchy, UOM/item group/item, customer group/customer, price lists and a draft source invoice) instead of skipping. It executed on the VMS site: 1 OK.

@@ -828,3 +828,16 @@ class TestCommissionPlan(IntegrationTestCase):
         plan.save(ignore_permissions=True)
         self.assertEqual(len(plan.targets), 2)
         self.assertEqual(plan.targets[1].item_code, item)
+
+    def test_fixed_currency_policy_requires_currency(self):
+        from sales_commission_management.sales_commission_management.doctype.commission_plan.commission_plan import (
+            CommissionPlan,
+        )
+
+        plan = CommissionPlan.__new__(CommissionPlan)
+        plan.commission_currency_policy = "Fixed Currency"
+        plan.commission_currency = None
+        with self.assertRaises(frappe.ValidationError):
+            plan._validate_commission_currency()
+        plan.commission_currency = "USD"
+        plan._validate_commission_currency()

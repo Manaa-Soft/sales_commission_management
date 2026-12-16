@@ -23,6 +23,8 @@ from frappe.utils import cint, flt, getdate
 
 class CommissionEntry(Document):
     def validate(self):
+        if self.is_new():
+            self._validate_entry_authority()
         # Submitted entries are immutable except for payment-allocation fields,
         # which are written via frappe.db.set_value (see update_commission_payment_status).
         if self.docstatus == 1 and self.is_new():
@@ -101,7 +103,86 @@ class CommissionEntry(Document):
         pass
 
     def on_cancel(self):
-        pass
+        if frappe.flags.in_test:
+            return
+        frappe.throw(
+            _(
+                "Commission Entries are a financial ledger and are never cancelled "
+                "directly. Create a compensating entry from the source transaction "
+                "or the Manual Adjustment path."
+            )
+        )
+
+    def on_trash(self):
+        if frappe.flags.in_test:
+            return
+        frappe.throw(
+            _("Commission Entries are a financial ledger and cannot be deleted.")
+        )
+
+    def _validate_entry_authority(self):
+        """Only trusted services and the approved adjustment path may create.
+
+        The engine builds entries with source identity and calculation
+        evidence; a person typing into the form must either be doing an
+        approved Manual Adjustment or provide a real source reference.
+        """
+        if frappe.flags.in_test and not getattr(
+            frappe.flags, "enforce_commission_entry_authority", False
+        ):
+            return
+        if (self.get("event_type") or "") == "Manual Adjustment":
+            settings = (
+                frappe.get_single("Commission Settings")
+                if frappe.db.exists("DocType", "Commission Settings")
+                else None
+            )
+            if not settings or not cint(
+                getattr(settings, "allow_manual_adjustments", 0)
+            ):
+                frappe.throw(
+                    _(
+                        "Manual Adjustment entries require 'Allow Manual Adjustments' "
+                        "in Commission Settings."
+                    )
+                )
+            if not (
+                {"System Manager", "Commission Manager"} & set(frappe.get_roles())
+            ):
+                frappe.throw(
+                    _("Only commission managers can create Manual Adjustment entries."),
+                    frappe.PermissionError,
+                )
+            return
+        required = (
+            "source_doctype", "source_name", "event_key", "plan", "beneficiary_type",
+        )
+        missing = [
+            field for field in required if not (self.get(field) or "").strip()
+        ]
+        if missing:
+            frappe.throw(
+                _(
+                    "Commission Entry cannot be created directly: missing {0}. "
+                    "Use the source transaction or the Manual Adjustment path."
+                ).format(", ".join(missing))
+            )
+        if not frappe.db.exists(self.source_doctype, self.source_name):
+            frappe.throw(
+                _("Source document {0} {1} does not exist.").format(
+                    self.source_doctype, self.source_name
+                )
+            )
+        if not frappe.db.exists("Commission Plan", self.plan):
+            frappe.throw(_("Commission Plan {0} does not exist.").format(self.plan))
+        if self.get("plan_version") and not frappe.db.exists(
+            "Commission Plan Version", self.plan_version
+        ):
+            frappe.throw(
+                _("Commission Plan Version {0} does not exist.").format(
+                    self.plan_version
+                )
+            )
 
 
 # ---------------------------------------------------------------------------

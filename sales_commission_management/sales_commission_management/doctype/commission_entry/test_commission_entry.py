@@ -1,3 +1,6 @@
+import unittest
+from types import SimpleNamespace
+
 from frappe.tests import IntegrationTestCase
 
 from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
@@ -433,4 +436,129 @@ class TestCommissionEngine(IntegrationTestCase):
         ) as mock_get_all:
             self.assertIsNone(_resolve_posted_cost(item, "Test Co", "USD"))
             mock_get_all.assert_not_called()
+
+
+class TestCommissionCurrencyResolution(unittest.TestCase):
+    """Fixed Currency must resolve the plan's currency, not company currency."""
+
+    def _resolve(self, policy, plan_currency=None, company_currency="YER", txn_currency="YER", exchange_rate=1.0):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from sales_commission_management.sales_commission_management.doctype.commission_entry import (
+            commission_entry as ce,
+        )
+
+        plan = SimpleNamespace(
+            commission_currency_policy=policy, commission_currency=plan_currency
+        )
+        doc = SimpleNamespace(currency=txn_currency, posting_date="2026-01-01")
+        with patch("erpnext.setup.utils.get_exchange_rate", return_value=0.5):
+            return ce._resolve_commission_currency(
+                plan, doc, company_currency, txn_currency, exchange_rate
+            )
+
+    def test_company_currency_policy(self):
+        self.assertEqual(self._resolve("Company Currency"), ("YER", 1.0))
+
+    def test_transaction_currency_policy(self):
+        self.assertEqual(
+            self._resolve("Transaction Currency", txn_currency="USD", exchange_rate=2.5),
+            ("USD", 2.5),
+        )
+
+    def test_fixed_currency_policy_uses_plan_currency_and_real_rate(self):
+        self.assertEqual(
+            self._resolve("Fixed Currency", plan_currency="USD"),
+            ("USD", 0.5),
+        )
+
+    def test_fixed_currency_without_plan_currency_falls_back(self):
+        # Legacy rows may predate the plan field; the fallback is explicit.
+        self.assertEqual(
+            self._resolve("Fixed Currency", plan_currency=None), ("YER", 1.0)
+        )
+
+
+class TestCommissionEntryAuthority(unittest.TestCase):
+    """The earning ledger only accepts trusted sources or approved adjustments."""
+
+    def _entry(self, **fields):
+        from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
+            CommissionEntry,
+        )
+
+        entry = CommissionEntry.__new__(CommissionEntry)
+        for key, value in fields.items():
+            setattr(entry, key, value)
+        return entry
+
+    def _validate(self, entry):
+        import frappe
+        from unittest.mock import patch
+
+        flags = frappe._dict(in_test=True, enforce_commission_entry_authority=True)
+        with patch.object(frappe, "flags", flags):
+            entry._validate_entry_authority()
+
+    def test_missing_source_identity_is_rejected(self):
+        import frappe
+
+        entry = self._entry(event_type="Invoice Earned", source_doctype="Sales Invoice")
+        with self.assertRaises(frappe.ValidationError):
+            self._validate(entry)
+
+    def test_real_source_reference_is_accepted(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(
+            event_type="Invoice Earned",
+            source_doctype="Sales Invoice",
+            source_name="SI-1",
+            event_key="KEY-1",
+            plan="CP-1",
+            beneficiary_type="Sales Person",
+        )
+        with patch.object(frappe.db, "exists", return_value=True):
+            self._validate(entry)
+
+    def test_manual_adjustment_requires_setting(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(event_type="Manual Adjustment")
+        with patch.object(frappe, "get_single", return_value=SimpleNamespace(allow_manual_adjustments=0)):
+            with self.assertRaises(frappe.ValidationError):
+                self._validate(entry)
+
+    def test_manual_adjustment_requires_manager_role(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(event_type="Manual Adjustment")
+        with patch.object(frappe, "get_single", return_value=SimpleNamespace(allow_manual_adjustments=1)), \
+             patch.object(frappe, "get_roles", return_value=["Sales Person"]):
+            with self.assertRaises(frappe.PermissionError):
+                self._validate(entry)
+
+    def test_manual_adjustment_allowed_for_commission_manager(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry(event_type="Manual Adjustment")
+        with patch.object(frappe, "get_single", return_value=SimpleNamespace(allow_manual_adjustments=1)), \
+             patch.object(frappe, "get_roles", return_value=["Commission Manager"]):
+            self._validate(entry)
+
+    def test_direct_cancel_and_delete_are_blocked(self):
+        import frappe
+        from unittest.mock import patch
+
+        entry = self._entry()
+        with patch.object(frappe, "flags", frappe._dict(in_test=False)):
+            with self.assertRaises(frappe.ValidationError):
+                entry.on_cancel()
+            with self.assertRaises(frappe.ValidationError):
+                entry.on_trash()
 
