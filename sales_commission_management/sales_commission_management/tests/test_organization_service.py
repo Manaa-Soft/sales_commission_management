@@ -45,12 +45,24 @@ class _OrganizationResolutionTestCase(IntegrationTestCase):
     def _make(self, doctype, **values):
         return frappe.get_doc({"doctype": doctype, **values}).insert()
 
-    def _position(self):
-        return self._make(
-            "Sales Position",
-            position_name=_unique("POS"),
-            company=self.company,
-        ).name
+    def _position(self, **overrides):
+        values = {"position_name": _unique("POS"), "company": self.company}
+        values.update(overrides)
+        return self._make("Sales Position", **values).name
+
+    def _other_company(self):
+        name = "Org Other Company"
+        if not frappe.db.exists("Company", name):
+            frappe.get_doc(
+                {
+                    "doctype": "Company",
+                    "company_name": name,
+                    "abbr": "OOC",
+                    "default_currency": "USD",
+                    "country": "United States",
+                }
+            ).insert(ignore_permissions=True)
+        return name
 
     def _unit(self):
         return self._make(
@@ -133,13 +145,26 @@ class TestPositionHolder(_OrganizationResolutionTestCase):
 
         self.assertIsNone(organization.get_position_holder(position, "2025-12-31"))
         self.assertEqual(
-            organization.get_position_holder(position, "2026-03-01"), first
+            organization.get_position_holder(position, "2026-03-01"),
+            ("Sales Person", first),
         )
         self.assertEqual(
-            organization.get_position_holder(position, "2026-07-01"), second
+            organization.get_position_holder(position, "2026-07-01"),
+            ("Sales Person", second),
         )
         self.assertEqual(
-            organization.get_position_holder(position, "2027-01-01"), second
+            organization.get_position_holder(position, "2027-01-01"),
+            ("Sales Person", second),
+        )
+
+    def test_holder_identity_includes_participant_type(self):
+        position = self._position()
+        seller = self._seller()
+        self._assign(position, seller, "2026-01-01")
+
+        self.assertEqual(
+            organization.get_position_holder(position, "2026-03-01"),
+            ("Sales Person", seller),
         )
 
     def test_overlapping_assignments_fail_explicitly(self):
@@ -259,3 +284,33 @@ class TestTerritoryScope(_OrganizationResolutionTestCase):
             territory, "2026-03-01", item_group="Products"
         )
         self.assertEqual([o.owner for o in narrow], [generic])
+
+    def test_find_aligned_owners_returns_one_row_per_owner(self):
+        territory = self._territory("Org Dedupe Region")
+        position = self._position()
+        self._align(("position", position), territory, "2026-01-01")
+        self._align(
+            ("position", position),
+            territory,
+            "2026-01-01",
+            item_group="All Item Groups",
+        )
+
+        owners = organization.find_aligned_owners(
+            territory, "2026-03-01", item_group="All Item Groups"
+        )
+        self.assertEqual(len(owners), 1)
+        self.assertEqual(owners[0].owner, position)
+        self.assertEqual(owners[0].specificity, 1)
+
+    def test_find_aligned_owners_filters_by_company(self):
+        territory = self._territory("Org Multi Company Region")
+        here = self._position()
+        there = self._position(company=self._other_company())
+        self._align(("position", here), territory, "2026-01-01")
+        self._align(("position", there), territory, "2026-01-01")
+
+        owners = organization.find_aligned_owners(
+            territory, "2026-03-01", company=self.company
+        )
+        self.assertEqual([o.owner for o in owners], [here])

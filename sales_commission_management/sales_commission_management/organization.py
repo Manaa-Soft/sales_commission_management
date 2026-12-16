@@ -8,7 +8,6 @@ questions never read today's rows.
 
 import frappe
 from frappe import _
-from frappe.utils import getdate
 
 from sales_commission_management.sales_commission_management.effective_dating import (
     effective_filters,
@@ -72,9 +71,15 @@ def get_active_assignment(position, on_date):
 
 
 def get_position_holder(position, on_date):
-    """Participant (Sales Person or Sales Partner) holding the seat, or None."""
+    """Participant identity ``(type, name)`` holding the seat, or None.
+
+    The type is part of the identity: a Sales Person and a Sales Partner can
+    share a name, so the name alone cannot attribute work to the right party.
+    """
     row = get_active_assignment(position, on_date)
-    return row.get("participant") if row else None
+    if not row:
+        return None
+    return (row.get("participant_type"), row.get("participant"))
 
 
 def get_unit_members(organization_unit, on_date):
@@ -145,14 +150,21 @@ def get_alignments(on_date, position=None, organization_unit=None):
 
 
 def find_aligned_owners(
-    territory, on_date, item_group=None, customer_group=None, channel=None
+    territory,
+    on_date,
+    item_group=None,
+    customer_group=None,
+    channel=None,
+    company=None,
 ):
     """Seats and units whose alignment covers the scope on ``on_date``.
 
     An alignment dimension that is set must equal the requested value; an
-    unset dimension matches anything. More specific alignments (more set
-    dimensions) come first. Owners are returned by identity only - expanding
-    a unit to its member seats is the caller's choice via get_unit_members.
+    unset dimension matches anything. Each owner is returned once, from its
+    most specific matching alignment, most specific first. When ``company``
+    is given, only owners belonging to that company are returned. Owners are
+    returned by identity only - expanding a unit to its member seats is the
+    caller's choice via get_unit_members.
     """
     rows = _effective_rows(
         "Sales Territory Alignment",
@@ -173,7 +185,7 @@ def find_aligned_owners(
         "customer_group": customer_group,
         "channel": channel,
     }
-    owners = []
+    best = {}
     for row in rows:
         specificity = 0
         matches = True
@@ -187,16 +199,52 @@ def find_aligned_owners(
                 break
         if not matches:
             continue
-        owners.append(
-            frappe._dict(
+        owner_type = "Position" if row.get("position") else "Organization Unit"
+        owner = row.get("position") or row.get("organization_unit")
+        key = (owner_type, owner)
+        if key not in best or specificity > best[key].specificity:
+            best[key] = frappe._dict(
                 name=row.get("name"),
-                owner_type="Position" if row.get("position") else "Organization Unit",
-                owner=row.get("position") or row.get("organization_unit"),
+                owner_type=owner_type,
+                owner=owner,
                 territory=row.get("territory"),
                 item_group=row.get("item_group"),
                 customer_group=row.get("customer_group"),
                 channel=row.get("channel"),
                 specificity=specificity,
             )
-        )
+    owners = list(best.values())
+    if company:
+        owners = [
+            owner
+            for owner in owners
+            if owner.owner
+            in _owners_of_company(
+                company, [o.owner for o in owners if o.owner_type == "Position"],
+                [o.owner for o in owners if o.owner_type == "Organization Unit"],
+            )
+        ]
     return sorted(owners, key=lambda owner: owner.specificity, reverse=True)
+
+
+def _owners_of_company(company, position_names, unit_names):
+    """Owner identities (both types) of ``company`` among the given names."""
+    allowed = set()
+    if position_names:
+        allowed |= set(
+            frappe.get_all(
+                "Sales Position",
+                filters={"name": ["in", position_names], "company": company},
+                pluck="name",
+            )
+        )
+    if unit_names:
+        allowed |= set(
+            frappe.get_all(
+                "Sales Organization Unit",
+                filters={"name": ["in", unit_names], "company": company},
+                pluck="name",
+            )
+        )
+    return allowed
+

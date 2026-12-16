@@ -17,8 +17,32 @@ class SalesOrganizationUnitMembership(Document):
             self.name,
         )
         self._validate_no_overlap()
+        self._validate_company()
         if self.is_leader:
             self._validate_single_leader()
+
+    def _validate_company(self):
+        if not (self.organization_unit and self.position):
+            return
+        unit_company = frappe.db.get_value(
+            "Sales Organization Unit", self.organization_unit, "company"
+        )
+        position_company = frappe.db.get_value(
+            "Sales Position", self.position, "company"
+        )
+        if unit_company and position_company and unit_company != position_company:
+            frappe.throw(
+                _(
+                    "Membership {0}: Sales Position {1} belongs to {2} but unit {3} "
+                    "belongs to {4}. Organization links never cross companies."
+                ).format(
+                    self.name or _("new"),
+                    self.position,
+                    position_company,
+                    self.organization_unit,
+                    unit_company,
+                )
+            )
 
     def _validate_no_overlap(self):
         if not (self.organization_unit and self.position):

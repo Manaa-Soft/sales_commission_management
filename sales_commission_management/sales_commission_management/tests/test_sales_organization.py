@@ -70,6 +70,20 @@ class _OrganizationTestCase(IntegrationTestCase):
             .name
         )
 
+    def _other_company(self):
+        name = "Org Other Company"
+        if not frappe.db.exists("Company", name):
+            frappe.get_doc(
+                {
+                    "doctype": "Company",
+                    "company_name": name,
+                    "abbr": "OOC",
+                    "default_currency": "USD",
+                    "country": "United States",
+                }
+            ).insert(ignore_permissions=True)
+        return name
+
 
 class TestSalesPosition(_OrganizationTestCase):
     def test_position_is_named_by_position_name(self):
@@ -164,6 +178,11 @@ class TestSalesOrganizationUnitMembership(_OrganizationTestCase):
         doc = self._membership(position=other, is_leader=0).insert()
         self.assertEqual(doc.is_leader, 0)
 
+    def test_membership_requires_same_company_as_position(self):
+        other_unit = self._unit(company=self._other_company()).insert().name
+        with self.assertRaises(frappe.ValidationError):
+            self._membership(organization_unit=other_unit).insert()
+
 
 class TestSalesPositionRelationship(_OrganizationTestCase):
     def setUp(self):
@@ -228,6 +247,27 @@ class TestSalesPositionRelationship(_OrganizationTestCase):
     def test_valid_to_cannot_precede_valid_from(self):
         with self.assertRaises(frappe.ValidationError):
             self._relationship(valid_from="2026-06-30", valid_to="2026-01-01").insert()
+
+    def test_relationship_requires_same_company(self):
+        foreign = self._position(company=self._other_company()).insert().name
+        with self.assertRaises(frappe.ValidationError):
+            self._relationship(parent_position=foreign).insert()
+
+    def test_rejects_cycle_formed_mid_window(self):
+        a, b, c = (self._position().insert().name for _ in range(3))
+        self._relationship(
+            parent_position=b, child_position=c,
+            valid_from="2026-07-01", valid_to="2026-12-31",
+        ).insert()
+        self._relationship(
+            parent_position=c, child_position=a,
+            valid_from="2026-07-01", valid_to="2026-12-31",
+        ).insert()
+        with self.assertRaises(frappe.ValidationError):
+            self._relationship(
+                parent_position=a, child_position=b,
+                valid_from="2026-01-01", valid_to="2026-12-31",
+            ).insert()
 
 
 class TestSalesTerritoryAlignment(_OrganizationTestCase):
