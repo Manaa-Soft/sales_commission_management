@@ -7,6 +7,11 @@
 
 ## 2026-12-16
 
+### License changed to GPL-3.0
+- license.txt now carries the GNU GPL v3 text with the Manaa-Soft copyright notice, pyproject declares `GPL-3.0-only`, and the README points at it. Historical audit documents keep their point-in-time statement.
+
+## 2026-12-16
+
 ### Review round 5: financial-control findings
 - Commission Entry is treated as an append-only ledger: no role has cancel or delete, Accounts roles are read-only, and the controller enforces entry authority on creation. A new entry needs source identity (source doctype/name, event key, plan, beneficiary type) with the source, plan and plan version existing, or an approved Manual Adjustment (Allow Manual Adjustments plus a commission manager role). Direct cancel and delete are refused; corrections stay compensating entries.
 - Commission Settlement validation enforces one beneficiary identity (type and beneficiary) across every entry, checks the employee/supplier mapping, and requires one commission currency: it is taken from the first entry when blank and any mismatching entry is rejected before totals are summed.
