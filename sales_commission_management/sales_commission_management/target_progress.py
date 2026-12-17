@@ -477,6 +477,61 @@ def _attribution_from_snapshot(snapshot):
     return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "snapshot"}
 
 
+def _partner_allocation(partner, ordered_components, plan_has_partner):
+    """Frozen partner allocation for one item and plan.
+
+    Reads the allocated share from the frozen components: a Sales Partner
+    contributor's split percentage, or - when the plan's external partner
+    component owns the eligible partner pool - the whole pool share. Mere
+    partner presence yields no percentage, and the Sales Partner commission
+    rate is never an allocation.
+    """
+    for component in ordered_components:
+        total = 0.0
+        has_row = False
+        unknown = False
+        for contributor in component.get("contributors") or []:
+            if (contributor.get("contributor_type") or "Sales Person") != "Sales Partner":
+                continue
+            if (contributor.get("sales_partner") or "").strip() != partner:
+                continue
+            has_row = True
+            pct = _pct_or_none(contributor.get("allocated_percentage"))
+            if pct is None:
+                unknown = True
+            else:
+                total += flt(pct)
+        if not has_row:
+            continue
+        source = "frozen_partner_contributor:{0}".format(
+            component.get("attribution_id") or component.get("stack_group") or ""
+        )
+        if unknown:
+            return {
+                "sales_partner": partner,
+                "allocated_percentage": None,
+                "allocation_source": source,
+            }
+        return {
+            "sales_partner": partner,
+            "allocated_percentage": total,
+            "allocation_source": source,
+        }
+    if plan_has_partner:
+        # The single external partner component owns the eligible partner
+        # pool: the share is the whole pool, never the whole invoice.
+        return {
+            "sales_partner": partner,
+            "allocated_percentage": 100.0,
+            "allocation_source": "external_partner_pool",
+        }
+    return {
+        "sales_partner": partner,
+        "allocated_percentage": None,
+        "allocation_source": "snapshot_partner_presence",
+    }
+
+
 def _resolve_source_attribution(doc, plan=None, item=None):
     """Resolve beneficiary attribution consistently with commission engine.
 
@@ -543,16 +598,7 @@ def _resolve_source_attribution(doc, plan=None, item=None):
             if plan_name is None or (
                 ordered and (plan_has_partner or not invoice_has_partner)
             ):
-                # The partner pool has exactly one beneficiary component, so
-                # its genuine target allocation is the whole pool (100%).
-                # This is never the Sales Partner commission rate.
-                partner_info = {
-                    "sales_partner": partner,
-                    "allocated_percentage": 100.0 if plan_has_partner else None,
-                    "allocation_source": (
-                        "single_partner_component" if plan_has_partner else "snapshot_partner_presence"
-                    ),
-                }
+                partner_info = _partner_allocation(partner, ordered, plan_has_partner)
         first = ordered[0] if ordered else {}
         return {
             "sales_person_allocations": sp_out,
@@ -996,11 +1042,11 @@ def _attribution_from_v7_component(component, snapshot, include_partner=True):
             is_partner_component = (component.get("beneficiary_type") or "") == "Sales Partner"
             partner_info = {
                 "sales_partner": partner,
-                # A partner component owns the whole partner pool; never
-                # substitute the Sales Partner commission rate here.
+                # A partner component owns the whole eligible partner pool;
+                # never substitute the Sales Partner commission rate here.
                 "allocated_percentage": 100.0 if is_partner_component else None,
                 "allocation_source": (
-                    "single_partner_component" if is_partner_component else "snapshot_partner_presence"
+                    "external_partner_pool" if is_partner_component else "snapshot_partner_presence"
                 ),
             }
     return {
@@ -1212,6 +1258,26 @@ def create_invoice_target_progress_events(doc, method=None):
         insert_progress_event(payload)
 
 
+def _return_allocation_pct(original_event, target):
+    """Allocation for a linked return, from the original frozen evidence.
+
+    The stored allocation of the original event is authoritative. A missing
+    genuine percentage is reported as such - it is never inferred from partner
+    presence or from the head commission rate.
+    """
+    credit_method = (
+        target.get("target_credit_method")
+        or original_event.get("target_credit_method")
+        or "Full Value"
+    )
+    if credit_method != "Allocated Share":
+        return 100.0, None
+    allocation_pct = original_event.get("beneficiary_allocation_pct")
+    if allocation_pct is None:
+        return 0.0, "missing_genuine_allocation_percentage"
+    return flt(allocation_pct), None
+
+
 def _create_return_progress_events(doc):
     """Create negative progress events for a return invoice.
 
@@ -1350,18 +1416,9 @@ def _create_return_progress_events(doc):
                         .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
                     )
 
-                credit_method = (target.get("target_credit_method") or orig_ev.get("target_credit_method") or "Full Value")
-                if credit_method == "Allocated Share":
-                    allocation_pct = orig_ev.get("beneficiary_allocation_pct")
-                    if allocation_pct is None:
-                        effective_pct = 0.0
-                        missing_alloc_reason = "missing_genuine_allocation_percentage"
-                    else:
-                        effective_pct = flt(allocation_pct)
-                        missing_alloc_reason = None
-                else:
-                    effective_pct = 100.0
-                    missing_alloc_reason = None
+                effective_pct, missing_alloc_reason = _return_allocation_pct(
+                    orig_ev, target
+                )
 
                 payload = _build_invoice_event_payload(
                     doc, item, target, plan.name, effective_pct, matched_sources,
@@ -1416,17 +1473,13 @@ def _create_return_progress_events(doc):
                 allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                 if not matched_sources:
                     continue
-                credit_method = (target.get("target_credit_method") or "Full Value")
-                if credit_method == "Allocated Share":
-                    if allocation_pct is None:
-                        effective_pct = 0.0
-                        missing_alloc_reason = "missing_genuine_allocation_percentage"
-                    else:
-                        effective_pct = flt(allocation_pct)
-                        missing_alloc_reason = None
-                else:
-                    effective_pct = 100.0
-                    missing_alloc_reason = None
+                effective_pct, missing_alloc_reason = _return_allocation_pct(
+                    {
+                        "beneficiary_allocation_pct": allocation_pct,
+                        "target_credit_method": target.get("target_credit_method"),
+                    },
+                    target,
+                )
                 # Source event key for original invoice credit
                 original_source_event_key = build_progress_event_key({
                     "source_doctype": doc.doctype,
@@ -1985,6 +2038,23 @@ def _find_existing_progress_events_by_source_identity(payload: dict):
 _find_existing_progress_event_by_source_identity = _find_existing_progress_events_by_source_identity
 
 
+def _repair_outcome(payload):
+    """Whether corrected evidence actually resolves as countable.
+
+    Inserting a correction is not success: an incomplete correction, or one
+    without any credited value, leaves the target evidence unresolved.
+    """
+    status = (payload.get("calculation_status") or "").strip()
+    if status == "Incomplete":
+        return "unresolved", "incomplete_calculation"
+    if (
+        payload.get("credited_amount") is None
+        and payload.get("credited_quantity") is None
+    ):
+        return "unresolved", "missing_credited_value"
+    return "repaired", None
+
+
 def _authorized_target_progress_repair_user():
     user = frappe.session.user
     if user == "Administrator":
@@ -2118,6 +2188,7 @@ def repair_invoice_target_progress_events(
     results = []
     repaired = 0
     unchanged = 0
+    unresolved = 0
     # Fields that are chain/identity metadata rather than business calculation
     # values; excluded from payload comparison so a correction is compared on
     # its credited values, not on its chain position.
@@ -2364,16 +2435,38 @@ def repair_invoice_target_progress_events(
             new_corr_cmp = _immutable_payload_for_compare(frappe._dict(correction_payload))
             corr_diffs = _cmp_diffs(existing_corr_cmp, new_corr_cmp)
             if not corr_diffs:
-                unchanged += 1
-                results.append({"original": existing_name, "correction": correction_key, "status": "unchanged"})
+                outcome, outcome_reason = _repair_outcome(correction_payload)
+                if outcome == "repaired":
+                    unchanged += 1
+                    results.append({"original": existing_name, "correction": correction_key, "status": "unchanged"})
+                else:
+                    unresolved += 1
+                    results.append({
+                        "original": existing_name,
+                        "correction": correction_key,
+                        "status": "unresolved",
+                        "reason": outcome_reason,
+                    })
                 continue
 
         try:
             doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **correction_payload})
             doc_ev.flags.ignore_permissions = True
             doc_ev.insert(ignore_permissions=True)
-            repaired += 1
-            results.append({"original": existing_name, "correction": correction_key, "status": "repaired"})
+            outcome, outcome_reason = _repair_outcome(correction_payload)
+            if outcome == "repaired":
+                repaired += 1
+                results.append({"original": existing_name, "correction": correction_key, "status": "repaired"})
+            else:
+                # The correction was stored, but it does not restore countable
+                # progress: report the unresolved condition, not success.
+                unresolved += 1
+                results.append({
+                    "original": existing_name,
+                    "correction": correction_key,
+                    "status": "unresolved",
+                    "reason": outcome_reason,
+                })
         except frappe.DuplicateEntryError:
             # Concurrent insert; re-check payload before declaring unchanged.
             existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
@@ -2399,8 +2492,8 @@ def repair_invoice_target_progress_events(
     # Audit comment on source doc (best-effort, but log failures).
     try:
         failed_count = sum(1 for r in (results or []) if (r.get("status") or "") == "failed")
-        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}, failed={3}.").format(
-            frappe.session.user, repaired, unchanged, failed_count
+        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}, unresolved={3}, failed={4}.").format(
+            frappe.session.user, repaired, unchanged, unresolved, failed_count
         )
         if reason:
             comment_text += " " + _("Reason: {0}").format(reason)
@@ -2413,8 +2506,12 @@ def repair_invoice_target_progress_events(
         status = "partial_success"
     elif failed_count and not repaired and unchanged == 0:
         status = "failed"
+    elif repaired and unresolved:
+        status = "partial_success"
     elif repaired:
         status = "repaired"
+    elif unresolved:
+        status = "unresolved"
     elif unchanged:
         status = "unchanged"
     else:
@@ -2427,6 +2524,7 @@ def repair_invoice_target_progress_events(
         "source_document": source_document,
         "repaired": repaired,
         "unchanged": unchanged,
+        "unresolved": unresolved,
         "failed": failed_count,
         "results": results,
     }

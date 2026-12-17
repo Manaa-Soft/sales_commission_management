@@ -195,7 +195,7 @@ class TestPerComponentCollectionAttribution(unittest.TestCase):
         self.assertIsNotNone(a["partner_info"])
         self.assertIsNone(b["partner_info"])
         self.assertEqual(a["partner_info"]["allocated_percentage"], 100.0)
-        self.assertEqual(a["partner_info"]["allocation_source"], "single_partner_component")
+        self.assertEqual(a["partner_info"]["allocation_source"], "external_partner_pool")
 
     def _two_item_snapshot(self):
         return {
@@ -257,7 +257,7 @@ class TestPartnerAllocationFromComponent(unittest.TestCase):
         snapshot = {"schema_version": 7, "invoice": {"doctype": "Sales Invoice", "name": "SI-1", "sales_partner": "PARTNER-1"}, "items": {}}
         attribution = tp._attribution_from_v7_component(component, snapshot, include_partner=True)
         self.assertEqual(attribution["partner_info"]["allocated_percentage"], 100.0)
-        self.assertEqual(attribution["partner_info"]["allocation_source"], "single_partner_component")
+        self.assertEqual(attribution["partner_info"]["allocation_source"], "external_partner_pool")
 
     def test_internal_component_keeps_presence_only(self):
         component = {"attribution_id": "ATTR-A", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]}
