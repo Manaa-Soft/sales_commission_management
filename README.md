@@ -157,6 +157,7 @@ See `docs/` for developer documentation, starting with the [docs index](docs/REA
 - [Contributing](docs/contributing.md)
 - [Change Log](docs/change.md)
 - [Sales Performance and Incentive Architecture Plan](docs/plan-sales-performance-incentive.md)
+- [Enterprise SPM Implementation Roadmap](docs/enterprise-spm-implementation-plan.md)
 - [Monetary Precision Policy](docs/monetary-precision.md)
 
 ## License
