@@ -91,6 +91,49 @@ frappe.call({
 
 Add new whitelisted functions in `api.py` with `@frappe.whitelist()`. Use `frappe.get_all` / `frappe.db` for reads; wrap writes in permission checks.
 
+## Incentive engine modules (server-side API)
+
+The performance and incentive engines are Python service modules, not whitelisted endpoints. Call them from server code or a bench console:
+
+```python
+from sales_commission_management.sales_commission_management import (
+    credit_ledger,
+    incentive_engine,
+    incentive_governance,
+    performance_engine,
+    sales_credit,
+)
+
+events = sales_credit.build_primary_credit_events(
+    source, measurement, contributors,
+    credit_rule="R-1", credit_rule_version="CPV-1", credit_stream_key="STREAM-1",
+)
+sales_credit.validate_credit_ledger(events)
+
+measured = performance_engine.measure_credit_basis(events, "Direct Sales Credit")
+result = performance_engine.evaluate_target(target, measured)
+
+pay = incentive_engine.compute_direct_commission(
+    measured["amount"], 5.0, attainment_pct=result["attainment_pct"],
+)
+override = incentive_engine.compute_manager_override(rule, context)
+
+evidence = incentive_governance.build_period_evidence(
+    events, period, date_resolver=lambda event: "2026-03-15",
+)
+incentive_governance.verify_evidence_hash(evidence)
+
+credit_ledger.persist_credit_event(events[0])
+```
+
+Key contracts:
+
+- `sales_credit.EVENT_FIELDS` and `sales_credit.build_credit_event_key(event)` define the credit event identity.
+- `performance_engine.MEASUREMENT_BASES` lists the supported measurement bases.
+- `incentive_engine.compute_manager_override` returns the override amount and, in Share mode, the remaining subordinate commission.
+- `incentive_governance.build_period_evidence` returns `ready_to_close` and an `evidence_hash` that binds every event fact.
+- `credit_ledger.persist_credit_event` is idempotent by event identity and never commits by itself.
+
 
 ## Stage 2 (WIP)
 

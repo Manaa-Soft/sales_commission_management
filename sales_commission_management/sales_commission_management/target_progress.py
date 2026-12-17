@@ -186,6 +186,213 @@ def _load_plan_targets(plan_name: str, raise_on_error=False):
     return plan, targets
 
 
+def _load_frozen_plan_targets(plan_name: str, plan_version: str):
+    """Targets and plan namespace of a frozen Commission Plan Version.
+
+    Historical evidence is read from the version that applied when it was
+    created - never from today's plan configuration.
+    """
+    from sales_commission_management.sales_commission_management import (
+        target_resolution,
+    )
+    from sales_commission_management.sales_commission_management.plan_versioning import (
+        get_plan_version_config,
+        plan_namespace_from_config,
+    )
+
+    config = get_plan_version_config(plan_version, require_current_schema=True)
+    if not config:
+        frappe.throw(
+            _("Frozen plan version {0} of {1} could not be loaded.").format(
+                plan_version, plan_name
+            )
+        )
+    plan = plan_namespace_from_config(config)
+    targets = target_resolution.load_frozen_targets(
+        {"plan": plan, "version": plan_version}
+    )
+    return plan, targets
+
+
+def _load_targets_for_original_event(orig_ev, plan_name: str):
+    """Original target configuration for a linked return reversal.
+
+    Prefers the frozen plan version stored on the original event. Events that
+    predate frozen-version evidence keep the bounded live-plan fallback, which
+    still re-checks the stored target config hash before reversing.
+    """
+    plan_version = (orig_ev.get("plan_version") or "").strip()
+    if plan_version:
+        return _load_frozen_plan_targets(plan_name, plan_version)
+    return _load_plan_targets(plan_name, raise_on_error=True)
+
+
+_TARGET_PLAN_VERSIONS_FIELD = "commission_target_plan_versions"
+
+_ORIGINAL_CREDIT_EVENT_FIELDS = (
+    "name",
+    "event_key",
+    "commission_plan",
+    "plan_version",
+    "commission_target_row_id",
+    "beneficiary_type",
+    "sales_person",
+    "sales_partner",
+    "beneficiary_allocation_pct",
+    "target_credit_method",
+    "target_metric",
+    "attribution_snapshot",
+    "target_config_hash",
+)
+
+
+def _candidates_from_versions(versions):
+    from sales_commission_management.sales_commission_management.plan_versioning import (
+        get_plan_version_config,
+        plan_namespace_from_config,
+    )
+
+    candidates = []
+    for plan_name in sorted(versions):
+        version = versions[plan_name]
+        config = get_plan_version_config(version, require_current_schema=True)
+        if not config:
+            frappe.throw(
+                _("Frozen plan version {0} of {1} could not be loaded.").format(
+                    version, plan_name
+                )
+            )
+        candidates.append(
+            {"plan": plan_namespace_from_config(config), "version": version}
+        )
+    return candidates
+
+
+def _field_plan_versions(doc):
+    """Plan versions persisted with the invoice, independent of its events."""
+    field = _TARGET_PLAN_VERSIONS_FIELD
+    doctype = getattr(doc, "doctype", "")
+    if not frappe.db.has_column(doctype, field):
+        return {}
+    raw = frappe.db.get_value(doctype, getattr(doc, "name", ""), field)
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        frappe.throw(
+            _("Frozen target plan versions of {0} are unreadable.").format(doc.name)
+        )
+    versions = {}
+    for row in payload or []:
+        plan_name = (row.get("plan") or "").strip()
+        version = (row.get("version") or "").strip()
+        if not plan_name or not version:
+            continue
+        if plan_name in versions and versions[plan_name] != version:
+            frappe.throw(
+                _(
+                    "Invoice {0} records conflicting versions for plan {1}: "
+                    "{2} and {3}."
+                ).format(doc.name, plan_name, versions[plan_name], version)
+            )
+        versions[plan_name] = version
+    return versions
+
+
+def _event_plan_versions(doc):
+    """Plan versions recorded on this invoice's target events."""
+    rows = frappe.get_all(
+        "Commission Target Progress Event",
+        filters={
+            "source_doctype": getattr(doc, "doctype", None),
+            "source_document": getattr(doc, "name", None),
+        },
+        fields=["commission_plan", "plan_version"],
+    )
+    versions = {}
+    for row in rows or []:
+        plan_name = (row.get("commission_plan") or "").strip()
+        version = (row.get("plan_version") or "").strip()
+        if not plan_name or not version:
+            continue
+        if plan_name in versions and versions[plan_name] != version:
+            frappe.throw(
+                _(
+                    "Invoice {0} has target progress events from conflicting "
+                    "plan versions for plan {1}: {2} and {3}."
+                ).format(doc.name, plan_name, versions[plan_name], version)
+            )
+        versions[plan_name] = version
+    return versions
+
+
+def _frozen_target_plan_versions(doc):
+    """Plan versions frozen with this invoice: the persisted set, then events.
+
+    The persisted set is independent of which events a scoped repair touches,
+    so sequential row repairs see the same plan set as a full repair. Event
+    versions are the bounded compatibility path for evidence created before
+    the set was persisted. A disagreement between the two fails closed.
+    """
+    field_versions = _field_plan_versions(doc)
+    event_versions = _event_plan_versions(doc)
+    for plan_name in sorted(set(field_versions) & set(event_versions)):
+        if field_versions[plan_name] != event_versions[plan_name]:
+            frappe.throw(
+                _(
+                    "Invoice {0} records plan {1} as version {2} but its events "
+                    "use {3}."
+                ).format(
+                    doc.name,
+                    plan_name,
+                    field_versions[plan_name],
+                    event_versions[plan_name],
+                )
+            )
+    versions = dict(event_versions)
+    versions.update(field_versions)
+    return _candidates_from_versions(versions)
+
+
+def _persist_target_plan_candidates(doc, candidates):
+    """Freeze the resolved target plan set on the invoice (idempotent)."""
+    field = _TARGET_PLAN_VERSIONS_FIELD
+    doctype = getattr(doc, "doctype", None)
+    name = getattr(doc, "name", None)
+    if not doctype or not name or not frappe.db.has_column(doctype, field):
+        return
+    payload = [
+        {
+            "plan": getattr(candidate.get("plan"), "name", None),
+            "version": candidate.get("version"),
+        }
+        for candidate in candidates or []
+        if candidate.get("version")
+    ]
+    frappe.db.set_value(
+        doctype, name, field, _canonical_json(payload), update_modified=False
+    )
+
+
+def _target_plan_candidates(doc):
+    """Frozen target-plan versions for this invoice, persisted on first use.
+
+    A document without frozen evidence resolves the applicable versions once
+    and persists the set. A document with evidence never rediscovers them.
+    """
+    frozen = _frozen_target_plan_versions(doc)
+    if frozen:
+        return frozen
+    from sales_commission_management.sales_commission_management import (
+        target_resolution,
+    )
+
+    candidates = target_resolution.resolve_applicable_plan_versions(doc)
+    _persist_target_plan_candidates(doc, candidates)
+    return candidates
+
+
 def _resolve_active_plans_for_doc(doc):
     """Resolve applicable Commission Plan for a source document.
 
@@ -204,19 +411,18 @@ def _resolve_active_plans_for_doc(doc):
     if customer and not territory:
         territory = frappe.db.get_value("Customer", customer, "territory")
 
-    # Item-level invoices carry several independent plan components: every
-    # component plan must be reconciled, in frozen component order.
+    # Plan applicability is independent of commission components: a plan with
+    # a KPI target but no matching rule must still be reconciled.
     v7_snapshot = _load_v7_item_snapshot(doc)
     if v7_snapshot:
-        ordered = []
-        for row in (v7_snapshot.get("items") or {}).values():
-            if row.get("resolution_status") != "Resolved":
-                continue
-            for component in row.get("components") or []:
-                name = component.get("plan")
-                if name and name not in ordered:
-                    ordered.append(name)
-        return [frappe._dict(name=n) for n in ordered]
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
+        return [
+            frappe._dict(name=getattr(candidate.get("plan"), "name", None))
+            for candidate in target_resolution.resolve_applicable_plan_versions(doc)
+        ]
 
     from sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry import (
         get_applicable_commission_plans,
@@ -370,6 +576,61 @@ def _attribution_from_snapshot(snapshot):
     return {"sales_person_allocations": sp_out, "partner_info": partner, "source": "snapshot"}
 
 
+def _partner_allocation(partner, ordered_components, plan_has_partner):
+    """Frozen partner allocation for one item and plan.
+
+    Reads the allocated share from the frozen components: a Sales Partner
+    contributor's split percentage, or - when the plan's external partner
+    component owns the eligible partner pool - the whole pool share. Mere
+    partner presence yields no percentage, and the Sales Partner commission
+    rate is never an allocation.
+    """
+    for component in ordered_components:
+        total = 0.0
+        has_row = False
+        unknown = False
+        for contributor in component.get("contributors") or []:
+            if (contributor.get("contributor_type") or "Sales Person") != "Sales Partner":
+                continue
+            if (contributor.get("sales_partner") or "").strip() != partner:
+                continue
+            has_row = True
+            pct = _pct_or_none(contributor.get("allocated_percentage"))
+            if pct is None:
+                unknown = True
+            else:
+                total += flt(pct)
+        if not has_row:
+            continue
+        source = "frozen_partner_contributor:{0}".format(
+            component.get("attribution_id") or component.get("stack_group") or ""
+        )
+        if unknown:
+            return {
+                "sales_partner": partner,
+                "allocated_percentage": None,
+                "allocation_source": source,
+            }
+        return {
+            "sales_partner": partner,
+            "allocated_percentage": total,
+            "allocation_source": source,
+        }
+    if plan_has_partner:
+        # The single external partner component owns the eligible partner
+        # pool: the share is the whole pool, never the whole invoice.
+        return {
+            "sales_partner": partner,
+            "allocated_percentage": 100.0,
+            "allocation_source": "external_partner_pool",
+        }
+    return {
+        "sales_partner": partner,
+        "allocated_percentage": None,
+        "allocation_source": "snapshot_partner_presence",
+    }
+
+
 def _resolve_source_attribution(doc, plan=None, item=None):
     """Resolve beneficiary attribution consistently with commission engine.
 
@@ -436,16 +697,7 @@ def _resolve_source_attribution(doc, plan=None, item=None):
             if plan_name is None or (
                 ordered and (plan_has_partner or not invoice_has_partner)
             ):
-                # The partner pool has exactly one beneficiary component, so
-                # its genuine target allocation is the whole pool (100%).
-                # This is never the Sales Partner commission rate.
-                partner_info = {
-                    "sales_partner": partner,
-                    "allocated_percentage": 100.0 if plan_has_partner else None,
-                    "allocation_source": (
-                        "single_partner_component" if plan_has_partner else "snapshot_partner_presence"
-                    ),
-                }
+                partner_info = _partner_allocation(partner, ordered, plan_has_partner)
         first = ordered[0] if ordered else {}
         return {
             "sales_person_allocations": sp_out,
@@ -889,11 +1141,11 @@ def _attribution_from_v7_component(component, snapshot, include_partner=True):
             is_partner_component = (component.get("beneficiary_type") or "") == "Sales Partner"
             partner_info = {
                 "sales_partner": partner,
-                # A partner component owns the whole partner pool; never
-                # substitute the Sales Partner commission rate here.
+                # A partner component owns the whole eligible partner pool;
+                # never substitute the Sales Partner commission rate here.
                 "allocated_percentage": 100.0 if is_partner_component else None,
                 "allocation_source": (
-                    "single_partner_component" if is_partner_component else "snapshot_partner_presence"
+                    "external_partner_pool" if is_partner_component else "snapshot_partner_presence"
                 ),
             }
     return {
@@ -985,6 +1237,8 @@ def _collect_target_events_for_attribution(
             payload["event_key"] = build_progress_event_key(identity)
         payload["plan_version"] = attribution.get("plan_version")
         payload["attribution_id"] = attribution.get("attribution_id")
+        payload["attribution_source"] = attribution.get("source")
+        payload["attribution_granularity"] = attribution.get("attribution_granularity")
         events.append(payload)
     return events
 
@@ -992,33 +1246,42 @@ def _collect_target_events_for_attribution(
 def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source_event_key_prefix=None):
     v7_snapshot = _load_v7_item_snapshot(doc)
     if v7_snapshot:
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
         events = []
-        for item in (doc.get("items") or []):
-            if not getattr(item, "item_code", None):
+        invoice_snapshot = v7_snapshot.get("invoice") or {}
+        for candidate in _target_plan_candidates(doc):
+            plan = candidate.get("plan")
+            version_name = candidate.get("version")
+            if plan is None:
                 continue
-            row = (v7_snapshot.get("items") or {}).get(getattr(item, "name", None)) or {}
-            if row.get("resolution_status") != "Resolved":
+            targets = target_resolution.load_frozen_targets(candidate)
+            if not targets:
                 continue
-            components = row.get("components") or []
-            has_partner_component = any(
-                (c.get("beneficiary_type") or "") == "Sales Partner" for c in components
+            attribution = target_resolution.resolve_target_beneficiaries(
+                doc, plan, invoice_snapshot=invoice_snapshot
             )
-            for component in components:
-                plan, targets = _load_plan_targets(component.get("plan"), raise_on_error=True)
-                if not plan or not targets:
+            _throw_if_ambiguous_attribution(attribution, doc)
+            for item in (doc.get("items") or []):
+                if not getattr(item, "item_code", None):
                     continue
-                attribution = _attribution_from_v7_component(
-                    component,
-                    v7_snapshot,
-                    include_partner=(
-                        (component.get("beneficiary_type") or "") == "Sales Partner"
-                        or not has_partner_component
-                    ),
+                row = (v7_snapshot.get("items") or {}).get(getattr(item, "name", None))
+                item_targets = target_resolution.qualify_targets_for_item(
+                    plan,
+                    targets,
+                    item,
+                    snapshot_row=row if row is not None else {},
+                    plan_version=version_name,
                 )
-                _throw_if_ambiguous_attribution(attribution, doc)
+                if not item_targets:
+                    continue
+                item_attribution = dict(attribution)
+                item_attribution["plan_version"] = version_name
                 events.extend(
                     _collect_target_events_for_attribution(
-                        doc, item, plan, targets, attribution,
+                        doc, item, plan, item_targets, item_attribution,
                         sign=sign, event_type=event_type,
                         source_event_key_prefix=source_event_key_prefix,
                     )
@@ -1094,6 +1357,26 @@ def create_invoice_target_progress_events(doc, method=None):
         insert_progress_event(payload)
 
 
+def _return_allocation_pct(original_event, target):
+    """Allocation for a linked return, from the original frozen evidence.
+
+    The stored allocation of the original event is authoritative. A missing
+    genuine percentage is reported as such - it is never inferred from partner
+    presence or from the head commission rate.
+    """
+    credit_method = (
+        target.get("target_credit_method")
+        or original_event.get("target_credit_method")
+        or "Full Value"
+    )
+    if credit_method != "Allocated Share":
+        return 100.0, None
+    allocation_pct = original_event.get("beneficiary_allocation_pct")
+    if allocation_pct is None:
+        return 0.0, "missing_genuine_allocation_percentage"
+    return flt(allocation_pct), None
+
+
 def _create_return_progress_events(doc):
     """Create negative progress events for a return invoice.
 
@@ -1153,11 +1436,7 @@ def _create_return_progress_events(doc):
                 "event_type": "Invoice Credit",
                 "is_reversal": 0,
             },
-            fields=[
-                "name", "event_key", "commission_plan", "commission_target_row_id", "beneficiary_type",
-                "sales_person", "sales_partner", "beneficiary_allocation_pct", "target_credit_method",
-                "target_metric", "attribution_snapshot", "target_config_hash",
-            ],
+            fields=list(_ORIGINAL_CREDIT_EVENT_FIELDS),
         ) or []
 
         if original_credit_events:
@@ -1193,7 +1472,7 @@ def _create_return_progress_events(doc):
                         _("Original progress event {0} is missing commission_plan; cannot reverse safely.")
                         .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
                     )
-                plan, targets = _load_plan_targets(plan_name, raise_on_error=True)
+                plan, targets = _load_targets_for_original_event(orig_ev, plan_name)
                 if not plan or not targets:
                     frappe.throw(
                         _("Original commission plan {0} or its targets could not be loaded for return reversal.")
@@ -1232,18 +1511,9 @@ def _create_return_progress_events(doc):
                         .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
                     )
 
-                credit_method = (target.get("target_credit_method") or orig_ev.get("target_credit_method") or "Full Value")
-                if credit_method == "Allocated Share":
-                    allocation_pct = orig_ev.get("beneficiary_allocation_pct")
-                    if allocation_pct is None:
-                        effective_pct = 0.0
-                        missing_alloc_reason = "missing_genuine_allocation_percentage"
-                    else:
-                        effective_pct = flt(allocation_pct)
-                        missing_alloc_reason = None
-                else:
-                    effective_pct = 100.0
-                    missing_alloc_reason = None
+                effective_pct, missing_alloc_reason = _return_allocation_pct(
+                    orig_ev, target
+                )
 
                 payload = _build_invoice_event_payload(
                     doc, item, target, plan.name, effective_pct, matched_sources,
@@ -1298,17 +1568,13 @@ def _create_return_progress_events(doc):
                 allocation_pct, matched_sources = _beneficiary_allocation_for_target(target, sp_allocs, partner_info)
                 if not matched_sources:
                     continue
-                credit_method = (target.get("target_credit_method") or "Full Value")
-                if credit_method == "Allocated Share":
-                    if allocation_pct is None:
-                        effective_pct = 0.0
-                        missing_alloc_reason = "missing_genuine_allocation_percentage"
-                    else:
-                        effective_pct = flt(allocation_pct)
-                        missing_alloc_reason = None
-                else:
-                    effective_pct = 100.0
-                    missing_alloc_reason = None
+                effective_pct, missing_alloc_reason = _return_allocation_pct(
+                    {
+                        "beneficiary_allocation_pct": allocation_pct,
+                        "target_credit_method": target.get("target_credit_method"),
+                    },
+                    target,
+                )
                 # Source event key for original invoice credit
                 original_source_event_key = build_progress_event_key({
                     "source_doctype": doc.doctype,
@@ -1867,6 +2133,23 @@ def _find_existing_progress_events_by_source_identity(payload: dict):
 _find_existing_progress_event_by_source_identity = _find_existing_progress_events_by_source_identity
 
 
+def _repair_outcome(payload):
+    """Whether corrected evidence actually resolves as countable.
+
+    Inserting a correction is not success: an incomplete correction, or one
+    without any credited value, leaves the target evidence unresolved.
+    """
+    status = (payload.get("calculation_status") or "").strip()
+    if status == "Incomplete":
+        return "unresolved", "incomplete_calculation"
+    if (
+        payload.get("credited_amount") is None
+        and payload.get("credited_quantity") is None
+    ):
+        return "unresolved", "missing_credited_value"
+    return "repaired", None
+
+
 def _authorized_target_progress_repair_user():
     user = frappe.session.user
     if user == "Administrator":
@@ -2000,6 +2283,7 @@ def repair_invoice_target_progress_events(
     results = []
     repaired = 0
     unchanged = 0
+    unresolved = 0
     # Fields that are chain/identity metadata rather than business calculation
     # values; excluded from payload comparison so a correction is compared on
     # its credited values, not on its chain position.
@@ -2246,16 +2530,38 @@ def repair_invoice_target_progress_events(
             new_corr_cmp = _immutable_payload_for_compare(frappe._dict(correction_payload))
             corr_diffs = _cmp_diffs(existing_corr_cmp, new_corr_cmp)
             if not corr_diffs:
-                unchanged += 1
-                results.append({"original": existing_name, "correction": correction_key, "status": "unchanged"})
+                outcome, outcome_reason = _repair_outcome(correction_payload)
+                if outcome == "repaired":
+                    unchanged += 1
+                    results.append({"original": existing_name, "correction": correction_key, "status": "unchanged"})
+                else:
+                    unresolved += 1
+                    results.append({
+                        "original": existing_name,
+                        "correction": correction_key,
+                        "status": "unresolved",
+                        "reason": outcome_reason,
+                    })
                 continue
 
         try:
             doc_ev = frappe.get_doc({"doctype": "Commission Target Progress Event", **correction_payload})
             doc_ev.flags.ignore_permissions = True
             doc_ev.insert(ignore_permissions=True)
-            repaired += 1
-            results.append({"original": existing_name, "correction": correction_key, "status": "repaired"})
+            outcome, outcome_reason = _repair_outcome(correction_payload)
+            if outcome == "repaired":
+                repaired += 1
+                results.append({"original": existing_name, "correction": correction_key, "status": "repaired"})
+            else:
+                # The correction was stored, but it does not restore countable
+                # progress: report the unresolved condition, not success.
+                unresolved += 1
+                results.append({
+                    "original": existing_name,
+                    "correction": correction_key,
+                    "status": "unresolved",
+                    "reason": outcome_reason,
+                })
         except frappe.DuplicateEntryError:
             # Concurrent insert; re-check payload before declaring unchanged.
             existing_correction_name = frappe.db.exists("Commission Target Progress Event", correction_key)
@@ -2281,8 +2587,8 @@ def repair_invoice_target_progress_events(
     # Audit comment on source doc (best-effort, but log failures).
     try:
         failed_count = sum(1 for r in (results or []) if (r.get("status") or "") == "failed")
-        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}, failed={3}.").format(
-            frappe.session.user, repaired, unchanged, failed_count
+        comment_text = _("Target progress repair by {0}: repaired={1}, unchanged={2}, unresolved={3}, failed={4}.").format(
+            frappe.session.user, repaired, unchanged, unresolved, failed_count
         )
         if reason:
             comment_text += " " + _("Reason: {0}").format(reason)
@@ -2295,8 +2601,12 @@ def repair_invoice_target_progress_events(
         status = "partial_success"
     elif failed_count and not repaired and unchanged == 0:
         status = "failed"
+    elif repaired and unresolved:
+        status = "partial_success"
     elif repaired:
         status = "repaired"
+    elif unresolved:
+        status = "unresolved"
     elif unchanged:
         status = "unchanged"
     else:
@@ -2309,6 +2619,7 @@ def repair_invoice_target_progress_events(
         "source_document": source_document,
         "repaired": repaired,
         "unchanged": unchanged,
+        "unresolved": unresolved,
         "failed": failed_count,
         "results": results,
     }

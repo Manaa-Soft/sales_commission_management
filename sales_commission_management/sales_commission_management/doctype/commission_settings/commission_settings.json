@@ -37,7 +37,10 @@
   "section_mappings",
   "account_mappings",
   "section_target_progress_ledger",
-  "target_progress_cutover_date"
+  "target_progress_cutover_date",
+  "section_sales_credit_ledger",
+  "enable_sales_credit_ledger",
+  "sales_credit_cutover_date"
  ],
  "fields": [
   {
@@ -225,6 +228,24 @@
    "label": "Target Progress Cutover Date",
    "fieldtype": "Date",
    "description": "When set, target performance/achievement uses Commission Target Progress Events on/after this date and legacy Commission Entry aggregation before it. Leave blank to keep legacy behavior. No automatic backfill."
+  },
+  {
+   "fieldname": "section_sales_credit_ledger",
+   "label": "Sales Credit Ledger (Stage 4-6)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "enable_sales_credit_ledger",
+   "label": "Enable Sales Credit Ledger",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "When enabled, submitted Sales Invoices on/after the cutover date also write immutable Sales Credit Events from their frozen attribution snapshot. The existing commission path is unchanged either way."
+  },
+  {
+   "fieldname": "sales_credit_cutover_date",
+   "label": "Sales Credit Cutover Date",
+   "fieldtype": "Date",
+   "description": "First posting date that generates Sales Credit Events. Invoices before it never generate credit. No automatic backfill."
   }
  ],
  "index_web_pages_for_search": 1,

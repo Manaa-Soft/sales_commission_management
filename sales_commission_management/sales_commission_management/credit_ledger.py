@@ -1,0 +1,316 @@
+"""Durable sales credit ledger (Stage 4/6 vertical slice).
+
+Generates immutable Sales Credit Event rows from the frozen item attribution
+snapshot of a submitted invoice, inside the invoice transaction:
+
+- only frozen evidence is read - the snapshot's components, contributors and
+  Stage 3 dimensions. Live territory, position or organization assignments are
+  never resolved during submission;
+- persistence is idempotent by event identity: a retry resolves the existing
+  row, and a concurrent insert that hits the database uniqueness reloads the
+  winner and verifies the immutable payload instead of trusting it;
+- cancelling a source invoice never cancels a ledger row. It posts linked
+  reversal events from the persisted originals (amount, quantity or both);
+- the whole path is behind a feature flag and a cutover date. Disabled (the
+  default) leaves the existing commission path exactly as it was.
+
+Commission Entry generation is deliberately out of scope: sales credit is an
+attribution ledger, not a commission obligation.
+
+Recorded limitation: the snapshot freezes the row's seller seats but not the
+participant-to-position-assignment mapping, so persisted events carry no
+position evidence and position-based manager roll-ups cannot yet be derived
+from them. That mapping belongs to a later snapshot-schema slice.
+"""
+
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import flt, getdate
+
+from sales_commission_management.sales_commission_management import sales_credit
+from sales_commission_management.sales_commission_management.utils import (
+    currency_precision,
+)
+
+DOCTYPE = "Sales Credit Event"
+
+_SETTINGS_DOCTYPE = "Commission Settings"
+_ENABLE_FIELD = "enable_sales_credit_ledger"
+_CUTOVER_FIELD = "sales_credit_cutover_date"
+
+_AMOUNT_FIELDS = (
+    "credited_amount",
+    "credited_quantity",
+    "credit_split_pct",
+    # Stored Float fields read back as 0.0 where a fresh event carries None.
+    "cumulative_reversed_amount",
+    "cumulative_reversed_quantity",
+)
+
+
+def _get(obj, fieldname, default=None):
+    if obj is None:
+        return default
+    getter = getattr(obj, "get", None)
+    if callable(getter):
+        return getter(fieldname, default)
+    return getattr(obj, fieldname, default)
+
+
+def is_credit_ledger_enabled():
+    return bool(frappe.db.get_single_value(_SETTINGS_DOCTYPE, _ENABLE_FIELD))
+
+
+def get_credit_cutover_date():
+    value = frappe.db.get_single_value(_SETTINGS_DOCTYPE, _CUTOVER_FIELD)
+    if not value:
+        return None
+    parsed = getdate(value)
+    if parsed is None or parsed.year <= 1:
+        # An unset Date single reads back as the minimum date, not None.
+        return None
+    return parsed
+
+
+def should_generate_for(doc):
+    """Feature flag + cutover decision for one source document.
+
+    Disabled by default. Enabled without a cutover date fails closed instead of
+    silently generating for all history.
+    """
+    if not is_credit_ledger_enabled():
+        return False
+    cutover = get_credit_cutover_date()
+    if not cutover:
+        frappe.throw(
+            _(
+                "The sales credit ledger is enabled but its cutover date is "
+                "not configured; refusing to generate."
+            )
+        )
+    posting_date = _get(doc, "posting_date")
+    if not posting_date:
+        frappe.throw(
+            _("Sales credit requires the document posting date on {0}.").format(
+                _get(doc, "name")
+            )
+        )
+    return getdate(posting_date) >= getdate(cutover)
+
+
+def build_credit_events_for_invoice(
+    doc, snapshot=None, company_currency=None, precision=None
+):
+    """Credit events for one invoice, from its frozen snapshot only.
+
+    The measurement is the item's net sales in company currency and its stock
+    quantity. Components without contributors (for example the external
+    partner pool) materialize no credit in this slice: a partner overlay is
+    created only when a partner target or compensation exists.
+    """
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        load_item_attribution_snapshot,
+    )
+
+    precision = precision if precision is not None else currency_precision()
+    snapshot = snapshot if snapshot is not None else load_item_attribution_snapshot(doc)
+    if not snapshot:
+        # Legacy snapshot (v6 or earlier): no credit is invented for it.
+        return []
+    if company_currency is None:
+        company_currency = frappe.get_cached_value(
+            "Company", _get(doc, "company"), "default_currency"
+        )
+    items = {_get(item, "name"): item for item in (_get(doc, "items") or [])}
+    events = []
+    for row_name in sorted(snapshot.get("items") or {}):
+        row = snapshot["items"][row_name]
+        item = items.get(row_name)
+        if item is None:
+            frappe.throw(
+                _("Snapshot row {0} is not an invoice item.").format(row_name)
+            )
+        dimensions = row.get("dimensions") or {}
+        measurement = {
+            "metric": "Net Sales",
+            "amount": flt(_get(item, "base_net_amount")),
+            "quantity": flt(_get(item, "stock_qty")),
+            "currency": company_currency,
+            "uom": _get(item, "stock_uom"),
+        }
+        for component in row.get("components") or []:
+            contributors = component.get("contributors") or []
+            if not contributors:
+                continue
+            events.extend(
+                sales_credit.build_primary_credit_events(
+                    {
+                        "source_doctype": _get(doc, "doctype"),
+                        "source_document": _get(doc, "name"),
+                        "source_row": row_name,
+                    },
+                    measurement,
+                    contributors,
+                    credit_rule=component.get("rule"),
+                    credit_rule_version=component.get("plan_version"),
+                    credit_stream_key=component.get("attribution_id"),
+                    dimensions={
+                        "company": _get(doc, "company"),
+                        "region": dimensions.get("region"),
+                        "item_code": row.get("item_code"),
+                        "item_group": row.get("item_group"),
+                        "customer": _get(doc, "customer"),
+                    },
+                    partner_policy=sales_credit.PARTNER_POLICY_SHARED_PRIMARY,
+                    # Frozen evidence only: no live position/assignment lookup.
+                    recipient_resolver=None,
+                    on_date=_get(doc, "posting_date"),
+                    precision=precision,
+                )
+            )
+    return events
+
+
+def _load_event(event_key, for_update=False):
+    if for_update:
+        # Locking read: after a duplicate-key race the winning row is
+        # committed, but a plain read may not see it under the transaction's
+        # snapshot, so read the row for update.
+        rows = frappe.db.sql(
+            "select * from `tabSales Credit Event` where event_key = %s for update",
+            (event_key,),
+            as_dict=True,
+        )
+        return rows[0] if rows else None
+    rows = frappe.get_all(
+        DOCTYPE,
+        filters={"event_key": event_key},
+        fields=["name"] + list(sales_credit.EVENT_FIELDS),
+        limit_page_length=1,
+    )
+    return rows[0] if rows else None
+
+
+def _snapshot_dict(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (TypeError, ValueError):
+            return value
+    return value
+
+
+def _verify_identical(existing, event, precision):
+    tolerance = 0.5 * 10 ** -int(precision)
+    for field in sales_credit.EVENT_FIELDS:
+        if field == "event_key":
+            continue
+        expected = _get(event, field)
+        actual = _get(existing, field)
+        if field in _AMOUNT_FIELDS:
+            if abs(flt(expected) - flt(actual)) <= tolerance:
+                continue
+        elif field == "calculation_snapshot":
+            if _snapshot_dict(expected) == _snapshot_dict(actual):
+                continue
+        elif expected == actual:
+            continue
+        frappe.throw(
+            _(
+                "Credit event {0} already exists with a conflicting payload "
+                "({1})."
+            ).format(event.get("event_key"), field)
+        )
+
+
+def persist_credit_event(event, precision=None):
+    """Idempotently persist one credit event; returns the document name."""
+    precision = precision if precision is not None else currency_precision()
+    event_key = _get(event, "event_key")
+    if not event_key:
+        frappe.throw(_("Cannot persist a credit event without an identity."))
+    existing = _load_event(event_key)
+    if existing:
+        _verify_identical(existing, event, precision)
+        return existing.get("name")
+    savepoint = "sales_credit_" + event_key[:12]
+    frappe.db.savepoint(savepoint)
+    try:
+        payload = dict(event, doctype=DOCTYPE)
+        if isinstance(payload.get("calculation_snapshot"), (dict, list)):
+            payload["calculation_snapshot"] = json.dumps(
+                payload["calculation_snapshot"], sort_keys=True, default=str
+            )
+        credit = frappe.get_doc(payload)
+        credit.flags.ignore_permissions = True
+        credit.insert()
+        credit.submit()
+        return credit.name
+    except frappe.DuplicateEntryError:
+        # A concurrent transaction won the unique identity: reload it (current
+        # read) and verify its immutable payload instead of trusting it.
+        frappe.db.rollback(save_point=savepoint)
+        existing = _load_event(event_key, for_update=True)
+        if not existing:
+            raise
+        _verify_identical(existing, event, precision)
+        return existing.get("name")
+
+
+def create_sales_credit_events(doc, method=None):
+    """Sales Invoice on_submit: persist credit events in the same transaction."""
+    if not should_generate_for(doc):
+        return
+    for event in build_credit_events_for_invoice(doc):
+        persist_credit_event(event)
+
+
+def reverse_sales_credit_events(doc, method=None):
+    """Sales Invoice on_cancel: post linked reversals, never touch originals.
+
+    Deliberately NOT gated by the feature flag or cutover date: those govern
+    new event generation. Once credit is persisted it must be corrected when
+    its source is cancelled, whatever the current configuration says - a flag
+    flip or a moved cutover must never strand credit on a cancelled invoice.
+    With no persisted events this is a no-op.
+    """
+    precision = currency_precision()
+    tolerance = 0.5 * 10 ** -int(precision)
+    originals = frappe.get_all(
+        DOCTYPE,
+        filters={
+            "source_doctype": _get(doc, "doctype"),
+            "source_document": _get(doc, "name"),
+            "event_type": sales_credit.EVENT_TYPE_CREDIT,
+        },
+        fields=["name"] + list(sales_credit.EVENT_FIELDS),
+        order_by="creation asc",
+    )
+    for original in originals:
+        reversals = frappe.get_all(
+            DOCTYPE,
+            filters={"reverses_event": _get(original, "event_key")},
+            fields=["credited_amount", "credited_quantity"],
+        )
+        already_amount = sum(abs(flt(row.get("credited_amount"))) for row in reversals)
+        already_quantity = sum(
+            abs(flt(row.get("credited_quantity"))) for row in reversals
+        )
+        remaining_amount = abs(flt(_get(original, "credited_amount"))) - already_amount
+        remaining_quantity = (
+            abs(flt(_get(original, "credited_quantity"))) - already_quantity
+        )
+        if remaining_amount <= tolerance and remaining_quantity <= tolerance:
+            continue
+        reversal = sales_credit.reverse_credit_event(
+            original,
+            already_reversed=already_amount,
+            already_reversed_quantity=already_quantity,
+            reason="Source document cancelled",
+            precision=precision,
+        )
+        persist_credit_event(reversal, precision=precision)

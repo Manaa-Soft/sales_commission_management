@@ -2,82 +2,96 @@
 
 ## Running tests
 
+Run the full app suite:
+
 ```bash
 cd /path/to/frappe-bench
 bench --site <site> run-tests --app sales_commission_management
 ```
 
-Run a specific DocType's tests:
+Run one module:
 
 ```bash
-bench --site <site> run-tests --app sales_commission_management --module sales_commission_management.sales_commission_management.doctype.commission_entry.test_commission_entry
+bench --site <site> run-tests --module <dotted.module.path>
 ```
+
+The site needs `allow_tests` set to true:
+
+```bash
+bench --site <site> set-config allow_tests true
+```
+
+## Test modules
+
+Cross-doctype tests live in `sales_commission_management/sales_commission_management/tests/`. DocType tests live next to the DocType.
+
+| Module | Covers |
+|---|---|
+| `tests.test_item_attribution` | v7 snapshot, stacking, frozen plan versions, plan contributors |
+| `tests.test_sales_credit` | Stage 4 credit contract: identity, allocation, partner policy, roll-up, reversals, ledger invariants |
+| `tests.test_transaction_dimensions` | Stage 3 frozen dimensions and region policy |
+| `tests.test_performance_engine` | Stage 5 measurement bases, attainment, quota distribution |
+| `tests.test_incentive_engine` | Stage 6 direct commission, accelerators, manager override |
+| `tests.test_incentive_governance` | Stage 7 reconciliation, replay, period evidence, batching |
+| `tests.test_credit_ledger` | Durable Sales Credit Event persistence and invoice hooks (submit, cancel hook, retry, uniqueness, rollback, cutover, legacy isolation) |
+| `tests.test_organization_service`, `tests.test_sales_organization` | Stage 2 organization resolution and DocType validation |
+| `tests.test_target_resolution` | Stage 1 independent target resolution |
+| `tests.test_target_progress_v7`, `tests.test_target_progress_hook` | Target progress ledger and its invoice hook |
+| `tests.test_plan_versioning` | Frozen Commission Plan Versions |
+| `tests.test_commission_period_governance` | Period close and reopen |
+| `tests.test_period_reconciliation` | Period reconciliation |
+| `tests.test_role_policy` | Role permissions |
+| `tests.test_commission_settings_migration` | Settings data migration |
+| `tests.test_collection_entry_scoping` | Collection event scoping |
+| `tests.test_dn_per_item` | Delivery Note per-item routing |
+| `doctype.commission_entry.test_commission_entry` | Commission Entry engine and monetary rounding policy |
+
+## Test types
+
+- **Unit tests** (`unittest.TestCase`) for the pure engines. Resolvers are injected, so the policy is tested without a database.
+- **Integration tests** (`frappe.tests.IntegrationTestCase`, falling back to `FrappeTestCase`) run against the real database. Do not mock the function that decides the result.
+- **Hook acceptance tests** submit or drive the real hook (`test_target_progress_hook`, `test_credit_ledger`). They create the masters a fresh site lacks.
+
+### Integration test isolation
+
+In Frappe v16, `IntegrationTestCase` rolls back once per test class, not once per test. Tests inside one class share a transaction. Isolate fixtures explicitly:
+
+- Create masters with unique names instead of reusing shared records. A shared Sales Person carries payout history, and a shared Customer carries advance payments, which makes a new commission entry look already paid.
+- Disable leftover test plans from earlier tests in `setUp`, so two plans do not tie in the `BASE` stack group.
+- Do not rely on another test's side effects.
 
 ## Writing tests
 
-Place test files next to the DocType: `test_<doctype>.py` (e.g. `test_commission_plan.py`). Frappe auto-discovers them.
-
-Example skeleton:
-
-```python
-import frappe
-from frappe.tests.utils import FrappeTestCase
-
-
-class TestCommissionPlan(FrappeTestCase):
-    def test_create_plan(self):
-        plan = frappe.get_doc({
-            "doctype": "Commission Plan",
-            "plan_name": "Test Plan",
-            "applies_to": "All",
-            "enabled": 1,
-            "rules": [{"match_type": "All Items", "basis": "Net Total", "rate_percentage": 5}],
-        })
-        plan.insert()
-        self.assertTrue(plan.name)
-```
+- Place cross-doctype tests in the `tests/` package. Place DocType tests next to the DocType as `test_<doctype>.py`.
+- Use `before_tests` bootstrap (`tests/bootstrap.py`) for ERPNext masters that a fresh CI site lacks.
+- Tests must be deterministic and independent. No `random`, no dependency on test order, and `freeze_time` for time-dependent logic.
+- Keep the RED and GREEN evidence. A commit message should state which tests failed first and which command proved them green.
 
 ## Coverage goals
 
-- Unit tests for `match_commission_rule`, `get_applicable_commission_plan`, basis calculation.
+- Unit tests for `match_commission_rule`, `get_applicable_commission_plan` and basis calculation.
 - Integration tests: submit a Sales Invoice with a Sales Team and assert `Commission Entry` rows.
-- Reversal test: cancel invoice → negative entries created.
+- Reversal test: cancel an invoice and assert negative entries.
 
 ## Report tests
 
-Script Reports execute via `frappe.desk.query_report.run`. Smoke-test each report after seeding sample data:
+Script Reports run through `frappe.desk.query_report.run`. Smoke-test each report after seeding sample data:
 
 ```bash
 bench --site <site> run-tests --app sales_commission_management --module sales_commission_management.sales_commission_management.report.commission_register.commission_register
 ```
 
-Or run the full app suite (includes any report test modules):
-
-```bash
-bench --site <site> run-tests --app sales_commission_management
-```
-
-When adding a new report, add a `test_<report_name>.py` next to the report folder and assert that `execute(filters)` returns columns and a (possibly empty) data list without raising.
+When you add a report, add `test_<report_name>.py` next to the report folder. Assert that `execute(filters)` returns columns and a (possibly empty) data list without raising.
 
 ## Linting
 
 ```bash
-cd /path/to/sales_commission_management
 ruff check .
 ruff format .
 ```
 
-(No ruff config shipped yet; defaults apply.)
-" filepath="C:\Users\lenovo\Downloads\Sales Commission Management for ERPNext\sales_commission_management\docs\testing.md"
+The app also follows the Frappe semgrep rules (`https://github.com/frappe/semgrep-rules`):
 
-
-## Stage 2 Target Progress Ledger (WIP)
-
-Code exists on feat/commission-target-progress-ledger but is **not bench-validated** in this Windows workspace.
-
-Minimum required validation before merge/cutover (v15 + v16):
-- `bench --site <site> migrate`
-- Run targeted tests for commission_target_progress_event, commission_collection_allocation_event, commission_target, commission_plan, commission_entry, and target-performance/report paths.
-- Integration scenarios: SI/POS submit/cancel/retry idempotency; return row mapping; partial/full payment and unreconcile/reconcile; zero-CE invoice still produces standalone allocation/progress events; collected-net-sales no invoice/return progress events; config-hash mismatch => incomplete; target-field change blocked after events; target-row removal/plan deletion blocked; cutover boundary (no double count); dry-run read-only.
-
-Current local evidence only: python -m py_compile on changed modules.
+```bash
+uvx semgrep scan --config /path/to/frappe-semgrep-rules/rules <changed files>
+```

@@ -1,5 +1,17 @@
 # Change Log
 
+## Sales performance and incentive architecture (2026-12-17, branch docs/spm-incentive-architecture-plan)
+
+Implements the seven stages of `docs/plan-sales-performance-incentive.md` as independent service modules. The commission engine is unchanged.
+
+- **Organization model (Stage 2)**: added effective-dated DocTypes Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship and Sales Territory Alignment, plus `effective_dating.py` and `organization.py` for as-of-date resolution.
+- **Transaction dimensions (Stage 3)**: `transaction_dimensions.py` freezes region, item group, customer group, channel and seller seats into the v7 attribution snapshot. Ambiguous alignment fails closed.
+- **Sales credit (Stage 4)**: `sales_credit.py` with the credit event contract, deterministic identity, direct/split primary allocation, partner policy, controlled manager roll-up, reversal lifecycle and ledger validation.
+- **Performance (Stage 5)**: `performance_engine.py` with measurement bases, target attainment and quota distribution.
+- **Incentive (Stage 6)**: `incentive_engine.py` with direct commission, accelerators and the manager override.
+- **Governance (Stage 7)**: `incentive_governance.py` with reconciliation, replay, period-close evidence and batching.
+- **Durable ledger**: added the Sales Credit Event DocType (database-unique identity, immutable after submit) and `credit_ledger.py`. Sales Invoice submit persists events from the frozen snapshot in the same transaction. Cancellation posts linked reversals. The path is behind `enable_sales_credit_ledger` and `sales_credit_cutover_date`.
+
 ## Stage 2 WIP - Target Progress Ledger (2026-05-08, branch eat/commission-target-progress-ledger)
 
 - Added immutable DocTypes Commission Target Progress Event and Commission Collection Allocation Event (controllers/indexes/basic tests).

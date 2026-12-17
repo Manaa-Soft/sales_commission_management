@@ -19,6 +19,10 @@ the invoice posting date (never the live plan for post-cutover documents) and
 builds/validates the item-level attribution snapshot (schema v7). The legacy
 invoice snapshot (v6) keeps its own reader and is never backfilled. Generation
 paths are wired in later stages.
+
+Stage 3 freezes the effective-dated transaction dimensions (commercial region,
+item group, customer group, channel, seller seats) of every item row into the
+same snapshot, so later processing never reads today's organization alignment.
 """
 
 import hashlib
@@ -37,6 +41,10 @@ from sales_commission_management.sales_commission_management.plan_versioning imp
     plan_namespace_from_config,
     resolve_effective_plan_version,
     validate_plan_version_reference,
+)
+from sales_commission_management.sales_commission_management.transaction_dimensions import (
+    resolve_transaction_dimensions,
+    validate_dimensions_block,
 )
 
 
@@ -736,6 +744,7 @@ def build_item_attribution_snapshot(
     version_rows=None,
     config_loader=None,
     live_plans=None,
+    dimensions_resolver=None,
 ):
     """Build the immutable schema-v7 item attribution snapshot (pure).
 
@@ -743,6 +752,9 @@ def build_item_attribution_snapshot(
     snapshot per originating row (all components of a row use the same cost
     evidence). ``NO_MATCH`` rows stay explicit so later plan edits cannot
     create retroactive entitlement.
+
+    Every item row also freezes its transaction dimensions (Stage 3) resolved
+    as of the posting date, independent of whether the row matched a plan.
     """
     resolved = resolve_item_components(
         doc,
@@ -755,10 +767,12 @@ def build_item_attribution_snapshot(
         live_plans=live_plans,
     )
     cost_resolver = cost_resolver or _default_cost_resolver
+    dimensions_resolver = dimensions_resolver or resolve_transaction_dimensions
     items = {}
     for row_name, row_data in (resolved.get("items") or {}).items():
         item = _find_item(doc, row_name)
         cost_snapshot = None
+        dimensions = None
         if item is not None:
             try:
                 cost_snapshot = cost_resolver(doc, item)
@@ -771,12 +785,16 @@ def build_item_attribution_snapshot(
                     "reason_code": "snapshot_cost_resolution_failed",
                     "message": str(ex)[:200],
                 }
+            # Dimensions are mandatory frozen evidence: a resolution failure
+            # stops the snapshot instead of freezing an incomplete region.
+            dimensions = dimensions_resolver(doc, item)
         items[row_name] = {
             "item_code": row_data.get("item_code"),
             "item_group": row_data.get("item_group"),
             "resolution_status": row_data.get("resolution_status"),
             "components": row_data.get("components") or [],
             "cost_snapshot": cost_snapshot,
+            "dimensions": dimensions,
         }
     return {
         "schema_version": ITEM_ATTRIBUTION_SCHEMA_VERSION,
@@ -787,6 +805,17 @@ def build_item_attribution_snapshot(
             # Frozen for audit: the external partner pool and its rate.
             "sales_partner": _get(doc, "sales_partner"),
             "commission_rate": _get(doc, "commission_rate"),
+            # Invoice-level attribution is transaction-wide, not item-specific.
+            # Target resolution reads this frozen copy instead of live rows.
+            "attribution_granularity": "Invoice",
+            "sales_team": [
+                {
+                    "sales_person": (_get(row, "sales_person") or "").strip(),
+                    "allocated_percentage": flt(_get(row, "allocated_percentage")),
+                }
+                for row in (_get(doc, "sales_team") or [])
+                if (_get(row, "sales_person") or "").strip()
+            ],
         },
         "cutover": str(resolved["invoice"].get("cutover") or ""),
         "items": items,
@@ -812,6 +841,22 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
     invoice = snapshot.get("invoice") or {}
     if not invoice.get("name") or not invoice.get("doctype"):
         frappe.throw(_("Item attribution snapshot is missing invoice identity."))
+    sales_team = invoice.get("sales_team")
+    if sales_team is not None:
+        if not isinstance(sales_team, list):
+            frappe.throw(
+                _("Item attribution snapshot invoice sales team must be a list.")
+            )
+        for team_row in sales_team:
+            if not isinstance(team_row, dict) or not (
+                team_row.get("sales_person") or ""
+            ).strip():
+                frappe.throw(
+                    _(
+                        "Item attribution snapshot invoice sales team row is "
+                        "missing Sales Person."
+                    )
+                )
     items = snapshot.get("items")
     if not isinstance(items, dict) or not items:
         frappe.throw(_("Item attribution snapshot has no item rows."))
@@ -850,6 +895,11 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
                     row_name, status
                 )
             )
+        dimensions = _get(row, "dimensions")
+        if dimensions is not None:
+            # Legacy v7 snapshots predate Stage 3 and carry no dimensions;
+            # a dimensions block that is present must be complete.
+            validate_dimensions_block(dimensions)
         components = _get(row, "components") or []
         if status == STATUS_NO_MATCH and components:
             frappe.throw(

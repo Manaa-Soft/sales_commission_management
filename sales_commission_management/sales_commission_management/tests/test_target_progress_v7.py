@@ -47,9 +47,15 @@ def _component(plan, group, btype="Sales Person"):
 
 
 class TestV7TargetEvents(unittest.TestCase):
-    def _run(self, snapshot, targets):
+    def _run(self, snapshot, targets, plans=None):
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
         doc = _doc()
-        plan = SimpleNamespace(name="CP-A")
+        plans = plans or [
+            {"plan": SimpleNamespace(name="CP-A"), "version": "CPV-CP-A"}
+        ]
 
         def fake_payload(doc, item, target, plan_name, pct, matched, **kw):
             return {
@@ -59,31 +65,50 @@ class TestV7TargetEvents(unittest.TestCase):
             }
 
         with patch.object(tp, "_load_v7_item_snapshot", return_value=snapshot), \
-             patch.object(tp, "_load_plan_targets", return_value=(plan, targets)), \
+             patch.object(target_resolution, "resolve_applicable_plan_versions", return_value=plans), \
+             patch.object(target_resolution, "load_frozen_targets", return_value=targets), \
              patch.object(tp, "_item_matches_scope", return_value=True), \
              patch.object(tp, "_build_invoice_event_payload", side_effect=fake_payload), \
              patch.object(tp, "_beneficiary_allocation_for_target", return_value=(100, [{"sales_person": "SP-1"}])):
             return tp._iter_invoice_target_events(doc)
 
-    def test_each_component_gets_its_own_target_events(self):
+    def test_each_applicable_plan_is_processed_once(self):
         targets = [{"name": "T-1", "target_metric": "Net Sales", "beneficiary_type": "Sales Person", "sales_person": "SP-1"}]
         events = self._run(
-            _snapshot([_component("CP-A", "BASE"), _component("CP-B", "BASE")]), targets
+            _snapshot([_component("CP-A", "BASE"), _component("CP-B", "BASE")]),
+            targets,
+            plans=[
+                {"plan": SimpleNamespace(name="CP-A"), "version": "CPV-CP-A"},
+                {"plan": SimpleNamespace(name="CP-B"), "version": "CPV-CP-B"},
+            ],
         )
         self.assertEqual(len(events), 2)
-        self.assertEqual(
-            {e["attribution_id"] for e in events}, {"ATTR-CP-A-BASE", "ATTR-CP-B-BASE"}
-        )
-        self.assertEqual({e["plan_version"] for e in events}, {"CPV-CP-A", "CPV-CP-B"})
+        self.assertEqual({e["commission_plan"] for e in events}, {"CP-A", "CP-B"})
 
-    def test_no_match_row_is_skipped(self):
+    def test_kpi_target_credits_no_match_row(self):
         snap = _snapshot([])
         snap["items"]["ROW-1"]["resolution_status"] = "NO_MATCH"
         events = self._run(
             snap,
-            [{"name": "T-1", "target_metric": "Net Sales", "beneficiary_type": "Sales Person", "sales_person": "SP-1"}],
+            [{"name": "T-K", "target_metric": "Net Sales", "beneficiary_type": "Sales Person", "sales_person": "SP-1", "target_qualification_basis": "Target Scope (KPI)"}],
+        )
+        self.assertEqual(len(events), 1)
+
+    def test_matched_target_does_not_credit_no_match_row(self):
+        snap = _snapshot([])
+        snap["items"]["ROW-1"]["resolution_status"] = "NO_MATCH"
+        events = self._run(
+            snap,
+            [{"name": "T-M", "target_metric": "Net Sales", "beneficiary_type": "Sales Person", "sales_person": "SP-1", "target_qualification_basis": "Matched Commission Component"}],
         )
         self.assertEqual(events, [])
+
+    def test_matched_target_credits_frozen_same_plan_component(self):
+        events = self._run(
+            _snapshot([_component("CP-A", "BASE")]),
+            [{"name": "T-M", "target_metric": "Net Sales", "beneficiary_type": "Sales Person", "sales_person": "SP-1", "target_qualification_basis": "Matched Commission Component"}],
+        )
+        self.assertEqual(len(events), 1)
 
     def test_partner_target_booked_once_per_item(self):
         targets = [{"name": "T-P", "target_metric": "Net Sales", "beneficiary_type": "Sales Partner", "sales_partner": "PARTNER-1"}]
@@ -92,8 +117,6 @@ class TestV7TargetEvents(unittest.TestCase):
             _component("CP-A", "EXTERNAL_PARTNER", btype="Sales Partner"),
         ]
         calls = []
-        doc = _doc()
-        plan = SimpleNamespace(name="CP-A")
 
         def alloc(target, sp_allocs, partner_info):
             calls.append(partner_info)
@@ -101,8 +124,14 @@ class TestV7TargetEvents(unittest.TestCase):
                 return 100, [{"sales_partner": "PARTNER-1"}]
             return 0.0, []
 
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
+        doc = _doc()
         with patch.object(tp, "_load_v7_item_snapshot", return_value=_snapshot(components)), \
-             patch.object(tp, "_load_plan_targets", return_value=(plan, targets)), \
+             patch.object(target_resolution, "resolve_applicable_plan_versions", return_value=[{"plan": SimpleNamespace(name="CP-A"), "version": "CPV-CP-A"}]), \
+             patch.object(target_resolution, "load_frozen_targets", return_value=targets), \
              patch.object(tp, "_item_matches_scope", return_value=True), \
              patch.object(tp, "_beneficiary_allocation_for_target", side_effect=alloc), \
              patch.object(tp, "_build_invoice_event_payload", return_value={"commission_plan": "CP-A", "target": "T-P"}):
@@ -135,8 +164,16 @@ class TestPerComponentCollectionAttribution(unittest.TestCase):
             },
         }
 
-    def test_active_plans_include_every_component_plan(self):
-        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()):
+    def test_active_plans_come_from_applicable_versions_not_components(self):
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
+        with patch.object(tp, "_load_v7_item_snapshot", return_value=self._snapshot()), \
+             patch.object(target_resolution, "resolve_applicable_plan_versions", return_value=[
+                 {"plan": SimpleNamespace(name="CP-A"), "version": "CPV-A"},
+                 {"plan": SimpleNamespace(name="CP-B"), "version": "CPV-B"},
+             ]):
             plans = tp._resolve_active_plans_for_doc(self._doc())
         self.assertEqual([p.get("name") for p in plans], ["CP-A", "CP-B"])
 
@@ -158,7 +195,7 @@ class TestPerComponentCollectionAttribution(unittest.TestCase):
         self.assertIsNotNone(a["partner_info"])
         self.assertIsNone(b["partner_info"])
         self.assertEqual(a["partner_info"]["allocated_percentage"], 100.0)
-        self.assertEqual(a["partner_info"]["allocation_source"], "single_partner_component")
+        self.assertEqual(a["partner_info"]["allocation_source"], "external_partner_pool")
 
     def _two_item_snapshot(self):
         return {
@@ -220,7 +257,7 @@ class TestPartnerAllocationFromComponent(unittest.TestCase):
         snapshot = {"schema_version": 7, "invoice": {"doctype": "Sales Invoice", "name": "SI-1", "sales_partner": "PARTNER-1"}, "items": {}}
         attribution = tp._attribution_from_v7_component(component, snapshot, include_partner=True)
         self.assertEqual(attribution["partner_info"]["allocated_percentage"], 100.0)
-        self.assertEqual(attribution["partner_info"]["allocation_source"], "single_partner_component")
+        self.assertEqual(attribution["partner_info"]["allocation_source"], "external_partner_pool")
 
     def test_internal_component_keeps_presence_only(self):
         component = {"attribution_id": "ATTR-A", "plan": "CP-A", "plan_version": "CPV-A", "beneficiary_type": "Sales Person", "contributors": [{"sales_person": "SP-A", "allocated_percentage": 100}]}

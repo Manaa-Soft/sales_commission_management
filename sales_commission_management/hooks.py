@@ -25,6 +25,7 @@ doc_events = {
         "on_submit": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
+            "sales_commission_management.sales_commission_management.credit_ledger.create_sales_credit_events",
         ],
         "before_cancel": [
             # Runs before docstatus becomes cancelled: reversal Commission
@@ -36,6 +37,7 @@ doc_events = {
         "on_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reconcile_return_cancellation",
             "sales_commission_management.sales_commission_management.target_progress.reverse_invoice_target_progress_events",
+            "sales_commission_management.sales_commission_management.credit_ledger.reverse_sales_credit_events",
         ],
         "before_update_after_submit": "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.neutralize_native_commission_on_update",
     },
@@ -119,6 +121,7 @@ after_migrate = [
     "sales_commission_management.patches.migrate_commission_settings_legacy_data.ensure",
     "sales_commission_management.patches.ensure_commission_settlement_link_fields.execute",
     "sales_commission_management.patches.ensure_commission_attribution_snapshot_field.execute",
+    "sales_commission_management.patches.ensure_commission_target_plan_versions_field.execute",
     "sales_commission_management.patches.dedup_commission_collection_events.execute",
     "sales_commission_management.patches.set_commission_snapshot_required_from.execute",
 ]
@@ -127,6 +130,7 @@ after_install = [
     "sales_commission_management.patches.migrate_commission_settings_legacy_data.ensure",
     "sales_commission_management.patches.ensure_commission_settlement_link_fields.execute",
     "sales_commission_management.patches.ensure_commission_attribution_snapshot_field.execute",
+    "sales_commission_management.patches.ensure_commission_target_plan_versions_field.execute",
     "sales_commission_management.patches.dedup_commission_collection_events.execute",
     "sales_commission_management.patches.set_commission_snapshot_required_from.execute",
 ]
