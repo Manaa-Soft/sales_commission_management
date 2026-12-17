@@ -7,6 +7,7 @@ Two kinds of documents live here. **Reference** docs describe how the app works 
 | Document | Content |
 |---|---|
 | [Architecture](architecture.md) | Module layout, commission data flow, incentive stage table, key decisions |
+| [Enterprise SPM Implementation Roadmap](enterprise-spm-implementation-plan.md) | Step-by-step AI coding-agent plan, phases, deliverables, migrations, test gates and release criteria |
 | [DocTypes](doctypes.md) | Field-level reference for every DocType |
 | [Commission Calculation](calculation.md) | Commission formulas, reversal, payment allocation, incentive formulas |
 | [API Reference](api.md) | Whitelisted endpoints and server-side engine entry points |
