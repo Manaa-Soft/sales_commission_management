@@ -674,6 +674,19 @@ def validate_credit_ledger(events, precision=None):
             )
         if _get(original, "event_type") != EVENT_TYPE_CREDIT:
             frappe.throw(_("A reversal must reference an original credit event."))
+        for field in (
+            "source_doctype",
+            "source_document",
+            "source_row",
+            "credit_stream_key",
+            "recipient_type",
+            "recipient_id",
+            "currency",
+        ):
+            if _get(event, field) != _get(original, field):
+                frappe.throw(
+                    _("A reversal must match its original on {0}.").format(field)
+                )
         original_amount = abs(flt(_get(original, "credited_amount")))
         reversal_amount = abs(flt(_get(event, "credited_amount")))
         original_pct = flt(_get(original, "credit_split_pct"))

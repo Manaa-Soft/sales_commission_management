@@ -545,6 +545,14 @@ class TestLedgerValidation(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             sc.validate_credit_ledger(events + [reversal], precision=2)
 
+    def test_reversal_must_match_original_identity(self):
+        events = _build([_person()])
+        reversal = sc.reverse_credit_event(events[0], precision=2)
+        reversal["recipient_id"] = "SP-X"
+        _rekey(reversal)
+        with self.assertRaises(frappe.ValidationError):
+            sc.validate_credit_ledger(events + [reversal], precision=2)
+
     def test_partner_overlay_excluded_from_primary_total(self):
         events = _build([_person("SP-1", 100), _partner("PARTNER-1", 40)])
         self.assertTrue(sc.validate_credit_ledger(events, precision=2))
