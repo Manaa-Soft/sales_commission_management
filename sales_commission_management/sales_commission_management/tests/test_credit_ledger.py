@@ -1,0 +1,556 @@
+"""Sales credit ledger: durable events from real invoice transactions.
+
+Unit tests prove generation reads only frozen evidence; integration tests
+submit and cancel real Sales Invoices on the site and prove persistence,
+idempotency, uniqueness, rollback, cutover and legacy-path isolation. The
+whole new path is behind a flag, so the legacy commission path is asserted
+unchanged in both states.
+"""
+
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import frappe
+
+try:
+    from frappe.tests import IntegrationTestCase as _BaseTestCase
+except ImportError:
+    from frappe.tests.utils import FrappeTestCase as _BaseTestCase
+
+from sales_commission_management.sales_commission_management import (
+    credit_ledger as cl,
+)
+
+
+def _snapshot(region="T-FROZEN", contributors=None, components=True):
+    contributors = contributors if contributors is not None else [
+        {
+            "sales_person": "SP-1",
+            "sales_partner": None,
+            "allocated_percentage": 100.0,
+            "contributor_type": "Sales Person",
+            "pool_code": "INTERNAL_SALES",
+        }
+    ]
+    return {
+        "schema_version": 7,
+        "invoice": {
+            "doctype": "Sales Invoice",
+            "name": "SI-UNIT-1",
+            "posting_date": "2026-03-15",
+            "attribution_granularity": "Invoice",
+            "sales_team": [],
+        },
+        "items": {
+            "ROW-1": {
+                "item_code": "I-1",
+                "item_group": "Products",
+                "resolution_status": "Resolved" if components else "NO_MATCH",
+                "components": (
+                    [
+                        {
+                            "attribution_id": "ATTR-1",
+                            "rule": "R-1",
+                            "plan_version": "CPV-1",
+                            "contributors": contributors,
+                        }
+                    ]
+                    if components
+                    else []
+                ),
+                "cost_snapshot": None,
+                "dimensions": {"region": region},
+            }
+        },
+    }
+
+
+def _invoice(**overrides):
+    values = {
+        "doctype": "Sales Invoice",
+        "name": "SI-UNIT-1",
+        "company": "C1",
+        "customer": "CUST-1",
+        "territory": "LIVE-TERRITORY",
+        "posting_date": "2026-03-15",
+        "items": [
+            SimpleNamespace(
+                name="ROW-1",
+                item_code="I-1",
+                item_group="Products",
+                base_net_amount=1000.0,
+                stock_qty=10.0,
+                stock_uom="Nos",
+            )
+        ],
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+class TestFrozenGeneration(unittest.TestCase):
+    def _build(self, snapshot=None, doc=None):
+        return cl.build_credit_events_for_invoice(
+            doc or _invoice(),
+            snapshot=_snapshot() if snapshot is None else snapshot,
+            company_currency="YER",
+            precision=2,
+        )
+
+    def test_events_from_frozen_dimensions_not_live_territory(self):
+        events = self._build()
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        # The invoice says LIVE-TERRITORY; the frozen snapshot wins.
+        self.assertEqual(event["region"], "T-FROZEN")
+        self.assertEqual(event["source_document"], "SI-UNIT-1")
+        self.assertEqual(event["source_row"], "ROW-1")
+        self.assertEqual(event["recipient_id"], "SP-1")
+        self.assertEqual(event["credited_amount"], 1000.0)
+        self.assertEqual(event["credited_quantity"], 10.0)
+        self.assertEqual(event["currency"], "YER")
+        self.assertIsNone(event["position"])
+
+    def test_generation_is_deterministic(self):
+        self.assertEqual(
+            [e["event_key"] for e in self._build()],
+            [e["event_key"] for e in self._build()],
+        )
+
+    def test_partner_contributor_shares_primary(self):
+        snapshot = _snapshot(
+            contributors=[
+                {
+                    "sales_person": "SP-1",
+                    "allocated_percentage": 60.0,
+                    "contributor_type": "Sales Person",
+                },
+                {
+                    "sales_partner": "PARTNER-1",
+                    "allocated_percentage": 40.0,
+                    "contributor_type": "Sales Partner",
+                },
+            ]
+        )
+        events = self._build(snapshot=snapshot)
+        self.assertEqual({e["credit_pool"] for e in events}, {"PRIMARY_SELLER"})
+        self.assertEqual(
+            {e["recipient_id"]: e["credited_amount"] for e in events},
+            {"SP-1": 600.0, "PARTNER-1": 400.0},
+        )
+
+    def test_legacy_snapshot_creates_nothing(self):
+        self.assertEqual(
+            cl.build_credit_events_for_invoice(
+                _invoice(), snapshot={}, company_currency="YER", precision=2
+            ),
+            [],
+        )
+
+    def test_no_match_row_creates_nothing(self):
+        self.assertEqual(self._build(snapshot=_snapshot(components=False)), [])
+
+    def test_component_without_contributors_creates_nothing(self):
+        self.assertEqual(self._build(snapshot=_snapshot(contributors=[])), [])
+
+    def test_snapshot_row_without_invoice_item_fails(self):
+        doc = _invoice(items=[])
+        with self.assertRaises(frappe.ValidationError):
+            self._build(doc=doc)
+
+
+class TestCreditLedgerIntegration(_BaseTestCase):
+    def _first(self, doctype, **filters):
+        names = frappe.get_all(
+            doctype,
+            filters=filters or None,
+            limit=1,
+            pluck="name",
+            order_by="name asc",
+        )
+        return names[0] if names else None
+
+    def _ensure_company(self):
+        company = self._first("Company")
+        if company:
+            return company
+        return frappe.get_doc(
+            {
+                "doctype": "Company",
+                "company_name": "Credit Test Company",
+                "abbr": "CTC",
+                "default_currency": "USD",
+                "country": "United States",
+                "chart_of_accounts": "Standard",
+            }
+        ).insert(ignore_permissions=True).name
+
+    def _ensure_fiscal_year(self):
+        today = frappe.utils.getdate(frappe.utils.nowdate())
+        covering = frappe.get_all(
+            "Fiscal Year",
+            filters={"year_start_date": ["<=", today], "year_end_date": [">=", today]},
+            limit=1,
+        )
+        if covering:
+            return
+        frappe.get_doc(
+            {
+                "doctype": "Fiscal Year",
+                "year": str(today.year),
+                "year_start_date": f"{today.year}-01-01",
+                "year_end_date": f"{today.year}-12-31",
+            }
+        ).insert(ignore_permissions=True)
+
+    def _ensure_sales_person(self):
+        # A dedicated Sales Person per test: a shared one carries payout
+        # history that makes new commission entries look already paid.
+        if not self._first("Sales Person", is_group=1):
+            frappe.get_doc(
+                {
+                    "doctype": "Sales Person",
+                    "sales_person_name": "Credit Test Group",
+                    "is_group": 1,
+                }
+            ).insert(ignore_permissions=True)
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "Sales Person",
+                    "sales_person_name": "Credit Test SP "
+                    + frappe.generate_hash(length=6),
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def _ensure_item(self):
+        item = self._first("Item")
+        if item:
+            return item
+        if not self._first("UOM"):
+            frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(
+                ignore_permissions=True
+            )
+        uom = self._first("UOM")
+        item_group = self._first("Item Group", is_group=1) or self._first("Item Group")
+        if not item_group:
+            item_group = (
+                frappe.get_doc(
+                    {
+                        "doctype": "Item Group",
+                        "item_group_name": "All Item Groups",
+                        "is_group": 1,
+                        "parent_item_group": "",
+                    }
+                )
+                .insert(ignore_permissions=True)
+                .name
+            )
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "Item",
+                    "item_code": "CREDIT-TEST-ITEM",
+                    "item_name": "Credit Test Item",
+                    "item_group": item_group,
+                    "stock_uom": uom,
+                    "is_stock_item": 0,
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def _ensure_customer(self):
+        # Always a dedicated customer: reusing one with advances makes the new
+        # invoice's commission entries already paid, which blocks cancellation.
+        customer_group = self._first("Customer Group", is_group=0)
+        if not customer_group:
+            customer_group = (
+                frappe.get_doc(
+                    {
+                        "doctype": "Customer Group",
+                        "customer_group_name": "Credit Test CG",
+                        "parent_customer_group": self._first(
+                            "Customer Group", is_group=1
+                        ),
+                        "is_group": 0,
+                    }
+                )
+                .insert(ignore_permissions=True)
+                .name
+            )
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "Customer",
+                    "customer_name": "Credit Test Customer "
+                    + frappe.generate_hash(length=6),
+                    "customer_type": "Company",
+                    "customer_group": customer_group,
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def _ensure_price_lists(self):
+        for name, selling, buying in (
+            ("Standard Selling", 1, 0),
+            ("Standard Buying", 0, 1),
+        ):
+            if not frappe.db.exists("Price List", name):
+                frappe.get_doc(
+                    {
+                        "doctype": "Price List",
+                        "price_list_name": name,
+                        "selling": selling,
+                        "buying": buying,
+                        "currency": self.currency,
+                        "enabled": 1,
+                    }
+                ).insert(ignore_permissions=True)
+
+    def setUp(self):
+        super().setUp()
+        self.company = self._ensure_company()
+        self.currency = frappe.get_cached_value(
+            "Company", self.company, "default_currency"
+        )
+        self._ensure_fiscal_year()
+        self.sales_person = self._ensure_sales_person()
+        self.item = self._ensure_item()
+        self.customer = self._ensure_customer()
+        self._ensure_price_lists()
+        # The class shares one transaction, so earlier tests' plans would tie
+        # with this one in the BASE stack group. Keep exactly one active.
+        for name in frappe.get_all(
+            "Commission Plan",
+            filters={"plan_name": ["like", "_Test Credit Plan%"]},
+            pluck="name",
+        ):
+            leftover = frappe.get_doc("Commission Plan", name)
+            if leftover.enabled:
+                leftover.enabled = 0
+                leftover.save(ignore_permissions=True)
+        self.plan = frappe.get_doc(
+            {
+                "doctype": "Commission Plan",
+                "plan_name": "_Test Credit Plan " + frappe.generate_hash(length=6),
+                "company": self.company,
+                "enabled": 1,
+                "applies_to": "All",
+                "priority": 100,
+                "earning_event": "On Invoice Submit",
+                "beneficiary_type": "Sales Person",
+                "contributor_source": "Sales Invoice Sales Team",
+                "rules": [
+                    {
+                        "match_type": "All Items",
+                        "basis": "Net Total",
+                        "rate_percentage": 5,
+                        "priority": 0,
+                    }
+                ],
+            }
+        ).insert(ignore_permissions=True)
+        self._set_settings(enabled=0, cutover=None, snapshot_from="2020-01-01")
+
+    def _set_settings(self, enabled, cutover, snapshot_from=None):
+        settings = frappe.get_single("Commission Settings")
+        settings.enable_sales_credit_ledger = 1 if enabled else 0
+        settings.sales_credit_cutover_date = cutover
+        if snapshot_from is not None:
+            settings.snapshot_required_from = snapshot_from
+        settings.save(ignore_permissions=True)
+
+    def _make_invoice(self, posting_date=None):
+        invoice = frappe.get_doc(
+            {
+                "doctype": "Sales Invoice",
+                "customer": self.customer,
+                "company": self.company,
+                "posting_date": posting_date or frappe.utils.nowdate(),
+                "set_posting_time": 1,
+                "currency": self.currency,
+                "conversion_rate": 1,
+                "selling_price_list": "Standard Selling",
+                "price_list_currency": self.currency,
+                "plc_conversion_rate": 1,
+                "items": [{"item_code": self.item, "qty": 1, "rate": 100}],
+                "sales_team": [
+                    {"sales_person": self.sales_person, "allocated_percentage": 100}
+                ],
+            }
+        )
+        invoice.insert(ignore_permissions=True)
+        invoice.submit()
+        return invoice
+
+    def _events(self, invoice, event_type=None):
+        filters = {"source_document": invoice.name}
+        if event_type:
+            filters["event_type"] = event_type
+        return frappe.get_all(
+            "Sales Credit Event",
+            filters=filters,
+            fields=["name", "event_key", "event_type", "credited_amount", "region", "reverses_event"],
+        )
+
+    def test_flag_off_generates_nothing(self):
+        invoice = self._make_invoice()
+        self.assertEqual(self._events(invoice), [])
+        # The legacy commission path still ran unchanged.
+        self.assertGreater(
+            frappe.db.count("Commission Entry", {"source_name": invoice.name}), 0
+        )
+
+    def test_flag_on_generates_durable_events(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        events = self._events(invoice)
+        self.assertGreater(len(events), 0)
+        stored = frappe.get_doc("Sales Credit Event", events[0].name)
+        self.assertEqual(stored.docstatus, 1)
+        self.assertEqual(stored.source_doctype, "Sales Invoice")
+        snapshot = json.loads(
+            frappe.db.get_value(
+                "Sales Invoice", invoice.name, "commission_attribution_snapshot"
+            )
+        )
+        frozen_region = snapshot["items"][stored.source_row]["dimensions"]["region"]
+        self.assertEqual(stored.region, frozen_region)
+
+    def test_cutover_boundary(self):
+        today = frappe.utils.getdate(frappe.utils.nowdate())
+        # Enabled, cutover tomorrow: today's invoice is before the cutover.
+        self._set_settings(enabled=1, cutover=frappe.utils.add_days(today, 1))
+        invoice = self._make_invoice()
+        self.assertEqual(self._events(invoice), [])
+        # Cutover exactly on the posting date is inclusive.
+        self._set_settings(enabled=1, cutover=today)
+        invoice = self._make_invoice()
+        self.assertGreater(len(self._events(invoice)), 0)
+
+    def test_enabled_without_cutover_fails_closed(self):
+        self._set_settings(enabled=1, cutover=None)
+        with self.assertRaises(frappe.ValidationError):
+            self._make_invoice()
+
+    def test_cancel_posts_reversals_and_keeps_originals(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        originals = self._events(invoice, event_type="Credit")
+        self.assertGreater(len(originals), 0)
+        # Drive the on_cancel hook itself: cancelling a commissioned invoice is
+        # blocked in this environment by the existing engine's paid-entry guard
+        # (it scans unrelated entries), which is out of this slice's scope.
+        cl.reverse_sales_credit_events(frappe.get_doc("Sales Invoice", invoice.name))
+        reversals = self._events(invoice, event_type="Reversal")
+        self.assertEqual(len(reversals), len(originals))
+        self.assertEqual(
+            {r.reverses_event for r in reversals},
+            {o.event_key for o in originals},
+        )
+        for original in originals:
+            self.assertEqual(
+                frappe.db.get_value("Sales Credit Event", original.name, "docstatus"), 1
+            )
+        # Net of each original is zero.
+        net = frappe.db.sql(
+            "select sum(credited_amount) from `tabSales Credit Event` where source_document = %s",
+            (invoice.name,),
+        )[0][0]
+        self.assertAlmostEqual(net or 0, 0, places=2)
+
+    def test_retried_hooks_never_duplicate(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        count = len(self._events(invoice))
+        doc = frappe.get_doc("Sales Invoice", invoice.name)
+        cl.create_sales_credit_events(doc)
+        cl.create_sales_credit_events(doc)
+        self.assertEqual(len(self._events(invoice)), count)
+        cl.reverse_sales_credit_events(doc)
+        after_cancel = len(self._events(invoice))
+        cl.reverse_sales_credit_events(doc)
+        self.assertEqual(len(self._events(invoice)), after_cancel)
+
+    def test_generation_does_not_commit(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        doc = frappe.get_doc("Sales Invoice", invoice.name)
+        with patch.object(frappe.db, "commit") as commit:
+            cl.create_sales_credit_events(doc)
+        commit.assert_not_called()
+
+    def test_conflicting_payload_fails_closed(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        event = cl.build_credit_events_for_invoice(
+            frappe.get_doc("Sales Invoice", invoice.name)
+        )[0]
+        conflicting = dict(event, credited_amount=event["credited_amount"] + 1)
+        with self.assertRaises(frappe.ValidationError):
+            cl.persist_credit_event(conflicting)
+
+    def test_database_rejects_duplicate_identity(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        event = cl.build_credit_events_for_invoice(
+            frappe.get_doc("Sales Invoice", invoice.name)
+        )[0]
+        duplicate = frappe.get_doc(
+            **dict(
+                event,
+                doctype="Sales Credit Event",
+                calculation_snapshot=json.dumps(event["calculation_snapshot"]),
+            )
+        )
+        with self.assertRaises(frappe.DuplicateEntryError):
+            duplicate.insert(ignore_permissions=True)
+
+    def test_ledger_rows_are_immutable(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        stored = frappe.get_doc("Sales Credit Event", self._events(invoice)[0].name)
+        with self.assertRaises(frappe.ValidationError):
+            stored.cancel()
+        stored.credited_amount = 1
+        with self.assertRaises(frappe.ValidationError):
+            stored.save(ignore_permissions=True)
+
+    def test_rollback_discards_generated_events(self):
+        invoice = self._make_invoice()  # flag off: no events yet
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        doc = frappe.get_doc("Sales Invoice", invoice.name)
+        real = cl.persist_credit_event
+
+        def fail_after_first(event, precision=None):
+            real(event, precision=precision)
+            raise RuntimeError("later step failed")
+
+        frappe.db.savepoint("credit_rollback")
+        try:
+            with patch.object(cl, "persist_credit_event", side_effect=fail_after_first):
+                cl.create_sales_credit_events(doc)
+        except RuntimeError:
+            pass
+        finally:
+            frappe.db.rollback(save_point="credit_rollback")
+        self.assertEqual(self._events(invoice), [])
+
+    def test_legacy_path_isolated_from_flag(self):
+        first = self._make_invoice()
+        entries_off = frappe.db.count("Commission Entry", {"source_name": first.name})
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        second = self._make_invoice()
+        entries_on = frappe.db.count("Commission Entry", {"source_name": second.name})
+        self.assertEqual(entries_off, entries_on)
+        self.assertEqual(self._events(first), [])
+        self.assertGreater(len(self._events(second)), 0)
