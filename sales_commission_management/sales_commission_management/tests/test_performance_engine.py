@@ -180,6 +180,19 @@ class TestCreditMeasurement(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             pe.measure_credit_basis(events, "Direct Sales Credit")
 
+    def test_untagged_amount_is_not_labeled_with_another_rows_currency(self):
+        events = [_credit(currency="YER"), _credit(currency=None)]
+        with self.assertRaises(frappe.ValidationError):
+            pe.measure_credit_basis(events, "Direct Sales Credit")
+
+    def test_monetary_measurement_across_uoms(self):
+        # A Net Sales total is valid across stock UOMs; the quantity is not.
+        events = [_credit(uom="Box"), _credit(uom="Each")]
+        result = pe.measure_credit_basis(events, "Direct Sales Credit")
+        self.assertEqual(result["amount"], 1200.0)
+        self.assertIsNone(result["quantity"])
+        self.assertIsNone(result["uom"])
+
     def test_scope_filters_dimensions(self):
         events = [
             _credit(region="T-WEST", credited_amount=600.0),
@@ -208,11 +221,6 @@ class TestCreditMeasurement(unittest.TestCase):
 
     def test_mixed_metrics_fail(self):
         events = [_credit(metric="Net Sales"), _credit(metric="Gross Profit")]
-        with self.assertRaises(frappe.ValidationError):
-            pe.measure_credit_basis(events, "Direct Sales Credit")
-
-    def test_mixed_uoms_fail(self):
-        events = [_credit(uom="Package"), _credit(uom="Box")]
         with self.assertRaises(frappe.ValidationError):
             pe.measure_credit_basis(events, "Direct Sales Credit")
 
@@ -320,6 +328,15 @@ class TestFactMeasurement(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             pe.measure_fact_basis([], "Direct Sales Credit")
 
+    def test_fact_owner_carried_into_measurement(self):
+        result = pe.measure_fact_basis(
+            [self._fact("Net Sales", 500.0)],
+            "Actual Transaction",
+            owner={"owner_type": "Position", "owner": "P-1"},
+        )
+        self.assertEqual(result["owner_type"], "Position")
+        self.assertEqual(result["owner"], "P-1")
+
 
 class TestEvaluateTarget(unittest.TestCase):
     def test_attainment_from_amount(self):
@@ -410,6 +427,28 @@ class TestEvaluateTarget(unittest.TestCase):
     def test_non_numeric_target_value_rejected(self):
         with self.assertRaises(frappe.ValidationError):
             pe.evaluate_target(_target(target_value="abc"), _measurement(), precision=2)
+
+    def test_measurement_basis_mismatch_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            pe.evaluate_target(
+                _target(measurement_basis="Actual Transaction"),
+                _measurement(),
+                precision=2,
+            )
+
+    def test_empty_measurement_is_not_started(self):
+        empty = pe.measure_credit_basis(
+            [], "Direct Sales Credit", owner={"owner_type": "Position", "owner": "P-1"}
+        )
+        result = pe.evaluate_target(_target(), empty, precision=2)
+        self.assertEqual(result["status"], "Not Started")
+        self.assertEqual(result["achieved_value"], 0.0)
+        self.assertEqual(result["currency"], "YER")
+
+    def test_unrounded_attainment_exposed(self):
+        result = pe.evaluate_target(_target(), _measurement(amount=999.99), precision=2)
+        self.assertEqual(result["attainment_pct"], 100.0)
+        self.assertLess(result["attainment_raw_pct"], 100.0)
 
 
 class TestQuotaDistribution(unittest.TestCase):

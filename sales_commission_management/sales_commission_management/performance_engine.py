@@ -167,13 +167,34 @@ def _summarize(rows, basis, amount_key, quantity_key, precision):
         currencies.add(_get(row, "currency"))
         uoms.add(_get(row, "uom"))
         metrics.add(_get(row, "metric"))
+    known_currencies = {value for value in currencies if value not in (None, "")}
+    if len(known_currencies) > 1:
+        frappe.throw(
+            _("Measurement {0} mixes several currencies: {1}.").format(
+                basis, ", ".join(sorted(str(value) for value in known_currencies))
+            )
+        )
+    if known_currencies and len(currencies) != len(known_currencies):
+        # Never label an untagged amount with another row's currency.
+        frappe.throw(
+            _("Measurement {0} mixes currency-tagged and untagged rows.").format(basis)
+        )
+    known_uoms = {value for value in uoms if value not in (None, "")}
+    if len(known_uoms) > 1:
+        # A monetary total is valid across stock UOMs, but quantities are not
+        # combinable and no UOM may be claimed for them.
+        uom = None
+        combined_quantity = None
+    else:
+        uom = known_uoms.pop() if known_uoms else None
+        combined_quantity = _amount(quantity, precision)
     return {
         "basis": basis,
         "metric": _single(metrics, "metric", basis),
         "amount": _amount(amount, precision),
-        "quantity": _amount(quantity, precision),
-        "currency": _single(currencies, "currency", basis),
-        "uom": _single(uoms, "UOM", basis),
+        "quantity": combined_quantity,
+        "currency": known_currencies.pop() if known_currencies else None,
+        "uom": uom,
         "count": len(rows),
     }
 
@@ -232,12 +253,13 @@ def measure_credit_basis(credit_events, basis, scope=None, owner=None, precision
     return result
 
 
-def measure_fact_basis(facts, basis, scope=None, precision=None):
+def measure_fact_basis(facts, basis, scope=None, owner=None, precision=None):
     """Sum raw transaction facts for a non-credit measurement basis.
 
     ``Actual Transaction`` accepts the raw facts; ``Gross Profit`` and
     ``Collected Sales`` accept only facts of their metric and fail closed on
-    anything else instead of silently filtering.
+    anything else instead of silently filtering. ``owner`` is carried into the
+    result so a target owned by a position can consume regional facts.
     """
     if basis not in _FACT_BASIS_METRICS:
         frappe.throw(_("Measurement basis {0} is not a transaction basis.").format(basis))
@@ -254,7 +276,11 @@ def measure_fact_basis(facts, basis, scope=None, precision=None):
                 )
             )
         selected.append(fact)
-    return _summarize(selected, basis, "amount", "quantity", precision)
+    result = _summarize(selected, basis, "amount", "quantity", precision)
+    identity = _owner_identity(owner)
+    if identity is not None:
+        result["owner_type"], result["owner"] = identity
+    return result
 
 
 def evaluate_target(target, measurement, precision=None):
@@ -291,7 +317,22 @@ def evaluate_target(target, measurement, precision=None):
                 target_owner[1] or "-",
             )
         )
-    if metric == QUANTITY_METRIC:
+    target_basis = _get(target, "measurement_basis")
+    measured_basis = _get(measurement, "basis")
+    if target_basis and measured_basis and target_basis != measured_basis:
+        frappe.throw(
+            _("Target {0} measures on {1}, measurement is {2}.").format(
+                _get(target, "name"), target_basis, measured_basis
+            )
+        )
+    is_empty = _get(measurement, "count") == 0
+    if is_empty:
+        # A verified empty measurement: the target's own units are used and
+        # there is nothing to mismatch.
+        achieved = 0.0
+        uom = _get(target, "uom")
+        currency = _get(target, "currency")
+    elif metric == QUANTITY_METRIC:
         target_uom = _get(target, "uom")
         measured_uom = _get(measurement, "uom")
         if target_uom and measured_uom != target_uom:
@@ -335,6 +376,7 @@ def evaluate_target(target, measurement, precision=None):
         status = STATUS_ACHIEVED
     else:
         status = STATUS_IN_PROGRESS
+    raw_attainment = achieved / target_value * 100
     return {
         "target": _get(target, "name"),
         "owner_type": _get(target, "owner_type"),
@@ -343,7 +385,9 @@ def evaluate_target(target, measurement, precision=None):
         "measurement_basis": _get(measurement, "basis"),
         "target_value": target_value,
         "achieved_value": achieved,
-        "attainment_pct": _amount(achieved / target_value * 100, precision),
+        "attainment_pct": _amount(raw_attainment, precision),
+        # Unrounded: accelerator tiers must not be selected on a rounded value.
+        "attainment_raw_pct": raw_attainment,
         "status": status,
         "uom": uom,
         "currency": currency,

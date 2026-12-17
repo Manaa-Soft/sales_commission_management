@@ -528,6 +528,57 @@ class TestReversal(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             sc.reverse_credit_event(original, reversed_quantity=11, precision=2)
 
+    def test_negative_credit_reversal_is_positive(self):
+        original = _build(
+            [_person()], measurement=_measurement(amount=-1000.0, quantity=-10.0)
+        )[0]
+        reversal = sc.reverse_credit_event(original, precision=2)
+        self.assertEqual(reversal["credited_amount"], 1000.0)
+        self.assertEqual(reversal["credited_quantity"], 10.0)
+        self.assertTrue(
+            sc.validate_credit_ledger([original, reversal], precision=2)
+        )
+
+    def test_second_partial_clears_only_remaining(self):
+        original = _build([_person()])[0]
+        sc.reverse_credit_event(original, reversed_amount=400, precision=2)
+        second = sc.reverse_credit_event(
+            original, reversed_amount=600, already_reversed=400, precision=2
+        )
+        self.assertEqual(second["credited_amount"], -600.0)
+        self.assertEqual(second["credited_quantity"], -6.0)
+        self.assertEqual(second["credit_split_pct"], -60.0)
+
+    def test_reloaded_event_keeps_identity(self):
+        # Float columns read back 0.0 where a fresh event has None.
+        original = _build([_person()])[0]
+        reloaded = dict(original)
+        reloaded["cumulative_reversed_amount"] = 0.0
+        reloaded["cumulative_reversed_quantity"] = 0.0
+        self.assertEqual(
+            sc.build_credit_event_key(reloaded), original["event_key"]
+        )
+
+    def test_reversal_cannot_increase_original(self):
+        original = _build([_person()])[0]
+        reversal = sc.reverse_credit_event(original, precision=2)
+        reversal["credited_amount"] = abs(reversal["credited_amount"])
+        _rekey(reversal)
+        with self.assertRaises(frappe.ValidationError):
+            sc.validate_credit_ledger([original, reversal], precision=2)
+
+    def test_cumulative_history_must_be_supported(self):
+        original = _build([_person()])[0]
+        reversal = sc.reverse_credit_event(original, reversed_amount=30, precision=2)
+        snapshot = dict(reversal["calculation_snapshot"])
+        snapshot["remaining_balance"] = 30.0
+        reversal["calculation_snapshot"] = snapshot
+        # Claims 70 was reversed in total while only 30 exists in the ledger.
+        reversal["cumulative_reversed_amount"] = 70.0
+        _rekey(reversal)
+        with self.assertRaises(frappe.ValidationError):
+            sc.validate_credit_ledger([original, reversal], precision=2)
+
 
 class TestLedgerValidation(unittest.TestCase):
     def _ledger(self):

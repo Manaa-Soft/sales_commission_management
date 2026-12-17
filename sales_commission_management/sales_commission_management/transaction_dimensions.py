@@ -60,6 +60,10 @@ def _default_membership_resolver(position, on_date):
     return organization.get_position_units(position, on_date)
 
 
+def _default_position_company_resolver(position):
+    return frappe.db.get_value("Sales Position", position, "company")
+
+
 def _default_alignment_resolver(owner_type, owner, on_date):
     from sales_commission_management.sales_commission_management import organization
 
@@ -136,6 +140,7 @@ def resolve_transaction_dimensions(
     territory_covers=None,
     item_group_resolver=None,
     customer_group_resolver=None,
+    position_company_resolver=None,
 ):
     """Frozen transaction dimensions for one invoice item line.
 
@@ -150,19 +155,28 @@ def resolve_transaction_dimensions(
     territory_covers = territory_covers or _default_territory_covers
     item_group_resolver = item_group_resolver or _default_item_group_resolver
     customer_group_resolver = customer_group_resolver or _default_customer_group_resolver
+    position_company_resolver = (
+        position_company_resolver or _default_position_company_resolver
+    )
     on_date = on_date or _get(doc, "posting_date")
 
     territory = _get(doc, "territory")
     item_group = item_group_resolver(item)
     customer_group = customer_group_resolver(doc)
     channel = None
+    doc_company = _get(doc, "company")
 
     positions = set()
     for team_row in _get(doc, "sales_team") or []:
         sales_person = (_get(team_row, "sales_person") or "").strip()
         if not sales_person:
             continue
-        positions.update(assignment_resolver(sales_person, on_date) or [])
+        for position in assignment_resolver(sales_person, on_date) or []:
+            # A seller can hold seats in several companies; a seat of another
+            # company must never set this invoice's region.
+            if doc_company and position_company_resolver(position) != doc_company:
+                continue
+            positions.add(position)
     units = set()
     for position in positions:
         units.update(membership_resolver(position, on_date) or [])

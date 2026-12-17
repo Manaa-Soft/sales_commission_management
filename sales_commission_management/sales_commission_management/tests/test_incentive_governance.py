@@ -22,6 +22,7 @@ def _events(
     source_document="SI-1",
     source_row="ROW-1",
     amount=1000.0,
+    quantity=10.0,
 ):
     return sc.build_primary_credit_events(
         {
@@ -32,7 +33,7 @@ def _events(
         {
             "metric": "Net Sales",
             "amount": amount,
-            "quantity": 10.0,
+            "quantity": quantity,
             "currency": "YER",
         },
         [
@@ -294,6 +295,27 @@ class TestPeriodEvidence(unittest.TestCase):
         self.assertTrue(evidence["ready_to_close"])
         self.assertTrue(evidence["ledger_empty"])
         self.assertEqual(evidence["event_count"], 0)
+
+    def test_quantity_only_cancelled_source_blocks_close(self):
+        events = _events(amount=0.0, quantity=10.0)
+        evidence = self._evidence(events, cancelled={("Sales Invoice", "SI-1")})
+        self.assertFalse(evidence["ready_to_close"])
+        self.assertEqual(len(evidence["unreversed_cancelled"]), 2)
+
+    def test_partial_quantity_reversal_not_fully_reversed(self):
+        events = _events(amount=0.0, quantity=10.0)
+        reversal = sc.reverse_credit_event(events[0], reversed_quantity=5, precision=2)
+        evidence = self._evidence(events + [reversal])
+        self.assertEqual(evidence["fully_reversed_streams"], 0)
+
+    def test_evidence_hash_binds_every_event_fact(self):
+        events = _events()
+        changed = [dict(event) for event in events]
+        changed[0]["region"] = "T-EAST"  # not an identity field
+        self.assertNotEqual(
+            self._evidence(events)["evidence_hash"],
+            self._evidence(changed)["evidence_hash"],
+        )
 
     def test_missing_period_bounds_rejected(self):
         for period in (None, {"from_date": "2026-03-01"}, {"to_date": "2026-03-31"}):

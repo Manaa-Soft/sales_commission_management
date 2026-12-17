@@ -130,6 +130,26 @@ class TestResolveTransactionDimensions(unittest.TestCase):
         self.assertEqual(result["seller_positions"], [])
         self.assertEqual(result["region"], "T-CUST")
 
+    def test_positions_from_another_company_ignored(self):
+        # A seller can hold seats in two companies; only the invoice's count.
+        alignment = self._alignment("STA-1", "T-WEST")
+        result = td.resolve_transaction_dimensions(
+            self._doc(company="C1"),
+            self._item(),
+            on_date="2026-03-01",
+            assignment_resolver=lambda sp, d: ["P-A", "P-B"],
+            membership_resolver=lambda p, d: [],
+            alignment_resolver=lambda owner_type, owner, d: (
+                [alignment] if owner == "P-B" else []
+            ),
+            territory_covers=lambda a, d: True,
+            item_group_resolver=lambda it: it.get("item_group"),
+            customer_group_resolver=lambda d: d.get("customer_group"),
+            position_company_resolver=lambda p: {"P-A": "C1", "P-B": "C2"}.get(p),
+        )
+        self.assertEqual(result["seller_positions"], ["P-A"])
+        self.assertEqual(result["region"], "T-CUST")
+
     def test_output_is_deterministic(self):
         alignment = self._alignment("STA-1", "T-WEST")
         first = self._resolve({("position", "P-1"): [alignment]})

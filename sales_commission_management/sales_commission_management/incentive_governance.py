@@ -328,22 +328,49 @@ def _cancelled_keys(cancelled_sources):
 
 
 def _fully_reversed_originals(events, tolerance):
-    """Originals whose credited amount is covered by their reversals."""
+    """Originals whose amount AND quantity are covered by their reversals."""
     originals = {}
     reversed_amounts = {}
+    reversed_quantities = {}
     for event in events:
         key = _get(event, "event_key")
-        amount = abs(flt(_get(event, "credited_amount")))
         if _get(event, "event_type") == "Credit":
-            originals[key] = amount
+            originals[key] = (
+                abs(flt(_get(event, "credited_amount"))),
+                abs(flt(_get(event, "credited_quantity"))),
+            )
         elif _get(event, "event_type") == "Reversal":
             original = _get(event, "reverses_event")
-            reversed_amounts[original] = reversed_amounts.get(original, 0.0) + amount
+            reversed_amounts[original] = reversed_amounts.get(original, 0.0) + abs(
+                flt(_get(event, "credited_amount"))
+            )
+            reversed_quantities[original] = reversed_quantities.get(original, 0.0) + abs(
+                flt(_get(event, "credited_quantity"))
+            )
     count = 0
-    for key, amount in originals.items():
-        if key in reversed_amounts and amount - reversed_amounts[key] <= tolerance:
+    for key, (amount, quantity) in originals.items():
+        if key not in reversed_amounts:
+            continue
+        if (
+            amount - reversed_amounts[key] <= tolerance
+            and quantity - reversed_quantities[key] <= tolerance
+        ):
             count += 1
     return count
+
+
+def _canonical_event(event):
+    """Every contract field, with a persisted JSON snapshot decoded."""
+    payload = {}
+    for field in EVENT_FIELDS:
+        value = _get(event, field)
+        if field == "calculation_snapshot" and isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (TypeError, ValueError):
+                pass
+        payload[field] = value
+    return payload
 
 
 def build_period_evidence(
@@ -398,26 +425,22 @@ def build_period_evidence(
         totals_by_currency[currency] = totals_by_currency.get(currency, 0.0) + flt(
             _get(event, "credited_amount")
         )
-        facts.append(
-            {
-                "event_key": key,
-                "event_type": _get(event, "event_type"),
-                "credited_amount": flt(_get(event, "credited_amount")),
-                "credited_quantity": flt(_get(event, "credited_quantity")),
-                "credit_split_pct": flt(_get(event, "credit_split_pct")),
-                "currency": currency,
-            }
-        )
+        facts.append(_canonical_event(event))
 
     net_by_stream = {}
+    quantity_by_stream = {}
     for event in union.values():
         stream = _stream_of(event)
         net_by_stream[stream] = net_by_stream.get(stream, 0.0) + flt(
             _get(event, "credited_amount")
         )
+        quantity_by_stream[stream] = quantity_by_stream.get(stream, 0.0) + flt(
+            _get(event, "credited_quantity")
+        )
     unreversed_cancelled = []
     for stream, net in sorted(net_by_stream.items(), key=lambda item: str(item[0])):
-        if abs(net) <= tolerance:
+        net_quantity = quantity_by_stream.get(stream, 0.0)
+        if abs(net) <= tolerance and abs(net_quantity) <= tolerance:
             continue
         if (stream[0], stream[1]) in cancelled:
             unreversed_cancelled.append(
@@ -428,6 +451,7 @@ def build_period_evidence(
                     "recipient_type": stream[5],
                     "recipient_id": stream[6],
                     "net_amount": _amount(net, precision),
+                    "net_quantity": _amount(net_quantity, precision),
                 }
             )
     sources_with_credit = {(stream[0], stream[1]) for stream in net_by_stream}
@@ -446,6 +470,10 @@ def build_period_evidence(
         },
         "document_dates": dict(sorted(dates_by_key.items())),
         "events": sorted(facts, key=lambda fact: fact["event_key"]),
+        "reference_events": [
+            _canonical_event(event)
+            for event in sorted(references, key=lambda event: _get(event, "event_key"))
+        ],
         "out_of_period": sorted(out_of_period),
         "unreversed_cancelled": unreversed_cancelled,
         "cancelled_sources_without_credit": cancelled_without_credit,

@@ -34,17 +34,17 @@ bench --site <site_name> migrate
 4. On a Sales Invoice, fill the **Sales Team** table with a Sales Person and an allocated percentage.
 5. Submit the invoice. `Commission Entry` records are created automatically.
 
-## Optional cutovers
+## Cutovers
 
-Commission Settings has three cutover controls. Leave each blank until its feature is validated.
+Commission Settings has three cutover controls:
 
 | Field | Effect when set |
 |---|---|
-| `snapshot_required_from` | Invoices on or after this date use the frozen v7 attribution snapshot. Earlier invoices use the legacy path. Set automatically on install if blank. |
+| `snapshot_required_from` | Invoices on or after this date use the frozen v7 attribution snapshot. Earlier invoices use the legacy path. |
 | `target_progress_cutover_date` | Target performance uses Commission Target Progress Events on or after this date, and legacy aggregation before it. |
 | `sales_credit_cutover_date` | With **Enable Sales Credit Ledger**, Sales Invoices on or after this date also write durable Sales Credit Events. Invoices before it never generate credit. |
 
-There is no automatic backfill for any of these cutovers.
+`snapshot_required_from` must stay configured once invoices exist. Clearing it blocks Sales Invoice submission, because the snapshot producer cannot prove which attribution applies. The other two cutovers stay blank until their feature is validated. There is no automatic backfill for any of them.
 
 ## Workspace and report sync
 
