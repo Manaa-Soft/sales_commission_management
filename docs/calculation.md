@@ -88,3 +88,16 @@ Submitted `Commission Entry` records are immutable except for payment-tracking f
 ## Stage 2 Target Progress (WIP, separate from commission calculation)
 
 Target KPI progress is being decoupled into immutable progress events (see docs/stage2-target-progress-ledger-status.md). This does **not** change commission calculation/accrual/settlement formulas. Collected Net Sales target progress is derived from collection allocation events (allocation delta / ratio delta), not from commission-entry amounts.
+
+## Sales performance and incentive calculations
+
+The incentive architecture engines (`docs/plan-sales-performance-incentive.md`) calculate separately from the commission entry formulas above. They never change a Commission Entry.
+
+| Module | Calculation |
+|---|---|
+| `sales_credit` | Primary seller credit per stream totals 100%. Partner policy is `ADDITIVE_OVERLAY` (independent overlay credit) or `SHARED_PRIMARY` (inside the exclusive allocation). A manager roll-up is `source event x rollup_credit_factor_pct / 100`. A reversal is the signed inverse of one original. |
+| `performance_engine` | A measurement sums the events of one basis (reversals net out). Attainment is `achieved / target x 100`. The status uses the unrounded ratio, so a miss that rounds up to 100% stays a miss. Quota distribution allocates by largest remainder. |
+| `incentive_engine` | Direct commission is `credited amount x commission_rate_pct x accelerator factor / 100`. The manager override is `basis x management_override_pct / 100` in Additive mode. In Share mode it is capped at, and deducted from, the subordinate commission. |
+| `incentive_governance` | Reconciles a regenerated ledger against the persisted one, proves replay determinism, and hashes period-close evidence. |
+
+Seven percentages stay seven fields: `quota_distribution_pct`, `credit_split_pct`, `target_credit_factor_pct`, `commission_rate_pct`, `management_override_pct`, `rollup_credit_factor_pct` and `attainment_pct`. Never reuse one field for another.

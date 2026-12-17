@@ -426,3 +426,63 @@ Shared historical attribution resolver (`attribution.py`). Provides explicit sta
 | AMBIGUOUS | Attribution snapshot is ambiguous |
 
 Used by both commission_entry and commission_period flows for historical eligibility resolution.
+
+## Sales Credit Event (submittable, immutable)
+
+Durable sales credit ledger row. It records one recipient's credit for one source row under one frozen policy. It is evidence, not a payable document. It is never cancelled, and it is never edited after submission. A source invoice cancellation posts a linked reversal event.
+
+`autoname = field:event_key`, so the document name is the identity hash. The `event_key` field is also `unique`, so the database rejects a duplicate identity.
+
+| Field | Type | Notes |
+|---|---|---|
+| source_doctype / source_document / source_row | Data | Source identity (Sales Invoice row) |
+| credit_rule | Data | Frozen rule name |
+| credit_rule_version | Data | Frozen Commission Plan Version |
+| rollup_policy_version | Data | Frozen roll-up policy (roll-up events only) |
+| credit_type | Select | Direct / Split / Team Roll-up / Management Roll-up / Partner Overlay |
+| credit_pool | Select | PRIMARY_SELLER / TEAM_ROLLUP / PARTNER_OVERLAY |
+| credit_stream_key | Data | Allocation stream (the frozen attribution id) |
+| recipient_type | Select | Sales Person / Sales Partner / Position / Team |
+| recipient_id | Data | Recipient name |
+| position / position_assignment | Data | Frozen seat evidence, never resolved live |
+| company / region / item_code / item_group / customer | Link or Data | Frozen transaction dimensions |
+| metric | Data | Measurement metric (Net Sales) |
+| credit_split_pct | Float | Allocation percentage |
+| credited_quantity / credited_amount | Float / Currency | Measurement share, company currency |
+| currency / uom | Link / Data | Measurement currency and unit |
+| event_key | Data (unique) | Deterministic identity (SHA-256) |
+| event_type | Select | Credit / Reversal |
+| reverses_event | Data | Original event (reversal only) |
+| derived_from_credit_event | Data | Source event for derived roll-up credit |
+| cumulative_reversed_amount / cumulative_reversed_quantity | Float | Identity discriminator for successive partial reversals |
+| calculation_snapshot | Code (JSON) | Immutable calculation evidence |
+
+Rules:
+
+- `validate` re-derives the identity and rejects a mismatched payload, an invalid event type, and a reversal without an original (or a credit that reverses).
+- `on_cancel` and `on_update_after_submit` reject any change. Use a reversal event.
+- Permissions are read-only for all roles. The engine inserts with `ignore_permissions` inside the source transaction.
+
+## Organization model (Stage 2 architecture plan)
+
+Effective-dated organizational records. Every question is resolved as of a date by `organization.py`, never from today's rows.
+
+| DocType | Key fields | Purpose |
+|---|---|---|
+| Sales Position | position_name (unique), company, enabled, description | Organizational seat |
+| Sales Position Assignment | position, participant_type (Sales Person / Sales Partner), participant, valid_from, valid_to | Who holds a seat, when. Overlapping assignments fail closed |
+| Sales Organization Unit | organization_unit_name, company, enabled | Persistent organizational group |
+| Sales Organization Unit Membership | organization_unit, position, is_leader, valid_from, valid_to | Seats in a unit |
+| Sales Position Relationship | parent_position, child_position, relationship_type (Reporting / Quota Roll-up / Commission Roll-up), valid_from, valid_to | Hierarchy. Reporting never grants commission credit |
+| Sales Territory Alignment | position or organization_unit, territory, item_group, customer_group, channel, valid_from, valid_to | Effective scope of a seat or unit |
+
+## Commission Settings - cutover fields
+
+| Field | Type | Notes |
+|---|---|---|
+| snapshot_required_from | Date | v7 attribution snapshot cutover for invoices |
+| target_progress_cutover_date | Date | Target progress event cutover |
+| enable_sales_credit_ledger | Check | Enables durable Sales Credit Events (default off) |
+| sales_credit_cutover_date | Date | First posting date that generates credit. Required when the ledger is enabled |
+
+There is no automatic backfill for any cutover.

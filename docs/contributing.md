@@ -31,9 +31,10 @@ Conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`.
 Open an issue with reproduction steps, expected vs actual behavior, and Frappe/ERPNext versions.
 " filepath="C:\Users\lenovo\Downloads\Sales Commission Management for ERPNext\sales_commission_management\docs\contributing.md"
 
-## Stage 2 WIP guardrails
+## Guardrails for the incentive architecture
 
-- Keep Stage 2 (target progress ledger) separate from Stage 3 (slab/financial isolation).
-- Do not create Commission Entries/accruals/settlements from KPI progress events.
-- No Frappe/ERPNext core edits; fail closed on missing FX/allocation attribution evidence.
-- Do not enable production cutover without v15/v16 bench validation and Finance/Product sign-off.
+- Keep each stage independent. A later stage reads the frozen output of the earlier one, never live configuration.
+- Do not let a roll-up become primary credit, and do not reuse one percentage field for another.
+- Do not create Commission Entries, accruals or settlements from target progress or credit events.
+- No Frappe/ERPNext core edits. Fail closed on missing FX, attribution or organization evidence.
+- Do not enable a cutover in production without v15/v16 bench validation and Finance/Product sign-off.
