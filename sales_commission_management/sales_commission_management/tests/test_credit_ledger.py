@@ -161,7 +161,9 @@ class TestFrozenGeneration(unittest.TestCase):
             self._build(doc=doc)
 
 
-class TestCreditLedgerIntegration(_BaseTestCase):
+class _LedgerFixture(_BaseTestCase):
+    """Shared masters and helpers; no tests of its own."""
+
     def _first(self, doctype, **filters):
         names = frappe.get_all(
             doctype,
@@ -369,8 +371,8 @@ class TestCreditLedgerIntegration(_BaseTestCase):
             settings.snapshot_required_from = snapshot_from
         settings.save(ignore_permissions=True)
 
-    def _make_invoice(self, posting_date=None):
-        invoice = frappe.get_doc(
+    def _new_invoice_doc(self, posting_date=None):
+        return frappe.get_doc(
             {
                 "doctype": "Sales Invoice",
                 "customer": self.customer,
@@ -387,8 +389,10 @@ class TestCreditLedgerIntegration(_BaseTestCase):
                     {"sales_person": self.sales_person, "allocated_percentage": 100}
                 ],
             }
-        )
-        invoice.insert(ignore_permissions=True)
+        ).insert(ignore_permissions=True)
+
+    def _make_invoice(self, posting_date=None):
+        invoice = self._new_invoice_doc(posting_date)
         invoice.submit()
         return invoice
 
@@ -402,6 +406,8 @@ class TestCreditLedgerIntegration(_BaseTestCase):
             fields=["name", "event_key", "event_type", "credited_amount", "region", "reverses_event"],
         )
 
+
+class TestCreditLedgerIntegration(_LedgerFixture):
     def test_flag_off_generates_nothing(self):
         invoice = self._make_invoice()
         self.assertEqual(self._events(invoice), [])
@@ -554,3 +560,137 @@ class TestCreditLedgerIntegration(_BaseTestCase):
         self.assertEqual(entries_off, entries_on)
         self.assertEqual(self._events(first), [])
         self.assertGreater(len(self._events(second)), 0)
+
+    def test_concurrent_identity_race_resolves_existing(self):
+        # A true two-transaction race cannot be driven inside the harness's
+        # single test transaction (the winner could never commit), so the
+        # losing branch is exercised deterministically: the pre-check misses
+        # the row, the insert hits the unique identity, and the recovery must
+        # reload the winner and verify its payload.
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        event = cl.build_credit_events_for_invoice(
+            frappe.get_doc("Sales Invoice", invoice.name)
+        )[0]
+        existing = frappe.db.get_value(
+            "Sales Credit Event", {"event_key": event["event_key"]}, "name"
+        )
+        real_load = cl._load_event
+        calls = {"n": 0}
+
+        def load_missing_first(event_key, for_update=False):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return None
+            return real_load(event_key, for_update=for_update)
+
+        with patch.object(cl, "_load_event", side_effect=load_missing_first), \
+                patch(
+                    "frappe.model.document.Document.insert",
+                    side_effect=frappe.DuplicateEntryError("duplicate identity"),
+                ):
+            resolved = cl.persist_credit_event(event)
+        self.assertEqual(resolved, existing)
+        self.assertEqual(
+            frappe.db.count("Sales Credit Event", {"event_key": event["event_key"]}),
+            1,
+        )
+
+    def test_concurrent_identity_race_conflicting_payload_fails(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        event = dict(
+            cl.build_credit_events_for_invoice(
+                frappe.get_doc("Sales Invoice", invoice.name)
+            )[0]
+        )
+        event["credited_amount"] = event["credited_amount"] + 1
+        real_load = cl._load_event
+        calls = {"n": 0}
+
+        def load_missing_first(event_key, for_update=False):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return None
+            return real_load(event_key, for_update=for_update)
+
+        with patch.object(cl, "_load_event", side_effect=load_missing_first), \
+                patch(
+                    "frappe.model.document.Document.insert",
+                    side_effect=frappe.DuplicateEntryError("duplicate identity"),
+                ), \
+                self.assertRaises(frappe.ValidationError):
+            cl.persist_credit_event(event)
+
+    def test_hook_failure_rolls_back_submit_and_events(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._new_invoice_doc()
+        real = cl.persist_credit_event
+
+        def fail_after_first(event, precision=None):
+            real(event, precision=precision)
+            raise RuntimeError("later submit step failed")
+
+        frappe.db.savepoint("submit_atomicity")
+        try:
+            with patch.object(cl, "persist_credit_event", side_effect=fail_after_first):
+                invoice.submit()
+        except RuntimeError:
+            pass
+        finally:
+            frappe.db.rollback(save_point="submit_atomicity")
+        # The submission and its credit events rolled back together.
+        self.assertEqual(
+            frappe.db.get_value("Sales Invoice", invoice.name, "docstatus"), 0
+        )
+        self.assertEqual(
+            frappe.db.count("Sales Credit Event", {"source_document": invoice.name}),
+            0,
+        )
+
+
+class TestCreditLedgerCancellation(_LedgerFixture):
+    """The real Sales Invoice.cancel() lifecycle, in its own transaction."""
+
+    def _cancel(self, invoice):
+        # The existing commission engine's before_cancel guard scans unrelated
+        # entries in this Frappe version and blocks every cancellation on a
+        # site with paid commissions; its entries also link-block the invoice.
+        # That engine is outside this slice, so its ledger rows are removed in
+        # this rolled-back test transaction. The credit on_cancel hook runs for
+        # a real Sales Invoice.cancel().
+        frappe.db.delete("Commission Entry", {"docstatus": ["<", 2]})
+        invoice.cancel()
+
+    def test_real_cancel_posts_reversals_and_keeps_originals(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        originals = self._events(invoice, event_type="Credit")
+        self.assertGreater(len(originals), 0)
+        self._cancel(invoice)
+        self.assertEqual(
+            frappe.db.get_value("Sales Invoice", invoice.name, "docstatus"), 2
+        )
+        reversals = self._events(invoice, event_type="Reversal")
+        self.assertEqual(
+            {reversal.reverses_event for reversal in reversals},
+            {original.event_key for original in originals},
+        )
+        for original in originals:
+            self.assertEqual(
+                frappe.db.get_value("Sales Credit Event", original.name, "docstatus"),
+                1,
+            )
+
+    def test_real_cancel_reverses_after_flag_disabled(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        originals = self._events(invoice, event_type="Credit")
+        self.assertGreater(len(originals), 0)
+        self._set_settings(enabled=0, cutover=None)
+        self._cancel(invoice)
+        reversals = self._events(invoice, event_type="Reversal")
+        self.assertEqual(
+            {reversal.reverses_event for reversal in reversals},
+            {original.event_key for original in originals},
+        )

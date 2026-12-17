@@ -462,6 +462,8 @@ Rules:
 - `validate` re-derives the identity and rejects a mismatched payload, an invalid event type, and a reversal without an original (or a credit that reverses).
 - `on_cancel` and `on_update_after_submit` reject any change. Use a reversal event.
 - Permissions are read-only for all roles. The engine inserts with `ignore_permissions` inside the source transaction.
+- A source invoice cancellation posts reversals from the persisted originals regardless of the current feature flag or cutover date. Those settings govern new generation only.
+- Recorded limitation: the attribution snapshot does not yet freeze the participant-to-position mapping, so events carry no position evidence and manager roll-ups cannot yet be derived from them.
 
 ## Organization model (Stage 2 architecture plan)
 

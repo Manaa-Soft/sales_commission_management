@@ -16,6 +16,11 @@ snapshot of a submitted invoice, inside the invoice transaction:
 
 Commission Entry generation is deliberately out of scope: sales credit is an
 attribution ledger, not a commission obligation.
+
+Recorded limitation: the snapshot freezes the row's seller seats but not the
+participant-to-position-assignment mapping, so persisted events carry no
+position evidence and position-based manager roll-ups cannot yet be derived
+from them. That mapping belongs to a later snapshot-schema slice.
 """
 
 import json
@@ -265,9 +270,14 @@ def create_sales_credit_events(doc, method=None):
 
 
 def reverse_sales_credit_events(doc, method=None):
-    """Sales Invoice on_cancel: post linked reversals, never touch originals."""
-    if not should_generate_for(doc):
-        return
+    """Sales Invoice on_cancel: post linked reversals, never touch originals.
+
+    Deliberately NOT gated by the feature flag or cutover date: those govern
+    new event generation. Once credit is persisted it must be corrected when
+    its source is cancelled, whatever the current configuration says - a flag
+    flip or a moved cutover must never strand credit on a cancelled invoice.
+    With no persisted events this is a no-op.
+    """
     precision = currency_precision()
     tolerance = 0.5 * 10 ** -int(precision)
     originals = frappe.get_all(
