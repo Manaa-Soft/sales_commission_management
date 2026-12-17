@@ -535,6 +535,89 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
         self.assertEqual(loaded["schema_version"], 7)
 
 
+def _dimensions(region="T-WEST", **overrides):
+    block = {
+        "customer_territory": "T1",
+        "item_group": "Products",
+        "customer_group": "G1",
+        "channel": None,
+        "seller_positions": [],
+        "region": region,
+        "region_source": "Sales Territory Alignment",
+        "region_alignment": "STA-1",
+        "region_candidates": [region],
+        "region_ambiguous": 0,
+    }
+    block.update(overrides)
+    return block
+
+
+class TestTransactionDimensionsFrozen(unittest.TestCase):
+    """Stage 3: effective-dated dimensions frozen on every item row."""
+
+    def _plans(self):
+        versions = [_version("CPV-A", "CP-A", 1, "hA")]
+        configs = {
+            "CPV-A": _frozen_config(
+                "CP-A",
+                rules=[{"name": "R-A", "idx": 1, "enabled": 1, "match_type": "Item", "item_code": "01111", "priority": 0}],
+            ),
+        }
+        return versions, configs
+
+    def _snapshot(self, dimensions_resolver=None):
+        versions, configs = self._plans()
+        return ia.build_item_attribution_snapshot(
+            _doc([("ROW-1", "01111", "Products"), ("ROW-2", "S-C-1", "Products")]),
+            version_rows=_fixed_versions(versions, configs),
+            config_loader=lambda name, **kw: configs[name],
+            live_plans=[],
+            cutover_getter=lambda: "2026-01-01",
+            group_path_resolver=lambda g: ["All Item Groups", g],
+            cost_resolver=lambda d, item: None,
+            dimensions_resolver=dimensions_resolver
+            or (lambda d, item: _dimensions(region="T-" + item.item_code)),
+        )
+
+    def test_dimensions_frozen_per_item_row(self):
+        snap = self._snapshot()
+        self.assertEqual(snap["items"]["ROW-1"]["dimensions"]["region"], "T-01111")
+        self.assertEqual(snap["items"]["ROW-2"]["dimensions"]["region"], "T-S-C-1")
+        self.assertTrue(ia.validate_item_attribution_snapshot(snap))
+
+    def test_no_match_row_still_carries_dimensions(self):
+        # Dimensions answer "what does the sale belong to", independently of
+        # whether the row matched a commission plan.
+        snap = self._snapshot()
+        self.assertEqual(snap["items"]["ROW-2"]["resolution_status"], "NO_MATCH")
+        self.assertIsNotNone(snap["items"]["ROW-2"]["dimensions"])
+
+    def test_dimensions_resolution_failure_stops_the_snapshot(self):
+        def _fail(doc, item):
+            raise RuntimeError("organization data unavailable")
+
+        with self.assertRaises(RuntimeError):
+            self._snapshot(dimensions_resolver=_fail)
+
+    def test_validation_rejects_incomplete_dimensions(self):
+        snap = self._snapshot()
+        del snap["items"]["ROW-1"]["dimensions"]["region_source"]
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap)
+
+    def test_validation_rejects_region_not_top_candidate(self):
+        snap = self._snapshot()
+        snap["items"]["ROW-1"]["dimensions"]["region"] = "T-OTHER"
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap)
+
+    def test_legacy_snapshot_without_dimensions_still_validates(self):
+        snap = self._snapshot()
+        for row in snap["items"].values():
+            row.pop("dimensions")
+        self.assertTrue(ia.validate_item_attribution_snapshot(snap))
+
+
 class TestStage21Hardening(unittest.TestCase):
     def _snapshot(self, doc, versions, configs):
         return ia.build_item_attribution_snapshot(

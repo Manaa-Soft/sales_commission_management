@@ -17,10 +17,12 @@ from sales_commission_management.sales_commission_management.effective_dating im
 __all__ = [
     "find_aligned_owners",
     "get_active_assignment",
+    "get_active_positions",
     "get_alignments",
     "get_child_positions",
     "get_parent_positions",
     "get_position_holder",
+    "get_position_units",
     "get_unit_leader",
     "get_unit_members",
     "is_effective",
@@ -68,6 +70,32 @@ def get_active_assignment(position, on_date):
             ).format(position, on_date, ", ".join(row.get("name") for row in rows))
         )
     return rows[0] if rows else None
+
+
+def get_active_positions(participant, on_date, participant_type="Sales Person"):
+    """Seats held by a participant on a date (a person may hold several)."""
+    filters, or_filters = effective_filters(
+        on_date, {"participant": participant, "participant_type": participant_type}
+    )
+    return frappe.get_all(
+        "Sales Position Assignment",
+        filters=filters,
+        or_filters=or_filters,
+        pluck="position",
+        order_by="valid_from asc",
+    )
+
+
+def get_position_units(position, on_date):
+    """Organization units containing the seat on a date."""
+    filters, or_filters = effective_filters(on_date, {"position": position})
+    return frappe.get_all(
+        "Sales Organization Unit Membership",
+        filters=filters,
+        or_filters=or_filters,
+        pluck="organization_unit",
+        order_by="valid_from asc",
+    )
 
 
 def get_position_holder(position, on_date):

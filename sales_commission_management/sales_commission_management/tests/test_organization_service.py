@@ -238,6 +238,35 @@ class TestPositionRelationships(_OrganizationResolutionTestCase):
         )
 
 
+class TestPositionLookups(_OrganizationResolutionTestCase):
+    def test_positions_held_by_participant(self):
+        seller = self._seller("Org Lookup Seller")
+        first, second = self._position(), self._position()
+        self._assign(first, seller, "2026-01-01", "2026-06-30")
+        self._assign(second, seller, "2026-01-01")
+
+        self.assertEqual(
+            sorted(organization.get_active_positions(seller, "2026-03-01")),
+            sorted([first, second]),
+        )
+        self.assertEqual(
+            organization.get_active_positions(seller, "2026-08-01"), [second]
+        )
+
+    def test_position_units_at_date(self):
+        position = self._position()
+        first, second = self._unit(), self._unit()
+        self._member(first, position, "2026-01-01", "2026-06-30")
+        self._member(second, position, "2026-07-01")
+
+        self.assertEqual(
+            organization.get_position_units(position, "2026-03-01"), [first]
+        )
+        self.assertEqual(
+            organization.get_position_units(position, "2026-08-01"), [second]
+        )
+
+
 class TestTerritoryScope(_OrganizationResolutionTestCase):
     def test_alignments_effective_by_date(self):
         position = self._position()
