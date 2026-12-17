@@ -1,0 +1,17 @@
+# Architecture Decision Records
+
+Phase 1 of the enterprise SPM implementation plan. Each ADR states a decision, its context, the alternatives, the consequences, dependencies, migration implications, acceptance criteria and explicitly unresolved questions.
+
+| ADR | Title | Status | Date |
+|-----|-------|--------|------|
+| [0001](0001-modular-monolith.md) | Modular monolith inside one Frappe app | proposed | 2026-12-18 |
+| [0002](0002-domain-boundaries.md) | Domain boundaries and ownership | proposed | 2026-12-18 |
+| [0003](0003-performance-target-model.md) | Performance target model | proposed | 2026-12-18 |
+| [0004](0004-sales-credit-policy.md) | Sales credit policy | proposed | 2026-12-18 |
+| [0005](0005-incentive-to-commission-entry.md) | Incentive calculation to Commission Entry | proposed | 2026-12-18 |
+| [0006](0006-period-and-close-governance.md) | Period and close governance | proposed | 2026-12-18 |
+| [0007](0007-versioning-and-cutover.md) | Versioning and cutover | proposed | 2026-12-18 |
+
+Status lifecycle: proposed, accepted, deprecated, or superseded by a later ADR. An ADR is accepted only after the listed deciders approve it. The open questions in each ADR are business decisions that code must not invent.
+
+Baseline reference: [Enterprise SPM Baseline (Phase 0)](../enterprise-spm-baseline.md).

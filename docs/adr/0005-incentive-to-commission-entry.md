@@ -1,0 +1,83 @@
+# ADR-0005: Incentive calculation to Commission Entry
+
+**Date**: 2026-12-18
+**Status**: proposed
+**Deciders**: Architecture review, with the implementation agent. Requires Finance and Product approval.
+**Depends on**: ADR-0002, ADR-0003, ADR-0004
+
+## Context
+
+The existing commission engine already calculates commission and creates `Commission Entry` records from Commission Plan rules, slabs and contributors. The incentive engine (`incentive_engine.py`) can separately calculate direct commission with accelerators and manager overrides. Two calculators that can both pay the same entitlement would be a double-payment risk, and a second payable ledger would break settlement, payout and GL.
+
+## Decision
+
+1. **Exactly one execution owner per commission entitlement.** Every frozen plan/rule version is configured as either `Legacy Commission Engine` or `Incentive Engine`. The ownership is frozen with the version and is never both. The default for all existing versions is `Legacy Commission Engine`.
+2. **One financial ledger.** The incentive adapter ultimately creates the existing `Commission Entry` record. It never creates a second payable ledger, settlement path or payout path.
+3. **The new path is off by default.** It is enabled per policy/version, cutover-dated, and piloted on one plan and company after reconciliation and sign-off.
+4. **Independence is preserved.** Commission eligibility never depends on target eligibility, and direct commission does not require a Sales Credit Event unless an approved policy explicitly says so. The basis source (frozen commission component basis or sales credit measurement) is an explicit policy field, not an implicit dependency.
+5. **Manager override follows roll-up evidence.** It uses the manager's approved eligible subordinate set and frozen `Commission Roll-up` relationship evidence. A `Reporting` relationship alone is insufficient. `management_override_pct` stays separate from `credit_split_pct` and `rollup_credit_factor_pct`.
+6. **Share mode is cost-neutral.** It may not increase total commission cost. Additive mode is an explicitly approved additional cost.
+7. **Returns, cancellations and recoveries map back** to the original Commission Entry and policy version. Existing submitted entries are never edited to migrate calculation methods.
+
+## Alternatives Considered
+
+### Alternative 1: Replace the existing commission engine with the incentive engine
+- **Pros**: one calculator eventually.
+- **Cons**: a rewrite of live financial code with settlement, payout and recovery dependencies.
+- **Why not**: the plan's primary rule forbids rewriting the commission engine.
+
+### Alternative 2: Run both and write both results
+- **Pros**: visible comparison.
+- **Cons**: two payable records for one entitlement, or reconciliation by hand.
+- **Why not**: it violates the one-owner rule and risks double payment.
+
+### Alternative 3: Keep the incentive engine advisory (reports only)
+- **Pros**: zero financial risk.
+- **Cons**: no incentive ever pays, so accelerators and overrides stay theoretical.
+- **Why not**: the product goal includes paying them, but only under the controlled cutover this ADR defines.
+
+### Alternative 4: Dual-run comparison mode
+- **Pros**: measurable variance before cutover.
+- **Cons**: must stay read-only.
+- **Why not rejected**: allowed only as a read-only comparison that cannot create financial records.
+
+## Consequences
+
+### Positive
+- Existing commission behavior is unchanged while the new path is off.
+- The financial stack (accrual, settlement, payout, GL, recovery) is reused without duplication.
+
+### Negative
+- The adapter must translate incentive results into a complete Commission Entry payload (beneficiary, company, currency, amount, policy version, unique identity).
+- Two code paths exist until the legacy path is retired.
+
+### Risks
+- Misconfigured ownership. Mitigation: ownership is frozen per version and validated, and a test asserts exactly one owner.
+- Accelerators or overrides producing amounts that settlement cannot express. Mitigation: adapter validation of currency, precision and identity before insert.
+
+## Dependencies
+
+- ADR-0003 defines attainment inputs.
+- ADR-0006 defines period and close behavior.
+- ADR-0007 defines the cutover and rollback policy.
+
+## Migration implications
+
+- No existing Commission Entry is modified.
+- New policy DocTypes or version fields are additive and default to the legacy owner.
+- A pilot cutover is per plan/company, not global.
+
+## Acceptance criteria
+
+- Exactly one engine owns a given entitlement, proven by a test.
+- With the new path off, existing commission scenarios are unchanged.
+- New-path tests prove amount, currency, beneficiary, reversals, idempotency, accrual and settlement compatibility, using normal Commission Entry records.
+- Dual-run comparisons reconcile within approved monetary precision and create no financial records.
+
+## Open questions
+
+- Plan decision F: which engine owns which stream first, and who approves ownership changes.
+- Direct commission basis: the frozen commission component basis or the Sales Credit measurement.
+- Whether manager overrides are an additional cost (Additive) or a redistribution (Share) for the first pilot.
+- Caps and approval authority for overrides.
+- The dual-run acceptance threshold and who signs off.
