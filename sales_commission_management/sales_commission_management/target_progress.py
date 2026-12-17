@@ -227,19 +227,81 @@ def _load_targets_for_original_event(orig_ev, plan_name: str):
     return _load_plan_targets(plan_name, raise_on_error=True)
 
 
-def _frozen_target_plan_versions(doc):
-    """Plan versions already recorded on this invoice's target events.
+_TARGET_PLAN_VERSIONS_FIELD = "commission_target_plan_versions"
 
-    Once an invoice has target-progress evidence, that evidence is the frozen
-    agreement: replay, repair, returns and cancellation reuse these versions
-    instead of rediscovering today's applicable plans. KPI-only plans are
-    included because their events are recorded the same way.
-    """
+_ORIGINAL_CREDIT_EVENT_FIELDS = (
+    "name",
+    "event_key",
+    "commission_plan",
+    "plan_version",
+    "commission_target_row_id",
+    "beneficiary_type",
+    "sales_person",
+    "sales_partner",
+    "beneficiary_allocation_pct",
+    "target_credit_method",
+    "target_metric",
+    "attribution_snapshot",
+    "target_config_hash",
+)
+
+
+def _candidates_from_versions(versions):
     from sales_commission_management.sales_commission_management.plan_versioning import (
         get_plan_version_config,
         plan_namespace_from_config,
     )
 
+    candidates = []
+    for plan_name in sorted(versions):
+        version = versions[plan_name]
+        config = get_plan_version_config(version, require_current_schema=True)
+        if not config:
+            frappe.throw(
+                _("Frozen plan version {0} of {1} could not be loaded.").format(
+                    version, plan_name
+                )
+            )
+        candidates.append(
+            {"plan": plan_namespace_from_config(config), "version": version}
+        )
+    return candidates
+
+
+def _field_plan_versions(doc):
+    """Plan versions persisted with the invoice, independent of its events."""
+    field = _TARGET_PLAN_VERSIONS_FIELD
+    doctype = getattr(doc, "doctype", "")
+    if not frappe.db.has_column(doctype, field):
+        return {}
+    raw = frappe.db.get_value(doctype, getattr(doc, "name", ""), field)
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        frappe.throw(
+            _("Frozen target plan versions of {0} are unreadable.").format(doc.name)
+        )
+    versions = {}
+    for row in payload or []:
+        plan_name = (row.get("plan") or "").strip()
+        version = (row.get("version") or "").strip()
+        if not plan_name or not version:
+            continue
+        if plan_name in versions and versions[plan_name] != version:
+            frappe.throw(
+                _(
+                    "Invoice {0} records conflicting versions for plan {1}: "
+                    "{2} and {3}."
+                ).format(doc.name, plan_name, versions[plan_name], version)
+            )
+        versions[plan_name] = version
+    return versions
+
+
+def _event_plan_versions(doc):
+    """Plan versions recorded on this invoice's target events."""
     rows = frappe.get_all(
         "Commission Target Progress Event",
         filters={
@@ -262,27 +324,62 @@ def _frozen_target_plan_versions(doc):
                 ).format(doc.name, plan_name, versions[plan_name], version)
             )
         versions[plan_name] = version
-    candidates = []
-    for plan_name in sorted(versions):
-        version = versions[plan_name]
-        config = get_plan_version_config(version, require_current_schema=True)
-        if not config:
+    return versions
+
+
+def _frozen_target_plan_versions(doc):
+    """Plan versions frozen with this invoice: the persisted set, then events.
+
+    The persisted set is independent of which events a scoped repair touches,
+    so sequential row repairs see the same plan set as a full repair. Event
+    versions are the bounded compatibility path for evidence created before
+    the set was persisted. A disagreement between the two fails closed.
+    """
+    field_versions = _field_plan_versions(doc)
+    event_versions = _event_plan_versions(doc)
+    for plan_name in sorted(set(field_versions) & set(event_versions)):
+        if field_versions[plan_name] != event_versions[plan_name]:
             frappe.throw(
-                _("Frozen plan version {0} of {1} could not be loaded.").format(
-                    version, plan_name
+                _(
+                    "Invoice {0} records plan {1} as version {2} but its events "
+                    "use {3}."
+                ).format(
+                    doc.name,
+                    plan_name,
+                    field_versions[plan_name],
+                    event_versions[plan_name],
                 )
             )
-        candidates.append(
-            {"plan": plan_namespace_from_config(config), "version": version}
-        )
-    return candidates
+    versions = dict(event_versions)
+    versions.update(field_versions)
+    return _candidates_from_versions(versions)
+
+
+def _persist_target_plan_candidates(doc, candidates):
+    """Freeze the resolved target plan set on the invoice (idempotent)."""
+    field = _TARGET_PLAN_VERSIONS_FIELD
+    doctype = getattr(doc, "doctype", None)
+    name = getattr(doc, "name", None)
+    if not doctype or not name or not frappe.db.has_column(doctype, field):
+        return
+    payload = [
+        {
+            "plan": getattr(candidate.get("plan"), "name", None),
+            "version": candidate.get("version"),
+        }
+        for candidate in candidates or []
+        if candidate.get("version")
+    ]
+    frappe.db.set_value(
+        doctype, name, field, _canonical_json(payload), update_modified=False
+    )
 
 
 def _target_plan_candidates(doc):
-    """Frozen target-plan versions for this invoice, or the first resolution.
+    """Frozen target-plan versions for this invoice, persisted on first use.
 
-    A document without target evidence resolves the applicable versions once.
-    A document with evidence never rediscovers them.
+    A document without frozen evidence resolves the applicable versions once
+    and persists the set. A document with evidence never rediscovers them.
     """
     frozen = _frozen_target_plan_versions(doc)
     if frozen:
@@ -291,7 +388,9 @@ def _target_plan_candidates(doc):
         target_resolution,
     )
 
-    return target_resolution.resolve_applicable_plan_versions(doc)
+    candidates = target_resolution.resolve_applicable_plan_versions(doc)
+    _persist_target_plan_candidates(doc, candidates)
+    return candidates
 
 
 def _resolve_active_plans_for_doc(doc):
@@ -1337,11 +1436,7 @@ def _create_return_progress_events(doc):
                 "event_type": "Invoice Credit",
                 "is_reversal": 0,
             },
-            fields=[
-                "name", "event_key", "commission_plan", "commission_target_row_id", "beneficiary_type",
-                "sales_person", "sales_partner", "beneficiary_allocation_pct", "target_credit_method",
-                "target_metric", "attribution_snapshot", "target_config_hash",
-            ],
+            fields=list(_ORIGINAL_CREDIT_EVENT_FIELDS),
         ) or []
 
         if original_credit_events:

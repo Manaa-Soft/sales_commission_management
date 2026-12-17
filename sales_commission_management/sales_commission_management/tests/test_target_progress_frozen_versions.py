@@ -55,8 +55,40 @@ class TestHistoricalPlanVersionDeterminism(unittest.TestCase):
         with patch.object(tp, "_frozen_target_plan_versions", return_value=[]), \
              patch.object(
                  target_resolution, "resolve_applicable_plan_versions", return_value=plans
-             ):
+             ), \
+             patch.object(tp, "_persist_target_plan_candidates") as persist:
             self.assertEqual(tp._target_plan_candidates(_doc()), plans)
+        persist.assert_called_once()
+
+    def test_persisted_set_used_without_rediscovery(self):
+        from sales_commission_management.sales_commission_management import (
+            target_resolution,
+        )
+
+        config = {"plan": "CP-A", "header": {}}
+        with patch.object(tp, "_field_plan_versions", return_value={"CP-A": "CPV-A"}), \
+             patch.object(tp, "_event_plan_versions", return_value={}), \
+             patch(
+                 "sales_commission_management.sales_commission_management.plan_versioning.get_plan_version_config",
+                 return_value=config,
+             ), \
+             patch.object(
+                 target_resolution,
+                 "resolve_applicable_plan_versions",
+                 side_effect=AssertionError("must not rediscover plan versions"),
+             ):
+            candidates = tp._target_plan_candidates(_doc())
+        self.assertEqual([c["version"] for c in candidates], ["CPV-A"])
+
+    def test_field_and_event_versions_conflict_fails_closed(self):
+        with patch.object(tp, "_field_plan_versions", return_value={"CP-A": "CPV-A"}), \
+             patch.object(tp, "_event_plan_versions", return_value={"CP-A": "CPV-B"}), \
+             self.assertRaises(frappe.ValidationError):
+            tp._frozen_target_plan_versions(_doc())
+
+    def test_original_credit_query_selects_plan_version(self):
+        # The return path reads plan_version from this query result.
+        self.assertIn("plan_version", tp._ORIGINAL_CREDIT_EVENT_FIELDS)
 
     def test_conflicting_frozen_versions_fail_closed(self):
         rows = [
