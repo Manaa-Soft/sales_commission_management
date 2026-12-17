@@ -186,6 +186,114 @@ def _load_plan_targets(plan_name: str, raise_on_error=False):
     return plan, targets
 
 
+def _load_frozen_plan_targets(plan_name: str, plan_version: str):
+    """Targets and plan namespace of a frozen Commission Plan Version.
+
+    Historical evidence is read from the version that applied when it was
+    created - never from today's plan configuration.
+    """
+    from sales_commission_management.sales_commission_management import (
+        target_resolution,
+    )
+    from sales_commission_management.sales_commission_management.plan_versioning import (
+        get_plan_version_config,
+        plan_namespace_from_config,
+    )
+
+    config = get_plan_version_config(plan_version, require_current_schema=True)
+    if not config:
+        frappe.throw(
+            _("Frozen plan version {0} of {1} could not be loaded.").format(
+                plan_version, plan_name
+            )
+        )
+    plan = plan_namespace_from_config(config)
+    targets = target_resolution.load_frozen_targets(
+        {"plan": plan, "version": plan_version}
+    )
+    return plan, targets
+
+
+def _load_targets_for_original_event(orig_ev, plan_name: str):
+    """Original target configuration for a linked return reversal.
+
+    Prefers the frozen plan version stored on the original event. Events that
+    predate frozen-version evidence keep the bounded live-plan fallback, which
+    still re-checks the stored target config hash before reversing.
+    """
+    plan_version = (orig_ev.get("plan_version") or "").strip()
+    if plan_version:
+        return _load_frozen_plan_targets(plan_name, plan_version)
+    return _load_plan_targets(plan_name, raise_on_error=True)
+
+
+def _frozen_target_plan_versions(doc):
+    """Plan versions already recorded on this invoice's target events.
+
+    Once an invoice has target-progress evidence, that evidence is the frozen
+    agreement: replay, repair, returns and cancellation reuse these versions
+    instead of rediscovering today's applicable plans. KPI-only plans are
+    included because their events are recorded the same way.
+    """
+    from sales_commission_management.sales_commission_management.plan_versioning import (
+        get_plan_version_config,
+        plan_namespace_from_config,
+    )
+
+    rows = frappe.get_all(
+        "Commission Target Progress Event",
+        filters={
+            "source_doctype": getattr(doc, "doctype", None),
+            "source_document": getattr(doc, "name", None),
+        },
+        fields=["commission_plan", "plan_version"],
+    )
+    versions = {}
+    for row in rows or []:
+        plan_name = (row.get("commission_plan") or "").strip()
+        version = (row.get("plan_version") or "").strip()
+        if not plan_name or not version:
+            continue
+        if plan_name in versions and versions[plan_name] != version:
+            frappe.throw(
+                _(
+                    "Invoice {0} has target progress events from conflicting "
+                    "plan versions for plan {1}: {2} and {3}."
+                ).format(doc.name, plan_name, versions[plan_name], version)
+            )
+        versions[plan_name] = version
+    candidates = []
+    for plan_name in sorted(versions):
+        version = versions[plan_name]
+        config = get_plan_version_config(version, require_current_schema=True)
+        if not config:
+            frappe.throw(
+                _("Frozen plan version {0} of {1} could not be loaded.").format(
+                    version, plan_name
+                )
+            )
+        candidates.append(
+            {"plan": plan_namespace_from_config(config), "version": version}
+        )
+    return candidates
+
+
+def _target_plan_candidates(doc):
+    """Frozen target-plan versions for this invoice, or the first resolution.
+
+    A document without target evidence resolves the applicable versions once.
+    A document with evidence never rediscovers them.
+    """
+    frozen = _frozen_target_plan_versions(doc)
+    if frozen:
+        return frozen
+    from sales_commission_management.sales_commission_management import (
+        target_resolution,
+    )
+
+    return target_resolution.resolve_applicable_plan_versions(doc)
+
+
 def _resolve_active_plans_for_doc(doc):
     """Resolve applicable Commission Plan for a source document.
 
@@ -999,7 +1107,7 @@ def _iter_invoice_target_events(doc, sign=1, event_type="Invoice Credit", source
 
         events = []
         invoice_snapshot = v7_snapshot.get("invoice") or {}
-        for candidate in target_resolution.resolve_applicable_plan_versions(doc):
+        for candidate in _target_plan_candidates(doc):
             plan = candidate.get("plan")
             version_name = candidate.get("version")
             if plan is None:
@@ -1203,7 +1311,7 @@ def _create_return_progress_events(doc):
                         _("Original progress event {0} is missing commission_plan; cannot reverse safely.")
                         .format(orig_ev.get("name") or orig_ev.get("event_key") or "<unknown>")
                     )
-                plan, targets = _load_plan_targets(plan_name, raise_on_error=True)
+                plan, targets = _load_targets_for_original_event(orig_ev, plan_name)
                 if not plan or not targets:
                     frappe.throw(
                         _("Original commission plan {0} or its targets could not be loaded for return reversal.")
