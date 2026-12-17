@@ -64,6 +64,10 @@ def _default_position_company_resolver(position):
     return frappe.db.get_value("Sales Position", position, "company")
 
 
+def _default_unit_company_resolver(unit):
+    return frappe.db.get_value("Sales Organization Unit", unit, "company")
+
+
 def _default_alignment_resolver(owner_type, owner, on_date):
     from sales_commission_management.sales_commission_management import organization
 
@@ -141,6 +145,7 @@ def resolve_transaction_dimensions(
     item_group_resolver=None,
     customer_group_resolver=None,
     position_company_resolver=None,
+    unit_company_resolver=None,
 ):
     """Frozen transaction dimensions for one invoice item line.
 
@@ -158,6 +163,7 @@ def resolve_transaction_dimensions(
     position_company_resolver = (
         position_company_resolver or _default_position_company_resolver
     )
+    unit_company_resolver = unit_company_resolver or _default_unit_company_resolver
     on_date = on_date or _get(doc, "posting_date")
 
     territory = _get(doc, "territory")
@@ -179,7 +185,11 @@ def resolve_transaction_dimensions(
             positions.add(position)
     units = set()
     for position in positions:
-        units.update(membership_resolver(position, on_date) or [])
+        for unit in membership_resolver(position, on_date) or []:
+            # The same company boundary applies to the seat's units.
+            if doc_company and unit_company_resolver(unit) != doc_company:
+                continue
+            units.add(unit)
 
     candidates = {}
     owners = [("position", name) for name in positions]

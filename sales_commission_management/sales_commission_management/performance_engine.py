@@ -180,9 +180,9 @@ def _summarize(rows, basis, amount_key, quantity_key, precision):
             _("Measurement {0} mixes currency-tagged and untagged rows.").format(basis)
         )
     known_uoms = {value for value in uoms if value not in (None, "")}
-    if len(known_uoms) > 1:
-        # A monetary total is valid across stock UOMs, but quantities are not
-        # combinable and no UOM may be claimed for them.
+    if len(known_uoms) > 1 or (known_uoms and len(uoms) != len(known_uoms)):
+        # Never attribute an untagged quantity to another row's UOM, and never
+        # combine quantities across units. The monetary total still stands.
         uom = None
         combined_quantity = None
     else:

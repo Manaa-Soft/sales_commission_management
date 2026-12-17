@@ -586,7 +586,14 @@ def reverse_credit_event(
         ratio = amount / original_amount
         # Percentage and both measurements always follow the reversed amount.
         split_pct = -_amount(original_pct * ratio, precision)
-        quantity_magnitude = _amount(original_quantity * ratio, precision)
+        if abs(amount - remaining) <= tolerance:
+            # Final partial: clear exactly the quantity still outstanding so
+            # earlier reversals are never reversed twice.
+            already_qty = abs(flt(already_reversed_quantity))
+            quantity_magnitude = max(original_quantity - already_qty, 0.0)
+        else:
+            quantity_magnitude = original_quantity * ratio
+        quantity_magnitude = _amount(quantity_magnitude, precision)
         cumulative_amount = _amount(already + amount, precision)
         cumulative_quantity = None
         credited_amount = -math.copysign(amount, signed_amount)

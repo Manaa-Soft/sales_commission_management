@@ -193,6 +193,13 @@ class TestCreditMeasurement(unittest.TestCase):
         self.assertIsNone(result["quantity"])
         self.assertIsNone(result["uom"])
 
+    def test_untagged_quantity_is_not_labeled_with_another_rows_uom(self):
+        events = [_credit(uom="Box"), _credit(uom=None)]
+        result = pe.measure_credit_basis(events, "Direct Sales Credit")
+        self.assertEqual(result["amount"], 1200.0)
+        self.assertIsNone(result["quantity"])
+        self.assertIsNone(result["uom"])
+
     def test_scope_filters_dimensions(self):
         events = [
             _credit(region="T-WEST", credited_amount=600.0),
