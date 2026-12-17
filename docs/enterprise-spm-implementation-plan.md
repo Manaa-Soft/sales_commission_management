@@ -2,7 +2,7 @@
 ## Evolving `sales_commission_management` into an ERPNext-style Enterprise Sales Performance & Incentive Platform
 
 **Repository:** `Manaa-Soft/sales_commission_management`  
-**Starting branch:** `docs/spm-incentive-architecture-plan`  
+**Starting branch:** `feature/improvment_commission`  
 **Repository snapshot reviewed for this plan:** `054388c6262f50efa81ed41008c0e9c56c202bdd` (branch head verified on 2026-12-17)
 **Prior architecture baseline:** `c7746ea1fbfee5ada5ab50d90cfe7086d4e7fc08`  
 **Architecture:** one Frappe app, one database, modular monolith, separate Frappe Modules and Workspaces  
