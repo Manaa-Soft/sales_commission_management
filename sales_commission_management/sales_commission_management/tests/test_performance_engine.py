@@ -38,6 +38,8 @@ def _credit(**overrides):
 
 def _measurement(basis="Direct Sales Credit", **overrides):
     values = pe.measure_credit_basis([_credit()], basis)
+    values["owner_type"] = "Position"
+    values["owner"] = "P-1"
     values.update(overrides)
     return values
 
@@ -392,6 +394,22 @@ class TestEvaluateTarget(unittest.TestCase):
         measurement["owner"] = "P-OTHER"
         with self.assertRaises(frappe.ValidationError):
             pe.evaluate_target(_target(), measurement, precision=2)
+
+    def test_owner_required_when_target_has_owner(self):
+        measurement = pe.measure_credit_basis([_credit()], "Direct Sales Credit")
+        with self.assertRaises(frappe.ValidationError):
+            pe.evaluate_target(_target(), measurement, precision=2)
+
+    def test_currency_required_when_target_has_currency(self):
+        measurement = pe.measure_credit_basis(
+            [_credit(currency=None)], "Direct Sales Credit"
+        )
+        with self.assertRaises(frappe.ValidationError):
+            pe.evaluate_target(_target(), measurement, precision=2)
+
+    def test_non_numeric_target_value_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            pe.evaluate_target(_target(target_value="abc"), _measurement(), precision=2)
 
 
 class TestQuotaDistribution(unittest.TestCase):

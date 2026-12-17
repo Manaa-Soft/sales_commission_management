@@ -100,16 +100,22 @@ class TestResolveTransactionDimensions(unittest.TestCase):
         )
         self.assertEqual(result["region"], "T-CUST")
 
-    def test_tie_at_top_marks_ambiguous(self):
+    def test_tie_at_top_fails_closed(self):
         first = self._alignment("STA-1", "T-WEST")
         second = self._alignment("STA-2", "T-EAST")
+        with self.assertRaises(frappe.ValidationError):
+            self._resolve(
+                {("position", "P-1"): [first, second]}, covers=lambda a, d: True
+            )
+
+    def test_tie_within_same_region_is_not_ambiguous(self):
+        first = self._alignment("STA-1", "T-WEST")
+        second = self._alignment("STA-2", "T-WEST")
         result = self._resolve(
             {("position", "P-1"): [first, second]}, covers=lambda a, d: True
         )
-        self.assertEqual(result["region_ambiguous"], 1)
-        # Candidates keep ranking order: the chosen region is always first.
-        self.assertEqual(result["region_candidates"], ["T-WEST", "T-EAST"])
-        self.assertEqual(result["region"], result["region_candidates"][0])
+        self.assertEqual(result["region"], "T-WEST")
+        self.assertEqual(result["region_ambiguous"], 0)
 
     def test_seller_positions_expand_to_units(self):
         alignment = self._alignment("STA-1", "T-WEST", owner_type="unit", owner="U-1")

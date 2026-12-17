@@ -61,6 +61,7 @@ EVENT_FIELDS = (
     "source_row",
     "credit_rule",
     "credit_rule_version",
+    "rollup_policy_version",
     "credit_type",
     "credit_pool",
     "recipient_type",
@@ -83,6 +84,7 @@ EVENT_FIELDS = (
     "derived_from_credit_event",
     "reverses_event",
     "cumulative_reversed_amount",
+    "cumulative_reversed_quantity",
     "event_key",
     "calculation_snapshot",
 )
@@ -96,6 +98,7 @@ IDENTITY_FIELDS = (
     "source_document",
     "source_row",
     "credit_rule_version",
+    "rollup_policy_version",
     "recipient_type",
     "recipient_id",
     "position_assignment",
@@ -107,9 +110,10 @@ IDENTITY_FIELDS = (
     "derived_from_credit_event",
     "reverses_event",
     # Discriminator for successive partial corrections of one original: the
-    # cumulative reversed amount after this event (None on credits). Without
-    # it two different partials would share one identity.
+    # cumulative reversed amount/quantity after this event (None on credits).
+    # Without it two different partials would share one identity.
     "cumulative_reversed_amount",
+    "cumulative_reversed_quantity",
 )
 
 _SALES_PERSON = "Sales Person"
@@ -142,6 +146,31 @@ def _tolerance(precision):
 
 def _amount(value, precision):
     return flt(value, precision)
+
+
+def _allocate_units(total, weights, precision):
+    """Largest-remainder allocation so splits sum exactly to ``total``.
+
+    Works in integer units of the accounting precision; a negative total (a
+    return) is allocated on its absolute value and keeps its sign.
+    """
+    unit = 10 ** -int(precision)
+    sign = -1 if flt(total) < 0 else 1
+    total_units = round(abs(flt(total)) / unit)
+    weight_total = sum(weights)
+    if weight_total <= 0:
+        frappe.throw(_("Cannot allocate credit over zero weights."))
+    raw = [total_units * weight / weight_total for weight in weights]
+    units = [math.floor(value) for value in raw]
+    remaining = total_units - sum(units)
+    order = sorted(
+        range(len(weights)),
+        key=lambda index: (raw[index] - units[index], index),
+        reverse=True,
+    )
+    for step in range(remaining):
+        units[order[step % len(order)]] += 1
+    return [flt(sign * value * unit, precision) for value in units]
 
 
 def _as_bool(value):
@@ -188,6 +217,7 @@ def _base_event(
         "source_row": _get(source, "source_row"),
         "credit_rule": credit_rule,
         "credit_rule_version": credit_rule_version,
+        "rollup_policy_version": None,
         "company": _get(dimensions, "company"),
         "region": _get(dimensions, "region"),
         "item_code": _get(dimensions, "item_code"),
@@ -203,6 +233,7 @@ def _base_event(
         "derived_from_credit_event": None,
         "reverses_event": None,
         "cumulative_reversed_amount": None,
+        "cumulative_reversed_quantity": None,
     }
 
 
@@ -322,6 +353,24 @@ def build_primary_credit_events(
             row["credit_type"] = (
                 CREDIT_TYPE_DIRECT if len(primary_rows) == 1 else CREDIT_TYPE_SPLIT
             )
+    if primary_rows:
+        weights = [row["credit_split_pct"] for row in primary_rows]
+        for row, row_amount, row_quantity in zip(
+            primary_rows,
+            _allocate_units(amount, weights, precision),
+            _allocate_units(quantity, weights, precision),
+        ):
+            row["allocated_amount"] = row_amount
+            row["allocated_quantity"] = row_quantity
+    for row in rows:
+        if row["is_overlay"]:
+            # Independent overlay credit is not part of the exclusive pool.
+            row["allocated_amount"] = _amount(
+                amount * row["credit_split_pct"] / 100, precision
+            )
+            row["allocated_quantity"] = _amount(
+                quantity * row["credit_split_pct"] / 100, precision
+            )
 
     events = []
     for row in rows:
@@ -342,10 +391,8 @@ def build_primary_credit_events(
                 "position": row["position"],
                 "position_assignment": row["position_assignment"],
                 "credit_split_pct": row["credit_split_pct"],
-                "credited_amount": _amount(amount * row["credit_split_pct"] / 100, precision),
-                "credited_quantity": _amount(
-                    quantity * row["credit_split_pct"] / 100, precision
-                ),
+                "credited_amount": row["allocated_amount"],
+                "credited_quantity": row["allocated_quantity"],
                 "calculation_snapshot": {
                     "partner_policy": partner_policy,
                     "contributor_type": row["contributor_type"],
@@ -403,6 +450,11 @@ def derive_rollup_credit_events(
                 _get(rollup_policy, "rollup_credit_factor_pct")
             )
         )
+    policy_version = _get(rollup_policy, "policy_version")
+    if not policy_version:
+        # A changed policy must produce a new event identity, never silently
+        # rewrite the amount behind an existing key.
+        frappe.throw(_("A roll-up needs a frozen policy version."))
     allow_rollup_of_rollup = _as_bool(_get(rollup_policy, "allow_rollup_of_rollup", False))
     rollup_resolver = rollup_resolver or _default_rollup_resolver
     assignment_resolver = assignment_resolver or _default_assignment_resolver
@@ -431,6 +483,7 @@ def derive_rollup_credit_events(
                     "recipient_id": parent,
                     "position": parent,
                     "position_assignment": assignment_resolver(parent, on_date),
+                    "rollup_policy_version": policy_version,
                     "credit_type": CREDIT_TYPE_MANAGEMENT_ROLLUP,
                     "credit_pool": CREDIT_POOL_TEAM_ROLLUP,
                     "credit_split_pct": _amount(factor, precision),
@@ -461,15 +514,20 @@ def reverse_credit_event(
     original,
     reversed_amount=None,
     already_reversed=0.0,
+    reversed_quantity=None,
+    already_reversed_quantity=0.0,
     reason=None,
     precision=None,
 ):
     """The signed inverse of one original credit event.
 
-    A reversal references exactly one original event. A partial reversal keeps
-    a defined remaining balance in its calculation snapshot; the identity of a
-    reversal is fixed by its original, so repeated processing can never create
-    a duplicate reversal for the same original.
+    A reversal references exactly one original event. The unit follows the
+    original: a credit with an amount is reversed by amount (its quantity
+    follows proportionally); a quantity-only credit is reversed by quantity.
+    A partial reversal keeps a defined remaining balance in its calculation
+    snapshot, and the cumulative reversed amount/quantity is part of the
+    reversal identity, so successive partials are distinct while replaying the
+    same one stays idempotent.
     """
     if _get(original, "event_type") != EVENT_TYPE_CREDIT:
         frappe.throw(_("Only a credit event can be reversed."))
@@ -477,57 +535,110 @@ def reverse_credit_event(
         frappe.throw(_("Cannot reverse a credit event without an identity."))
     precision = _precision(precision)
     tolerance = _tolerance(precision)
-    total = abs(flt(_get(original, "credited_amount")))
-    already = abs(flt(already_reversed))
-    if not math.isfinite(total) or not math.isfinite(already):
-        frappe.throw(_("A reversal requires finite credit amounts."))
-    if already > total + tolerance:
-        frappe.throw(
-            _("Already reversed {0} exceeds the original credit {1}.").format(
-                already, total
-            )
-        )
-    remaining = _amount(total - already, precision)
-    amount = remaining if reversed_amount is None else abs(flt(reversed_amount))
-    if not math.isfinite(amount):
-        frappe.throw(_("Reversal amount must be a finite number."))
-    amount = _amount(amount, precision)
-    if amount <= 0:
-        frappe.throw(_("Reversal amount must be greater than zero."))
-    if amount > remaining + tolerance:
-        frappe.throw(
-            _("Reversal amount {0} exceeds the remaining credit {1}.").format(
-                amount, remaining
-            )
-        )
-
     original_pct = flt(_get(original, "credit_split_pct"))
-    original_qty = flt(_get(original, "credited_quantity"))
-    if abs(amount - remaining) <= tolerance:
-        split_pct = -original_pct
-        quantity = -original_qty
-    else:
-        # A partial correction must keep percentage and amount proportional.
-        ratio = amount / total if total else 0.0
-        split_pct = -_amount(original_pct * ratio, precision)
-        quantity = _amount(-original_qty * ratio, precision)
+    original_amount = abs(flt(_get(original, "credited_amount")))
+    original_quantity = abs(flt(_get(original, "credited_quantity")))
+    if not math.isfinite(original_amount) or not math.isfinite(original_quantity):
+        frappe.throw(_("A reversal requires a finite original credit."))
 
-    cumulative = _amount(already + amount, precision)
+    if original_amount > tolerance:
+        already = abs(flt(already_reversed))
+        if not math.isfinite(already):
+            frappe.throw(_("A reversal requires finite credit amounts."))
+        if already > original_amount + tolerance:
+            frappe.throw(
+                _("Already reversed {0} exceeds the original credit {1}.").format(
+                    already, original_amount
+                )
+            )
+        remaining = _amount(original_amount - already, precision)
+        amount = remaining if reversed_amount is None else abs(flt(reversed_amount))
+        if not math.isfinite(amount):
+            frappe.throw(_("Reversal amount must be a finite number."))
+        amount = _amount(amount, precision)
+        if amount <= 0:
+            frappe.throw(_("Reversal amount must be greater than zero."))
+        if amount > remaining + tolerance:
+            frappe.throw(
+                _("Reversal amount {0} exceeds the remaining credit {1}.").format(
+                    amount, remaining
+                )
+            )
+        if abs(amount - remaining) <= tolerance:
+            split_pct = -original_pct
+            quantity = -original_quantity
+        else:
+            # A partial correction must keep percentage and amount proportional.
+            ratio = amount / original_amount
+            split_pct = -_amount(original_pct * ratio, precision)
+            quantity = _amount(-original_quantity * ratio, precision)
+        cumulative_amount = _amount(already + amount, precision)
+        cumulative_quantity = None
+        credited_amount = -amount
+        credited_quantity = quantity
+        remaining_balance = _amount(original_amount - cumulative_amount, precision)
+        balance_unit = "Amount"
+    elif original_quantity > tolerance:
+        # Quantity-only credit: the balance and its discriminator are quantities.
+        already_qty = abs(flt(already_reversed_quantity))
+        if not math.isfinite(already_qty):
+            frappe.throw(_("A reversal requires finite credit quantities."))
+        if already_qty > original_quantity + tolerance:
+            frappe.throw(
+                _("Already reversed {0} exceeds the original quantity {1}.").format(
+                    already_qty, original_quantity
+                )
+            )
+        remaining_qty = _amount(original_quantity - already_qty, precision)
+        qty = remaining_qty if reversed_quantity is None else abs(flt(reversed_quantity))
+        if not math.isfinite(qty):
+            frappe.throw(_("Reversal quantity must be a finite number."))
+        qty = _amount(qty, precision)
+        if qty <= 0:
+            frappe.throw(_("Reversal quantity must be greater than zero."))
+        if qty > remaining_qty + tolerance:
+            frappe.throw(
+                _("Reversal quantity {0} exceeds the remaining credit {1}.").format(
+                    qty, remaining_qty
+                )
+            )
+        if abs(qty - remaining_qty) <= tolerance:
+            split_pct = -original_pct
+        else:
+            split_pct = -_amount(original_pct * qty / original_quantity, precision)
+        cumulative_amount = None
+        cumulative_quantity = _amount(already_qty + qty, precision)
+        credited_amount = 0.0
+        credited_quantity = -qty
+        remaining_balance = _amount(original_quantity - cumulative_quantity, precision)
+        balance_unit = "Quantity"
+    else:
+        frappe.throw(_("The original credit has nothing to reverse."))
+
     reversal = dict(original)
     reversal.update(
         {
             "event_type": EVENT_TYPE_REVERSAL,
             "reverses_event": _get(original, "event_key"),
             "credit_split_pct": split_pct,
-            "credited_amount": -amount,
-            "credited_quantity": quantity,
-            "cumulative_reversed_amount": cumulative,
+            "credited_amount": credited_amount,
+            "credited_quantity": credited_quantity,
+            "cumulative_reversed_amount": cumulative_amount,
+            "cumulative_reversed_quantity": cumulative_quantity,
             "calculation_snapshot": {
                 "reverses_event": _get(original, "event_key"),
-                "original_credited_amount": total,
-                "already_reversed": already,
-                "reversed_amount": amount,
-                "remaining_balance": _amount(total - cumulative, precision),
+                "original_credited_amount": original_amount,
+                "original_credited_quantity": original_quantity,
+                "already_reversed": already_reversed,
+                "already_reversed_quantity": already_reversed_quantity,
+                "reversed_amount": abs(flt(reversed_amount))
+                if reversed_amount is not None
+                else None,
+                "reversed_quantity": abs(flt(reversed_quantity))
+                if reversed_quantity is not None
+                else None,
+                "remaining_balance": remaining_balance,
+                "balance_unit": balance_unit,
                 "reason": reason,
             },
         }
@@ -661,6 +772,7 @@ def validate_credit_ledger(events, precision=None):
             )
 
     reversed_totals = {}
+    reversed_quantities = {}
     for event in events:
         if _get(event, "event_type") != EVENT_TYPE_REVERSAL:
             continue
@@ -688,32 +800,67 @@ def validate_credit_ledger(events, precision=None):
                     _("A reversal must match its original on {0}.").format(field)
                 )
         original_amount = abs(flt(_get(original, "credited_amount")))
-        reversal_amount = abs(flt(_get(event, "credited_amount")))
+        original_quantity = abs(flt(_get(original, "credited_quantity")))
         original_pct = flt(_get(original, "credit_split_pct"))
         reversal_pct = flt(_get(event, "credit_split_pct"))
         if reversal_pct > tolerance:
             frappe.throw(_("A reversal split percentage must not be positive."))
-        expected_pct = (
-            -original_pct * reversal_amount / original_amount
-            if original_amount
-            else -original_pct
-        )
-        if abs(reversal_pct - expected_pct) > tolerance:
-            frappe.throw(_("A reversal split percentage must match its reversed amount."))
-        cumulative = flt(_get(event, "cumulative_reversed_amount"))
-        if cumulative < reversal_amount - tolerance:
-            frappe.throw(
-                _("A reversal cumulative amount cannot be smaller than itself.")
-            )
         recorded = _get(_get(event, "calculation_snapshot") or {}, "remaining_balance")
-        if recorded is None or abs(flt(recorded) - (original_amount - cumulative)) > tolerance:
-            frappe.throw(_("A reversal must record its truthful remaining balance."))
-        reversed_totals[original_key] = (
-            reversed_totals.get(original_key, 0.0) + reversal_amount
-        )
+        if original_amount > tolerance:
+            reversal_amount = abs(flt(_get(event, "credited_amount")))
+            expected_pct = -original_pct * reversal_amount / original_amount
+            if abs(reversal_pct - expected_pct) > tolerance:
+                frappe.throw(
+                    _("A reversal split percentage must match its reversed amount.")
+                )
+            cumulative = flt(_get(event, "cumulative_reversed_amount"))
+            if cumulative < reversal_amount - tolerance:
+                frappe.throw(
+                    _("A reversal cumulative amount cannot be smaller than itself.")
+                )
+            if (
+                recorded is None
+                or abs(flt(recorded) - (original_amount - cumulative)) > tolerance
+            ):
+                frappe.throw(
+                    _("A reversal must record its truthful remaining balance.")
+                )
+            reversed_totals[original_key] = (
+                reversed_totals.get(original_key, 0.0) + reversal_amount
+            )
+        elif original_quantity > tolerance:
+            reversal_quantity = abs(flt(_get(event, "credited_quantity")))
+            if abs(flt(_get(event, "credited_amount"))) > tolerance:
+                frappe.throw(_("A quantity reversal must not carry an amount."))
+            expected_pct = -original_pct * reversal_quantity / original_quantity
+            if abs(reversal_pct - expected_pct) > tolerance:
+                frappe.throw(
+                    _("A reversal split percentage must match its reversed quantity.")
+                )
+            cumulative = flt(_get(event, "cumulative_reversed_quantity"))
+            if cumulative < reversal_quantity - tolerance:
+                frappe.throw(
+                    _("A reversal cumulative quantity cannot be smaller than itself.")
+                )
+            if (
+                recorded is None
+                or abs(flt(recorded) - (original_quantity - cumulative)) > tolerance
+            ):
+                frappe.throw(
+                    _("A reversal must record its truthful remaining balance.")
+                )
+            reversed_quantities[original_key] = (
+                reversed_quantities.get(original_key, 0.0) + reversal_quantity
+            )
+        else:
+            frappe.throw(_("A reversal references a credit with nothing to reverse."))
 
     for original_key, total_reversed in reversed_totals.items():
         original_amount = abs(flt(_get(by_key[original_key], "credited_amount")))
         if total_reversed > original_amount + tolerance:
             frappe.throw(_("Reversals exceed the original credit amount."))
+    for original_key, total_reversed in reversed_quantities.items():
+        original_quantity = abs(flt(_get(by_key[original_key], "credited_quantity")))
+        if total_reversed > original_quantity + tolerance:
+            frappe.throw(_("Reversals exceed the original credit quantity."))
     return True

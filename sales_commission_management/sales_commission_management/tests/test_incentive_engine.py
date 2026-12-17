@@ -173,6 +173,18 @@ class TestDirectCommission(unittest.TestCase):
         result = ie.compute_direct_commission(100.005, 50.0, precision=2)
         self.assertEqual(result["commission_amount"], 50.0)
 
+    def test_non_numeric_inputs_rejected_not_coerced(self):
+        with self.assertRaises(frappe.ValidationError):
+            ie.compute_direct_commission("abc", 5.0, precision=2)
+        with self.assertRaises(frappe.ValidationError):
+            ie.compute_direct_commission(1000.0, "abc", precision=2)
+        with self.assertRaises(frappe.ValidationError):
+            ie.accelerator_factor("100", _tiers())
+        with self.assertRaises(frappe.ValidationError):
+            ie.accelerator_factor(
+                100.0, [{"attainment_from_pct": "0", "rate_factor": 1.0}]
+            )
+
 
 class TestManagerOverride(unittest.TestCase):
     def test_net_sales_basis(self):

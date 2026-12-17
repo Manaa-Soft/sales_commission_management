@@ -20,6 +20,7 @@ roll-up target is never a distributed child and never adds into the parent.
 """
 
 import math
+import numbers
 
 import frappe
 from frappe import _
@@ -91,6 +92,16 @@ def _amount(value, precision):
     return flt(value, precision)
 
 
+def _number(value, label):
+    """A real finite number; never flt() coercion of a non-number."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Number):
+        frappe.throw(_("{0} must be a number.").format(label))
+    number = flt(value)
+    if not math.isfinite(number):
+        frappe.throw(_("{0} must be a finite number.").format(label))
+    return number
+
+
 def _matches_scope(row, scope):
     scope = scope or {}
     unknown = set(scope) - set(_SCOPE_KEYS)
@@ -149,12 +160,8 @@ def _summarize(rows, basis, amount_key, quantity_key, precision):
                     basis, amount_key, quantity_key
                 )
             )
-        row_amount = flt(row_amount)
-        row_quantity = flt(row_quantity)
-        if not math.isfinite(row_amount) or not math.isfinite(row_quantity):
-            frappe.throw(
-                _("Measurement {0} contains a non-finite value.").format(basis)
-            )
+        row_amount = _number(row_amount, amount_key)
+        row_quantity = _number(row_quantity, quantity_key)
         amount += row_amount
         quantity += row_quantity
         currencies.add(_get(row, "currency"))
@@ -258,8 +265,8 @@ def evaluate_target(target, measurement, precision=None):
     value of zero or less is invalid: attainment is never faked.
     """
     precision = _precision(precision)
-    target_value = flt(_get(target, "target_value"))
-    if not math.isfinite(target_value) or target_value <= 0:
+    target_value = _number(_get(target, "target_value"), "Target value")
+    if target_value <= 0:
         frappe.throw(
             _("Performance target {0} has an invalid target value {1}.").format(
                 _get(target, "name"), _get(target, "target_value")
@@ -272,11 +279,16 @@ def evaluate_target(target, measurement, precision=None):
         _get(measurement, "owner"),
     )
     target_owner = (_get(target, "owner_type"), _get(target, "owner"))
-    if all(measurement_owner) and all(target_owner) and measurement_owner != target_owner:
+    if any(target_owner) and measurement_owner != target_owner:
+        # A target with an owner can only be measured by that owner - a
+        # measurement without an owner is not proof it belongs to them.
         frappe.throw(
             _("Measurement belongs to {0} {1}, target {2} to {3} {4}.").format(
-                measurement_owner[0], measurement_owner[1],
-                _get(target, "name"), target_owner[0], target_owner[1],
+                measurement_owner[0] or "-",
+                measurement_owner[1] or "-",
+                _get(target, "name"),
+                target_owner[0] or "-",
+                target_owner[1] or "-",
             )
         )
     if metric == QUANTITY_METRIC:
@@ -300,10 +312,10 @@ def evaluate_target(target, measurement, precision=None):
             )
         target_currency = _get(target, "currency")
         measured_currency = _get(measurement, "currency")
-        if target_currency and measured_currency and target_currency != measured_currency:
+        if (target_currency or measured_currency) and target_currency != measured_currency:
             frappe.throw(
                 _("Target {0} is in {1}, measurement in {2}.").format(
-                    _get(target, "name"), target_currency, measured_currency
+                    _get(target, "name"), target_currency or "-", measured_currency or "-"
                 )
             )
         achieved = flt(_get(measurement, "amount"))
@@ -353,7 +365,7 @@ def _distribution_pct(child):
     pct = _get(child, "distribution_pct")
     if pct in (None, ""):
         return None
-    return flt(pct)
+    return _number(pct, "Distribution percentage")
 
 
 def _distributed_children(parent, children):

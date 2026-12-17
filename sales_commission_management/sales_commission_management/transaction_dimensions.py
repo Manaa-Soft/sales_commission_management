@@ -5,10 +5,12 @@ customer group, channel - from the effective-dated organization model as of
 the transaction date, so later processing never reads today's alignment.
 The result is frozen into the item attribution snapshot.
 
-Region policy: the most specific effective Sales Territory Alignment of the
-line's seller seats (or their units) whose territory equals or contains the
+The region policy: the most specific effective Sales Territory Alignment of
+the line's seller seats (or their units) whose territory equals or contains the
 customer territory and whose item / customer group / channel scope matches.
-With no match the customer territory is the region and the source says so.
+With no match the customer territory is the region and the source says so;
+when the most specific alignments disagree on the region, resolution fails
+closed instead of freezing an arbitrary territory.
 """
 
 import frappe
@@ -183,21 +185,30 @@ def resolve_transaction_dimensions(
         candidates.values(),
         key=lambda alignment: (-_scope_specificity(alignment), _get(alignment, "name") or ""),
     )
+    top_specificity = _scope_specificity(ranked[0]) if ranked else None
+    top_alignments = [
+        alignment
+        for alignment in ranked
+        if _scope_specificity(alignment) == top_specificity
+    ]
+    top_regions = {_get(alignment, "territory") for alignment in top_alignments}
+    if len(top_regions) > 1:
+        # Never freeze an arbitrary region: an ambiguous alignment must be
+        # resolved by a human before historical evidence is written.
+        frappe.throw(
+            _(
+                "Sales region is ambiguous: alignments {0} map to regions {1}. "
+                "Resolve the overlapping Sales Territory Alignments."
+            ).format(
+                ", ".join(_get(alignment, "name") for alignment in top_alignments),
+                ", ".join(sorted(top_regions)),
+            )
+        )
     regions = []
     for alignment in ranked:
         region = _get(alignment, "territory")
         if region and region not in regions:
             regions.append(region)
-
-    ambiguous = 0
-    if ranked:
-        top = _scope_specificity(ranked[0])
-        top_regions = {
-            _get(alignment, "territory")
-            for alignment in ranked
-            if _scope_specificity(alignment) == top
-        }
-        ambiguous = 1 if len(top_regions) > 1 else 0
 
     return {
         "customer_territory": territory,
@@ -211,7 +222,7 @@ def resolve_transaction_dimensions(
         ),
         "region_alignment": _get(ranked[0], "name") if ranked else None,
         "region_candidates": regions,
-        "region_ambiguous": ambiguous,
+        "region_ambiguous": 0,
     }
 
 

@@ -90,6 +90,16 @@ def _amount(value, precision):
     return flt(value, precision)
 
 
+def _number(value, label):
+    """A real finite number; never flt() coercion of a non-number."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Number):
+        frappe.throw(_("{0} must be a number.").format(label))
+    number = flt(value)
+    if not math.isfinite(number):
+        frappe.throw(_("{0} must be a finite number.").format(label))
+    return number
+
+
 def _as_bool(value):
     if isinstance(value, str):
         return value.strip().lower() in ("1", "true", "yes")
@@ -113,15 +123,17 @@ def _normalized_tiers(tiers):
     """Validated ``(attainment_from_pct, rate_factor)`` pairs, ascending."""
     normalized = []
     for tier in tiers or []:
-        threshold = flt(_get(tier, "attainment_from_pct"))
-        factor = flt(_get(tier, "rate_factor"))
-        if not math.isfinite(threshold) or threshold < 0:
+        threshold = _number(
+            _get(tier, "attainment_from_pct"), "Accelerator threshold"
+        )
+        factor = _number(_get(tier, "rate_factor"), "Accelerator factor")
+        if threshold < 0:
             frappe.throw(
                 _("Accelerator threshold {0} is invalid.").format(
                     _get(tier, "attainment_from_pct")
                 )
             )
-        if not math.isfinite(factor) or factor <= 0:
+        if factor <= 0:
             frappe.throw(
                 _("Accelerator factor {0} must be greater than zero.").format(
                     _get(tier, "rate_factor")
@@ -145,9 +157,9 @@ def accelerator_factor(attainment_pct, tiers=None):
     The attainment is compared as given: pass it unrounded so a value that
     merely rounds up to a threshold does not earn that tier.
     """
-    attainment = flt(attainment_pct or 0)
-    if not math.isfinite(attainment):
-        frappe.throw(_("Attainment percentage must be a finite number."))
+    attainment = _number(
+        attainment_pct if attainment_pct is not None else 0, "Attainment percentage"
+    )
     normalized = _normalized_tiers(tiers)
     if not normalized:
         return DEFAULT_ACCELERATOR_FACTOR
@@ -168,11 +180,9 @@ def compute_direct_commission(
 ):
     """Direct commission on a sales credit basis, with optional accelerators."""
     precision = _precision(precision)
-    credited = flt(credited_amount)
-    rate = flt(commission_rate_pct)
-    if not math.isfinite(credited):
-        frappe.throw(_("Credited amount must be a finite number."))
-    if not math.isfinite(rate) or rate < 0 or rate > 100:
+    credited = _number(credited_amount, "Credited amount")
+    rate = _number(commission_rate_pct, "Commission rate")
+    if rate < 0 or rate > 100:
         frappe.throw(_("Commission rate {0} is invalid.").format(commission_rate_pct))
     factor = accelerator_factor(attainment_pct, accelerator_tiers)
     effective_rate = rate * factor
@@ -201,8 +211,8 @@ def compute_manager_override(rule, context, precision=None):
     whether the cap bound are returned.
     """
     precision = _precision(precision)
-    pct = flt(_get(rule, "management_override_pct"))
-    if not math.isfinite(pct) or pct <= 0 or pct > 100:
+    pct = _number(_get(rule, "management_override_pct"), "Management override percentage")
+    if pct <= 0 or pct > 100:
         frappe.throw(
             _(
                 "Management override percentage {0} must be greater than 0 "

@@ -292,6 +292,19 @@ class TestPrimaryAllocation(unittest.TestCase):
         keys = [e["event_key"] for e in events]
         self.assertEqual(len(keys), len(set(keys)))
 
+    def test_primary_amounts_sum_to_measurement(self):
+        # Per-recipient rounding must not lose the residual.
+        events = _build(
+            [_person("SP-1", 33.33), _person("SP-2", 33.33), _person("SP-3", 33.34)],
+            measurement=_measurement(amount=100.01, quantity=10.01),
+        )
+        self.assertAlmostEqual(
+            sum(e["credited_amount"] for e in events), 100.01, places=2
+        )
+        self.assertAlmostEqual(
+            sum(e["credited_quantity"] for e in events), 10.01, places=2
+        )
+
     def test_allocation_boundary(self):
         # The 100% gate is at accounting precision, not a 0.5% band.
         with self.assertRaises(frappe.ValidationError):
@@ -314,10 +327,11 @@ class TestManagerRollup(unittest.TestCase):
             },
         )
 
-    def _policy(self, factor=50, allow=False):
+    def _policy(self, factor=50, allow=False, version="MOR-1"):
         return {
             "rollup_credit_factor_pct": factor,
             "allow_rollup_of_rollup": allow,
+            "policy_version": version,
         }
 
     def _derive(self, events, parents=("P-MGR",), policy=None):
@@ -387,9 +401,24 @@ class TestManagerRollup(unittest.TestCase):
             policy={
                 "rollup_credit_factor_pct": 50,
                 "allow_rollup_of_rollup": "false",
+                "policy_version": "MOR-1",
             },
         )
         self.assertEqual(second, [])
+
+    def test_rollup_policy_version_is_part_of_identity(self):
+        primary = self._primary()
+        first = self._derive(primary, policy=self._policy(version="MOR-1"))
+        second = self._derive(primary, policy=self._policy(version="MOR-2"))
+        self.assertNotEqual(first[0]["event_key"], second[0]["event_key"])
+        self.assertEqual(first[0]["rollup_policy_version"], "MOR-1")
+
+    def test_rollup_policy_version_required(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._derive(
+                self._primary(),
+                policy={"rollup_credit_factor_pct": 50},
+            )
 
 
 class TestReversal(unittest.TestCase):
@@ -464,6 +493,41 @@ class TestReversal(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             sc.reverse_credit_event(original, precision=2)
 
+    def _quantity_credit(self):
+        return _build(
+            [_person()],
+            measurement=_measurement(amount=0.0, quantity=10.0),
+        )[0]
+
+    def test_quantity_only_credit_can_be_reversed(self):
+        original = self._quantity_credit()
+        reversal = sc.reverse_credit_event(original, reversed_quantity=4, precision=2)
+        self.assertEqual(reversal["credited_amount"], 0.0)
+        self.assertEqual(reversal["credited_quantity"], -4.0)
+        self.assertEqual(reversal["calculation_snapshot"]["remaining_balance"], 6.0)
+        self.assertTrue(
+            sc.validate_credit_ledger([original, reversal], precision=2)
+        )
+
+    def test_quantity_partials_have_distinct_keys(self):
+        original = self._quantity_credit()
+        first = sc.reverse_credit_event(original, reversed_quantity=4, precision=2)
+        second = sc.reverse_credit_event(
+            original,
+            reversed_quantity=3,
+            already_reversed_quantity=4,
+            precision=2,
+        )
+        self.assertNotEqual(first["event_key"], second["event_key"])
+        self.assertTrue(
+            sc.validate_credit_ledger([original, first, second], precision=2)
+        )
+
+    def test_quantity_over_reversal_rejected(self):
+        original = self._quantity_credit()
+        with self.assertRaises(frappe.ValidationError):
+            sc.reverse_credit_event(original, reversed_quantity=11, precision=2)
+
 
 class TestLedgerValidation(unittest.TestCase):
     def _ledger(self):
@@ -482,7 +546,7 @@ class TestLedgerValidation(unittest.TestCase):
         )
         rollups = sc.derive_rollup_credit_events(
             primary,
-            {"rollup_credit_factor_pct": 50},
+            {"rollup_credit_factor_pct": 50, "policy_version": "MOR-1"},
             rollup_resolver=lambda p, d: ["P-MGR"],
             assignment_resolver=lambda p, d: "SPA-MGR",
             precision=2,
@@ -509,7 +573,7 @@ class TestLedgerValidation(unittest.TestCase):
         )
         rollup = sc.derive_rollup_credit_events(
             primary,
-            {"rollup_credit_factor_pct": 50},
+            {"rollup_credit_factor_pct": 50, "policy_version": "MOR-1"},
             rollup_resolver=lambda p, d: ["P-MGR"],
             assignment_resolver=lambda p, d: "SPA-MGR",
             precision=2,
