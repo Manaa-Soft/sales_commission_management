@@ -102,3 +102,14 @@ class TestModuleScaffolding(unittest.TestCase):
             sidebar = frappe.get_doc("Sidebar", name)
             self.assertEqual(sidebar.standard, 1, name)
             self.assertTrue(sidebar.items, name)
+
+    def test_dock_lists_every_module_sidebar(self):
+        # The desk app rail (dock) renders the app's Dock record. Without it
+        # the app's modules never appear next to Accounts, Selling, ...
+        dock = frappe.get_doc("Dock", "sales_commission_management")
+        links = sorted(
+            row.link_to for row in dock.items if row.link_type == "Sidebar"
+        )
+        self.assertEqual(links, sorted(MODULE_PACKAGES))
+        for name in links:
+            self.assertTrue(frappe.db.exists("Sidebar", name), name)

@@ -1,0 +1,47 @@
+{
+ "app": "sales_commission_management",
+ "creation": "2026-12-18 00:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Dock",
+ "idx": 0,
+ "items": [
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "percent",
+   "link_to": "Sales Commission Management",
+   "link_type": "Sidebar",
+   "title": "Sales Commission Management"
+  },
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "target",
+   "link_to": "Sales Performance",
+   "link_type": "Sidebar",
+   "title": "Sales Performance"
+  },
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "users",
+   "link_to": "Sales Organization",
+   "link_type": "Sidebar",
+   "title": "Sales Organization"
+  },
+  {
+   "added": 0,
+   "hidden": 0,
+   "icon": "scale",
+   "link_to": "Sales Credit Governance",
+   "link_type": "Sidebar",
+   "title": "Sales Credit Governance"
+  }
+ ],
+ "modified": "2026-12-20 00:00:00.000000",
+ "modified_by": "Administrator",
+ "name": "sales_commission_management",
+ "owner": "Administrator",
+ "standard": 1,
+ "user": ""
+}
