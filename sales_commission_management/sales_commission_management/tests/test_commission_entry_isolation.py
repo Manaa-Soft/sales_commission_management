@@ -1,4 +1,4 @@
-"""Phase 3: Commission Entry record isolation.
+﻿"""Phase 3: Commission Entry record isolation.
 
 Owner, recipient and authorized viewer are different concepts. A user whose
 only Commission Entry roles are seller roles reads only entries addressed to
@@ -28,28 +28,28 @@ from sales_commission_management.sales_commission_management import (
 class TestCommissionEntryPermissionRules(unittest.TestCase):
     def test_recipient_can_read_own_entry(self):
         with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value="SP-A"):
+             patch.object(perm, "get_visible_sales_persons", return_value={"SP-A"}):
             self.assertTrue(
                 perm.commission_entry_has_permission(frappe._dict(sales_person="SP-A"))
             )
 
     def test_other_salesperson_entry_denied(self):
         with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value="SP-A"):
+             patch.object(perm, "get_visible_sales_persons", return_value={"SP-A"}):
             self.assertFalse(
                 perm.commission_entry_has_permission(frappe._dict(sales_person="SP-B"))
             )
 
     def test_entry_without_recipient_denied(self):
         with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value="SP-A"):
+             patch.object(perm, "get_visible_sales_persons", return_value={"SP-A"}):
             self.assertFalse(
                 perm.commission_entry_has_permission(frappe._dict(sales_person=None))
             )
 
     def test_unlinked_user_denied_and_not_widened(self):
         with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value=None):
+             patch.object(perm, "get_visible_sales_persons", return_value=set()):
             self.assertFalse(
                 perm.commission_entry_has_permission(frappe._dict(sales_person="SP-A"))
             )
@@ -82,7 +82,7 @@ class TestCommissionEntryPermissionRules(unittest.TestCase):
 
     def test_query_condition_scopes_to_sales_person(self):
         with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value="SP-A"):
+             patch.object(perm, "get_visible_sales_persons", return_value={"SP-A"}):
             condition = perm.commission_entry_query_conditions()
         self.assertIn("`tabCommission Entry`.`sales_person`", condition)
         self.assertIn("SP-A", condition)
@@ -90,6 +90,41 @@ class TestCommissionEntryPermissionRules(unittest.TestCase):
     def test_query_condition_unrestricted_is_empty(self):
         with patch.object(perm, "has_restricted_role", return_value=False):
             self.assertEqual(perm.commission_entry_query_conditions(), "")
+
+    def test_subordinate_entry_visible_through_hierarchy(self):
+        with patch.object(perm, "has_restricted_role", return_value=True), \
+             patch.object(
+                 perm, "get_visible_sales_persons", return_value={"SP-MGR", "SP-SUB"}
+             ):
+            self.assertTrue(
+                perm.commission_entry_has_permission(frappe._dict(sales_person="SP-SUB"))
+            )
+
+    def test_visible_sales_persons_follow_reporting_line(self):
+        holders = {"P-DIR": "SP-DIR", "P-LEAF": "SP-LEAF"}
+        with patch.object(perm, "get_user_sales_person", return_value="SP-MGR"), \
+             patch("sales_commission_management.sales_commission_management.organization.get_active_positions", return_value=["P-MGR"]), \
+             patch("sales_commission_management.sales_commission_management.organization.get_child_positions", side_effect=lambda p, d, relationship_type=None: {"P-MGR": ["P-DIR"], "P-DIR": ["P-LEAF"]}.get(p, [])), \
+             patch("sales_commission_management.sales_commission_management.organization.get_position_units", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.organization.get_position_holder", side_effect=lambda p, d: ("Sales Person", holders[p]) if p in holders else None):
+            visible = perm.get_visible_sales_persons(
+                "manager@example.com", on_date="2026-12-18"
+            )
+        self.assertEqual(visible, {"SP-MGR", "SP-DIR", "SP-LEAF"})
+
+    def test_unit_members_are_visible(self):
+        with patch.object(perm, "get_user_sales_person", return_value="SP-MGR"), \
+             patch("sales_commission_management.sales_commission_management.organization.get_active_positions", return_value=["P-MGR"]), \
+             patch("sales_commission_management.sales_commission_management.organization.get_child_positions", return_value=[]), \
+             patch("sales_commission_management.sales_commission_management.organization.get_position_units", return_value=["U-1"]), \
+             patch("sales_commission_management.sales_commission_management.organization.get_unit_members", return_value=[frappe._dict(position="P-MEMBER")]), \
+             patch("sales_commission_management.sales_commission_management.organization.get_position_holder", side_effect=lambda p, d: ("Sales Person", "SP-MEMBER") if p == "P-MEMBER" else None):
+            visible = perm.get_visible_sales_persons("manager@example.com")
+        self.assertEqual(visible, {"SP-MGR", "SP-MEMBER"})
+
+    def test_no_linked_sales_person_has_no_visibility(self):
+        with patch.object(perm, "get_user_sales_person", return_value=None):
+            self.assertEqual(perm.get_visible_sales_persons("x@example.com"), set())
 
     def test_hooks_registered(self):
         self.assertIn("Commission Entry", frappe.get_hooks("has_permission"))
@@ -293,3 +328,74 @@ class TestCommissionEntryIsolationInDatabase(_BaseTestCase):
             ),
         )
         self.assertIn(self.entry_b.name, rows)
+
+    def _ensure_position(self, name, company):
+        existing = frappe.db.get_value("Sales Position", {"position_name": name})
+        if existing:
+            return existing
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "Sales Position",
+                    "position_name": name,
+                    "company": company,
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def _ensure_assignment(self, position, sales_person):
+        if frappe.db.exists(
+            "Sales Position Assignment", {"position": position, "participant": sales_person}
+        ):
+            return
+        frappe.get_doc(
+            {
+                "doctype": "Sales Position Assignment",
+                "position": position,
+                "participant_type": "Sales Person",
+                "participant": sales_person,
+                "valid_from": "2020-01-01",
+            }
+        ).insert(ignore_permissions=True)
+
+    def _ensure_relationship(self, parent, child):
+        if frappe.db.exists(
+            "Sales Position Relationship",
+            {"parent_position": parent, "child_position": child, "relationship_type": "Reporting"},
+        ):
+            return
+        frappe.get_doc(
+            {
+                "doctype": "Sales Position Relationship",
+                "parent_position": parent,
+                "child_position": child,
+                "relationship_type": "Reporting",
+                "valid_from": "2020-01-01",
+            }
+        ).insert(ignore_permissions=True)
+
+    def test_hierarchy_scopes_manager_visibility(self):
+        # A Reporting relationship makes the subordinate's entry visible to
+        # the manager, through the effective-dated organization model.
+        # Rolled back so later tests in this class start without a hierarchy.
+        frappe.db.savepoint("hierarchy_scope")
+        try:
+            pos_mgr = self._ensure_position("Isolation Manager Seat", self.company)
+            pos_sub = self._ensure_position("Isolation Sub Seat", self.company)
+            self._ensure_assignment(pos_mgr, self.sales_person_a)
+            self._ensure_assignment(pos_sub, self.sales_person_b)
+            self._ensure_relationship(pos_mgr, pos_sub)
+            self.assertTrue(
+                self._as_user(
+                    self.seller,
+                    lambda: frappe.has_permission(
+                        "Commission Entry", "read", doc=self.entry_b
+                    ),
+                )
+            )
+            rows = self._as_user(self.seller, self._list_entries)
+            self.assertIn(self.entry_b.name, rows)
+        finally:
+            frappe.db.rollback(save_point="hierarchy_scope")
