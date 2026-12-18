@@ -20,6 +20,7 @@ Two kinds of documents live here. **Reference** docs describe how the app works 
 | [Quantity Normalization](quantity-normalization.md) | Target UOM normalization and its limits |
 | [Sales Performance and Incentive Architecture Plan](plan-sales-performance-incentive.md) | The seven-stage incentive plan and its contracts |
 | [Architecture Decision Records](adr/README.md) | Phase 1 decisions: modular monolith, domain boundaries, target model, credit policy, incentive integration, period governance, versioning |
+| [Module Mapping Inventory](enterprise-spm-module-inventory.md) | Phase 2 plan: every asset's current and proposed module, decision, risk, migration order and rollback |
 | [Enterprise SPM Baseline (Phase 0)](enterprise-spm-baseline.md) | Accepted baseline: source tree hash, environment, inventory, suite and static analysis, workflow snapshots |
 | [Change Log](change.md) | What changed, by module |
 | [Update Log](UPDATE_LOG.md) | Chronological session log |

@@ -16,7 +16,7 @@ Keep one installable Frappe app, one database and one deployment. Separate the p
 1. `Sales Commission Management` - the existing commission, collection, accrual, settlement, payout and recovery DocTypes.
 2. `Sales Performance` - performance plans, targets, quota distribution, achievement and reviews.
 3. `Sales Organization` - positions, assignments, units, relationships and territory alignment.
-4. `Sales Credit & Governance` - the sales credit ledger, credit policy and governance workflows.
+4. `Sales Credit Governance` - the sales credit ledger, credit policy and governance workflows. The `&` of the plan's working title is omitted: Frappe's `scrub()` keeps it, so a module containing it cannot map to a Python package (`sales_credit_governance`).
 
 Modules are packaging and navigation. They are **not** security boundaries: DocType, record and field permissions enforce access. Services are imported across modules through explicit Python interfaces, never by copying code. No microservice, no second app, no second database, no network API between modules, and no duplicate of an ERPNext transaction.
 
@@ -72,4 +72,4 @@ Modules are packaging and navigation. They are **not** security boundaries: DocT
 ## Open questions
 
 - Exact import package names for the new modules (`sales_performance`, `sales_organization`, `sales_credit_governance`) - to be fixed in Phase 2 against the actual Frappe scaffold.
-- Whether the durable Sales Credit Event DocType moves to `Sales Credit & Governance` or stays under the commission module during the first migration.
+- Whether the durable Sales Credit Event DocType moves to `Sales Credit Governance` or stays under the commission module during the first migration. (The mapping inventory proposes moving it, in its own phase.)
