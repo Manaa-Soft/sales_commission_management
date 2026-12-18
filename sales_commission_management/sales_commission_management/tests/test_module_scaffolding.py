@@ -63,10 +63,41 @@ class TestModuleScaffolding(unittest.TestCase):
                         f"{name}: {link.link_to}",
                     )
 
-    def test_only_the_approved_doctypes_moved(self):
-        # Phase 2 move approvals: the six Organization DocTypes only. Sales
-        # Credit Event and the target/performance ledgers need their own
-        # approved phases.
+    def test_module_ownership_guards(self):
+        # The financial commission ledger never leaves Sales Commission
+        # Management, and Sales Credit Event stays there until its own move is
+        # approved. This guard does not need editing when a new Performance
+        # DocType is added - only when a move is approved.
+        financial = {
+            "Commission Entry",
+            "Commission Settlement",
+            "Commission Settlement Item",
+            "Commission Accrual Batch",
+            "Commission Accrual Batch Item",
+            "Commission Payout Event",
+            "Commission Period",
+            "Commission Plan",
+            "Commission Plan Version",
+            "Commission Rule",
+            "Commission Slab",
+            "Commission Contributor",
+            "Commission Target",
+            "Commission Settings",
+            "Commission Account Mapping",
+            "Commission GL Idempotency",
+            "Commission Collection Event",
+            "Commission Salary Allocation",
+        }
+        for name in financial:
+            self.assertEqual(
+                frappe.db.get_value("DocType", name, "module"),
+                "Sales Commission Management",
+                name,
+            )
+        self.assertEqual(
+            frappe.db.get_value("DocType", "Sales Credit Event", "module"),
+            "Sales Commission Management",
+        )
         approved_organization = {
             "Sales Position",
             "Sales Position Assignment",
@@ -75,27 +106,16 @@ class TestModuleScaffolding(unittest.TestCase):
             "Sales Position Relationship",
             "Sales Territory Alignment",
         }
-        moved = set(
-            frappe.get_all(
-                "DocType",
-                filters={"module": "Sales Organization", "custom": 0},
-                pluck="name",
-            )
+        self.assertEqual(
+            set(
+                frappe.get_all(
+                    "DocType",
+                    filters={"module": "Sales Organization", "custom": 0},
+                    pluck="name",
+                )
+            ),
+            approved_organization,
         )
-        self.assertEqual(moved, approved_organization)
-        approved_performance = {
-            "Performance Plan",
-            "Performance Plan Version",
-            "Performance Target",
-        }
-        performance = set(
-            frappe.get_all(
-                "DocType",
-                filters={"module": "Sales Performance", "custom": 0},
-                pluck="name",
-            )
-        )
-        self.assertEqual(performance, approved_performance)
         self.assertEqual(
             frappe.get_all(
                 "DocType",
