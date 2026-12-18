@@ -23,7 +23,7 @@
   {"hidden": 0, "is_query_report": 1, "label": "Commission Target Performance", "link_count": 0, "link_to": "Commission Target Performance", "link_type": "Report", "onboard": 0, "type": "Link"},
   {"hidden": 0, "is_query_report": 1, "label": "Slab Achievement", "link_count": 0, "link_to": "Slab Achievement", "link_type": "Report", "onboard": 0, "type": "Link"}
  ],
- "modified": "2026-12-18 00:00:00.000000",
+ "modified": "2026-12-20 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Performance",
  "name": "Sales Performance",
@@ -35,5 +35,8 @@
  "restrict_to_domain": "",
  "roles": [],
  "sequence_id": 2.0,
- "shortcuts": []
+ "shortcuts": [],
+ "standard": 1,
+ "title": "Sales Performance",
+ "type": "Workspace"
 }

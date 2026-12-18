@@ -63,15 +63,42 @@ class TestModuleScaffolding(unittest.TestCase):
                         f"{name}: {link.link_to}",
                     )
 
-    def test_no_existing_doctype_moved_in_this_phase(self):
-        # Phase 2 only scaffolds modules: every non-custom DocType must still
-        # belong to the legacy module until a dedicated move phase.
-        moved = frappe.get_all(
-            "DocType",
-            filters={
-                "module": ["in", list(MODULE_PACKAGES)[1:]],
-                "custom": 0,
-            },
-            pluck="name",
+    def test_only_the_approved_doctypes_moved(self):
+        # Phase 2 move approvals: the six Organization DocTypes only. Sales
+        # Credit Event and the target/performance ledgers need their own
+        # approved phases.
+        approved_organization = {
+            "Sales Position",
+            "Sales Position Assignment",
+            "Sales Organization Unit",
+            "Sales Organization Unit Membership",
+            "Sales Position Relationship",
+            "Sales Territory Alignment",
+        }
+        moved = set(
+            frappe.get_all(
+                "DocType",
+                filters={"module": "Sales Organization", "custom": 0},
+                pluck="name",
+            )
         )
-        self.assertEqual(moved, [])
+        self.assertEqual(moved, approved_organization)
+        for module in ("Sales Performance", "Sales Credit Governance"):
+            self.assertEqual(
+                frappe.get_all(
+                    "DocType", filters={"module": module, "custom": 0}, pluck="name"
+                ),
+                [],
+                module,
+            )
+
+    def test_workspaces_are_standard(self):
+        for name in NEW_WORKSPACES:
+            workspace = frappe.get_doc("Workspace", name)
+            self.assertEqual(workspace.standard, 1, name)
+
+    def test_sidebar_shells_carry_items(self):
+        for name in NEW_WORKSPACES:
+            sidebar = frappe.get_doc("Sidebar", name)
+            self.assertEqual(sidebar.standard, 1, name)
+            self.assertTrue(sidebar.items, name)

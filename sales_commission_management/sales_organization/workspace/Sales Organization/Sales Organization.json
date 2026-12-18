@@ -22,7 +22,7 @@
   {"hidden": 0, "is_query_report": 0, "label": "Sales Position Relationship", "link_count": 0, "link_to": "Sales Position Relationship", "link_type": "DocType", "onboard": 0, "type": "Link"},
   {"hidden": 0, "is_query_report": 0, "label": "Sales Territory Alignment", "link_count": 0, "link_to": "Sales Territory Alignment", "link_type": "DocType", "onboard": 0, "type": "Link"}
  ],
- "modified": "2026-12-18 00:00:00.000000",
+ "modified": "2026-12-20 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Organization",
  "name": "Sales Organization",
@@ -34,5 +34,8 @@
  "restrict_to_domain": "",
  "roles": [],
  "sequence_id": 3.0,
- "shortcuts": []
+ "shortcuts": [],
+ "standard": 1,
+ "title": "Sales Organization",
+ "type": "Workspace"
 }
