@@ -24,16 +24,28 @@ The app already freezes Commission Plan Versions, v7 attribution snapshots, targ
 ## Rollback procedure (concrete)
 
 1. **Preferred rollback**: disable generation in Commission Settings. The reversal handler stays active, so cancellations keep correcting the ledger.
-2. **Code rollback while the ledger holds events is prohibited by default.** When it is unavoidable:
-   1. Export the ledger and the list of cancelled source documents with active credit. Record the export hash in the change ticket and keep the export with the release record.
-   2. After re-upgrading, run the reconciliation: every cancelled source with net credit must be reversed, and every event must reconcile against regenerated expected events.
-   3. Only then re-enable generation.
-3. Cancellations that happened while the old version ran are reconciled by the same procedure before the ledger is trusted again.
-4. The role that approved the rollout approves the rollback.
+2. **Code rollback while the ledger holds events is prohibited by default.** When it is unavoidable, define and reconcile a rollback interval:
+   1. **Watermarks**: the rollback start and end timestamps (UTC), and the highest source document name before and after.
+   2. **Source set**: every supported source transaction submitted, cancelled or returned in the interval (Sales Invoice and POS Invoice by posting date and creation; Payment Entry where wired).
+   3. **Expected credit**: for each source in the set, the expected original events (regenerated from its frozen snapshot) and the expected reversals (for cancelled sources).
+   4. **Detection**: missing original events are reported as well as missing reversals. A cancellation-only reconciliation misses invoices submitted while the old version ran.
+   5. **Replay**: an idempotent post-upgrade procedure regenerates missing originals and posts missing reversals by event identity. It never duplicates an existing row.
+   6. **Gate**: generation is not re-enabled until both the original events and the corrections reconcile.
+   7. Export the ledger, the source set and the reconciliation result, and record the export hash in the change ticket.
+3. The role that approved the rollout approves the rollback.
 
 ## Frozen organization evidence
 
 Organization facts are frozen in the transaction snapshot: the commercial region, the seller seats, and - from the snapshot schema version defined in Phase 4 - the participant-to-position-assignment mapping with its resolver/policy version. Historical processing never re-resolves assignments, alignments or relationships from today's organization. Missing historical evidence stays explicitly unknown rather than inferred.
+
+**Frozen roll-up path.** A manager roll-up also freezes the organization evidence it used:
+
+- the selected `Sales Position Relationship` rows (name, parent, child, relationship type, valid_from, valid_to);
+- the organization-unit membership evidence used;
+- the resolver and policy version;
+- the selected roll-up path (the ordered positions) recorded on the derived event.
+
+Without that evidence, historical processing could still consult today's Reporting or Commission Roll-up relationships. Position-based manager compensation stays disabled until it exists.
 
 ## Alternatives Considered
 
@@ -99,3 +111,5 @@ Organization facts are frozen in the transaction snapshot: the commercial region
 ## Revision note
 
 Revision 2026-12-18: the rollback procedure is concrete, and frozen organization evidence is defined (including the Phase 4 position mapping).
+
+Revision 2026-12-18 (second): the rollback interval and its reconciliation window are specified (watermarks, source set, missing originals as well as reversals, idempotent replay, re-enable gate), and the frozen roll-up path evidence is required before position-based manager compensation can be enabled.

@@ -22,6 +22,8 @@ Adopt the implemented contract as the technical baseline and keep the open busin
 
 **Attribution is not compensation.** A Sales Partner's credit attribution (a Sales Credit Event) is evidence of who originated the sale. It is not money owed to the partner. Partner compensation stays a `Commission Entry` in the partner pool under the existing commission lifecycle. A partner overlay credit is materialized only when an approved partner target or compensation policy needs it, and its allocation is a share of the eligible partner pool, never the partner's commission rate.
 
+The durable ledger's current `SHARED_PRIMARY` handling of plan contributor rows is current technical behavior, not a universal business approval. The approved partner policy may change it.
+
 **Region decision (provisional).** Until the business approves plan decision C, the default is: the commercial region is the Territory tree plus the effective Sales Territory Alignment, company-scoped. The most specific match wins. Equal-specificity ties that name different regions fail closed. The customer Territory is the explicit fallback and the source is recorded. A dedicated region dimension is only added if the business rejects Territory as the region identity.
 
 ## Alternatives Considered

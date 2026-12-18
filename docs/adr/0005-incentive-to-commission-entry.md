@@ -32,6 +32,57 @@ The existing commission engine already calculates commission and creates `Commis
 
 **Unique entitlement ownership (mechanism).** The frozen Commission Plan Version (or a successor Incentive Plan Version) carries `incentive_execution_owner` with exactly one value: `Legacy Commission Engine` or `Incentive Engine`. Validation rejects a missing or duplicate owner, generation asserts that the owner matches the executing code path, and changing the owner of a version that already produced Commission Entries is rejected. Every existing version defaults to `Legacy Commission Engine`.
 
+### Manager override basis (plan decision B) - explicit blockers
+
+| Question | Status | Options |
+|---|---|---|
+| Override basis | OPEN - must be approved | Net Sales / Gross Profit / Subordinate Commission |
+| Own sales included | OPEN | Yes / No |
+| Partner-originated sales included | OPEN (Net Sales basis only) | Yes / No |
+| Reduce on returns | OPEN | Yes / No (sales bases only) |
+| Reduce on collection failure | OPEN | Yes / No (sales bases only) |
+| Mode | OPEN | Additive / Share |
+
+No default is assumed. Until these are approved, manager override generation stays disabled and creates no Commission Entry.
+
+The calculation sequence is fixed independently of the open values:
+
+1. `basis_amount` = the credited basis of the selected basis (frozen).
+2. Add the own figure if included (own sales for the sales bases, own commission for Subordinate Commission).
+3. Add partner sales if included (Net Sales only).
+4. Subtract the returns amount if configured, never below zero.
+5. Subtract the uncollected amount if configured, never below zero.
+6. `override = max(basis, 0) x management_override_pct / 100`.
+7. Additive: the override is payable in full and is an additional cost.
+8. Share: `payable = min(override, subordinate_commission)`, and the subordinate commission is reduced by that amount (cost-neutral). The rest stays with subordinates.
+
+### Entitlement identity contract
+
+Every independently payable entitlement has one identity, persisted with a database-level unique constraint:
+
+| Dimension | Source |
+|---|---|
+| Source DocType and document | Original commercial transaction |
+| Source item-row identity | Invoice line |
+| Frozen Plan Version | Governing plan |
+| Component / stack-group identity | Independently earning component |
+| Earning event | Invoice, payment or delivery |
+| Beneficiary / payee | Who receives the obligation |
+| Entitlement stream | Independently payable compensation stream |
+
+The identity is a deterministic hash stored on the Commission Entry (the existing `event_key` pattern), and the database enforces uniqueness. A retry resolves the existing row after verifying its payload. Two entitlements that differ in any dimension are distinct.
+
+This is separate from `incentive_execution_owner`: the owner decides *which engine* may create the entitlement, the identity decides *which entitlement* it is.
+
+### Payee resolution from a Position
+
+A Position is an organizational seat, not a payee. Before an override entry is created, the seat resolves to an actual payee from frozen evidence:
+
+- the `position_assignment` frozen on the event, not today's holder;
+- the participant type and id (Sales Person or Sales Partner) and its Employee or Supplier mapping at the frozen date;
+- a vacancy (no assignment at the event date) produces an Incomplete result, never a payment to the position name;
+- several incumbents produce an explicit error unless the frozen policy names exactly one holder.
+
 ## Alternatives Considered
 
 ### Alternative 1: Replace the existing commission engine with the incentive engine
@@ -99,3 +150,5 @@ The existing commission engine already calculates commission and creates `Commis
 ## Revision note
 
 Revision 2026-12-18: the compensation semantics table and the `incentive_execution_owner` mechanism are added.
+
+Revision 2026-12-18 (second): the manager override decisions are recorded as explicit blockers with a fixed calculation sequence, the entitlement identity contract is defined with database uniqueness, and Position-to-payee resolution is specified for vacancy and multiple incumbents.

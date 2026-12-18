@@ -29,6 +29,8 @@ Adopt the plan's domain ownership table as the boundary contract:
 
 Dependency direction is one-way: Organization feeds classification and attribution. Attribution and classification feed measurement. Measurement feeds the incentive calculation. The incentive calculation may create Commission Entry records through one controlled adapter (ADR-0005). Settlement and payout consume Commission Entry. No domain reads another's live tables when that domain exposes a service.
 
+The target-progress service owns the transaction boundary and the idempotency contract (deterministic event key with database uniqueness). Source hooks only call it. They never write progress rows directly.
+
 ## Alternatives Considered
 
 ### Alternative 1: One shared service module

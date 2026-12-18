@@ -34,7 +34,7 @@ Rules:
 
 | Target | Measurement |
 |---|---|
-| Legacy Commission Target (not migrated) | The existing target progress / Commission Entry aggregation through the existing path |
+| Legacy Commission Target (not migrated) | `target_performance` aggregation: target progress events when the target progress cutover applies, otherwise Commission Entry aggregation. One authoritative path at a time, chosen by `target_progress_cutover_date` |
 | Legacy Commission Target (migrated) | Read-only history through the adapter. It generates no new progress events |
 | Performance Target | Frozen fact or credit adapters only |
 
