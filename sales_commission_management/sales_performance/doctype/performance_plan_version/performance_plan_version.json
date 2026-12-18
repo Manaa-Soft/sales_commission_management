@@ -1,0 +1,291 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "plan",
+  "company",
+  "version_no",
+  "supersedes",
+  "column_break_identity",
+  "schema_version",
+  "measurement_engine_version",
+  "effective_from",
+  "effective_to",
+  "section_policies",
+  "metrics_policy",
+  "owner_types",
+  "scope_policy",
+  "column_break_policies",
+  "credit_factor_policy",
+  "currency_normalization_policy",
+  "quota_policy",
+  "source_adapter_versions",
+  "section_approval",
+  "approved_by",
+  "approved_on",
+  "column_break_approval",
+  "config_hash",
+  "notes"
+ ],
+ "fields": [
+  {
+   "default": "PPV-.YYYY.-.####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Naming Series",
+   "options": "PPV-.YYYY.-.####"
+  },
+  {
+   "fieldname": "plan",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Performance Plan",
+   "options": "Performance Plan",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fetch_from": "plan.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "description": "Sequential within the plan. Assigned automatically when blank.",
+   "fieldname": "version_no",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Version Number",
+   "non_negative": 1
+  },
+  {
+   "description": "The version this one replaces, when it corrects an approved version.",
+   "fieldname": "supersedes",
+   "fieldtype": "Link",
+   "label": "Supersedes",
+   "options": "Performance Plan Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "schema_version",
+   "fieldtype": "Int",
+   "label": "Version Schema",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "measurement_engine_version",
+   "fieldtype": "Data",
+   "label": "Measurement Engine Version",
+   "reqd": 1
+  },
+  {
+   "fieldname": "effective_from",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Effective From",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "effective_to",
+   "fieldtype": "Date",
+   "label": "Effective To",
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_policies",
+   "fieldtype": "Section Break",
+   "label": "Frozen Policies"
+  },
+  {
+   "description": "JSON: supported metrics and their measurement basis.",
+   "fieldname": "metrics_policy",
+   "fieldtype": "Code",
+   "label": "Metrics Policy",
+   "options": "JSON"
+  },
+  {
+   "description": "JSON list of permitted owner types. Empty is rejected.",
+   "fieldname": "owner_types",
+   "fieldtype": "Code",
+   "label": "Owner Types",
+   "options": "JSON"
+  },
+  {
+   "description": "JSON: scope schema (region, item group, item code, customer group, channel, company).",
+   "fieldname": "scope_policy",
+   "fieldtype": "Code",
+   "label": "Scope Policy",
+   "options": "JSON"
+  },
+  {
+   "fieldname": "column_break_policies",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "credit_factor_policy",
+   "fieldtype": "Data",
+   "label": "Target Credit Factor Policy"
+  },
+  {
+   "fieldname": "currency_normalization_policy",
+   "fieldtype": "Data",
+   "label": "Currency and UOM Normalization Policy"
+  },
+  {
+   "description": "JSON: quota distribution policy. Completion rules stay unapproved.",
+   "fieldname": "quota_policy",
+   "fieldtype": "Code",
+   "label": "Quota Policy",
+   "options": "JSON"
+  },
+  {
+   "description": "JSON: source adapter names and versions this version was approved with.",
+   "fieldname": "source_adapter_versions",
+   "fieldtype": "Code",
+   "label": "Source Adapter Versions",
+   "options": "JSON"
+  },
+  {
+   "fieldname": "section_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "SHA-256 of the semantic configuration. Audit fields are excluded.",
+   "fieldname": "config_hash",
+   "fieldtype": "Data",
+   "label": "Configuration Hash",
+   "length": 64,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Performance Plan Version",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "submit": 1,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Commission Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 1,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Performance Manager",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Performance User",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
