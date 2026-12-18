@@ -1,0 +1,83 @@
+{
+ "actions": [],
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "child_target",
+  "is_rollup",
+  "distribution_pct",
+  "resulting_value",
+  "child_metric",
+  "child_currency",
+  "child_uom"
+ ],
+ "fields": [
+  {
+   "fieldname": "child_target",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Child Target",
+   "options": "Performance Target",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "child_target.is_rollup",
+   "fieldname": "is_rollup",
+   "fieldtype": "Check",
+   "label": "Roll-up",
+   "read_only": 1
+  },
+  {
+   "fieldname": "distribution_pct",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Distribution %",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "resulting_value",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Resulting Value",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "child_target.metric",
+   "fieldname": "child_metric",
+   "fieldtype": "Data",
+   "label": "Child Metric",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "child_target.currency",
+   "fieldname": "child_currency",
+   "fieldtype": "Link",
+   "label": "Child Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "child_target.uom",
+   "fieldname": "child_uom",
+   "fieldtype": "Link",
+   "label": "Child UOM",
+   "options": "UOM",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Quota Distribution Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}
