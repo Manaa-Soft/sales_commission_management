@@ -1,0 +1,33 @@
+{
+ "app": "sales_commission_management",
+ "charts": [],
+ "content": "[{\"id\":\"card0\",\"type\":\"card\",\"data\":{\"card_name\":\"Credit Ledger\",\"col\":4}}]",
+ "creation": "2026-12-18 00:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "percent",
+ "idx": 0,
+ "indicator_color": "#2980b9",
+ "is_hidden": 0,
+ "label": "Sales Credit Governance",
+ "links": [
+  {"hidden": 0, "is_query_report": 0, "label": "Credit Ledger", "link_count": 1, "onboard": 0, "type": "Card Break"},
+  {"hidden": 0, "is_query_report": 0, "label": "Sales Credit Event", "link_count": 0, "link_to": "Sales Credit Event", "link_type": "DocType", "onboard": 0, "type": "Link"}
+ ],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Credit Governance",
+ "name": "Sales Credit Governance",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 4.0,
+ "shortcuts": []
+}

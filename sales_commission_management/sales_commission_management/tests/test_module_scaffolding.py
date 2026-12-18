@@ -1,0 +1,77 @@
+"""Phase 2: Frappe module scaffolding is discoverable and behavior-preserving.
+
+Module boundaries are packaging only. Existing DocTypes keep their module and
+their identity, and every workspace link must point at an existing record.
+"""
+
+import importlib
+import os
+import unittest
+
+import frappe
+
+MODULE_PACKAGES = {
+    "Sales Commission Management": "sales_commission_management",
+    "Sales Performance": "sales_performance",
+    "Sales Organization": "sales_organization",
+    "Sales Credit Governance": "sales_credit_governance",
+}
+
+NEW_WORKSPACES = ("Sales Performance", "Sales Organization", "Sales Credit Governance")
+
+
+class TestModuleScaffolding(unittest.TestCase):
+    def test_modules_txt_lists_every_module(self):
+        app_path = frappe.get_app_path("sales_commission_management")
+        with open(os.path.join(app_path, "modules.txt"), encoding="utf-8") as handle:
+            modules = [line.strip() for line in handle if line.strip()]
+        self.assertEqual(sorted(modules), sorted(MODULE_PACKAGES))
+
+    def test_each_module_package_is_importable(self):
+        for package in MODULE_PACKAGES.values():
+            module = importlib.import_module(f"sales_commission_management.{package}")
+            self.assertTrue(module.__name__)
+
+    def test_module_defs_exist_after_migrate(self):
+        existing = {
+            row.name
+            for row in frappe.get_all(
+                "Module Def", filters={"app_name": "sales_commission_management"}
+            )
+        }
+        for module in MODULE_PACKAGES:
+            self.assertIn(module, existing)
+
+    def test_workspace_shells_exist(self):
+        for name in NEW_WORKSPACES:
+            self.assertTrue(frappe.db.exists("Workspace", name), name)
+
+    def test_workspace_links_resolve(self):
+        for name in NEW_WORKSPACES:
+            workspace = frappe.get_doc("Workspace", name)
+            for link in workspace.links:
+                if link.type == "Card Break":
+                    continue
+                if link.link_type == "DocType":
+                    self.assertTrue(
+                        frappe.db.exists("DocType", link.link_to),
+                        f"{name}: {link.link_to}",
+                    )
+                elif link.link_type == "Report":
+                    self.assertTrue(
+                        frappe.db.exists("Report", link.link_to),
+                        f"{name}: {link.link_to}",
+                    )
+
+    def test_no_existing_doctype_moved_in_this_phase(self):
+        # Phase 2 only scaffolds modules: every non-custom DocType must still
+        # belong to the legacy module until a dedicated move phase.
+        moved = frappe.get_all(
+            "DocType",
+            filters={
+                "module": ["in", list(MODULE_PACKAGES)[1:]],
+                "custom": 0,
+            },
+            pluck="name",
+        )
+        self.assertEqual(moved, [])

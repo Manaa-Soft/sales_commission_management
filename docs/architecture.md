@@ -96,6 +96,25 @@ Guiding rule from the plan: a sale is a fact, sales credit is an attribution, ta
 - Add settlement methods in `Commission Settlement`.
 - Feed the incentive engines from a new source by building the Stage 4 event contract. Do not read live configuration inside a frozen stage.
 
+## Module boundaries (Phase 2)
+
+Four Frappe Modules live in one app. A module is packaging and navigation, never a security boundary.
+
+| Module | Package | Workspace | Scope |
+|---|---|---|---|
+| Sales Commission Management | `sales_commission_management` | Sales Commission Management | Existing commission, collection, accrual, settlement, payout and recovery DocTypes |
+| Sales Performance | `sales_performance` | Sales Performance | Performance plans, targets, quota distribution, achievement and reviews |
+| Sales Organization | `sales_organization` | Sales Organization | Positions, assignments, units, relationships and territory alignment |
+| Sales Credit Governance | `sales_credit_governance` | Sales Credit Governance | Sales credit ledger, credit policy and governance |
+
+Rules:
+
+- Existing DocTypes keep their module until a dedicated, tested move phase. Phase 2 adds only the modules and their workspace shells.
+- `module.txt` files are not used by Frappe v17, so none are created.
+- The module is named "Sales Credit Governance" (not "Sales Credit & Governance") because a module name with `&` cannot become a Python package.
+- Workspace visibility is public for now. Role-based visibility arrives with the Phase 3 role model, and permissions stay DocType- and record-level.
+- `tests.test_module_scaffolding` proves that the modules are discoverable after migrate, that every workspace link resolves to an existing DocType or Report, and that no DocType has moved.
+
 ## Target progress ledger (Stage 2 of the commission-target work)
 
 - Immutable ledgers: Commission Target Progress Event (KPI movements) and Commission Collection Allocation Event (collection allocation movements).
