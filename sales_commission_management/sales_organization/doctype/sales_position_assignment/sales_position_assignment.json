@@ -3,53 +3,51 @@
   "allow_rename": 0,
   "autoname": "naming_series:",
   "creation": "2026-12-16 00:00:00.000000",
-  "description": "Organization edge from a child seat to a parent seat. Reporting never implies quota or commission eligibility; each edge carries exactly one relationship type.",
   "doctype": "DocType",
   "editable_grid": 0,
   "engine": "InnoDB",
   "field_order": [
     "naming_series",
-    "parent_position",
-    "child_position",
-    "relationship_type",
+    "position",
+    "participant_type",
+    "participant",
     "valid_from",
     "valid_to"
   ],
   "fields": [
     {
-      "default": "SPR-.YYYY.-.####",
+      "default": "SPA-.YYYY.-.####",
       "fieldname": "naming_series",
       "fieldtype": "Select",
       "hidden": 1,
       "label": "Naming Series",
-      "options": "SPR-.YYYY.-.####",
+      "options": "SPA-.YYYY.-.####",
       "reqd": 0
     },
     {
-      "description": "The upper seat: the child reports to it and rolls up into it.",
-      "fieldname": "parent_position",
+      "fieldname": "position",
       "fieldtype": "Link",
       "in_list_view": 1,
-      "label": "Parent Position",
+      "label": "Sales Position",
       "options": "Sales Position",
       "reqd": 1,
       "search_index": 1
     },
     {
-      "fieldname": "child_position",
-      "fieldtype": "Link",
-      "in_list_view": 1,
-      "label": "Child Position",
-      "options": "Sales Position",
-      "reqd": 1,
-      "search_index": 1
-    },
-    {
-      "fieldname": "relationship_type",
+      "default": "Sales Person",
+      "fieldname": "participant_type",
       "fieldtype": "Select",
       "in_list_view": 1,
-      "label": "Relationship Type",
-      "options": "Reporting\nQuota Roll-up\nCommission Roll-up",
+      "label": "Participant Type",
+      "options": "Sales Person\nSales Partner",
+      "reqd": 1
+    },
+    {
+      "fieldname": "participant",
+      "fieldtype": "Dynamic Link",
+      "in_list_view": 1,
+      "label": "Participant",
+      "options": "participant_type",
       "reqd": 1
     },
     {
@@ -71,8 +69,8 @@
   "links": [],
   "modified": "2026-12-16 00:00:00.000000",
   "modified_by": "Administrator",
-  "module": "Sales Commission Management",
-  "name": "Sales Position Relationship",
+  "module": "Sales Organization",
+  "name": "Sales Position Assignment",
   "naming_rule": "By \"Naming Series\" field",
   "owner": "Administrator",
   "permissions": [
@@ -167,10 +165,10 @@
       "amend": 0
     }
   ],
-  "search_fields": "parent_position, child_position, relationship_type",
+  "search_fields": "position, participant",
   "sort_field": "valid_from",
   "sort_order": "DESC",
   "states": [],
-  "title_field": "child_position",
+  "title_field": "participant",
   "track_changes": 1
 }

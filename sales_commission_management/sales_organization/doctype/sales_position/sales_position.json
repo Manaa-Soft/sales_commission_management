@@ -1,76 +1,54 @@
 {
   "actions": [],
-  "allow_rename": 0,
-  "autoname": "naming_series:",
+  "allow_rename": 1,
+  "autoname": "field:position_name",
   "creation": "2026-12-16 00:00:00.000000",
   "doctype": "DocType",
   "editable_grid": 0,
   "engine": "InnoDB",
   "field_order": [
-    "naming_series",
-    "organization_unit",
-    "position",
-    "is_leader",
-    "valid_from",
-    "valid_to"
+    "position_name",
+    "company",
+    "enabled",
+    "description"
   ],
   "fields": [
     {
-      "default": "SOUM-.YYYY.-.####",
-      "fieldname": "naming_series",
-      "fieldtype": "Select",
-      "hidden": 1,
-      "label": "Naming Series",
-      "options": "SOUM-.YYYY.-.####",
-      "reqd": 0
+      "fieldname": "position_name",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Position Name",
+      "reqd": 1,
+      "unique": 1
     },
     {
-      "fieldname": "organization_unit",
+      "fieldname": "company",
       "fieldtype": "Link",
       "in_list_view": 1,
-      "label": "Sales Organization Unit",
-      "options": "Sales Organization Unit",
-      "reqd": 1,
-      "search_index": 1
+      "label": "Company",
+      "options": "Company",
+      "reqd": 1
     },
     {
-      "fieldname": "position",
-      "fieldtype": "Link",
-      "in_list_view": 1,
-      "label": "Sales Position",
-      "options": "Sales Position",
-      "reqd": 1,
-      "search_index": 1
-    },
-    {
-      "default": "0",
-      "fieldname": "is_leader",
+      "default": "1",
+      "fieldname": "enabled",
       "fieldtype": "Check",
       "in_list_view": 1,
-      "label": "Is Leader"
+      "label": "Enabled"
     },
     {
-      "fieldname": "valid_from",
-      "fieldtype": "Date",
-      "in_list_view": 1,
-      "label": "Valid From",
-      "reqd": 1,
-      "search_index": 1
-    },
-    {
-      "fieldname": "valid_to",
-      "fieldtype": "Date",
-      "label": "Valid To",
-      "search_index": 1
+      "fieldname": "description",
+      "fieldtype": "Small Text",
+      "label": "Description"
     }
   ],
   "index_web_pages_for_search": 1,
   "links": [],
   "modified": "2026-12-16 00:00:00.000000",
   "modified_by": "Administrator",
-  "module": "Sales Commission Management",
-  "name": "Sales Organization Unit Membership",
-  "naming_rule": "By \"Naming Series\" field",
+  "module": "Sales Organization",
+  "name": "Sales Position",
+  "naming_rule": "By fieldname",
   "owner": "Administrator",
   "permissions": [
     {
@@ -164,10 +142,10 @@
       "amend": 0
     }
   ],
-  "search_fields": "organization_unit, position",
-  "sort_field": "valid_from",
-  "sort_order": "DESC",
+  "search_fields": "company",
+  "sort_field": "position_name",
+  "sort_order": "ASC",
   "states": [],
-  "title_field": "position",
+  "title_field": "position_name",
   "track_changes": 1
 }

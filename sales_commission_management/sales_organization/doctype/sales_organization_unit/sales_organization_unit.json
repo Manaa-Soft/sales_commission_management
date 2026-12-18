@@ -1,77 +1,63 @@
 {
   "actions": [],
-  "allow_rename": 0,
-  "autoname": "naming_series:",
+  "allow_rename": 1,
+  "autoname": "field:unit_name",
   "creation": "2026-12-16 00:00:00.000000",
   "doctype": "DocType",
   "editable_grid": 0,
   "engine": "InnoDB",
   "field_order": [
-    "naming_series",
-    "position",
-    "participant_type",
-    "participant",
-    "valid_from",
-    "valid_to"
+    "unit_name",
+    "company",
+    "unit_type",
+    "enabled",
+    "description"
   ],
   "fields": [
     {
-      "default": "SPA-.YYYY.-.####",
-      "fieldname": "naming_series",
-      "fieldtype": "Select",
-      "hidden": 1,
-      "label": "Naming Series",
-      "options": "SPA-.YYYY.-.####",
-      "reqd": 0
+      "fieldname": "unit_name",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Unit Name",
+      "reqd": 1,
+      "unique": 1
     },
     {
-      "fieldname": "position",
+      "fieldname": "company",
       "fieldtype": "Link",
       "in_list_view": 1,
-      "label": "Sales Position",
-      "options": "Sales Position",
-      "reqd": 1,
-      "search_index": 1
+      "label": "Company",
+      "options": "Company",
+      "reqd": 1
     },
     {
-      "default": "Sales Person",
-      "fieldname": "participant_type",
+      "default": "Team",
+      "fieldname": "unit_type",
       "fieldtype": "Select",
       "in_list_view": 1,
-      "label": "Participant Type",
-      "options": "Sales Person\nSales Partner",
-      "reqd": 1
+      "label": "Unit Type",
+      "options": "Team\nRegion\nDivision\nOther"
     },
     {
-      "fieldname": "participant",
-      "fieldtype": "Dynamic Link",
+      "default": "1",
+      "fieldname": "enabled",
+      "fieldtype": "Check",
       "in_list_view": 1,
-      "label": "Participant",
-      "options": "participant_type",
-      "reqd": 1
+      "label": "Enabled"
     },
     {
-      "fieldname": "valid_from",
-      "fieldtype": "Date",
-      "in_list_view": 1,
-      "label": "Valid From",
-      "reqd": 1,
-      "search_index": 1
-    },
-    {
-      "fieldname": "valid_to",
-      "fieldtype": "Date",
-      "label": "Valid To",
-      "search_index": 1
+      "fieldname": "description",
+      "fieldtype": "Small Text",
+      "label": "Description"
     }
   ],
   "index_web_pages_for_search": 1,
   "links": [],
   "modified": "2026-12-16 00:00:00.000000",
   "modified_by": "Administrator",
-  "module": "Sales Commission Management",
-  "name": "Sales Position Assignment",
-  "naming_rule": "By \"Naming Series\" field",
+  "module": "Sales Organization",
+  "name": "Sales Organization Unit",
+  "naming_rule": "By fieldname",
   "owner": "Administrator",
   "permissions": [
     {
@@ -165,10 +151,10 @@
       "amend": 0
     }
   ],
-  "search_fields": "position, participant",
-  "sort_field": "valid_from",
-  "sort_order": "DESC",
+  "search_fields": "company, unit_type",
+  "sort_field": "unit_name",
+  "sort_order": "ASC",
   "states": [],
-  "title_field": "participant",
+  "title_field": "unit_name",
   "track_changes": 1
 }
