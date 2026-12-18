@@ -83,14 +83,27 @@ class TestModuleScaffolding(unittest.TestCase):
             )
         )
         self.assertEqual(moved, approved_organization)
-        for module in ("Sales Performance", "Sales Credit Governance"):
-            self.assertEqual(
-                frappe.get_all(
-                    "DocType", filters={"module": module, "custom": 0}, pluck="name"
-                ),
-                [],
-                module,
+        approved_performance = {
+            "Performance Plan",
+            "Performance Plan Version",
+            "Performance Target",
+        }
+        performance = set(
+            frappe.get_all(
+                "DocType",
+                filters={"module": "Sales Performance", "custom": 0},
+                pluck="name",
             )
+        )
+        self.assertEqual(performance, approved_performance)
+        self.assertEqual(
+            frappe.get_all(
+                "DocType",
+                filters={"module": "Sales Credit Governance", "custom": 0},
+                pluck="name",
+            ),
+            [],
+        )
 
     def test_workspaces_are_standard(self):
         for name in NEW_WORKSPACES:
