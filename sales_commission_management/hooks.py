@@ -111,6 +111,16 @@ scheduler_events = {
     ]
 }
 
+# Record-level access rules. DocType permissions stay the first gate; these
+# narrow them for users who hold only seller roles.
+has_permission = {
+    "Commission Entry": "sales_commission_management.sales_commission_management.permissions.commission_entry_has_permission",
+}
+
+permission_query_conditions = {
+    "Commission Entry": "sales_commission_management.sales_commission_management.permissions.commission_entry_query_conditions",
+}
+
 doctype_list_js = {
     "Commission Entry": "public/js/commission_entry_list.js",
     "Commission Settlement": "public/js/commission_settlement_list.js",
