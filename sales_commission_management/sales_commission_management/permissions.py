@@ -9,8 +9,11 @@ Owner, recipient and viewer are different concepts:
   the recipient or because their role grants portfolio access.
 
 A user holding only ``Sales Person`` or ``Sales Performance User`` roles reads
-only entries addressed to their own linked Sales Person. Every other permitted
-role keeps the DocType-level access it already has.
+their own recipient entries plus the entries of the team they oversee. Team
+visibility follows the effective-dated **Reporting** line (never Commission
+Roll-up, which grants compensation), is **company-scoped** to the seat that
+grants the oversight, and unit membership grants view of the members only to
+the unit leader. Every other permitted role keeps its DocType-level access.
 """
 
 import frappe
@@ -32,9 +35,13 @@ PORTFOLIO_ROLES = (
     "Sales Manager",
 )
 
+# Visibility follows the HR reporting line (who a manager oversees), never the
+# compensation roll-up (who earns override credit).
+VISIBILITY_RELATIONSHIP_TYPE = "Reporting"
+
 
 def has_restricted_role(user=None):
-    """Whether the user must be limited to their own Sales Person records."""
+    """Whether the user must be limited to their own Sales Person scope."""
     user = user or frappe.session.user
     roles = set(frappe.get_roles(user))
     if roles & set(PORTFOLIO_ROLES):
@@ -52,11 +59,6 @@ def get_user_sales_person(user=None):
     if not employee:
         return None
     return frappe.db.get_value("Sales Person", {"employee": employee}, "name")
-
-
-# Visibility follows the HR reporting line (who a manager oversees), never the
-# compensation roll-up (who earns override credit).
-VISIBILITY_RELATIONSHIP_TYPE = "Reporting"
 
 
 def _descendant_positions(position, on_date):
@@ -83,13 +85,14 @@ def _descendant_positions(position, on_date):
     return seen
 
 
-def get_visible_sales_persons(user=None, on_date=None):
-    """Sales Persons whose Commission Entries the user may read.
+def get_visible_scope(user=None, on_date=None):
+    """Return ``{"own": Sales Person or None, "team": {(company, Sales Person)}}``.
 
-    The user's own recipient, plus holders of descendant seats over the
-    Reporting line, plus holders of seats in the units those seats belong to,
-    all as of ``on_date``. Effective-dated: a relationship that ended grants
-    nothing today, and no hierarchy grants access to a Sales Person outside it.
+    The user always reads their own recipient entries, whatever the company.
+    A team entry is visible only in the company of the seat that grants the
+    oversight: the same Sales Person in another company is not disclosed.
+    Unit members are visible only to the unit's leader, so ordinary membership
+    never exposes peers' commission records.
     """
     from sales_commission_management.sales_commission_management import organization
 
@@ -97,11 +100,14 @@ def get_visible_sales_persons(user=None, on_date=None):
     on_date = on_date or nowdate()
     own = get_user_sales_person(user)
     if not own:
-        return set()
-    visible = {own}
+        return {"own": None, "team": set()}
+    team = set()
     for position in organization.get_active_positions(own, on_date) or []:
+        company = frappe.db.get_value("Sales Position", position, "company")
         seats = _descendant_positions(position, on_date)
         for unit in organization.get_position_units(position, on_date) or []:
+            if organization.get_unit_leader(unit, on_date) != position:
+                continue
             for member in organization.get_unit_members(unit, on_date) or []:
                 member_position = (
                     member.get("position") if hasattr(member, "get") else None
@@ -111,28 +117,51 @@ def get_visible_sales_persons(user=None, on_date=None):
         for seat in seats:
             holder = organization.get_position_holder(seat, on_date)
             if holder and holder[0] == "Sales Person" and holder[1]:
-                visible.add(holder[1])
-    return visible
+                team.add((company, holder[1]))
+    return {"own": own, "team": team}
 
 
 def commission_entry_has_permission(doc, ptype="read", user=None):
     """Document-level check for one Commission Entry."""
     if not has_restricted_role(user):
         return True
-    visible = get_visible_sales_persons(user)
-    if not visible:
+    scope = get_visible_scope(user)
+    if not scope.get("own"):
         return False
-    return (doc.get("sales_person") or "") in visible
+    sales_person = doc.get("sales_person") or ""
+    if sales_person == scope["own"]:
+        return True
+    return (doc.get("company"), sales_person) in (scope.get("team") or set())
+
+
+def _scope_sql(scope):
+    parts = []
+    if scope.get("own"):
+        parts.append(
+            "`tabCommission Entry`.`sales_person` = {0}".format(
+                frappe.db.escape(scope["own"])
+            )
+        )
+    by_company = {}
+    for company, sales_person in scope.get("team") or set():
+        by_company.setdefault(company, set()).add(sales_person)
+    for company in sorted(by_company):
+        names = ", ".join(
+            frappe.db.escape(name) for name in sorted(by_company[company])
+        )
+        parts.append(
+            "(`tabCommission Entry`.`company` = {0} and "
+            "`tabCommission Entry`.`sales_person` in ({1}))".format(
+                frappe.db.escape(company), names
+            )
+        )
+    if not parts:
+        return "1=0"
+    return "(" + " or ".join(parts) + ")"
 
 
 def commission_entry_query_conditions(user=None):
     """List/report SQL condition; empty means no restriction."""
     if not has_restricted_role(user):
         return ""
-    visible = get_visible_sales_persons(user)
-    if not visible:
-        # No linked Sales Person: deny rather than widen.
-        return "1=0"
-    return "`tabCommission Entry`.`sales_person` in ({0})".format(
-        ", ".join(frappe.db.escape(name) for name in sorted(visible))
-    )
+    return _scope_sql(get_visible_scope(user))

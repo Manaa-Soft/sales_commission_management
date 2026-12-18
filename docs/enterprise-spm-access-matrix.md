@@ -19,7 +19,7 @@ Phase 3 planning reference. It maps each record or function to who may see or ac
 | Record / function | Salesperson | Sales Manager | Commission Manager | Accounts User/Manager | System Manager | Enforced today by |
 |---|---|---|---|---|---|---|
 | Own performance results | Read | Read | Read if permitted | Normally no | Read | DocType permissions (planned: record rule on owner) |
-| Team performance | No | Assigned hierarchy only | Read if permitted | No | Read | **Gap**: needs a hierarchy-aware query condition |
+| Team performance | No | Assigned hierarchy only | Read if permitted | No | Read | Enforced: effective-dated Reporting line, company-scoped. Unit members are visible only to the unit leader |
 | Performance target setup | No | Propose | No unless assigned | No | Manage | DocType permissions |
 | Commission plans and rules | No | No | Manage | Read as approved | Manage | DocType permissions |
 | Commission Entry | Own summary only | Approved visibility | Manage | Read/reconcile | Manage | DocType permissions. **Gap**: a Sales Person can read another's entry by name |
@@ -34,9 +34,14 @@ Phase 3 planning reference. It maps each record or function to who may see or ac
 ## Enforcement rules
 
 1. Client-side fields are never authorization evidence. Every check runs on the server.
-2. Manager visibility follows approved effective-dated relationships, not client filters.
-3. Cross-company isolation is tested, not assumed.
+2. Manager visibility follows approved effective-dated relationships, not client filters. It follows the **Reporting** line (oversight), never Commission Roll-up (compensation), is **company-scoped** to the seat that grants it, and unit membership grants peer visibility only to the **unit leader** (least privilege).
+3. Cross-company isolation is tested, not assumed. The same Sales Person in another company is not disclosed.
 4. Guessing a document name must not grant access.
+
+## Recorded policy notes
+
+- **Unit membership**: ordinary members do not see each other's commission records. Only the unit leader's seat expands to unit members. This is a least-privilege decision and can be revisited only by an approved policy change.
+- **Accounts User API**: `api.py` uses `is_commission_privileged()`, which excludes Accounts User, while the Commission Entry DocType grants Accounts User portfolio read. The summary APIs are therefore narrower than document access. This is recorded, tested, and not changed here (the shared helper governs other operations too).
 
 ## Required tests (Phase 3)
 
@@ -47,4 +52,7 @@ Phase 3 planning reference. It maps each record or function to who may see or ac
 
 ## Open work
 
-The **Gap** rows above are the record-level rules that Phase 3 still has to implement (`has_permission` or `permission_query_conditions`), together with their permission tests. They change record access, so each needs its own approved slice.
+- Performance results owner rule (own/team read on the achievement records).
+- Organization company scoping in list queries (beyond the frozen attribution path).
+- API policy for Accounts User (see Recorded policy notes).
+- Every **Gap** row above is a record-level rule that still has to be implemented (`has_permission` or `permission_query_conditions`), together with its permission tests. They change record access, so each needs its own approved slice.
