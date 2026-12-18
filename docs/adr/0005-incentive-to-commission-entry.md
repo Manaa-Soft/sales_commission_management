@@ -19,6 +19,19 @@ The existing commission engine already calculates commission and creates `Commis
 6. **Share mode is cost-neutral.** It may not increase total commission cost. Additive mode is an explicitly approved additional cost.
 7. **Returns, cancellations and recoveries map back** to the original Commission Entry and policy version. Existing submitted entries are never edited to migrate calculation methods.
 
+## Compensation semantics (proposed, needs business approval)
+
+| Question | Proposed rule |
+|---|---|
+| Who earns an incentive? | The beneficiary frozen on the Commission Entry payload: a Sales Person, a Sales Partner, or a Position for a manager override. Resolved from frozen evidence, never from live assignment. |
+| What event makes it earned? | The frozen earning event of the owning version: On Invoice Submit, On Payment or On Delivery. The Commission Entry records earned commission when that event posts. |
+| How is it calculated? | `incentive_engine`: direct = credited basis x commission_rate_pct x accelerator factor. Override = basis x management_override_pct (Additive or Share). |
+| When does it become payable? | Unchanged Commission Entry lifecycle: collection eligibility, accrual, settlement. The incentive adapter sets earned amounts only. |
+| How do adjustments and reversals affect it? | Returns, cancellations and recoveries append linked reversal entries that reference the original entry and the frozen policy version. Signed inverses, never edits. |
+| Who owns the entitlement? | Exactly one engine per frozen version, by the mechanism below. |
+
+**Unique entitlement ownership (mechanism).** The frozen Commission Plan Version (or a successor Incentive Plan Version) carries `incentive_execution_owner` with exactly one value: `Legacy Commission Engine` or `Incentive Engine`. Validation rejects a missing or duplicate owner, generation asserts that the owner matches the executing code path, and changing the owner of a version that already produced Commission Entries is rejected. Every existing version defaults to `Legacy Commission Engine`.
+
 ## Alternatives Considered
 
 ### Alternative 1: Replace the existing commission engine with the incentive engine
@@ -81,3 +94,8 @@ The existing commission engine already calculates commission and creates `Commis
 - Whether manager overrides are an additional cost (Additive) or a redistribution (Share) for the first pilot.
 - Caps and approval authority for overrides.
 - The dual-run acceptance threshold and who signs off.
+- Whether a manager override's eligible subordinate set is approved per manager or derived from the frozen organization evidence.
+
+## Revision note
+
+Revision 2026-12-18: the compensation semantics table and the `incentive_execution_owner` mechanism are added.

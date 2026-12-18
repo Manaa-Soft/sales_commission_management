@@ -25,6 +25,8 @@ Adopt the plan's domain ownership table as the boundary contract:
 | Settlement and disbursement | Settlement and payout records plus ERPNext accounting or payroll documents | Target achievement |
 | Organization history | Effective-dated organization records plus the frozen transaction snapshot | Today's organization configuration |
 
+**Target progress ledger ownership (resolved).** The ledger is measurement evidence, so the Performance domain owns its schema, its event contract and its semantics. Source adapters (invoice submit/cancel, payment allocation, unreconciliation) write to it through the target-progress service, and the Commission module keeps the ERPNext hooks that invoke those adapters. The legacy `Commission Target` reads the same ledger through an adapter until it is migrated. There is exactly one progress ledger: a second one is only allowed by an ADR that proves the existing schema cannot represent the new domain, and never for the same progress movement.
+
 Dependency direction is one-way: Organization feeds classification and attribution. Attribution and classification feed measurement. Measurement feeds the incentive calculation. The incentive calculation may create Commission Entry records through one controlled adapter (ADR-0005). Settlement and payout consume Commission Entry. No domain reads another's live tables when that domain exposes a service.
 
 ## Alternatives Considered
@@ -77,5 +79,9 @@ Dependency direction is one-way: Organization feeds classification and attributi
 
 ## Open questions
 
-- Whether the target progress ledger belongs to the Performance domain or remains Commission-owned (it serves both). Marked for ADR-0006.
 - Whether the organization model is reference data for all modules (current assumption) or owned by a business unit with its own company scoping rules.
+- Whether the legacy `Commission Target` adapter is retired once every target is a Performance Target, or stays for historical reporting.
+
+## Revision note
+
+Revision 2026-12-18: target progress ledger ownership is decided (Performance owns the ledger; Commission keeps the source hooks and reads it through an adapter).

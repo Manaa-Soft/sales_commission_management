@@ -14,8 +14,8 @@
 1. **`Commission Period` stays the financial period.** It governs Commission Entry, settlement and payout.
 2. **Add `Performance Period` only if the business needs a lifecycle with independent dates, owners or approval.** The test is concrete: if performance review can open, close or reopen on dates that differ from the commission period, or is approved by a different role, it needs its own record. Otherwise reuse the date window without a new DocType.
 3. **Close is fail-closed with explicit prerequisites.** A period close requires: supported source documents reconciled; credit ledger reconciled against regenerated expected events; target progress events reconciled; reversals and returns fully linked; payment allocation and unreconciliation reconciled; performance achievements rebuilt to the cutoff; no unresolved incomplete measurement unless the approved close policy allows it; incentive and commission entries reconciled where applicable; currency, UOM and FX evidence complete.
-4. **Close evidence is persisted** with event counts, control totals, discrepancy lists, input hashes, code and policy versions, user and timestamp. The hash proves integrity of the payload, not source authenticity, and the documentation says so.
-5. **Reopen is explicit and audited.** It needs an authorized role, a reason, user and timestamp evidence, and it starts a new reconciliation and close cycle. A closed period is never silently modified.
+4. **Close evidence is persisted and immutable.** Each close writes an immutable evidence record with a close-cycle id, event counts, control totals, discrepancy lists, input hashes, code and policy versions, user and timestamp. Evidence is never overwritten or deleted. The hash proves integrity of the payload, not source authenticity, and the documentation says so.
+5. **Reopen is explicit and audited.** It needs an authorized role, a reason, user and timestamp evidence, and it starts a **new close cycle** that references the previous evidence. A closed period is never silently modified.
 6. **Replay and rebuild are controlled server operations.** Dry-run first, explicit approval for writes, bounded batches, checkpoints and deterministic ordering.
 
 ## Alternatives Considered
@@ -73,3 +73,8 @@
 - Which incomplete measurements the approved close policy may tolerate.
 - Who signs off a close (performance, commission, accounting) and in which order.
 - Retention period and export format for auditor evidence.
+- Where immutable close evidence is stored (a DocType with no write permission after submit, or an append-only file with a recorded hash).
+
+## Revision note
+
+Revision 2026-12-18: close evidence is explicitly immutable and tied to a close cycle; a reopen starts a new cycle. Target-ledger ownership is decided in ADR-0002.

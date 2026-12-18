@@ -21,6 +21,20 @@ The app already freezes Commission Plan Versions, v7 attribution snapshots, targ
 7. **Identity is canonical across storage.** Values are normalized before hashing, and a value that a database round-trip changes (for example `null` to `0.0` on a Float column) keeps the same identity while a genuinely different value does not.
 8. **Versions are immutable after use.** A correction is a new version, superseding the old one by reference.
 
+## Rollback procedure (concrete)
+
+1. **Preferred rollback**: disable generation in Commission Settings. The reversal handler stays active, so cancellations keep correcting the ledger.
+2. **Code rollback while the ledger holds events is prohibited by default.** When it is unavoidable:
+   1. Export the ledger and the list of cancelled source documents with active credit. Record the export hash in the change ticket and keep the export with the release record.
+   2. After re-upgrading, run the reconciliation: every cancelled source with net credit must be reversed, and every event must reconcile against regenerated expected events.
+   3. Only then re-enable generation.
+3. Cancellations that happened while the old version ran are reconciled by the same procedure before the ledger is trusted again.
+4. The role that approved the rollout approves the rollback.
+
+## Frozen organization evidence
+
+Organization facts are frozen in the transaction snapshot: the commercial region, the seller seats, and - from the snapshot schema version defined in Phase 4 - the participant-to-position-assignment mapping with its resolver/policy version. Historical processing never re-resolves assignments, alignments or relationships from today's organization. Missing historical evidence stays explicitly unknown rather than inferred.
+
 ## Alternatives Considered
 
 ### Alternative 1: Live configuration for all processing
@@ -79,5 +93,9 @@ The app already freezes Commission Plan Versions, v7 attribution snapshots, targ
 ## Open questions
 
 - The version scope: per plan, per company or global for roll-up and override policies.
-- The exact rollback procedure and who authorizes it.
 - Whether a `Sales Credit Rule Version` becomes its own DocType or stays as fields on the frozen plan version.
+- The exact role that authorizes a rollback (the rollout approver is the default).
+
+## Revision note
+
+Revision 2026-12-18: the rollback procedure is concrete, and frozen organization evidence is defined (including the Phase 4 position mapping).

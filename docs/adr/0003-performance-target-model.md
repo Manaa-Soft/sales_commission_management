@@ -28,6 +28,18 @@ Rules:
 
 `Commission Target` stays readable through an adapter. It is not renamed or deleted in the first migration.
 
+**Attainment ownership.** Attainment is a calculated result, never configuration: no plan, target or contributor field stores it. The `Performance Achievement` projection stores the rounded display value and the unrounded source ratio, and status or accelerator decisions use the unrounded value. Configuration stores only the inputs (target value, credit factor, allocation policy).
+
+**Legacy measurement compatibility.** A legacy `Commission Target` and a new `Performance Target` never measure the same target twice:
+
+| Target | Measurement |
+|---|---|
+| Legacy Commission Target (not migrated) | The existing target progress / Commission Entry aggregation through the existing path |
+| Legacy Commission Target (migrated) | Read-only history through the adapter. It generates no new progress events |
+| Performance Target | Frozen fact or credit adapters only |
+
+A target being migrated has exactly one active measurement path at a time, recorded by a migration id. A target with both legacy and new progress events fails reconciliation and blocks the migration.
+
 ## Alternatives Considered
 
 ### Alternative 1: Extend `Commission Target` in place
@@ -84,3 +96,8 @@ Rules:
 - Whether legacy targets are adapted or copied once (prefer adapter until correctness and volume are known).
 - Whether `Performance Period` is distinct from `Commission Period` (ADR-0006).
 - The exact quota distribution completion policy (plan decision D) and its approval workflow.
+- The migration id format and who approves a target's migration.
+
+## Revision note
+
+Revision 2026-12-18: attainment ownership is stated explicitly, and the legacy/new measurement compatibility matrix is added.
