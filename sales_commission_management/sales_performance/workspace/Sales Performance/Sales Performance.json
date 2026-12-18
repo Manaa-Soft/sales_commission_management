@@ -23,7 +23,7 @@
   {"hidden": 0, "is_query_report": 1, "label": "Commission Target Performance", "link_count": 0, "link_to": "Commission Target Performance", "link_type": "Report", "onboard": 0, "type": "Link"},
   {"hidden": 0, "is_query_report": 1, "label": "Slab Achievement", "link_count": 0, "link_to": "Slab Achievement", "link_type": "Report", "onboard": 0, "type": "Link"}
  ],
- "modified": "2026-12-20 00:00:00.000000",
+ "modified": "2026-12-21 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Performance",
  "name": "Sales Performance",
@@ -33,7 +33,20 @@
  "public": 1,
  "quick_lists": [],
  "restrict_to_domain": "",
- "roles": [],
+ "roles": [
+  {
+   "role": "Sales Performance User"
+  },
+  {
+   "role": "Sales Performance Manager"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
  "sequence_id": 2.0,
  "shortcuts": [],
  "standard": 1,

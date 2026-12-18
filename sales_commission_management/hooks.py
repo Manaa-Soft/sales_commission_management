@@ -117,6 +117,25 @@ doctype_list_js = {
     "Commission Target Achievement": "public/js/commission_target_achievement_list.js",
 }
 
+# Roles shipped with the app (Phase 3). The filter keeps bench
+# export-fixtures from writing every role of a site into the app.
+fixtures = [
+    {
+        "dt": "Role",
+        "filters": [
+            [
+                "name",
+                "in",
+                [
+                    "Sales Performance User",
+                    "Sales Performance Manager",
+                    "Sales Organization Manager",
+                ],
+            ]
+        ],
+    }
+]
+
 after_migrate = [
     "sales_commission_management.patches.migrate_commission_settings_legacy_data.ensure",
     "sales_commission_management.patches.ensure_commission_settlement_link_fields.execute",

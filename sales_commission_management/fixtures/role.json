@@ -1,0 +1,20 @@
+[
+ {
+  "desk_access": 1,
+  "doctype": "Role",
+  "name": "Sales Performance User",
+  "role_name": "Sales Performance User"
+ },
+ {
+  "desk_access": 1,
+  "doctype": "Role",
+  "name": "Sales Performance Manager",
+  "role_name": "Sales Performance Manager"
+ },
+ {
+  "desk_access": 1,
+  "doctype": "Role",
+  "name": "Sales Organization Manager",
+  "role_name": "Sales Organization Manager"
+ }
+]

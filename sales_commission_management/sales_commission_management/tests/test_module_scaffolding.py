@@ -113,3 +113,18 @@ class TestModuleScaffolding(unittest.TestCase):
         self.assertEqual(links, sorted(MODULE_PACKAGES))
         for name in links:
             self.assertTrue(frappe.db.exists("Sidebar", name), name)
+
+    def test_module_roles_exist(self):
+        for role in (
+            "Sales Performance User",
+            "Sales Performance Manager",
+            "Sales Organization Manager",
+        ):
+            self.assertTrue(frappe.db.exists("Role", role), role)
+
+    def test_new_workspaces_are_role_restricted(self):
+        # Visibility is navigation, not security, but the workspaces must not
+        # be public once the module role model exists.
+        for name in NEW_WORKSPACES:
+            workspace = frappe.get_doc("Workspace", name)
+            self.assertTrue(workspace.roles, name)

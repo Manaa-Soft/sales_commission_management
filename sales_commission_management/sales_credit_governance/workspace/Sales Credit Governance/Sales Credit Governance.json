@@ -17,7 +17,7 @@
   {"hidden": 0, "is_query_report": 0, "label": "Credit Ledger", "link_count": 1, "onboard": 0, "type": "Card Break"},
   {"hidden": 0, "is_query_report": 0, "label": "Sales Credit Event", "link_count": 0, "link_to": "Sales Credit Event", "link_type": "DocType", "onboard": 0, "type": "Link"}
  ],
- "modified": "2026-12-20 00:00:00.000000",
+ "modified": "2026-12-21 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Credit Governance",
  "name": "Sales Credit Governance",
@@ -27,7 +27,17 @@
  "public": 1,
  "quick_lists": [],
  "restrict_to_domain": "",
- "roles": [],
+ "roles": [
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
  "sequence_id": 4.0,
  "shortcuts": [],
  "standard": 1,
