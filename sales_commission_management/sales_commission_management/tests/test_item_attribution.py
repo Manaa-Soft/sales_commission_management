@@ -576,13 +576,21 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
                 ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
 
     def test_missing_or_invalid_schema_version_is_rejected(self):
-        for bad in (None, "", "abc"):
+        for bad in (None, "", "abc", 6.5, 7.5, True, False):
             snap = {"items": {}}
             if bad is not None:
                 snap["schema_version"] = bad
             with patch.object(ia.frappe.db, "get_value", return_value=json.dumps(snap)):
                 with self.assertRaises(frappe.ValidationError):
                     ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
+
+    def test_fractional_or_boolean_schema_rejected_by_validator(self):
+        # int() would truncate 7.5 to 7 and bool is an int subclass: both are
+        # rejected by the shared strict parser.
+        for bad in (6.5, 7.5, True, False):
+            snap = {"schema_version": bad, "items": {}}
+            with self.assertRaises(frappe.ValidationError):
+                ia.validate_item_attribution_snapshot(snap)
 
     def test_v8_row_requires_dimensions(self):
         versions, configs = self._plans()
