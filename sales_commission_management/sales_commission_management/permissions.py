@@ -15,19 +15,30 @@ role keeps the DocType-level access it already has.
 
 import frappe
 
-from sales_commission_management.sales_commission_management.utils import (
-    is_commission_privileged,
-)
-
 RESTRICTED_ROLES = ("Sales Person", "Sales Performance User")
+
+# Roles that already hold portfolio-level Commission Entry read access through
+# the DocType permissions. This policy is local to the Commission Entry
+# permission layer on purpose: the shared is_commission_privileged() helper
+# also governs other commission operations and must not be widened without
+# auditing its callers. Accounts User is included because its DocType
+# permission grants portfolio read.
+PORTFOLIO_ROLES = (
+    "System Manager",
+    "Commission Manager",
+    "Accounts Manager",
+    "Accounts User",
+    "Sales Manager",
+)
 
 
 def has_restricted_role(user=None):
     """Whether the user must be limited to their own Sales Person records."""
     user = user or frappe.session.user
-    if is_commission_privileged(user):
+    roles = set(frappe.get_roles(user))
+    if roles & set(PORTFOLIO_ROLES):
         return False
-    return bool(set(frappe.get_roles(user)) & set(RESTRICTED_ROLES))
+    return bool(roles & set(RESTRICTED_ROLES))
 
 
 def get_user_sales_person(user=None):

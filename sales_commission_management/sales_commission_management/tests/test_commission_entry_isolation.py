@@ -1,9 +1,13 @@
 """Phase 3: Commission Entry record isolation.
 
-Owner, recipient and authorized viewer are different concepts. A user holding
-only seller roles reads only entries addressed to their own Sales Person;
-privileged roles keep portfolio access. The rules are enforced on the server by
-the has_permission and permission_query_conditions hooks.
+Owner, recipient and authorized viewer are different concepts. A user whose
+only Commission Entry roles are seller roles reads only entries addressed to
+their own Sales Person; portfolio roles keep their existing access. The rules
+are enforced on the server by the has_permission and permission_query_conditions
+hooks.
+
+The database tests create a real User -> Employee.user_id -> Sales Person.employee
+chain and never mock the resolver.
 """
 
 import unittest
@@ -51,15 +55,30 @@ class TestCommissionEntryPermissionRules(unittest.TestCase):
             )
             self.assertEqual(perm.commission_entry_query_conditions(), "1=0")
 
-    def test_privileged_role_is_not_restricted(self):
-        with patch.object(perm.frappe, "get_roles", return_value=["Commission Manager", "Sales Person"]), \
-             patch.object(perm, "is_commission_privileged", return_value=True):
+    def test_seller_role_is_restricted(self):
+        with patch.object(perm.frappe, "get_roles", return_value=["Sales Person"]):
+            self.assertTrue(perm.has_restricted_role("user@example.com"))
+
+    def test_performance_user_is_restricted(self):
+        with patch.object(
+            perm.frappe, "get_roles", return_value=["Sales Performance User"]
+        ):
+            self.assertTrue(perm.has_restricted_role("user@example.com"))
+
+    def test_commission_manager_keeps_portfolio_access(self):
+        with patch.object(
+            perm.frappe, "get_roles", return_value=["Commission Manager", "Sales Person"]
+        ):
             self.assertFalse(perm.has_restricted_role("user@example.com"))
 
-    def test_seller_role_is_restricted(self):
-        with patch.object(perm.frappe, "get_roles", return_value=["Sales Person"]), \
-             patch.object(perm, "is_commission_privileged", return_value=False):
-            self.assertTrue(perm.has_restricted_role("user@example.com"))
+    def test_accounts_user_keeps_portfolio_access(self):
+        # Accounts User has DocType read permission, so a seller who also holds
+        # it keeps portfolio access. The shared privileged-role helper is not
+        # widened for this.
+        with patch.object(
+            perm.frappe, "get_roles", return_value=["Sales Person", "Accounts User"]
+        ):
+            self.assertFalse(perm.has_restricted_role("user@example.com"))
 
     def test_query_condition_scopes_to_sales_person(self):
         with patch.object(perm, "has_restricted_role", return_value=True), \
@@ -81,15 +100,77 @@ class TestCommissionEntryIsolationInDatabase(_BaseTestCase):
     def setUp(self):
         super().setUp()
         self.company = frappe.get_all("Company", pluck="name", limit=1)[0]
-        self.sales_person_a = self._ensure_sales_person("Isolation A")
-        self.sales_person_b = self._ensure_sales_person("Isolation B")
-        self.user = self._ensure_user()
+        self.seller = self._ensure_user(
+            "isolation-test@example.com", ["Sales Person", "Desk User"]
+        )
+        self.unlinked = self._ensure_user(
+            "isolation-unlinked@example.com", ["Sales Person", "Desk User"]
+        )
+        self.accounts_seller = self._ensure_user(
+            "isolation-accounts@example.com",
+            ["Sales Person", "Accounts User", "Desk User"],
+        )
+        self.performance_user = self._ensure_user(
+            "isolation-perf@example.com", ["Sales Performance User", "Desk User"]
+        )
+        self.manager = self._ensure_user(
+            "isolation-manager@example.com", ["Commission Manager", "Desk User"]
+        )
+        self.sales_person_a = self._ensure_sales_person(
+            "Isolation A", employee=self._ensure_employee(self.seller)
+        )
+        self.sales_person_b = self._ensure_sales_person(
+            "Isolation B", employee=self._ensure_employee(self.performance_user)
+        )
         self.entry_a = self._make_entry(self.sales_person_a, "a")
         self.entry_b = self._make_entry(self.sales_person_b, "b")
 
-    def _ensure_sales_person(self, name):
+    def _ensure_user(self, email, roles):
+        if not frappe.db.exists("User", email):
+            frappe.get_doc(
+                {
+                    "doctype": "User",
+                    "email": email,
+                    "first_name": "Isolation",
+                    "send_welcome_email": 0,
+                    "roles": [{"role": role} for role in roles],
+                }
+            ).insert(ignore_permissions=True)
+        return email
+
+    def _ensure_employee(self, user):
+        existing = frappe.db.get_value("Employee", {"user_id": user}, "name")
+        if existing:
+            return existing
+        gender = frappe.get_all("Gender", pluck="name", limit=1)
+        if not gender:
+            gender = [
+                frappe.get_doc({"doctype": "Gender", "gender": "Other"})
+                .insert(ignore_permissions=True)
+                .name
+            ]
+        return (
+            frappe.get_doc(
+                {
+                    "doctype": "Employee",
+                    "first_name": "Isolation",
+                    "company": self.company,
+                    "status": "Active",
+                    "gender": gender[0],
+                    "date_of_birth": "1990-01-01",
+                    "date_of_joining": "2020-01-01",
+                    "user_id": user,
+                }
+            )
+            .insert(ignore_permissions=True)
+            .name
+        )
+
+    def _ensure_sales_person(self, name, employee=None):
         existing = frappe.db.get_value("Sales Person", {"sales_person_name": name})
         if existing:
+            if employee:
+                frappe.db.set_value("Sales Person", existing, "employee", employee)
             return existing
         parent = frappe.get_all("Sales Person", filters={"is_group": 1}, pluck="name", limit=1)
         if not parent:
@@ -110,25 +191,12 @@ class TestCommissionEntryIsolationInDatabase(_BaseTestCase):
                     "doctype": "Sales Person",
                     "sales_person_name": name,
                     "parent_sales_person": parent[0],
+                    "employee": employee,
                 }
             )
             .insert(ignore_permissions=True)
             .name
         )
-
-    def _ensure_user(self, email="isolation-test@example.com", roles=None):
-        roles = roles or ["Sales Person", "Desk User"]
-        if not frappe.db.exists("User", email):
-            frappe.get_doc(
-                {
-                    "doctype": "User",
-                    "email": email,
-                    "first_name": "Isolation",
-                    "send_welcome_email": 0,
-                    "roles": [{"role": role} for role in roles],
-                }
-            ).insert(ignore_permissions=True)
-        return email
 
     def _make_entry(self, sales_person, tag):
         entry = frappe.get_doc(
@@ -149,79 +217,79 @@ class TestCommissionEntryIsolationInDatabase(_BaseTestCase):
         entry.insert()
         return entry
 
-    def _as_user(self, callback):
-        frappe.set_user(self.user)
+    def _as_user(self, user, callback):
+        frappe.set_user(user)
         try:
             return callback()
         finally:
             frappe.set_user("Administrator")
 
-    def test_direct_document_access_is_isolated(self):
-        with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value=self.sales_person_a):
-            self.assertTrue(
-                self._as_user(
-                    lambda: frappe.has_permission(
-                        "Commission Entry", "read", doc=self.entry_a
-                    )
-                )
-            )
-            self.assertFalse(
-                self._as_user(
-                    lambda: frappe.has_permission(
-                        "Commission Entry", "read", doc=self.entry_b
-                    )
-                )
-            )
+    def _list_entries(self):
+        return frappe.get_list(
+            "Commission Entry",
+            filters={"name": ["in", [self.entry_a.name, self.entry_b.name]]},
+            pluck="name",
+        )
 
-    def test_list_query_is_scoped(self):
-        names = [self.entry_a.name, self.entry_b.name]
-
-        def read_list():
-            return frappe.get_list(
-                "Commission Entry",
-                filters={"name": ["in", names]},
-                pluck="name",
+    def test_real_employee_mapping_isolates_documents(self):
+        # No resolver mock: the chain User -> Employee.user_id -> Sales Person.employee.
+        self.assertTrue(
+            self._as_user(
+                self.seller,
+                lambda: frappe.has_permission(
+                    "Commission Entry", "read", doc=self.entry_a
+                ),
             )
+        )
+        self.assertFalse(
+            self._as_user(
+                self.seller,
+                lambda: frappe.has_permission(
+                    "Commission Entry", "read", doc=self.entry_b
+                ),
+            )
+        )
 
-        with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value=self.sales_person_a):
-            rows = self._as_user(read_list)
+    def test_real_employee_mapping_scopes_list(self):
+        rows = self._as_user(self.seller, self._list_entries)
         self.assertIn(self.entry_a.name, rows)
         self.assertNotIn(self.entry_b.name, rows)
 
-    def test_get_all_bypasses_permissions_by_design(self):
-        # Documents the Frappe contract: get_all is permissionless, so every
-        # whitelisted API (api.py) must scope its own filters.
-        names = [self.entry_a.name, self.entry_b.name]
-
-        def read_all():
-            return frappe.get_all(
-                "Commission Entry", filters={"name": ["in", names]}, pluck="name"
+    def test_unlinked_seller_sees_nothing(self):
+        self.assertFalse(
+            self._as_user(
+                self.unlinked,
+                lambda: frappe.has_permission(
+                    "Commission Entry", "read", doc=self.entry_a
+                ),
             )
+        )
+        self.assertEqual(self._as_user(self.unlinked, self._list_entries), [])
 
-        with patch.object(perm, "has_restricted_role", return_value=True), \
-             patch.object(perm, "get_user_sales_person", return_value=self.sales_person_a):
-            rows = self._as_user(read_all)
+    def test_sales_performance_user_reads_own_entries(self):
+        rows = self._as_user(self.performance_user, self._list_entries)
+        self.assertIn(self.entry_b.name, rows)
+        self.assertNotIn(self.entry_a.name, rows)
+
+    def test_mixed_seller_and_accounts_user_keeps_portfolio(self):
+        rows = self._as_user(self.accounts_seller, self._list_entries)
+        self.assertIn(self.entry_a.name, rows)
         self.assertIn(self.entry_b.name, rows)
 
-    def test_privileged_user_keeps_portfolio_access(self):
-        names = [self.entry_a.name, self.entry_b.name]
-
-        def read_list():
-            return frappe.get_list(
-                "Commission Entry",
-                filters={"name": ["in", names]},
-                pluck="name",
-            )
-
-        manager = self._ensure_user(
-            "isolation-manager@example.com", ["Commission Manager", "Desk User"]
-        )
-        frappe.set_user(manager)
-        try:
-            rows = read_list()
-        finally:
-            frappe.set_user("Administrator")
+    def test_privileged_manager_keeps_portfolio(self):
+        rows = self._as_user(self.manager, self._list_entries)
         self.assertIn(self.entry_a.name, rows)
+        self.assertIn(self.entry_b.name, rows)
+
+    def test_get_all_bypasses_permissions_by_design(self):
+        # Frappe's get_all is permissionless: every whitelisted API using it
+        # must scope its own filters (api.py does).
+        rows = self._as_user(
+            self.seller,
+            lambda: frappe.get_all(
+                "Commission Entry",
+                filters={"name": ["in", [self.entry_a.name, self.entry_b.name]]},
+                pluck="name",
+            ),
+        )
         self.assertIn(self.entry_b.name, rows)

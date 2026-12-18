@@ -844,6 +844,21 @@
    "submit": 0,
    "cancel": 0,
    "amend": 0
+  },
+  {
+   "role": "Sales Performance User",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
   }
  ],
  "sort_field": "modified",
