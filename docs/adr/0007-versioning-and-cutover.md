@@ -25,7 +25,7 @@ The app already freezes Commission Plan Versions, v7 attribution snapshots, targ
 
 1. **Preferred rollback**: disable generation in Commission Settings. The reversal handler stays active, so cancellations keep correcting the ledger.
 2. **Code rollback while the ledger holds events is prohibited by default.** When it is unavoidable, define and reconcile a rollback interval:
-   1. **Watermarks**: the rollback start and end timestamps (UTC), and the highest source document name before and after.
+   1. **Watermarks**: the rollback start and end timestamps (UTC), and the highest source document name before and after. A creation timestamp or name range alone does not capture documents created before the interval but submitted, cancelled or returned during it. The source set is therefore selected by lifecycle transition timestamps (submission, cancellation, return) of the source documents, not only by creation date or name range.
    2. **Source set**: generated from the actual enabled source-adapter coverage of the ledger version being reconciled - not an assumed future list. At the Phase 0 baseline that is Sales Invoice only. An unsupported source path (for example a return path the ledger does not map) appears as an explicit incomplete reconciliation item, never as silently reconciled.
    3. **Expected credit**: for each source in the set, the expected original events (regenerated from its frozen snapshot) and the expected reversals (for cancelled sources).
    4. **Detection**: missing original events are reported as well as missing reversals. A cancellation-only reconciliation misses invoices submitted while the old version ran.

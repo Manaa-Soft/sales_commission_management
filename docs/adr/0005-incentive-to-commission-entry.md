@@ -59,6 +59,7 @@ The calculation sequence is fixed independently of the open values:
 ### Share mode mechanics
 
 - **When it is applied**: Share is applied before the initial Commission Entry is created. The adapter computes the manager's share and reduces the subordinate allocation in the same calculation payload. Submitted entries are never edited.
+- **Accounting invariant**: manager share created = subordinate commission reduction. The share never exceeds the actual reduction, and amounts already paid are never taken back silently. When the outstanding balance is insufficient the share is capped, unless a separately approved recovery policy exists.
 - **Already accrued or partially paid subordinates**: the share becomes a linked adjustment entry, never an edit. It references the original entry and is capped at the outstanding (not yet paid) balance.
 - **Multiple subordinate beneficiaries**: the reduction is allocated proportionally to each beneficiary's eligible commission for the basis. Each share is rounded at accounting precision, and the residual goes to the largest share, with the beneficiary name as the deterministic tie-break.
 - **Required tests**: a clean initial calculation, an already accrued subordinate, a partially paid subordinate, several subordinates in one override, and a rounding residual.
@@ -72,6 +73,7 @@ Every independently payable entitlement has one identity, persisted with a datab
 | Source DocType and document | Original commercial transaction |
 | Source item-row identity | Invoice line |
 | Frozen Plan Version | Governing plan |
+| Management Override Rule version | When the override or accelerator policy is versioned independently of the Commission Plan Version |
 | Component / stack-group identity | Independently earning component |
 | Earning event type | Invoice, payment or delivery |
 | Earning event DocType and document | The actual event instance (for example `Payment Entry PE-2026-0001`) |
