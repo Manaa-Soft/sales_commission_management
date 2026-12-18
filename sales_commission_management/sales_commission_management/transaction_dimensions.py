@@ -208,6 +208,13 @@ def resolve_transaction_dimensions(
                 continue
             positions.add(position)
             assignment = assignment_row_resolver(position, on_date) or {}
+            assignment_participant = _get(assignment, "participant")
+            if assignment_participant and assignment_participant != sales_person:
+                frappe.throw(
+                    _(
+                        "Sales Position {0} is held by {1}, not {2}, on {3}."
+                    ).format(position, assignment_participant, sales_person, on_date)
+                )
             seat = {
                 "participant_type": "Sales Person",
                 "participant": sales_person,
@@ -338,13 +345,28 @@ def validate_dimensions_block(dimensions, schema_version=7):
         if not isinstance(seats, list):
             frappe.throw(_("Frozen seller position assignments must be a list."))
         for seat in seats:
-            for field in ("participant_type", "participant", "position"):
+            # valid_to may stay empty for an open-ended assignment; the rest
+            # is required evidence.
+            for field in (
+                "participant_type",
+                "participant",
+                "position",
+                "position_assignment",
+                "valid_from",
+                "company",
+            ):
                 if not _get(seat, field):
                     frappe.throw(
                         _(
                             "A frozen seller position assignment is missing {0}."
                         ).format(field)
                     )
+            if _get(seat, "participant_type") not in ("Sales Person", "Sales Partner"):
+                frappe.throw(
+                    _("Frozen seller position assignment has invalid participant type {0}.").format(
+                        _get(seat, "participant_type")
+                    )
+                )
         if not dimensions.get("organization_policy_version"):
             frappe.throw(
                 _("Frozen dimensions are missing the organization policy version.")

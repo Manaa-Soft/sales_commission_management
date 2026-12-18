@@ -206,6 +206,25 @@ class TestResolveTransactionDimensions(unittest.TestCase):
         second = self._resolve({("position", "P-1"): [alignment]})
         self.assertEqual(first, second)
 
+    def test_assignment_of_another_participant_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            td.resolve_transaction_dimensions(
+                self._doc(company="C1"),
+                self._item(),
+                on_date="2026-03-01",
+                assignment_resolver=lambda sp, d: ["P-1"],
+                membership_resolver=lambda p, d: [],
+                alignment_resolver=lambda o, n, d: [],
+                territory_covers=lambda a, d: True,
+                item_group_resolver=lambda it: it.get("item_group"),
+                customer_group_resolver=lambda d: d.get("customer_group"),
+                position_company_resolver=lambda p: "C1",
+                unit_company_resolver=lambda u: None,
+                assignment_row_resolver=lambda p, d: frappe._dict(
+                    name="SPA-1", participant="SP-OTHER", valid_from="2026-01-01"
+                ),
+            )
+
 
 class TestValidateDimensionsBlock(unittest.TestCase):
     def _valid(self, **overrides):
@@ -284,3 +303,20 @@ class TestValidateDimensionsBlock(unittest.TestCase):
         )
         with self.assertRaises(frappe.ValidationError):
             td.validate_dimensions_block(block, schema_version=8)
+
+    def test_v8_seat_requires_complete_evidence(self):
+        seat = {
+            "participant_type": "Sales Person",
+            "participant": "SP-1",
+            "position": "P-1",
+            "valid_from": "2026-01-01",
+            "valid_to": None,
+            "company": "C1",
+        }
+        block = self._valid(
+            seller_position_assignments=[seat], organization_policy_version="1"
+        )
+        with self.assertRaises(frappe.ValidationError):
+            td.validate_dimensions_block(block, schema_version=8)
+        seat["position_assignment"] = "SPA-1"
+        self.assertTrue(td.validate_dimensions_block(block, schema_version=8))

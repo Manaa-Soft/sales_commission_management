@@ -60,6 +60,10 @@ ITEM_ATTRIBUTION_SCHEMA_VERSION = 8
 # participant-to-position mapping; v7 stays fully supported.
 SUPPORTED_ITEM_ATTRIBUTION_VERSIONS = (7, 8)
 MAX_ITEM_ATTRIBUTION_SCHEMA_VERSION = max(SUPPORTED_ITEM_ATTRIBUTION_VERSIONS)
+# Explicitly recognized legacy contracts (single-plan invoice snapshots).
+# Anything else - missing, null, nonnumeric or unknown - is rejected, never
+# silently treated as legacy.
+LEGACY_ITEM_ATTRIBUTION_VERSIONS = (2, 3, 4, 5, 6)
 
 _SCOPE_RANK = {
     "Specific Customer": 0,
@@ -907,6 +911,22 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
             validate_dimensions_block(
                 dimensions, schema_version=snapshot.get("schema_version")
             )
+        elif cint(snapshot.get("schema_version")) >= 8:
+            frappe.throw(
+                _("Item attribution row {0} of schema v8 has no frozen dimensions.").format(
+                    row_name
+                )
+            )
+        if dimensions is not None and cint(snapshot.get("schema_version")) >= 8:
+            invoice_company = _get(doc, "company") if doc is not None else None
+            for seat in dimensions.get("seller_position_assignments") or []:
+                if invoice_company and _get(seat, "company") != invoice_company:
+                    frappe.throw(
+                        _(
+                            "Frozen seller seat on row {0} belongs to company {1}, "
+                            "not the invoice company {2}."
+                        ).format(row_name, _get(seat, "company"), invoice_company)
+                    )
         components = _get(row, "components") or []
         if status == STATUS_NO_MATCH and components:
             frappe.throw(
@@ -1007,15 +1027,30 @@ def load_item_attribution_snapshot(doc, snapshot_field="commission_attribution_s
         frappe.throw(_("Item attribution snapshot is not valid JSON."))
     if not isinstance(parsed, dict):
         frappe.throw(_("Item attribution snapshot is not an object."))
-    schema_version = cint(parsed.get("schema_version"))
+    raw_version = parsed.get("schema_version")
+    if raw_version in (None, ""):
+        frappe.throw(_("Item attribution snapshot is missing schema_version."))
+    try:
+        schema_version = int(raw_version)
+    except (TypeError, ValueError):
+        frappe.throw(
+            _("Item attribution snapshot schema_version {0} is invalid.").format(
+                raw_version
+            )
+        )
     if schema_version > MAX_ITEM_ATTRIBUTION_SCHEMA_VERSION:
         # Unknown future contract: never route it into the legacy reader.
         frappe.throw(
             _("Unsupported item attribution schema version {0}.").format(schema_version)
         )
-    if schema_version not in SUPPORTED_ITEM_ATTRIBUTION_VERSIONS:
-        # Legacy v6 and earlier: handled by the legacy reader.
+    if schema_version in LEGACY_ITEM_ATTRIBUTION_VERSIONS:
+        # Recognized legacy contract: handled by the legacy reader.
         return None
+    if schema_version not in SUPPORTED_ITEM_ATTRIBUTION_VERSIONS:
+        # Unversioned or unrecognized is not the same as a known legacy row.
+        frappe.throw(
+            _("Unsupported item attribution schema version {0}.").format(schema_version)
+        )
 
     def _db_version_validator(component):
         if not _get(component, "plan_version"):

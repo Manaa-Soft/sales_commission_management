@@ -219,6 +219,28 @@ class TestFrozenGeneration(unittest.TestCase):
         self.assertEqual(events[0]["recipient_id"], "SP-1")
         self.assertIsNone(events[0]["position"])
 
+    def test_multiple_seats_for_one_participant_fail_closed(self):
+        # No approved primary-seat policy: never pick one by sort order.
+        snapshot = _snapshot()
+        snapshot["items"]["ROW-1"]["dimensions"] = {
+            "seller_position_assignments": [
+                {
+                    "participant_type": "Sales Person",
+                    "participant": "SP-1",
+                    "position": "P-1",
+                    "position_assignment": "SPA-1",
+                },
+                {
+                    "participant_type": "Sales Person",
+                    "participant": "SP-1",
+                    "position": "P-2",
+                    "position_assignment": "SPA-2",
+                },
+            ]
+        }
+        with self.assertRaises(frappe.ValidationError):
+            self._build(snapshot=snapshot)
+
 
 class _LedgerFixture(_BaseTestCase):
     """Shared masters and helpers; no tests of its own."""

@@ -575,6 +575,40 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
             with self.assertRaises(frappe.ValidationError):
                 ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
 
+    def test_missing_or_invalid_schema_version_is_rejected(self):
+        for bad in (None, "", "abc"):
+            snap = {"items": {}}
+            if bad is not None:
+                snap["schema_version"] = bad
+            with patch.object(ia.frappe.db, "get_value", return_value=json.dumps(snap)):
+                with self.assertRaises(frappe.ValidationError):
+                    ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
+
+    def test_v8_row_requires_dimensions(self):
+        versions, configs = self._plans()
+        snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
+        snap["items"]["ROW-1"]["dimensions"] = None
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap)
+
+    def test_v8_seat_company_must_match_invoice(self):
+        versions, configs = self._plans()
+        doc = _doc([("ROW-1", "01111", "Products")])
+        snap = self._snapshot(doc, versions, configs)
+        seat = {
+            "participant_type": "Sales Person",
+            "participant": "SP-1",
+            "position": "P-1",
+            "position_assignment": "SPA-1",
+            "valid_from": "2026-01-01",
+            "company": "OTHER",
+        }
+        snap["items"]["ROW-1"]["dimensions"]["seller_position_assignments"] = [seat]
+        with self.assertRaises(frappe.ValidationError):
+            ia.validate_item_attribution_snapshot(snap, doc=doc)
+        seat["company"] = "C1"
+        self.assertTrue(ia.validate_item_attribution_snapshot(snap, doc=doc))
+
 
 def _dimensions(region="T-WEST", **overrides):
     block = {
@@ -588,6 +622,8 @@ def _dimensions(region="T-WEST", **overrides):
         "region_alignment": "STA-1",
         "region_candidates": [region],
         "region_ambiguous": 0,
+        "seller_position_assignments": [],
+        "organization_policy_version": "1",
     }
     block.update(overrides)
     return block
@@ -653,9 +689,11 @@ class TestTransactionDimensionsFrozen(unittest.TestCase):
             ia.validate_item_attribution_snapshot(snap)
 
     def test_legacy_snapshot_without_dimensions_still_validates(self):
+        # v7 keeps its original optional-dimensions behavior; v8 requires them.
         snap = self._snapshot()
         for row in snap["items"].values():
             row.pop("dimensions")
+        snap["schema_version"] = 7
         self.assertTrue(ia.validate_item_attribution_snapshot(snap))
 
 

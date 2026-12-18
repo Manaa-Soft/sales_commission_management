@@ -138,14 +138,30 @@ def build_credit_events_for_invoice(
         # contributor, and credit, quota and partner decisions come from their
         # own policies. A seat never makes a Reporting manager a recipient.
         seats = {}
+        ambiguous = set()
         for seat in dimensions.get("seller_position_assignments") or []:
             participant = (seat.get("participant") or "").strip()
-            if participant:
-                seats[participant] = seat
+            if not participant:
+                continue
+            # Participant type is part of the organizational identity.
+            identity = (seat.get("participant_type") or "Sales Person", participant)
+            if identity in seats:
+                ambiguous.add(identity)
+            else:
+                seats[identity] = seat
 
-        def frozen_recipient(participant, on_date, _seats=seats):
+        def frozen_recipient(participant, on_date, _seats=seats, _ambiguous=ambiguous):
             """Seat evidence frozen with this row; never a live lookup."""
-            seat = _seats.get(participant)
+            identity = ("Sales Person", participant)
+            if identity in _ambiguous:
+                # No approved primary-seat policy: never pick one by order.
+                frappe.throw(
+                    _(
+                        "Sales Person {0} holds several frozen seats on one row; "
+                        "resolve the assignment before generating credit."
+                    ).format(participant)
+                )
+            seat = _seats.get(identity)
             if not seat:
                 return None
             return {
