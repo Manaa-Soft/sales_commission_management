@@ -54,7 +54,12 @@ STATUS_NO_MATCH = "NO_MATCH"
 
 # Invoice attribution schema for the item-level snapshot. Independent of the
 # Commission Plan Version configuration schema (plan_versioning).
-ITEM_ATTRIBUTION_SCHEMA_VERSION = 7
+ITEM_ATTRIBUTION_SCHEMA_VERSION = 8
+# Multi-version reader contract: a schema bump must never route an existing
+# item-level snapshot to the legacy reader. v8 is reserved for the frozen
+# participant-to-position mapping; v7 stays fully supported.
+SUPPORTED_ITEM_ATTRIBUTION_VERSIONS = (7, 8)
+MAX_ITEM_ATTRIBUTION_SCHEMA_VERSION = max(SUPPORTED_ITEM_ATTRIBUTION_VERSIONS)
 
 _SCOPE_RANK = {
     "Specific Customer": 0,
@@ -832,7 +837,7 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
     """
     if not isinstance(snapshot, dict):
         frappe.throw(_("Item attribution snapshot must be an object."))
-    if cint(snapshot.get("schema_version")) != ITEM_ATTRIBUTION_SCHEMA_VERSION:
+    if cint(snapshot.get("schema_version")) not in SUPPORTED_ITEM_ATTRIBUTION_VERSIONS:
         frappe.throw(
             _("Unsupported item attribution schema version {0}.").format(
                 snapshot.get("schema_version")
@@ -899,7 +904,9 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
         if dimensions is not None:
             # Legacy v7 snapshots predate Stage 3 and carry no dimensions;
             # a dimensions block that is present must be complete.
-            validate_dimensions_block(dimensions)
+            validate_dimensions_block(
+                dimensions, schema_version=snapshot.get("schema_version")
+            )
         components = _get(row, "components") or []
         if status == STATUS_NO_MATCH and components:
             frappe.throw(
@@ -1001,12 +1008,12 @@ def load_item_attribution_snapshot(doc, snapshot_field="commission_attribution_s
     if not isinstance(parsed, dict):
         frappe.throw(_("Item attribution snapshot is not an object."))
     schema_version = cint(parsed.get("schema_version"))
-    if schema_version > ITEM_ATTRIBUTION_SCHEMA_VERSION:
+    if schema_version > MAX_ITEM_ATTRIBUTION_SCHEMA_VERSION:
         # Unknown future contract: never route it into the legacy reader.
         frappe.throw(
             _("Unsupported item attribution schema version {0}.").format(schema_version)
         )
-    if schema_version != ITEM_ATTRIBUTION_SCHEMA_VERSION:
+    if schema_version not in SUPPORTED_ITEM_ATTRIBUTION_VERSIONS:
         # Legacy v6 and earlier: handled by the legacy reader.
         return None
 

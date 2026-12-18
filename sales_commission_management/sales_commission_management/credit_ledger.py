@@ -133,6 +133,26 @@ def build_credit_events_for_invoice(
                 _("Snapshot row {0} is not an invoice item.").format(row_name)
             )
         dimensions = row.get("dimensions") or {}
+        # Seat evidence, not a credit policy. The mapping says which seat a
+        # seller occupied; the recipient of each credit is still the frozen
+        # contributor, and credit, quota and partner decisions come from their
+        # own policies. A seat never makes a Reporting manager a recipient.
+        seats = {}
+        for seat in dimensions.get("seller_position_assignments") or []:
+            participant = (seat.get("participant") or "").strip()
+            if participant:
+                seats[participant] = seat
+
+        def frozen_recipient(participant, on_date, _seats=seats):
+            """Seat evidence frozen with this row; never a live lookup."""
+            seat = _seats.get(participant)
+            if not seat:
+                return None
+            return {
+                "position": seat.get("position"),
+                "position_assignment": seat.get("position_assignment"),
+            }
+
         measurement = {
             "metric": "Net Sales",
             "amount": flt(_get(item, "base_net_amount")),
@@ -165,7 +185,7 @@ def build_credit_events_for_invoice(
                     },
                     partner_policy=sales_credit.PARTNER_POLICY_SHARED_PRIMARY,
                     # Frozen evidence only: no live position/assignment lookup.
-                    recipient_resolver=None,
+                    recipient_resolver=frozen_recipient,
                     on_date=_get(doc, "posting_date"),
                     precision=precision,
                 )

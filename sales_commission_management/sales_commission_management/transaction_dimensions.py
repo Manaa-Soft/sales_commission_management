@@ -19,6 +19,14 @@ from frappe import _
 REGION_SOURCE_ALIGNMENT = "Sales Territory Alignment"
 REGION_SOURCE_CUSTOMER_TERRITORY = "Customer Territory"
 
+# Policy version of the mapping resolver, frozen with the evidence so a later
+# resolver change never reinterprets an old transaction. It identifies the
+# resolver's *semantics* only - the inclusive effective-date window, company
+# scoping of seats and units, and tie handling - and is bumped only when one of
+# those rules changes. It is not the application version, and it does not
+# change when organization data changes.
+ORGANIZATION_RESOLVER_VERSION = "1"
+
 DIMENSION_KEYS = (
     "customer_territory",
     "item_group",
@@ -30,6 +38,13 @@ DIMENSION_KEYS = (
     "region_alignment",
     "region_candidates",
     "region_ambiguous",
+)
+
+# Snapshot v8 adds the participant-to-position evidence. v7 blocks stay valid
+# without it (unknown, never fabricated).
+V8_DIMENSION_KEYS = DIMENSION_KEYS + (
+    "seller_position_assignments",
+    "organization_policy_version",
 )
 
 _SCOPE_DIMENSIONS = ("item_group", "customer_group", "channel")
@@ -66,6 +81,12 @@ def _default_position_company_resolver(position):
 
 def _default_unit_company_resolver(unit):
     return frappe.db.get_value("Sales Organization Unit", unit, "company")
+
+
+def _default_assignment_row_resolver(position, on_date):
+    from sales_commission_management.sales_commission_management import organization
+
+    return organization.get_active_assignment(position, on_date)
 
 
 def _default_alignment_resolver(owner_type, owner, on_date):
@@ -146,6 +167,7 @@ def resolve_transaction_dimensions(
     customer_group_resolver=None,
     position_company_resolver=None,
     unit_company_resolver=None,
+    assignment_row_resolver=None,
 ):
     """Frozen transaction dimensions for one invoice item line.
 
@@ -164,6 +186,7 @@ def resolve_transaction_dimensions(
         position_company_resolver or _default_position_company_resolver
     )
     unit_company_resolver = unit_company_resolver or _default_unit_company_resolver
+    assignment_row_resolver = assignment_row_resolver or _default_assignment_row_resolver
     on_date = on_date or _get(doc, "posting_date")
 
     territory = _get(doc, "territory")
@@ -173,6 +196,7 @@ def resolve_transaction_dimensions(
     doc_company = _get(doc, "company")
 
     positions = set()
+    seats = {}
     for team_row in _get(doc, "sales_team") or []:
         sales_person = (_get(team_row, "sales_person") or "").strip()
         if not sales_person:
@@ -183,6 +207,17 @@ def resolve_transaction_dimensions(
             if doc_company and position_company_resolver(position) != doc_company:
                 continue
             positions.add(position)
+            assignment = assignment_row_resolver(position, on_date) or {}
+            seat = {
+                "participant_type": "Sales Person",
+                "participant": sales_person,
+                "position": position,
+                "position_assignment": _get(assignment, "name"),
+                "valid_from": str(_get(assignment, "valid_from") or ""),
+                "valid_to": str(_get(assignment, "valid_to") or ""),
+                "company": position_company_resolver(position),
+            }
+            seats[(sales_person, position, seat["position_assignment"] or "")] = seat
     units = set()
     for position in positions:
         for unit in membership_resolver(position, on_date) or []:
@@ -247,14 +282,21 @@ def resolve_transaction_dimensions(
         "region_alignment": _get(ranked[0], "name") if ranked else None,
         "region_candidates": regions,
         "region_ambiguous": 0,
+        "seller_position_assignments": [
+            seats[key] for key in sorted(seats)
+        ],
+        "organization_policy_version": ORGANIZATION_RESOLVER_VERSION,
     }
 
 
-def validate_dimensions_block(dimensions):
+def validate_dimensions_block(dimensions, schema_version=7):
     """Structural and consistency validation of a frozen dimensions block."""
     if not isinstance(dimensions, dict):
         frappe.throw(_("Frozen transaction dimensions must be an object."))
-    for key in DIMENSION_KEYS:
+    required = (
+        V8_DIMENSION_KEYS if int(schema_version or 7) >= 8 else DIMENSION_KEYS
+    )
+    for key in required:
         if key not in dimensions:
             frappe.throw(
                 _("Frozen transaction dimensions are missing {0}.").format(key)
@@ -291,4 +333,20 @@ def validate_dimensions_block(dimensions):
                 "candidate {1}."
             ).format(region, expected_region)
         )
+    if int(schema_version or 7) >= 8:
+        seats = dimensions.get("seller_position_assignments")
+        if not isinstance(seats, list):
+            frappe.throw(_("Frozen seller position assignments must be a list."))
+        for seat in seats:
+            for field in ("participant_type", "participant", "position"):
+                if not _get(seat, field):
+                    frappe.throw(
+                        _(
+                            "A frozen seller position assignment is missing {0}."
+                        ).format(field)
+                    )
+        if not dimensions.get("organization_policy_version"):
+            frappe.throw(
+                _("Frozen dimensions are missing the organization policy version.")
+            )
     return True

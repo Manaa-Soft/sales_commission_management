@@ -354,7 +354,7 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
     def test_two_items_two_plans_both_preserved(self):
         versions, configs = self._plans()
         snap = self._snapshot(_doc([("ROW-1", "01111", "Products"), ("ROW-2", "S-C-1", "Products")]), versions, configs)
-        self.assertEqual(snap["schema_version"], 7)
+        self.assertEqual(snap["schema_version"], ia.ITEM_ATTRIBUTION_SCHEMA_VERSION)
         self.assertEqual(snap["items"]["ROW-1"]["components"][0]["plan"], "CP-A")
         self.assertEqual(snap["items"]["ROW-2"]["components"][0]["plan"], "CP-B")
         ids = [c["attribution_id"] for r in snap["items"].values() for c in r["components"]]
@@ -512,7 +512,7 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
         with patch.object(ia.frappe.db, "get_value", return_value=raw):
             self.assertIsNone(ia.load_item_attribution_snapshot(doc))
 
-    def test_load_validates_v7(self):
+    def test_load_validates_current_schema(self):
         versions, configs = self._plans()
         snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
         comp = snap["items"]["ROW-1"]["components"][0]
@@ -532,7 +532,48 @@ class TestItemAttributionSnapshotV7(unittest.TestCase):
 
         with patch.object(ia.frappe.db, "get_value", side_effect=fake_get_value):
             loaded = ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
+        self.assertEqual(loaded["schema_version"], ia.ITEM_ATTRIBUTION_SCHEMA_VERSION)
+
+    def test_stored_v7_snapshot_still_loads(self):
+        # A schema bump must never route an existing item-level snapshot to
+        # the legacy reader.
+        versions, configs = self._plans()
+        snap = self._snapshot(_doc([("ROW-1", "01111", "Products")]), versions, configs)
+        snap["schema_version"] = 7
+        for row in snap["items"].values():
+            dimensions = row.get("dimensions")
+            if dimensions:
+                dimensions.pop("seller_position_assignments", None)
+                dimensions.pop("organization_policy_version", None)
+        comp = snap["items"]["ROW-1"]["components"][0]
+        version_row = {
+            "commission_plan": comp["plan"],
+            "docstatus": 1,
+            "config_hash": comp["plan_version_hash"],
+            "effective_from": "2026-01-01",
+            "effective_to": None,
+            "version_no": 1,
+        }
+
+        def fake_get_value(doctype, name, fields=None, **kw):
+            if doctype == "Commission Plan Version":
+                return version_row
+            return json.dumps(snap)
+
+        with patch.object(ia.frappe.db, "get_value", side_effect=fake_get_value):
+            loaded = ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
         self.assertEqual(loaded["schema_version"], 7)
+        # A v7 snapshot is never mutated or given v8 evidence.
+        for row in loaded["items"].values():
+            dimensions = row.get("dimensions") or {}
+            self.assertNotIn("seller_position_assignments", dimensions)
+            self.assertNotIn("organization_policy_version", dimensions)
+
+    def test_unknown_future_schema_is_rejected(self):
+        snap = {"schema_version": 99, "items": {}}
+        with patch.object(ia.frappe.db, "get_value", return_value=json.dumps(snap)):
+            with self.assertRaises(frappe.ValidationError):
+                ia.load_item_attribution_snapshot(_doc([("ROW-1", "01111", "Products")]))
 
 
 def _dimensions(region="T-WEST", **overrides):

@@ -160,6 +160,65 @@ class TestFrozenGeneration(unittest.TestCase):
         with self.assertRaises(frappe.ValidationError):
             self._build(doc=doc)
 
+    def test_frozen_position_evidence_copied(self):
+        snapshot = _snapshot()
+        snapshot["items"]["ROW-1"]["dimensions"] = {
+            "seller_position_assignments": [
+                {
+                    "participant": "SP-1",
+                    "position": "P-FROZEN",
+                    "position_assignment": "SPA-FROZEN",
+                }
+            ]
+        }
+        with patch(
+            "sales_commission_management.sales_commission_management.organization.get_active_positions",
+            side_effect=AssertionError("live organization lookup"),
+        ), patch(
+            "sales_commission_management.sales_commission_management.organization.get_active_assignment",
+            side_effect=AssertionError("live organization lookup"),
+        ), patch(
+            "sales_commission_management.sales_commission_management.organization.get_parent_positions",
+            side_effect=AssertionError("live organization lookup"),
+        ), patch(
+            "sales_commission_management.sales_commission_management.organization.get_alignments",
+            side_effect=AssertionError("live organization lookup"),
+        ):
+            events = self._build(snapshot=snapshot)
+        self.assertEqual(events[0]["position"], "P-FROZEN")
+        self.assertEqual(events[0]["position_assignment"], "SPA-FROZEN")
+
+    def test_v7_dimensions_generate_without_live_organization_lookup(self):
+        snapshot = _snapshot()
+        snapshot["items"]["ROW-1"]["dimensions"] = {"region": "T-FROZEN"}
+        with patch(
+            "sales_commission_management.sales_commission_management.organization.get_active_positions",
+            side_effect=AssertionError("live organization lookup"),
+        ), patch(
+            "sales_commission_management.sales_commission_management.organization.get_active_assignment",
+            side_effect=AssertionError("live organization lookup"),
+        ):
+            events = self._build(snapshot=snapshot)
+        self.assertEqual(len(events), 1)
+        self.assertIsNone(events[0]["position"])
+
+    def test_seat_evidence_does_not_change_recipients(self):
+        # The mapping is evidence of a seat, not a credit policy: the
+        # recipient is still the frozen contributor.
+        snapshot = _snapshot()
+        snapshot["items"]["ROW-1"]["dimensions"] = {
+            "seller_position_assignments": [
+                {
+                    "participant": "SP-OTHER",
+                    "position": "P-OTHER",
+                    "position_assignment": "SPA-OTHER",
+                }
+            ]
+        }
+        events = self._build(snapshot=snapshot)
+        self.assertEqual(events[0]["recipient_id"], "SP-1")
+        self.assertIsNone(events[0]["position"])
+
 
 class _LedgerFixture(_BaseTestCase):
     """Shared masters and helpers; no tests of its own."""

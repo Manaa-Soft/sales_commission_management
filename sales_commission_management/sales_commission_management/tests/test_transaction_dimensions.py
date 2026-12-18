@@ -43,6 +43,7 @@ class TestResolveTransactionDimensions(unittest.TestCase):
             ),
             item_group_resolver=lambda it: it.get("item_group"),
             customer_group_resolver=lambda d: d.get("customer_group"),
+            assignment_row_resolver=lambda p, d: None,
         )
 
     def _alignment(self, name, territory, owner_type="position", owner="P-1", **scope):
@@ -169,6 +170,36 @@ class TestResolveTransactionDimensions(unittest.TestCase):
         )
         self.assertEqual(result["region"], "T-CUST")
 
+    def test_seller_position_assignment_frozen(self):
+        alignment = self._alignment("STA-1", "T-WEST")
+        companies = {"P-1": "C1", "P-2": "C2"}
+        result = td.resolve_transaction_dimensions(
+            self._doc(company="C1"),
+            self._item(),
+            on_date="2026-03-01",
+            assignment_resolver=lambda sp, d: ["P-1", "P-2"],
+            membership_resolver=lambda p, d: [],
+            alignment_resolver=lambda owner_type, owner, d: [alignment],
+            territory_covers=lambda a, d: True,
+            item_group_resolver=lambda it: it.get("item_group"),
+            customer_group_resolver=lambda d: d.get("customer_group"),
+            position_company_resolver=lambda p: companies.get(p),
+            unit_company_resolver=lambda u: None,
+            assignment_row_resolver=lambda p, d: frappe._dict(
+                name="SPA-" + p, valid_from="2026-01-01", valid_to=None
+            ),
+        )
+        seats = result["seller_position_assignments"]
+        # The company boundary applies to seats too.
+        self.assertEqual(len(seats), 1)
+        self.assertEqual(seats[0]["participant"], "SP-1")
+        self.assertEqual(seats[0]["position"], "P-1")
+        self.assertEqual(seats[0]["position_assignment"], "SPA-P-1")
+        self.assertEqual(seats[0]["company"], "C1")
+        self.assertEqual(
+            result["organization_policy_version"], td.ORGANIZATION_RESOLVER_VERSION
+        )
+
     def test_output_is_deterministic(self):
         alignment = self._alignment("STA-1", "T-WEST")
         first = self._resolve({("position", "P-1"): [alignment]})
@@ -237,3 +268,19 @@ class TestValidateDimensionsBlock(unittest.TestCase):
     def test_candidates_must_be_a_list(self):
         with self.assertRaises(frappe.ValidationError):
             td.validate_dimensions_block(self._valid(region_candidates="T-WEST"))
+
+    def test_v8_requires_the_position_mapping(self):
+        block = self._valid()
+        with self.assertRaises(frappe.ValidationError):
+            td.validate_dimensions_block(block, schema_version=8)
+        block["seller_position_assignments"] = []
+        block["organization_policy_version"] = "1"
+        self.assertTrue(td.validate_dimensions_block(block, schema_version=8))
+
+    def test_v8_rejects_incomplete_seat_rows(self):
+        block = self._valid(
+            seller_position_assignments=[{"participant": "SP-1"}],
+            organization_policy_version="1",
+        )
+        with self.assertRaises(frappe.ValidationError):
+            td.validate_dimensions_block(block, schema_version=8)
