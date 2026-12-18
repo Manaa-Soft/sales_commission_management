@@ -56,6 +56,13 @@ The calculation sequence is fixed independently of the open values:
 7. Additive: the override is payable in full and is an additional cost.
 8. Share: `payable = min(override, subordinate_commission)`, and the subordinate commission is reduced by that amount (cost-neutral). The rest stays with subordinates.
 
+### Share mode mechanics
+
+- **When it is applied**: Share is applied before the initial Commission Entry is created. The adapter computes the manager's share and reduces the subordinate allocation in the same calculation payload. Submitted entries are never edited.
+- **Already accrued or partially paid subordinates**: the share becomes a linked adjustment entry, never an edit. It references the original entry and is capped at the outstanding (not yet paid) balance.
+- **Multiple subordinate beneficiaries**: the reduction is allocated proportionally to each beneficiary's eligible commission for the basis. Each share is rounded at accounting precision, and the residual goes to the largest share, with the beneficiary name as the deterministic tie-break.
+- **Required tests**: a clean initial calculation, an already accrued subordinate, a partially paid subordinate, several subordinates in one override, and a rounding residual.
+
 ### Entitlement identity contract
 
 Every independently payable entitlement has one identity, persisted with a database-level unique constraint:
@@ -66,11 +73,16 @@ Every independently payable entitlement has one identity, persisted with a datab
 | Source item-row identity | Invoice line |
 | Frozen Plan Version | Governing plan |
 | Component / stack-group identity | Independently earning component |
-| Earning event | Invoice, payment or delivery |
-| Beneficiary / payee | Who receives the obligation |
+| Earning event type | Invoice, payment or delivery |
+| Earning event DocType and document | The actual event instance (for example `Payment Entry PE-2026-0001`) |
+| Earning event row / allocation identity | The child row or allocation that earned (several partial payments are distinct instances) |
+| Organizational beneficiary | Who the performance belongs to (a person or a position) |
+| Accounting payee | Who the financial obligation is payable to (an Employee or Supplier resolved from frozen evidence) |
 | Entitlement stream | Independently payable compensation stream |
 
 The identity is a deterministic hash stored on the Commission Entry (the existing `event_key` pattern), and the database enforces uniqueness. A retry resolves the existing row after verifying its payload. Two entitlements that differ in any dimension are distinct.
+
+The organizational beneficiary and the accounting payee are separate fields: a Position beneficiary resolves to a payee (see below), and the identity records both.
 
 This is separate from `incentive_execution_owner`: the owner decides *which engine* may create the entitlement, the identity decides *which entitlement* it is.
 
@@ -152,3 +164,5 @@ A Position is an organizational seat, not a payee. Before an override entry is c
 Revision 2026-12-18: the compensation semantics table and the `incentive_execution_owner` mechanism are added.
 
 Revision 2026-12-18 (second): the manager override decisions are recorded as explicit blockers with a fixed calculation sequence, the entitlement identity contract is defined with database uniqueness, and Position-to-payee resolution is specified for vacancy and multiple incumbents.
+
+Revision 2026-12-18 (third): the identity includes the earning-event instance (DocType, document, row/allocation) and separates the organizational beneficiary from the accounting payee. Share mode mechanics are specified (pre-creation, linked adjustment for accrued or partially paid, proportional allocation with deterministic residual, required tests).

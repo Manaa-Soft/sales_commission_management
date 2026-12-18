@@ -14,4 +14,6 @@ Phase 1 of the enterprise SPM implementation plan. Each ADR states a decision, i
 
 Status lifecycle: proposed, accepted, deprecated, or superseded by a later ADR. An ADR is accepted only after the listed deciders approve it. The open questions in each ADR are business decisions that code must not invent.
 
+The [approval register](approval-register.md) tracks each open business decision, its required approver, what it blocks and its approved value.
+
 Baseline reference: [Enterprise SPM Baseline (Phase 0)](../enterprise-spm-baseline.md).
