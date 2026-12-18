@@ -1,0 +1,314 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "performance_plan",
+  "plan_version",
+  "company",
+  "owner_type",
+  "owner",
+  "column_break_identity",
+  "metric",
+  "measurement_basis",
+  "target_value",
+  "currency",
+  "uom",
+  "section_period",
+  "period_from",
+  "period_to",
+  "section_scope",
+  "region",
+  "item_group",
+  "item_code",
+  "customer_group",
+  "channel",
+  "section_policy",
+  "target_credit_method",
+  "is_rollup",
+  "column_break_policy",
+  "status",
+  "legacy_source_type",
+  "legacy_source_id"
+ ],
+ "fields": [
+  {
+   "default": "PT-.YYYY.-.####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Naming Series",
+   "options": "PT-.YYYY.-.####"
+  },
+  {
+   "fieldname": "performance_plan",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Performance Plan",
+   "options": "Performance Plan",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "plan_version",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Plan Version",
+   "options": "Performance Plan Version",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fetch_from": "performance_plan.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "description": "Approved owner types come from the plan version policy. No list is hard-coded here.",
+   "fieldname": "owner_type",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Owner Type",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_owner",
+   "fieldtype": "Dynamic Link",
+   "in_list_view": 1,
+   "label": "Target Owner",
+   "options": "owner_type",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "metric",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Metric",
+   "options": "Net Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
+   "reqd": 1
+  },
+  {
+   "fieldname": "measurement_basis",
+   "fieldtype": "Select",
+   "label": "Measurement Basis",
+   "options": "Actual Transaction\nDirect Sales Credit\nTeam Roll-up\nManagement Roll-up\nPartner Credit\nCollected Sales\nGross Profit",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_value",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Target Value",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency"
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM"
+  },
+  {
+   "fieldname": "section_period",
+   "fieldtype": "Section Break",
+   "label": "Period"
+  },
+  {
+   "fieldname": "period_from",
+   "fieldtype": "Date",
+   "label": "Period From",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "period_to",
+   "fieldtype": "Date",
+   "label": "Period To",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_scope",
+   "fieldtype": "Section Break",
+   "label": "Scope"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Data",
+   "label": "Region"
+  },
+  {
+   "fieldname": "item_group",
+   "fieldtype": "Link",
+   "label": "Item Group",
+   "options": "Item Group"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item Code",
+   "options": "Item"
+  },
+  {
+   "fieldname": "customer_group",
+   "fieldtype": "Link",
+   "label": "Customer Group",
+   "options": "Customer Group"
+  },
+  {
+   "fieldname": "channel",
+   "fieldtype": "Data",
+   "label": "Channel"
+  },
+  {
+   "fieldname": "section_policy",
+   "fieldtype": "Section Break",
+   "label": "Policy"
+  },
+  {
+   "default": "Full Value",
+   "fieldname": "target_credit_method",
+   "fieldtype": "Select",
+   "label": "Target Credit Method",
+   "options": "Full Value\nAllocated Share"
+  },
+  {
+   "description": "A roll-up target is never a quota-distribution child and never adds into its parent.",
+   "fieldname": "is_rollup",
+   "fieldtype": "Check",
+   "label": "Roll-up Target"
+  },
+  {
+   "fieldname": "column_break_policy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nApproved\nActive\nSuperseded\nClosed",
+   "read_only": 1
+  },
+  {
+   "description": "Set only when this target is adapted from a legacy record.",
+   "fieldname": "legacy_source_type",
+   "fieldtype": "Data",
+   "label": "Legacy Source Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_source_id",
+   "fieldtype": "Data",
+   "label": "Legacy Source ID",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Performance Target",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Commission Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Performance Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Performance User",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
