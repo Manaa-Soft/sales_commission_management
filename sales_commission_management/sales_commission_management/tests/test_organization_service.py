@@ -343,3 +343,64 @@ class TestTerritoryScope(_OrganizationResolutionTestCase):
             territory, "2026-03-01", company=self.company
         )
         self.assertEqual([o.owner for o in owners], [here])
+
+
+class TestEffectiveDateBoundaries(_OrganizationResolutionTestCase):
+    """Windows are inclusive on both ends, and an empty Valid To is open-ended.
+
+    Organization fields are Date (no time), so no timezone conversion is
+    involved in these comparisons.
+    """
+
+    def test_is_effective_is_inclusive_on_both_ends(self):
+        row = frappe._dict(valid_from="2026-01-01", valid_to="2026-01-31")
+        self.assertTrue(organization.is_effective(row, "2026-01-01"))
+        self.assertTrue(organization.is_effective(row, "2026-01-31"))
+        self.assertFalse(organization.is_effective(row, "2025-12-31"))
+        self.assertFalse(organization.is_effective(row, "2026-02-01"))
+
+    def test_open_ended_window_has_no_end(self):
+        row = frappe._dict(valid_from="2026-01-01", valid_to=None)
+        self.assertTrue(organization.is_effective(row, "2030-12-31"))
+        self.assertFalse(organization.is_effective(row, "2025-12-31"))
+
+    def test_active_assignment_resolves_on_boundary_dates(self):
+        position = self._position()
+        assignment = self._assign(position, self._seller(), "2026-01-01", "2026-01-31")
+        self.assertEqual(
+            organization.get_active_assignment(position, "2026-01-01").get("name"),
+            assignment.name,
+        )
+        self.assertEqual(
+            organization.get_active_assignment(position, "2026-01-31").get("name"),
+            assignment.name,
+        )
+        self.assertIsNone(organization.get_active_assignment(position, "2025-12-31"))
+        self.assertIsNone(organization.get_active_assignment(position, "2026-02-01"))
+
+    def test_back_to_back_assignments_resolve_per_day(self):
+        position = self._position()
+        first = self._assign(
+            position, self._seller("Org Boundary Seller One"), "2026-01-01", "2026-01-31"
+        )
+        second = self._assign(
+            position, self._seller("Org Boundary Seller Two"), "2026-02-01"
+        )
+        self.assertEqual(
+            organization.get_active_assignment(position, "2026-01-31").get("name"),
+            first.name,
+        )
+        self.assertEqual(
+            organization.get_active_assignment(position, "2026-02-01").get("name"),
+            second.name,
+        )
+
+    def test_membership_boundary_is_inclusive(self):
+        unit = self._unit()
+        position = self._position()
+        membership = self._member(unit, position, "2026-01-01", "2026-01-31")
+        self.assertIn(
+            membership.name,
+            [row.get("name") for row in organization.get_unit_members(unit, "2026-01-31")],
+        )
+        self.assertEqual(organization.get_unit_members(unit, "2026-02-01"), [])

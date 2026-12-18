@@ -467,7 +467,7 @@ Rules:
 
 ## Organization model (Stage 2 architecture plan)
 
-Effective-dated organizational records. Every question is resolved as of a date by `organization.py`, never from today's rows.
+Effective-dated organizational records. Every question is resolved as of a date by `organization.py`, never from today's rows. Windows are inclusive on both ends (`Valid From <= date <= Valid To`), an empty Valid To is open-ended, and dates are date-only, so no timezone conversion is involved.
 
 | DocType | Key fields | Purpose |
 |---|---|---|
