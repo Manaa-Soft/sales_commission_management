@@ -61,7 +61,7 @@ Role legend: SM System Manager, CM Commission Manager, AM Accounts Manager, AU A
 | Document | Commission Target Achievement | SCM | **PERF** | `doctype/commission_target_achievement` | Target, Progress Event, Plan | AM, CM, SLM, SM | `doctype.commission_target_achievement.*` | **Defer** | Medium |
 | Child | Commission Target Achievement Detail | SCM | **PERF** | `doctype/commission_target_achievement_detail` | Achievement, Progress Event | (child) | same | **Defer** | Low |
 | Document | Commission Target Progress Event | SCM | **PERF** | `doctype/commission_target_progress_event` | Plan, Target, Invoice, Payment | AM, CM, SLM, SM | `tests.test_target_progress_v7`, `tests.test_target_progress_frozen_versions`, `tests.test_target_progress_partner_allocation` | **Defer** (single-ledger audit) | High: measurement evidence |
-| Submittable | Sales Credit Event | SCM | **SCG** | `doctype/sales_credit_event` | `sales_credit`, `credit_ledger`, Commission Settings | AM, AU, CM, SM | `tests.test_credit_ledger` | **Move** (dedicated phase, after activation review) | High: production ledger |
+| Submittable | Sales Credit Event | SCM | **SCG** | `doctype/sales_credit_event` | `sales_credit`, `credit_ledger`, Commission Settings | AM, AU, CM, SM | `tests.test_credit_ledger` | **Move** (dedicated phase, after activation review) | High: durable credit-ledger DocType. 0 rows at baseline, activation and reconciliation still required |
 | Document | Sales Organization Unit | SCM | **ORG** | `doctype/sales_organization_unit` | Company | AM, AU, CM, SLM, SP, SM | `tests.test_sales_organization` | **Move** | Medium: cross-company links |
 | Document | Sales Organization Unit Membership | SCM | **ORG** | `doctype/sales_organization_unit_membership` | Unit, Position | AM, AU, CM, SLM, SP, SM | `tests.test_sales_organization` | **Move** | Medium |
 | Document | Sales Position | SCM | **ORG** | `doctype/sales_position` | Company | AM, AU, CM, SLM, SP, SM | `tests.test_sales_organization` | **Move** | Medium |
@@ -69,7 +69,9 @@ Role legend: SM System Manager, CM Commission Manager, AM Accounts Manager, AU A
 | Document | Sales Position Relationship | SCM | **ORG** | `doctype/sales_position_relationship` | Position (parent/child) | AM, AU, CM, SLM, SP, SM | `tests.test_sales_organization` | **Move** | Medium: cycle checks |
 | Document | Sales Territory Alignment | SCM | **ORG** | `doctype/sales_territory_alignment` | Position or Unit, Territory | AM, AU, CM, SLM, SP, SM | `tests.test_sales_organization`, `tests.test_transaction_dimensions` | **Move** | High: frozen region |
 
-Result: 16 Retain, 5 Defer (with Commission Target), 8 Move (6 ORG, 1 SCG, plus the 3 PERF defers counted above).
+Result: **17 Retain, 5 Defer, 7 Move** (6 Organization DocTypes and `Sales Credit Event`). Total 29.
+
+Scope of detail: the DocType table carries every dimension per row (owner, source, dependencies, roles, tests, decision, risk). The other sections are module-mapping records: they name each asset, its current owner, its proposed module and its decision. Where an asset class has no permissions, dependencies or tests of its own (a chart, a print format), that is stated rather than shown as empty columns. The whitelisted functions are named individually in section 6, and test modules are grouped by the area they test because they move with their code.
 
 ## 2. Script Reports
 
@@ -164,20 +166,22 @@ Print formats follow the module of the report they print.
 | Sales Credit Governance | SCG (scaffolded) | SCG | Retain |
 | sidebar `sales_commission_management` | SCM | SCM | Retain |
 
-## 6. Whitelisted functions (41)
+## 6. Whitelisted functions (41, every one named)
 
 | Source | Functions | Proposed | Decision |
 |---|---|---|---|
 | `api.py` | get_commission_summary, get_commission_totals | SCM | Retain |
 | `plan_versioning.py` | refreeze_commission_plan_versions | SCM | Retain |
-| `target_performance.py` | 16 (details, rebuild, job status, reconciliation, 7 charts and cards) | PERF | Defer |
+| `target_performance.py` | get_target_progress_reconciliation, chart_target_performance_by_commission_plan, chart_target_status_distribution, chart_target_variance_by_dimension, get_target_performance_details, rebuild_target_achievements, get_target_achievement_rebuild_job_status, number_card_active_targets, number_card_achieved_targets, number_card_at_risk_targets, number_card_not_started_targets, number_card_incomplete_targets, number_card_average_target_achievement | PERF | Defer |
 | `target_progress.py` | repair_invoice_target_progress_events | PERF | Defer |
-| `payout/status.py`, `payout/migration_audit.py` | 4 | SCM | Retain |
-| `doctype/commission_settlement` | 13 | SCM | Retain |
-| `doctype/commission_accrual_batch`, `commission_period`, `commission_plan` | 3 | SCM | Retain |
-| `report/commission_target_performance` | get_report_chart | PERF | Defer |
+| `doctype/commission_settlement/commission_settlement.py` | hrms_available, get_eligible_commission_entries, record_manual_payout, refresh_settlement_payout_status, record_manual_payout_event, manual_payout, create_manual_payout, record_manual_payment, process_manual_payout, manual_payment, make_commission_payment_entry, create_purchase_invoice, repair_settlement_fx, repair_commission_settlement_fx, repair_settlement_fx_snapshot, repair_fx | SCM | Retain |
+| `doctype/commission_accrual_batch/commission_accrual_batch.py` | fetch_unaccrued_entries | SCM | Retain |
+| `doctype/commission_period/commission_period.py` | reopen_commission_period | SCM | Retain |
+| `doctype/commission_plan/commission_plan.py` | contributor_source_migration_audit | SCM | Retain |
+| `payout/status.py`, `payout/migration_audit.py` | get_payout_status_for_settlement, get_payout_status_for_settlements, get_payout_status_map, run_audit_api | SCM | Retain |
+| `report/commission_target_performance/commission_target_performance.py` | get_report_chart | PERF | Defer |
 
-API paths are preserved in every case: a code move would keep the dotted path or add a forwarding alias (see ADR-0007-style compatibility rules).
+API paths are preserved in every case: a code move keeps the dotted path or adds a forwarding alias.
 
 ## 7. Hooks and service boundaries
 
@@ -220,7 +224,7 @@ Each step is its own reviewed phase. No step moves data.
 | Order | Phase | Assets | Why this order | Rollback |
 |---|---|---|---|---|
 | 1 | Organization move | 6 organization DocTypes, workspace links | Lowest coupling: new records, few links, no financial entries | Reverse patch restores `module`; controller folder returns; no table renamed |
-| 2 | Sales Credit Event move | `Sales Credit Event` | Production ledger, so after its activation and reconciliation review | Same. Ledger rows are untouched because the DocType name is unchanged |
+| 2 | Sales Credit Event move | `Sales Credit Event` | The durable credit-ledger DocType (0 rows at baseline). A separate activation and ledger-reconciliation review comes first | Same. Ledger rows are untouched because the DocType name is unchanged |
 | 3 | Target and performance move | Target Progress Event, Achievement, Achievement Detail, Collection Allocation Event | Largest dependency: the single-ledger compatibility audit must come first | Same |
 | - | Commission Target adapter | `Commission Target` child | Stays in SCM until the Performance Target model replaces it | Not moved |
 
@@ -229,18 +233,27 @@ Rollback properties:
 - A DocType move changes only the `module` field and the controller folder location. The DocType name and therefore the database table stay identical.
 - The reverse patch sets the old module and the folder is restored by reverting the commit.
 - Permissions, report names, API paths and hooks do not change in a DocType move.
+- This is necessary but not sufficient. Every move phase, and its rollback, must also verify controller imports, metadata synchronization, workspace links, caches and existing-site migration behavior, with fresh-site install and upgraded-site evidence.
 
 ## 12. Stop-condition checklist
 
 | Condition | State |
 |---|---|
-| 1. Every asset has an explicit current and proposed owner | Met in this document |
+| 1. Every asset has an explicit current and proposed owner | Met at module-mapping level. Every DocType is fully traced; other assets carry name, owner, proposed module and decision |
 | 2. Every asset has a move, retain or defer decision | Met |
 | 3. All cross-module service dependencies identified | Met (section 7) |
-| 4. API paths, database identities, hooks, permissions and report names preserved | Encoded as invariants. Enforced by tests when a move happens |
+| 4. API paths, database identities, hooks, permissions and report names preserved | Recorded as invariants. Enforced by tests when a move happens |
 | 5. Workspace visibility is not treated as permissions | Stated (section 8) |
-| 6. Sales Credit Event placement reconciled with ADR-0001 | Met (ADR-0001 corrected, move proposed) |
-| 7. Migration order and rollback strategy documented | Met (section 11) |
+| 6. Sales Credit Event placement reconciled with ADR-0001 | Met (ADR-0001 corrected, move proposed but not approved) |
+| 7. Migration order and rollback strategy documented | Met (section 11), with rollback required to verify imports, metadata sync, workspace links, caches and upgraded-site behavior |
+
+## 14. Move approvals
+
+| Move | Decision | Condition |
+|---|---|---|
+| Organization (6 DocTypes) | Conditionally approved | Strictly behavior-preserving: module ownership and controller folders only, with fresh-site and upgraded-site migration evidence plus a tested rollback |
+| Sales Credit Event (1 DocType) | Not approved | Needs a separate activation and ledger-reconciliation review |
+| Target and Performance (4 ledger DocTypes) | Not approved | Needs the single-ledger and compatibility audit first |
 
 ## 13. Open decisions
 
