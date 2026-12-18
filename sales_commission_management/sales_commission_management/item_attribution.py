@@ -65,6 +65,30 @@ MAX_ITEM_ATTRIBUTION_SCHEMA_VERSION = max(SUPPORTED_ITEM_ATTRIBUTION_VERSIONS)
 # silently treated as legacy.
 LEGACY_ITEM_ATTRIBUTION_VERSIONS = (2, 3, 4, 5, 6)
 
+
+def parse_item_attribution_schema_version(value):
+    """Strict schema identifier, or None.
+
+    Never truncates: ``int(7.9)`` would be 7 and could pass as a legitimate v7
+    snapshot. Fractional numbers, booleans, empty and nonnumeric values are
+    invalid. Integer strings are accepted because JSON may serialize them.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return int(text)
+        except ValueError:
+            return None
+    return None
+
 _SCOPE_RANK = {
     "Specific Customer": 0,
     "Customer Group": 1,
@@ -841,7 +865,7 @@ def validate_item_attribution_snapshot(snapshot, doc=None, version_validator=Non
     """
     if not isinstance(snapshot, dict):
         frappe.throw(_("Item attribution snapshot must be an object."))
-    if cint(snapshot.get("schema_version")) not in SUPPORTED_ITEM_ATTRIBUTION_VERSIONS:
+    if parse_item_attribution_schema_version(snapshot.get("schema_version")) not in SUPPORTED_ITEM_ATTRIBUTION_VERSIONS:
         frappe.throw(
             _("Unsupported item attribution schema version {0}.").format(
                 snapshot.get("schema_version")
@@ -1028,11 +1052,8 @@ def load_item_attribution_snapshot(doc, snapshot_field="commission_attribution_s
     if not isinstance(parsed, dict):
         frappe.throw(_("Item attribution snapshot is not an object."))
     raw_version = parsed.get("schema_version")
-    if raw_version in (None, ""):
-        frappe.throw(_("Item attribution snapshot is missing schema_version."))
-    try:
-        schema_version = int(raw_version)
-    except (TypeError, ValueError):
+    schema_version = parse_item_attribution_schema_version(raw_version)
+    if schema_version is None:
         frappe.throw(
             _("Item attribution snapshot schema_version {0} is invalid.").format(
                 raw_version

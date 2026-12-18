@@ -1,4 +1,4 @@
-"""Stage 3: effective-dated transaction dimensions frozen per item line."""
+﻿"""Stage 3: effective-dated transaction dimensions frozen per item line."""
 
 import unittest
 
@@ -43,7 +43,13 @@ class TestResolveTransactionDimensions(unittest.TestCase):
             ),
             item_group_resolver=lambda it: it.get("item_group"),
             customer_group_resolver=lambda d: d.get("customer_group"),
-            assignment_row_resolver=lambda p, d: None,
+            assignment_row_resolver=lambda p, d: frappe._dict(
+                name="SPA-" + p,
+                participant_type="Sales Person",
+                participant="SP-1",
+                valid_from="2026-01-01",
+                valid_to=None,
+            ),
         )
 
     def _alignment(self, name, territory, owner_type="position", owner="P-1", **scope):
@@ -147,6 +153,12 @@ class TestResolveTransactionDimensions(unittest.TestCase):
             item_group_resolver=lambda it: it.get("item_group"),
             customer_group_resolver=lambda d: d.get("customer_group"),
             position_company_resolver=lambda p: {"P-A": "C1", "P-B": "C2"}.get(p),
+            assignment_row_resolver=lambda p, d: frappe._dict(
+                name="SPA-" + p,
+                participant_type="Sales Person",
+                participant="SP-1",
+                valid_from="2026-01-01",
+            ),
         )
         self.assertEqual(result["seller_positions"], ["P-A"])
         self.assertEqual(result["region"], "T-CUST")
@@ -167,6 +179,7 @@ class TestResolveTransactionDimensions(unittest.TestCase):
             customer_group_resolver=lambda d: d.get("customer_group"),
             position_company_resolver=lambda p: "C1",
             unit_company_resolver=lambda u: "C2",
+            assignment_row_resolver=lambda p, d: frappe._dict(name="SPA-" + p, participant_type="Sales Person", participant="SP-1", valid_from="2026-01-01", valid_to=None),
         )
         self.assertEqual(result["region"], "T-CUST")
 
@@ -186,7 +199,11 @@ class TestResolveTransactionDimensions(unittest.TestCase):
             position_company_resolver=lambda p: companies.get(p),
             unit_company_resolver=lambda u: None,
             assignment_row_resolver=lambda p, d: frappe._dict(
-                name="SPA-" + p, valid_from="2026-01-01", valid_to=None
+                name="SPA-" + p,
+                participant_type="Sales Person",
+                participant="SP-1",
+                valid_from="2026-01-01",
+                valid_to=None,
             ),
         )
         seats = result["seller_position_assignments"]
@@ -221,8 +238,52 @@ class TestResolveTransactionDimensions(unittest.TestCase):
                 position_company_resolver=lambda p: "C1",
                 unit_company_resolver=lambda u: None,
                 assignment_row_resolver=lambda p, d: frappe._dict(
-                    name="SPA-1", participant="SP-OTHER", valid_from="2026-01-01"
+                    name="SPA-1",
+                    participant_type="Sales Person",
+                    participant="SP-OTHER",
+                    valid_from="2026-01-01",
                 ),
+            )
+
+    def test_assignment_of_another_participant_type_rejected(self):
+        # The participant is a dynamic link: the same name as a Sales Partner
+        # is a different identity.
+        with self.assertRaises(frappe.ValidationError):
+            td.resolve_transaction_dimensions(
+                self._doc(company="C1"),
+                self._item(),
+                on_date="2026-03-01",
+                assignment_resolver=lambda sp, d: ["P-1"],
+                membership_resolver=lambda p, d: [],
+                alignment_resolver=lambda o, n, d: [],
+                territory_covers=lambda a, d: True,
+                item_group_resolver=lambda it: it.get("item_group"),
+                customer_group_resolver=lambda d: d.get("customer_group"),
+                position_company_resolver=lambda p: "C1",
+                unit_company_resolver=lambda u: None,
+                assignment_row_resolver=lambda p, d: frappe._dict(
+                    name="SPA-1",
+                    participant_type="Sales Partner",
+                    participant="SP-1",
+                    valid_from="2026-01-01",
+                ),
+            )
+
+    def test_missing_assignment_row_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            td.resolve_transaction_dimensions(
+                self._doc(company="C1"),
+                self._item(),
+                on_date="2026-03-01",
+                assignment_resolver=lambda sp, d: ["P-1"],
+                membership_resolver=lambda p, d: [],
+                alignment_resolver=lambda o, n, d: [],
+                territory_covers=lambda a, d: True,
+                item_group_resolver=lambda it: it.get("item_group"),
+                customer_group_resolver=lambda d: d.get("customer_group"),
+                position_company_resolver=lambda p: "C1",
+                unit_company_resolver=lambda u: None,
+                assignment_row_resolver=lambda p, d: None,
             )
 
 

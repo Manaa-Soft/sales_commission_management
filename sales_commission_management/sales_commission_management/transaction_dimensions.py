@@ -208,12 +208,30 @@ def resolve_transaction_dimensions(
                 continue
             positions.add(position)
             assignment = assignment_row_resolver(position, on_date) or {}
-            assignment_participant = _get(assignment, "participant")
-            if assignment_participant and assignment_participant != sales_person:
+            if not _get(assignment, "name"):
+                frappe.throw(
+                    _("Sales Position {0} has no active assignment on {1}.").format(
+                        position, on_date
+                    )
+                )
+            assignment_identity = (
+                _get(assignment, "participant_type"),
+                _get(assignment, "participant"),
+            )
+            if assignment_identity != ("Sales Person", sales_person):
+                # The participant is a dynamic link: the complete identity
+                # matters, not just the name.
                 frappe.throw(
                     _(
-                        "Sales Position {0} is held by {1}, not {2}, on {3}."
-                    ).format(position, assignment_participant, sales_person, on_date)
+                        "Sales Position {0} is held by {1} {2}, not Sales Person "
+                        "{3}, on {4}."
+                    ).format(
+                        position,
+                        assignment_identity[0] or "-",
+                        assignment_identity[1] or "-",
+                        sales_person,
+                        on_date,
+                    )
                 )
             seat = {
                 "participant_type": "Sales Person",
