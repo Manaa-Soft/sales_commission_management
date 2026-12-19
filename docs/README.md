@@ -21,6 +21,7 @@ Two kinds of documents live here. **Reference** docs describe how the app works 
 | [Sales Performance and Incentive Architecture Plan](plan-sales-performance-incentive.md) | The seven-stage incentive plan and its contracts |
 | [Architecture Decision Records](adr/README.md) | Phase 1 decisions: modular monolith, domain boundaries, target model, credit policy, incentive integration, period governance, versioning |
 | [Module Mapping Inventory](enterprise-spm-module-inventory.md) | Phase 2 plan: every asset's current and proposed module, decision, risk, migration order and rollback |
+| [Single-Ledger Compatibility Audit](enterprise-spm-single-ledger-audit.md) | Field-by-field mapping of the existing target progress ledger to the Performance Target contract, with the reuse decision and the six additive fields |
 | [Access Matrix](enterprise-spm-access-matrix.md) | Phase 3: roles, who may see or act on each record, how each rule is enforced today, and the remaining gaps |
 | [Enterprise SPM Baseline (Phase 0)](enterprise-spm-baseline.md) | Accepted baseline: source tree hash, environment, inventory, suite and static analysis, workflow snapshots |
 | [Change Log](change.md) | What changed, by module |
