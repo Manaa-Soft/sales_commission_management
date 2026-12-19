@@ -786,6 +786,20 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         original_total = sum(abs(row.credited_amount) for row in originals)
         self.assertAlmostEqual(reversed_total, original_total / 2, places=2)
 
+    def test_partial_return_retry_is_idempotent(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._new_invoice_doc()
+        invoice.items[0].qty = 2
+        invoice.submit()
+        originals = self._events(invoice, event_type="Credit")
+        return_invoice = self._make_return_invoice(invoice, qty=-1)
+        first = self._reversals_of(originals)
+        self.assertTrue(first)
+        cl.create_return_credit_events(
+            frappe.get_doc("Sales Invoice", return_invoice.name)
+        )
+        self.assertEqual(len(self._reversals_of(originals)), len(first))
+
     def test_return_still_reverses_after_flag_disabled(self):
         self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
         invoice = self._make_invoice()
@@ -917,11 +931,22 @@ class TestReturnReversalRules(unittest.TestCase):
             items=[item],
         )
 
-    def _run(self, originals, measure, doc=None):
+    def _run(self, originals, measure, doc=None, reversal_rows=None):
         persisted = []
+        reversal_rows = reversal_rows or []
+        already_amount = sum(
+            abs(row.get("credited_amount") or 0) for row in reversal_rows
+        )
+        already_quantity = sum(
+            abs(row.get("credited_quantity") or 0) for row in reversal_rows
+        )
         with patch.object(cl, "_load_source_events", return_value=originals), \
              patch.object(cl, "_original_row_measure", return_value=measure), \
-             patch.object(cl, "_reversed_totals", return_value=(0.0, 0.0)), \
+             patch.object(
+                 cl,
+                 "_locked_reversed_totals",
+                 return_value=(already_amount, already_quantity, reversal_rows),
+             ), \
              patch.object(cl, "persist_credit_event", side_effect=lambda event, precision=None: persisted.append(event)), \
              patch.object(cl.frappe.db, "sql"):
             cl.create_return_credit_events(doc or self._return_doc())
@@ -964,6 +989,79 @@ class TestReturnReversalRules(unittest.TestCase):
         self.assertEqual(len(persisted), 1)
         self.assertEqual(persisted[0]["credited_quantity"], -5.0)
         self.assertEqual(persisted[0]["credited_amount"], 0.0)
+
+    def test_retry_of_partial_return_is_idempotent(self):
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -400.0,
+                "credited_quantity": -4.0,
+                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+            }
+        ]
+        persisted = self._run(
+            [self._original("K1")],
+            {"base_net_amount": 1000.0, "stock_qty": 10.0},
+            reversal_rows=rows,
+        )
+        self.assertEqual(persisted, [])
+
+    def test_replay_after_a_later_return_is_idempotent(self):
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -400.0,
+                "credited_quantity": -4.0,
+                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+            },
+            {
+                "name": "R2",
+                "credited_amount": -300.0,
+                "credited_quantity": -3.0,
+                "calculation_snapshot": json.dumps({"reason": "Return RET-2"}),
+            },
+        ]
+        persisted = self._run(
+            [self._original("K1")],
+            {"base_net_amount": 1000.0, "stock_qty": 10.0},
+            reversal_rows=rows,
+        )
+        self.assertEqual(persisted, [])
+
+    def test_another_return_does_not_block_this_one(self):
+        rows = [
+            {
+                "name": "R2",
+                "credited_amount": -300.0,
+                "credited_quantity": -3.0,
+                "calculation_snapshot": json.dumps({"reason": "Return RET-2"}),
+            }
+        ]
+        persisted = self._run(
+            [self._original("K1")],
+            {"base_net_amount": 1000.0, "stock_qty": 10.0},
+            reversal_rows=rows,
+        )
+        # 40% of 1000, capped by the 700 remaining.
+        self.assertEqual(len(persisted), 1)
+        self.assertEqual(persisted[0]["credited_amount"], -400.0)
+
+    def test_quantity_only_retry_is_idempotent(self):
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": 0.0,
+                "credited_quantity": -5.0,
+                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+            }
+        ]
+        persisted = self._run(
+            [self._original("K1", amount=0.0, quantity=10.0)],
+            {"base_net_amount": 0.0, "stock_qty": 10.0},
+            doc=self._return_doc(base_net_amount=0.0, stock_qty=-5.0),
+            reversal_rows=rows,
+        )
+        self.assertEqual(persisted, [])
 
     def test_return_cancel_guard_is_return_specific(self):
         doc = self._return_doc()

@@ -339,6 +339,24 @@ def _reversed_totals(original_key):
     return already_amount, already_quantity
 
 
+def _locked_reversed_totals(original_key):
+    """Current locking read of one original's reversals.
+
+    A plain read after acquiring the original's lock could still use the
+    transaction's earlier snapshot (REPEATABLE READ), so the balance is read
+    with FOR UPDATE, which also gap-locks new reversals until this commits.
+    """
+    rows = frappe.db.sql(
+        "select name, credited_amount, credited_quantity, calculation_snapshot "
+        "from `tabSales Credit Event` where reverses_event = %s for update",
+        (original_key,),
+        as_dict=True,
+    )
+    already_amount = sum(abs(flt(row.get("credited_amount"))) for row in rows)
+    already_quantity = sum(abs(flt(row.get("credited_quantity"))) for row in rows)
+    return already_amount, already_quantity, rows
+
+
 def _original_row_measure(original_row):
     return frappe.db.get_value(
         "Sales Invoice Item",
@@ -414,7 +432,26 @@ def create_return_credit_events(doc):
                 "select name from `tabSales Credit Event` where name=%s for update",
                 (original["name"],),
             )
-            already_amount, already_quantity = _reversed_totals(original["event_key"])
+            (
+                already_amount,
+                already_quantity,
+                reversal_rows,
+            ) = _locked_reversed_totals(original["event_key"])
+            # A return is idempotent per original: if this return already
+            # reversed this event, never reverse it again (the cumulative
+            # discriminator would make the retry a "new" event otherwise).
+            own_reason = "Return {0}".format(_get(doc, "name"))
+            if any(
+                (
+                    (_snapshot_dict(_get(row, "calculation_snapshot")) or {}).get(
+                        "reason"
+                    )
+                    or ""
+                )
+                == own_reason
+                for row in reversal_rows
+            ):
+                continue
             original_amount = abs(flt(_get(original, "credited_amount")))
             original_quantity = abs(flt(_get(original, "credited_quantity")))
             requested_amount = min(
@@ -429,7 +466,7 @@ def create_return_credit_events(doc):
                     reversed_amount=requested_amount,
                     already_reversed=already_amount,
                     already_reversed_quantity=already_quantity,
-                    reason="Return {0}".format(_get(doc, "name")),
+                    reason=own_reason,
                     precision=precision,
                 )
             elif original_amount <= tolerance and requested_quantity > quantity_tolerance:
@@ -437,7 +474,7 @@ def create_return_credit_events(doc):
                     original,
                     reversed_quantity=requested_quantity,
                     already_reversed_quantity=already_quantity,
-                    reason="Return {0}".format(_get(doc, "name")),
+                    reason=own_reason,
                     precision=precision,
                 )
             else:
