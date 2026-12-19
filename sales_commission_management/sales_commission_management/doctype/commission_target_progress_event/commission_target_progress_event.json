@@ -19,6 +19,14 @@
   "company",
   "commission_plan",
   "plan_version",
+  "performance_target",
+  "performance_plan_version",
+  "owner_type",
+  "credit_owner",
+  "measurement_basis",
+  "period_from",
+  "period_to",
+  "transaction_dimensions",
   "attribution_id",
   "commission_target_row_id",
   "beneficiary_type",
@@ -143,6 +151,62 @@
    "options": "Commission Plan Version",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "performance_target",
+   "fieldtype": "Link",
+   "label": "Performance Target",
+   "options": "Performance Target",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "performance_plan_version",
+   "fieldtype": "Link",
+   "label": "Performance Plan Version",
+   "options": "Performance Plan Version",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "owner_type",
+   "fieldtype": "Data",
+   "label": "Owner Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credit_owner",
+   "fieldtype": "Dynamic Link",
+   "label": "Credit Owner",
+   "options": "owner_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "measurement_basis",
+   "fieldtype": "Select",
+   "label": "Measurement Basis",
+   "options": "Actual Transaction\nDirect Sales Credit\nTeam Roll-up\nManagement Roll-up\nPartner Credit\nCollected Sales\nGross Profit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_from",
+   "fieldtype": "Date",
+   "label": "Period From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_to",
+   "fieldtype": "Date",
+   "label": "Period To",
+   "read_only": 1
+  },
+  {
+   "description": "Frozen Stage 3 dimensions block (region, customer group, channel, seats) when the source snapshot carries it.",
+   "fieldname": "transaction_dimensions",
+   "fieldtype": "Code",
+   "label": "Transaction Dimensions",
+   "options": "JSON",
+   "read_only": 1
   },
   {
    "fieldname": "attribution_id",
