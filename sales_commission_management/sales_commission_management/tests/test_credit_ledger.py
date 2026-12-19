@@ -996,7 +996,11 @@ class TestReturnReversalRules(unittest.TestCase):
                 "name": "R1",
                 "credited_amount": -400.0,
                 "credited_quantity": -4.0,
-                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+                "cumulative_reversed_amount": 400.0,
+                "credit_split_pct": -40.0,
+                "calculation_snapshot": json.dumps(
+                    self._complete_snapshot(1000.0, 10.0, 400.0)
+                ),
             }
         ]
         persisted = self._run(
@@ -1012,9 +1016,14 @@ class TestReturnReversalRules(unittest.TestCase):
                 "name": "R1",
                 "credited_amount": -400.0,
                 "credited_quantity": -4.0,
-                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+                "cumulative_reversed_amount": 400.0,
+                "credit_split_pct": -40.0,
+                "calculation_snapshot": json.dumps(
+                    self._complete_snapshot(1000.0, 10.0, 400.0)
+                ),
             },
             {
+                # A different return: not verified, only counted in the balance.
                 "name": "R2",
                 "credited_amount": -300.0,
                 "credited_quantity": -3.0,
@@ -1046,13 +1055,104 @@ class TestReturnReversalRules(unittest.TestCase):
         self.assertEqual(len(persisted), 1)
         self.assertEqual(persisted[0]["credited_amount"], -400.0)
 
+    def _complete_snapshot(
+        self, original_amount, original_quantity, frozen_amount, frozen_before=0.0, quantity_mode=False
+    ):
+        cumulative = frozen_before + frozen_amount
+        if quantity_mode:
+            return {
+                "reverses_event": "K1",
+                "reason": "Return RET-1",
+                "original_credited_amount": original_amount,
+                "original_credited_quantity": original_quantity,
+                "already_reversed": 0.0,
+                "already_reversed_quantity": frozen_before,
+                "reversed_amount": None,
+                "reversed_quantity": frozen_amount,
+                "remaining_balance": original_quantity - cumulative,
+                "balance_unit": "Quantity",
+            }
+        return {
+            "reverses_event": "K1",
+            "reason": "Return RET-1",
+            "original_credited_amount": original_amount,
+            "original_credited_quantity": original_quantity,
+            "already_reversed": frozen_before,
+            "already_reversed_quantity": 0.0,
+            "reversed_amount": frozen_amount,
+            "reversed_quantity": None,
+            "remaining_balance": original_amount - cumulative,
+            "balance_unit": "Amount",
+        }
+
+    def test_conflicting_existing_reversal_fails(self):
+        # A complete snapshot for a 400 reversal, but the stored row says 100.
+        snapshot = self._complete_snapshot(1000.0, 10.0, 400.0)
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -100.0,
+                "credited_quantity": -1.0,
+                "cumulative_reversed_amount": 400.0,
+                "credit_split_pct": -40.0,
+                "calculation_snapshot": json.dumps(snapshot),
+            }
+        ]
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1")],
+                {"base_net_amount": 1000.0, "stock_qty": 10.0},
+                reversal_rows=rows,
+            )
+
+    def test_duplicate_existing_reversals_fail(self):
+        snapshot = self._complete_snapshot(1000.0, 10.0, 400.0)
+        row = {
+            "name": "R1",
+            "credited_amount": -400.0,
+            "credited_quantity": -4.0,
+            "cumulative_reversed_amount": 400.0,
+            "credit_split_pct": -40.0,
+            "calculation_snapshot": json.dumps(snapshot),
+        }
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1")],
+                {"base_net_amount": 1000.0, "stock_qty": 10.0},
+                reversal_rows=[row, dict(row, name="R2")],
+            )
+
+    def test_quantity_only_conflicting_reversal_fails(self):
+        snapshot = self._complete_snapshot(0.0, 10.0, 5.0, quantity_mode=True)
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": 0.0,
+                "credited_quantity": -3.0,
+                "cumulative_reversed_quantity": 5.0,
+                "credit_split_pct": -50.0,
+                "calculation_snapshot": json.dumps(snapshot),
+            }
+        ]
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1", amount=0.0, quantity=10.0)],
+                {"base_net_amount": 0.0, "stock_qty": 10.0},
+                doc=self._return_doc(base_net_amount=0.0, stock_qty=-5.0),
+                reversal_rows=rows,
+            )
+
     def test_quantity_only_retry_is_idempotent(self):
         rows = [
             {
                 "name": "R1",
                 "credited_amount": 0.0,
                 "credited_quantity": -5.0,
-                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+                "cumulative_reversed_quantity": 5.0,
+                "credit_split_pct": -50.0,
+                "calculation_snapshot": json.dumps(
+                    self._complete_snapshot(0.0, 10.0, 5.0, quantity_mode=True)
+                ),
             }
         ]
         persisted = self._run(
