@@ -71,11 +71,20 @@ def normalize_invoice_fact(doc, company_currency_resolver=None):
 def normalize_payment_fact(doc):
     """Immutable allocation facts of one customer receipt (Payment Entry).
 
-    Only Sales Invoice allocations are kept. Plain data, sorted by invoice and
-    reference so the fact is deterministic.
+    ``allocated_amount_currency`` is the party-account currency the allocated
+    amounts are expressed in (the receivable account of a Receive entry),
+    never the deposit account's currency. The deposit currency is kept
+    separately. Plain data, sorted by invoice and reference.
     """
+    if _get(doc, "doctype") != "Payment Entry":
+        raise ValueError(
+            "Unsupported target source {0}.".format(_get(doc, "doctype"))
+        )
     if _get(doc, "payment_type") != "Receive":
         raise ValueError("Only Receive Payment Entries allocate customer collections.")
+    allocated_currency = _get(doc, "party_account_currency") or _get(
+        doc, "paid_from_account_currency"
+    )
     references = []
     for ref in _get(doc, "references") or []:
         if _get(ref, "reference_doctype") != "Sales Invoice":
@@ -96,6 +105,7 @@ def normalize_payment_fact(doc):
         "posting_date": str(_get(doc, "posting_date") or ""),
         "company": _get(doc, "company"),
         "party": _get(doc, "party"),
-        "currency": _get(doc, "paid_to_account_currency") or _get(doc, "currency"),
+        "allocated_amount_currency": allocated_currency,
+        "deposit_account_currency": _get(doc, "paid_to_account_currency"),
         "references": tuple(references),
     }

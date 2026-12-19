@@ -105,6 +105,9 @@ def _payment(**overrides):
         "posting_date": "2026-12-15",
         "company": "C1",
         "party": "CUST-1",
+        # The receivable (party account) is USD, the deposit bank is YER.
+        "party_account_currency": "USD",
+        "paid_from_account_currency": "USD",
         "paid_to_account_currency": "YER",
         "currency": "YER",
         "references": [
@@ -147,6 +150,21 @@ class TestPaymentSourceAdapter(unittest.TestCase):
             [(row["invoice"], row["allocated_amount"]) for row in fact["references"]],
             [("SI-1", 100.0), ("SI-2", 200.0)],
         )
+
+    def test_allocation_currency_is_the_party_account_not_the_deposit(self):
+        fact = adapters.normalize_payment_fact(_payment())
+        self.assertEqual(fact["allocated_amount_currency"], "USD")
+        self.assertEqual(fact["deposit_account_currency"], "YER")
+
+    def test_allocation_currency_falls_back_to_paid_from(self):
+        fact = adapters.normalize_payment_fact(
+            _payment(party_account_currency=None, paid_from_account_currency="EUR")
+        )
+        self.assertEqual(fact["allocated_amount_currency"], "EUR")
+
+    def test_non_payment_entry_source_rejected(self):
+        with self.assertRaises(ValueError):
+            adapters.normalize_payment_fact(_payment(doctype="Journal Entry"))
 
     def test_non_receive_payment_rejected(self):
         for payment_type in ("Pay", "Internal Transfer"):
