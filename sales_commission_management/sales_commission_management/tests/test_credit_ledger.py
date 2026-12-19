@@ -885,3 +885,104 @@ class TestCreditLedgerCancellation(_LedgerFixture):
             {reversal.reverses_event for reversal in reversals},
             {original.event_key for original in originals},
         )
+
+class TestReturnReversalRules(unittest.TestCase):
+    """The return reversal rules, isolated from the invoice lifecycle."""
+
+    def _original(self, key, amount=1000.0, quantity=10.0):
+        return {
+            "name": "SCE-" + key,
+            "event_key": key,
+            "event_type": "Credit",
+            "credited_amount": amount,
+            "credited_quantity": quantity,
+            "credit_split_pct": 100.0,
+        }
+
+    def _return_doc(self, **item_overrides):
+        item = frappe._dict(
+            name="R1",
+            idx=1,
+            sales_invoice_item="ROW-1",
+            base_net_amount=-400.0,
+            net_amount=-400.0,
+            stock_qty=-4.0,
+            qty=-4.0,
+        )
+        item.update(item_overrides)
+        return frappe._dict(
+            doctype="Sales Invoice",
+            name="RET-1",
+            return_against="SI-1",
+            items=[item],
+        )
+
+    def _run(self, originals, measure, doc=None):
+        persisted = []
+        with patch.object(cl, "_load_source_events", return_value=originals), \
+             patch.object(cl, "_original_row_measure", return_value=measure), \
+             patch.object(cl, "_reversed_totals", return_value=(0.0, 0.0)), \
+             patch.object(cl, "persist_credit_event", side_effect=lambda event, precision=None: persisted.append(event)), \
+             patch.object(cl.frappe.db, "sql"):
+            cl.create_return_credit_events(doc or self._return_doc())
+        return persisted
+
+    def test_return_ratio_uses_base_amount(self):
+        # Transaction-currency net_amount would give 0.25.
+        ratio = cl._return_ratio(
+            frappe._dict(net_amount=-50.0, base_net_amount=-100.0),
+            frappe._dict(base_net_amount=200.0),
+        )
+        self.assertEqual(ratio, 0.5)
+
+    def test_zero_value_return_reverses_nothing(self):
+        # Never pass None: it means "reverse the whole remaining balance".
+        persisted = self._run(
+            [self._original("K1")],
+            {"base_net_amount": 1000.0, "stock_qty": 10.0},
+            doc=self._return_doc(base_net_amount=0.0, stock_qty=0.0),
+        )
+        self.assertEqual(persisted, [])
+
+    def test_multi_stream_ratio_uses_row_measure(self):
+        originals = [self._original("K1"), self._original("K2")]
+        persisted = self._run(
+            originals, {"base_net_amount": 1000.0, "stock_qty": 10.0}
+        )
+        # 400 of the row's 1000 reverses 40% of EACH stream (400), not 20%.
+        self.assertEqual(
+            [event["credited_amount"] for event in persisted], [-400.0, -400.0]
+        )
+
+    def test_quantity_only_return_reverses_quantity(self):
+        original = self._original("K1", amount=0.0, quantity=10.0)
+        persisted = self._run(
+            [original],
+            {"base_net_amount": 0.0, "stock_qty": 10.0},
+            doc=self._return_doc(base_net_amount=0.0, stock_qty=-5.0),
+        )
+        self.assertEqual(len(persisted), 1)
+        self.assertEqual(persisted[0]["credited_quantity"], -5.0)
+        self.assertEqual(persisted[0]["credited_amount"], 0.0)
+
+    def test_return_cancel_guard_is_return_specific(self):
+        doc = self._return_doc()
+        other = [
+            {
+                "name": "R-OTHER",
+                "calculation_snapshot": json.dumps({"reason": "Return RET-OTHER"}),
+            }
+        ]
+        mine = [
+            {
+                "name": "R-MINE",
+                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+            }
+        ]
+        with patch.object(cl, "_load_source_events", return_value=[self._original("K1")]), \
+             patch.object(cl.frappe, "get_all", return_value=other):
+            cl._ensure_return_cancel_allowed(doc)  # another return does not block
+        with patch.object(cl, "_load_source_events", return_value=[self._original("K1")]), \
+             patch.object(cl.frappe, "get_all", return_value=mine), \
+             self.assertRaises(frappe.ValidationError):
+            cl._ensure_return_cancel_allowed(doc)

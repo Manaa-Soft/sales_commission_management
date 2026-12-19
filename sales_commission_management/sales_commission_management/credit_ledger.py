@@ -339,19 +339,56 @@ def _reversed_totals(original_key):
     return already_amount, already_quantity
 
 
+def _original_row_measure(original_row):
+    return frappe.db.get_value(
+        "Sales Invoice Item",
+        original_row,
+        ["base_net_amount", "stock_qty", "qty"],
+        as_dict=True,
+    )
+
+
+def _return_ratio(return_item, original_measure):
+    """Return fraction of one original row, on the credit's own basis.
+
+    The credit measures the row in company currency (``base_net_amount``), so
+    the return is measured the same way - never the transaction-currency
+    ``net_amount`` against a company-currency credit. A quantity-only row uses
+    quantities.
+    """
+    original_amount = abs(flt(_get(original_measure, "base_net_amount")))
+    if original_amount > 0:
+        return min(
+            abs(flt(_get(return_item, "base_net_amount"))) / original_amount, 1.0
+        )
+    original_qty = abs(flt(_get(original_measure, "stock_qty"))) or abs(
+        flt(_get(original_measure, "qty"))
+    )
+    if original_qty > 0:
+        return_qty = abs(flt(_get(return_item, "stock_qty"))) or abs(
+            flt(_get(return_item, "qty"))
+        )
+        return min(return_qty / original_qty, 1.0)
+    return 0.0
+
+
 def create_return_credit_events(doc):
     """Reverse the original row's credit for a return (credit note).
 
     Not gated by the feature flag or cutover: persisted ledger facts are
     corrected whatever the current generation settings say. An unmapped return
-    row fails closed. Ratios are accumulated per original row first, so several
-    return rows for one original reverse once.
+    row fails closed. The ratio comes from the original row's frozen
+    measurement, and it is applied to every original credit event of the row
+    independently, with the original row locked so concurrent returns cannot
+    both read the same reversed balance.
     """
     return_against = _get(doc, "return_against")
     if not return_against:
         # Standalone credit note: no original to correct, no credit invented.
         return
     precision = currency_precision()
+    tolerance = 0.5 * 10 ** -int(precision)
+    quantity_tolerance = 0.5 * 10 ** -sales_credit.QUANTITY_PRECISION
     ratio_by_row = {}
     for item in _get(doc, "items") or []:
         original_row = _get(item, "sales_invoice_item") or _get(item, "si_detail")
@@ -362,54 +399,66 @@ def create_return_credit_events(doc):
                     "credit reversal requires the original row."
                 ).format(_get(item, "name") or _get(item, "idx"))
             )
-        originals = _load_source_events(
-            _get(doc, "doctype"), return_against, original_row
-        )
-        original_total = sum(
-            abs(flt(_get(event, "credited_amount"))) for event in originals
-        )
-        if original_total <= 0:
+        ratio = _return_ratio(item, _original_row_measure(original_row))
+        if ratio <= 0:
             continue
-        ratio = abs(flt(_get(item, "net_amount"))) / original_total
-        ratio_by_row[original_row] = ratio_by_row.get(original_row, 0.0) + ratio
+        ratio_by_row[original_row] = min(ratio_by_row.get(original_row, 0.0) + ratio, 1.0)
 
     for original_row in sorted(ratio_by_row):
-        # A return never reverses more than the original in total.
-        ratio = min(ratio_by_row[original_row], 1.0)
+        ratio = ratio_by_row[original_row]
         for original in _load_source_events(
             _get(doc, "doctype"), return_against, original_row
         ):
+            # Serialize this original's cumulative reversed balance.
+            frappe.db.sql(
+                "select name from `tabSales Credit Event` where name=%s for update",
+                (original["name"],),
+            )
             already_amount, already_quantity = _reversed_totals(original["event_key"])
-            remaining_amount = abs(flt(_get(original, "credited_amount"))) - already_amount
-            remaining_quantity = (
-                abs(flt(_get(original, "credited_quantity"))) - already_quantity
+            original_amount = abs(flt(_get(original, "credited_amount")))
+            original_quantity = abs(flt(_get(original, "credited_quantity")))
+            requested_amount = min(
+                original_amount * ratio, original_amount - already_amount
             )
-            tolerance = 0.5 * 10 ** -int(precision)
-            if remaining_amount <= tolerance and remaining_quantity <= tolerance:
+            requested_quantity = min(
+                original_quantity * ratio, original_quantity - already_quantity
+            )
+            if requested_amount > tolerance:
+                reversal = sales_credit.reverse_credit_event(
+                    original,
+                    reversed_amount=requested_amount,
+                    already_reversed=already_amount,
+                    already_reversed_quantity=already_quantity,
+                    reason="Return {0}".format(_get(doc, "name")),
+                    precision=precision,
+                )
+            elif original_amount <= tolerance and requested_quantity > quantity_tolerance:
+                reversal = sales_credit.reverse_credit_event(
+                    original,
+                    reversed_quantity=requested_quantity,
+                    already_reversed_quantity=already_quantity,
+                    reason="Return {0}".format(_get(doc, "name")),
+                    precision=precision,
+                )
+            else:
+                # Below precision (or nothing left): never reverse a balance by
+                # accident, and never pass None - it means "reverse everything".
                 continue
-            requested = min(
-                abs(flt(_get(original, "credited_amount"))) * ratio, remaining_amount
-            )
-            reversal = sales_credit.reverse_credit_event(
-                original,
-                reversed_amount=requested if requested > tolerance else None,
-                already_reversed=already_amount,
-                already_reversed_quantity=already_quantity,
-                reason="Return {0}".format(_get(doc, "name")),
-                precision=precision,
-            )
             persist_credit_event(reversal, precision=precision)
 
 
 def _ensure_return_cancel_allowed(doc):
-    """A return with posted credit reversals cannot be cancelled.
+    """A return with its own posted credit reversals cannot be cancelled.
 
-    Undoing a reversal would need a restore lifecycle that the primary-stream
-    invariant does not yet support, so this fails closed instead.
+    Only reversals created by *this* return block it: the reversal's immutable
+    calculation snapshot records the return document. Undoing a reversal would
+    need a restore lifecycle that the primary-stream invariant does not yet
+    support, so this fails closed instead.
     """
     return_against = _get(doc, "return_against")
     if not return_against:
         return
+    own_reason = "Return {0}".format(_get(doc, "name"))
     for item in _get(doc, "items") or []:
         original_row = _get(item, "sales_invoice_item") or _get(item, "si_detail")
         if not original_row:
@@ -417,13 +466,20 @@ def _ensure_return_cancel_allowed(doc):
         for original in _load_source_events(
             _get(doc, "doctype"), return_against, original_row
         ):
-            if frappe.db.exists(DOCTYPE, {"reverses_event": original["event_key"]}):
-                frappe.throw(
-                    _(
-                        "Return {0} has posted credit reversals; cancelling it is "
-                        "not supported. Resolve the credit manually."
-                    ).format(_get(doc, "name"))
-                )
+            rows = frappe.get_all(
+                DOCTYPE,
+                filters={"reverses_event": original["event_key"]},
+                fields=["name", "calculation_snapshot"],
+            )
+            for row in rows:
+                snapshot = _snapshot_dict(_get(row, "calculation_snapshot")) or {}
+                if (snapshot.get("reason") or "") == own_reason:
+                    frappe.throw(
+                        _(
+                            "Return {0} has posted credit reversals; cancelling it is "
+                            "not supported. Resolve the credit manually."
+                        ).format(_get(doc, "name"))
+                    )
 
 
 def reverse_sales_credit_events(doc, method=None):
