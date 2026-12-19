@@ -612,12 +612,14 @@ def reverse_credit_event(
         )
         remaining_balance = _amount(original_amount - cumulative_amount, precision)
         balance_unit = "Amount"
-    elif original_quantity > tolerance:
-        # Quantity-only credit: the balance and its discriminator are quantities.
+    elif original_quantity > _quantity_tolerance():
+        # Quantity-only credit: the balance and its discriminator are
+        # quantities, so every bound here is a UOM bound, not a money bound.
+        quantity_tolerance = _quantity_tolerance()
         already_qty = abs(flt(already_reversed_quantity))
         if not math.isfinite(already_qty):
             frappe.throw(_("A reversal requires finite credit quantities."))
-        if already_qty > original_quantity + tolerance:
+        if already_qty > original_quantity + quantity_tolerance:
             frappe.throw(
                 _("Already reversed {0} exceeds the original quantity {1}.").format(
                     already_qty, original_quantity
@@ -630,7 +632,7 @@ def reverse_credit_event(
         qty = flt(qty, QUANTITY_PRECISION)
         if qty <= 0:
             frappe.throw(_("Reversal quantity must be greater than zero."))
-        if qty > remaining_qty + tolerance:
+        if qty > remaining_qty + quantity_tolerance:
             frappe.throw(
                 _("Reversal quantity {0} exceeds the remaining credit {1}.").format(
                     qty, remaining_qty
@@ -887,7 +889,7 @@ def validate_credit_ledger(events, precision=None):
             cumulative_amounts.setdefault(original_key, []).append(
                 (cumulative, reversal_amount)
             )
-        elif original_quantity > tolerance:
+        elif original_quantity > _quantity_tolerance():
             quantity_tolerance = _quantity_tolerance()
             reversal_quantity = abs(flt(_get(event, "credited_quantity")))
             if abs(flt(_get(event, "credited_amount"))) > tolerance:

@@ -27,17 +27,19 @@ Return SI on_submit
     no  -> standalone: nothing
     yes -> for each return item:
              original_row = item.sales_invoice_item   (missing -> throw)
-             originals    = Sales Credit Events of (return_against, original_row)
-             ratio        = abs(return net) / abs(sum(original credited_amount))
-             for each original:
-               already    = sum of existing reversals referencing it
-               requested  = min(original x ratio, original - already)
-               if requested or remaining quantity > tolerance:
+             ratio        = return base_net_amount / original row base_net_amount
+                            (quantity ratio when the row is quantity-only)
+             accumulate the ratio per original row, capped at 1
+           for each original row:
+             for each original credit event of that row:
+               lock the original event (FOR UPDATE)
+               read its reversals with FOR UPDATE (current balance)
+               if this return already reversed it -> skip (idempotent)
+               requested = min(original x ratio, original - already_reversed)
+               if requested exceeds precision:
                  reversal = reverse_credit_event(original, requested, already, ...)
-                 persist_credit_event(reversal)      # idempotent by identity
+                 persist_credit_event(reversal)      # linked, cumulative identity
 ```
-
-Multiple return rows that map to the same original accumulate their ratio first, then reverse once.
 
 ## Invariants
 

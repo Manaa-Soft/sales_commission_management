@@ -306,6 +306,25 @@ class TestPrimaryAllocation(unittest.TestCase):
             sc.validate_credit_ledger([original, reversal], precision=2)
         )
 
+    def test_small_quantity_only_credit_can_be_reversed(self):
+        # 0.004 is below the 2-decimal money tolerance but a valid quantity at
+        # UOM precision.
+        original = _build(
+            [_person()], measurement=_measurement(amount=0.0, quantity=0.004)
+        )[0]
+        reversal = sc.reverse_credit_event(original, precision=2)
+        self.assertAlmostEqual(reversal["credited_quantity"], -0.004, places=6)
+        self.assertTrue(sc.validate_credit_ledger([original, reversal], precision=2))
+
+    def test_small_quantity_partial_and_over_reversal(self):
+        original = _build(
+            [_person()], measurement=_measurement(amount=0.0, quantity=0.004)
+        )[0]
+        partial = sc.reverse_credit_event(original, reversed_quantity=0.001, precision=2)
+        self.assertAlmostEqual(partial["credited_quantity"], -0.001, places=6)
+        with self.assertRaises(frappe.ValidationError):
+            sc.reverse_credit_event(original, reversed_quantity=0.005, precision=2)
+
     def test_event_keys_unique_per_recipient(self):
         events = _build([_person("SP-1", 50), _person("SP-2", 50)])
         keys = [e["event_key"] for e in events]
