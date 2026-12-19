@@ -1,0 +1,69 @@
+# Sales Credit Return Handling - Design
+
+Status: proposed (2026-12-19). Stage 7, plan step 8: "Add Sales Invoice return/credit-note handling with original source-row matching and quantity/amount reversals."
+
+## Problem
+
+A return (credit note) is a Sales Invoice with `is_return = 1` and `return_against = <original invoice>`. Its item rows carry `sales_invoice_item`, which points at the original invoice row.
+
+Today the credit hook treats a return like any invoice: it builds credit events from the return's own snapshot with negative amounts. That creates a second, unrelated attribution instead of correcting the original one, so the original credit stands at full value and the return adds a new negative stream.
+
+## Decisions
+
+1. **A return never creates fresh primary credit.** When `is_return` and `return_against` are set, the hook reverses the original row's persisted credit events instead.
+2. **Original source-row matching.** Each return row maps through `sales_invoice_item` to an original row. An unmapped row fails closed (no silent skip), because a return that cannot be attributed is not a correction.
+3. **Proportional reversal, capped.** For each original event, the reversal amount is `original_amount x ratio`, where `ratio` is the return row's net amount over the original row's credited total, capped so the cumulative reversed amount never exceeds the original. Quantity follows the same ratio.
+4. **Reversal is a linked event.** Each reversal references exactly one original (`reverses_event`) and carries the cumulative discriminator, so several partial returns of one original produce distinct, idempotent events and a retry resolves the existing one.
+5. **Independent of the current flag or cutover.** Like cancellation, a return corrects persisted ledger facts whenever they exist. The generation flag and cutover govern new credit only.
+6. **Standalone credit notes (no `return_against`) create no credit.** There is no original to correct, and inventing an attribution for them is out of scope.
+7. **A return with posted credit reversals cannot be cancelled in this slice.** Undoing a reversal would need a restore lifecycle that the primary-stream invariant does not yet support (a restored credit would double the stream). The cancel fails closed with a clear message, and the case is handled by a future approved design.
+
+## Flow
+
+```
+Return SI on_submit
+  is_return and return_against?
+    no  -> standalone: nothing
+    yes -> for each return item:
+             original_row = item.sales_invoice_item   (missing -> throw)
+             originals    = Sales Credit Events of (return_against, original_row)
+             ratio        = abs(return net) / abs(sum(original credited_amount))
+             for each original:
+               already    = sum of existing reversals referencing it
+               requested  = min(original x ratio, original - already)
+               if requested or remaining quantity > tolerance:
+                 reversal = reverse_credit_event(original, requested, already, ...)
+                 persist_credit_event(reversal)      # idempotent by identity
+```
+
+Multiple return rows that map to the same original accumulate their ratio first, then reverse once.
+
+## Invariants
+
+- `original credit + sum(reversals) >= 0` for every original, in amount and quantity.
+- A reversal matches its original on source, stream, recipient and currency (already enforced by the ledger validator).
+- Return processing never edits or deletes an original event.
+- Re-running the hook never duplicates a reversal.
+
+## Edge cases
+
+| Case | Behavior |
+|---|---|
+| Return of a row with no original credit events | Nothing to reverse; no event |
+| Return larger than the original | Capped at the remaining balance |
+| Several returns of one original | Distinct cumulative reversals, each capped |
+| Return row without `sales_invoice_item` | Fails closed |
+| Return in a different company | Impossible for the same original; the reversal copies the original's company |
+| Original credited while the flag was on, flag now off | Still reversed |
+| Return cancelled after reversals | Blocked (decision 7) |
+
+## Tests
+
+- Full return reverses the original to zero (amount and quantity) and keeps the original.
+- Partial return reverses proportionally.
+- Two partial returns produce distinct, capped reversals.
+- Retry produces no duplicates.
+- Unmapped return row fails closed.
+- Return after the flag is disabled still reverses.
+- Cancelling a return with reversals is blocked.
+- Standalone credit note creates nothing.

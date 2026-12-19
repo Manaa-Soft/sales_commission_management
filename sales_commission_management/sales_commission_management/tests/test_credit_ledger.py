@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
+from frappe.utils import flt
 
 try:
     from frappe.tests import IntegrationTestCase as _BaseTestCase
@@ -451,6 +452,10 @@ class _LedgerFixture(_BaseTestCase):
         if snapshot_from is not None:
             settings.snapshot_required_from = snapshot_from
         settings.save(ignore_permissions=True)
+        # A Single's cache keeps the saved copy after this class's transaction
+        # rolls back, which makes later classes see a stale timestamp
+        # (TimestampMismatchError). Drop it so every read reloads from the DB.
+        frappe.clear_document_cache("Commission Settings", "Commission Settings")
 
     def _new_invoice_doc(self, posting_date=None):
         return frappe.get_doc(
@@ -702,6 +707,111 @@ class TestCreditLedgerIntegration(_LedgerFixture):
                 ), \
                 self.assertRaises(frappe.ValidationError):
             cl.persist_credit_event(event)
+
+    def _make_return_invoice(self, original, qty=None):
+        original_row = original.items[0]
+        return_invoice = frappe.get_doc(
+            {
+                "doctype": "Sales Invoice",
+                "customer": original.customer,
+                "company": original.company,
+                "is_return": 1,
+                "return_against": original.name,
+                "posting_date": original.posting_date,
+                "set_posting_time": 1,
+                "currency": original.currency,
+                "conversion_rate": 1,
+                "selling_price_list": "Standard Selling",
+                "price_list_currency": original.currency,
+                "plc_conversion_rate": 1,
+                "items": [
+                    {
+                        "item_code": original_row.item_code,
+                        "qty": qty if qty is not None else -original_row.qty,
+                        "rate": original_row.rate,
+                        "sales_invoice_item": original_row.name,
+                        "cost_center": original_row.cost_center,
+                        "income_account": original_row.income_account,
+                        "expense_account": original_row.expense_account,
+                    }
+                ],
+            }
+        )
+        return_invoice.insert(ignore_permissions=True)
+        return_invoice.submit()
+        return return_invoice
+
+    def _reversals_of(self, originals):
+        return frappe.get_all(
+            "Sales Credit Event",
+            filters={
+                "event_type": "Reversal",
+                "reverses_event": ["in", [original.event_key for original in originals]],
+            },
+            fields=["name", "credited_amount", "credited_quantity", "reverses_event"],
+        )
+
+    def test_return_reverses_the_original_credit(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        originals = self._events(invoice, event_type="Credit")
+        self.assertGreater(len(originals), 0)
+        return_invoice = self._make_return_invoice(invoice)
+        reversals = self._reversals_of(originals)
+        self.assertEqual(
+            {row.reverses_event for row in reversals},
+            {original.event_key for original in originals},
+        )
+        net = frappe.db.sql(
+            "select sum(credited_amount) from `tabSales Credit Event` where source_document = %s",
+            (invoice.name,),
+        )[0][0]
+        self.assertAlmostEqual(flt(net), 0, places=2)
+        # Retry never duplicates.
+        cl.create_return_credit_events(
+            frappe.get_doc("Sales Invoice", return_invoice.name)
+        )
+        self.assertEqual(len(self._reversals_of(originals)), len(reversals))
+
+    def test_partial_return_reverses_proportionally(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._new_invoice_doc()
+        invoice.items[0].qty = 2
+        invoice.submit()
+        originals = self._events(invoice, event_type="Credit")
+        self._make_return_invoice(invoice, qty=-1)
+        reversed_total = sum(
+            abs(row.credited_amount) for row in self._reversals_of(originals)
+        )
+        original_total = sum(abs(row.credited_amount) for row in originals)
+        self.assertAlmostEqual(reversed_total, original_total / 2, places=2)
+
+    def test_return_still_reverses_after_flag_disabled(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        originals = self._events(invoice, event_type="Credit")
+        self._set_settings(enabled=0, cutover=None)
+        self._make_return_invoice(invoice)
+        self.assertTrue(self._reversals_of(originals))
+
+    def test_return_cancel_blocked_after_reversals(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        return_invoice = self._make_return_invoice(invoice)
+        with self.assertRaises(frappe.ValidationError):
+            cl._ensure_return_cancel_allowed(
+                frappe.get_doc("Sales Invoice", return_invoice.name)
+            )
+
+    def test_unmapped_return_row_fails_closed(self):
+        doc = frappe._dict(
+            doctype="Sales Invoice",
+            name="RET-UNIT-1",
+            return_against="SI-UNIT-1",
+            items=[frappe._dict(name="R1", idx=1, net_amount=-100, sales_invoice_item=None)],
+        )
+        with self.assertRaises(frappe.ValidationError):
+            cl.create_return_credit_events(doc)
 
     def test_hook_failure_rolls_back_submit_and_events(self):
         self._set_settings(enabled=1, cutover=frappe.utils.nowdate())

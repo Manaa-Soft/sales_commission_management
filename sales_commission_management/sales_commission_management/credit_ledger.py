@@ -299,10 +299,131 @@ def persist_credit_event(event, precision=None):
 
 def create_sales_credit_events(doc, method=None):
     """Sales Invoice on_submit: persist credit events in the same transaction."""
+    if _is_return(doc):
+        # A return corrects the original credit, it never creates new primary
+        # credit (docs/design/return-credit-handling.md).
+        create_return_credit_events(doc)
+        return
     if not should_generate_for(doc):
         return
     for event in build_credit_events_for_invoice(doc):
         persist_credit_event(event)
+
+
+def _is_return(doc):
+    return bool(_get(doc, "is_return") or _get(doc, "return_against"))
+
+
+def _load_source_events(source_doctype, source_document, source_row):
+    return frappe.get_all(
+        DOCTYPE,
+        filters={
+            "source_doctype": source_doctype,
+            "source_document": source_document,
+            "source_row": source_row,
+            "event_type": sales_credit.EVENT_TYPE_CREDIT,
+        },
+        fields=["name"] + list(sales_credit.EVENT_FIELDS),
+        order_by="creation asc",
+    )
+
+
+def _reversed_totals(original_key):
+    rows = frappe.get_all(
+        DOCTYPE,
+        filters={"reverses_event": original_key},
+        fields=["credited_amount", "credited_quantity"],
+    )
+    already_amount = sum(abs(flt(row.get("credited_amount"))) for row in rows)
+    already_quantity = sum(abs(flt(row.get("credited_quantity"))) for row in rows)
+    return already_amount, already_quantity
+
+
+def create_return_credit_events(doc):
+    """Reverse the original row's credit for a return (credit note).
+
+    Not gated by the feature flag or cutover: persisted ledger facts are
+    corrected whatever the current generation settings say. An unmapped return
+    row fails closed. Ratios are accumulated per original row first, so several
+    return rows for one original reverse once.
+    """
+    return_against = _get(doc, "return_against")
+    if not return_against:
+        # Standalone credit note: no original to correct, no credit invented.
+        return
+    precision = currency_precision()
+    ratio_by_row = {}
+    for item in _get(doc, "items") or []:
+        original_row = _get(item, "sales_invoice_item") or _get(item, "si_detail")
+        if not original_row:
+            frappe.throw(
+                _(
+                    "Return row {0} is not mapped to an original invoice row; "
+                    "credit reversal requires the original row."
+                ).format(_get(item, "name") or _get(item, "idx"))
+            )
+        originals = _load_source_events(
+            _get(doc, "doctype"), return_against, original_row
+        )
+        original_total = sum(
+            abs(flt(_get(event, "credited_amount"))) for event in originals
+        )
+        if original_total <= 0:
+            continue
+        ratio = abs(flt(_get(item, "net_amount"))) / original_total
+        ratio_by_row[original_row] = ratio_by_row.get(original_row, 0.0) + ratio
+
+    for original_row in sorted(ratio_by_row):
+        # A return never reverses more than the original in total.
+        ratio = min(ratio_by_row[original_row], 1.0)
+        for original in _load_source_events(
+            _get(doc, "doctype"), return_against, original_row
+        ):
+            already_amount, already_quantity = _reversed_totals(original["event_key"])
+            remaining_amount = abs(flt(_get(original, "credited_amount"))) - already_amount
+            remaining_quantity = (
+                abs(flt(_get(original, "credited_quantity"))) - already_quantity
+            )
+            tolerance = 0.5 * 10 ** -int(precision)
+            if remaining_amount <= tolerance and remaining_quantity <= tolerance:
+                continue
+            requested = min(
+                abs(flt(_get(original, "credited_amount"))) * ratio, remaining_amount
+            )
+            reversal = sales_credit.reverse_credit_event(
+                original,
+                reversed_amount=requested if requested > tolerance else None,
+                already_reversed=already_amount,
+                already_reversed_quantity=already_quantity,
+                reason="Return {0}".format(_get(doc, "name")),
+                precision=precision,
+            )
+            persist_credit_event(reversal, precision=precision)
+
+
+def _ensure_return_cancel_allowed(doc):
+    """A return with posted credit reversals cannot be cancelled.
+
+    Undoing a reversal would need a restore lifecycle that the primary-stream
+    invariant does not yet support, so this fails closed instead.
+    """
+    return_against = _get(doc, "return_against")
+    if not return_against:
+        return
+    for item in _get(doc, "items") or []:
+        original_row = _get(item, "sales_invoice_item") or _get(item, "si_detail")
+        if not original_row:
+            continue
+        for original in _load_source_events(
+            _get(doc, "doctype"), return_against, original_row
+        ):
+            if frappe.db.exists(DOCTYPE, {"reverses_event": original["event_key"]}):
+                frappe.throw(
+                    _(
+                        "Return {0} has posted credit reversals; cancelling it is "
+                        "not supported. Resolve the credit manually."
+                    ).format(_get(doc, "name"))
+                )
 
 
 def reverse_sales_credit_events(doc, method=None):
@@ -314,6 +435,8 @@ def reverse_sales_credit_events(doc, method=None):
     flip or a moved cutover must never strand credit on a cancelled invoice.
     With no persisted events this is a no-op.
     """
+    if _is_return(doc):
+        _ensure_return_cancel_allowed(doc)
     precision = currency_precision()
     tolerance = 0.5 * 10 ** -int(precision)
     originals = frappe.get_all(
