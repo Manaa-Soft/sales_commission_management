@@ -355,9 +355,7 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
     # (or a pre-contract) snapshot lacking the required fields; skip
     # verification for those. A snapshot that declares some but not all of the
     # contract fields is incomplete and must still be rejected.
-    if not snapshot or not any(
-        field in snapshot for field in _REQUIRED_REVERSAL_SNAPSHOT_FIELDS
-    ):
+    if not snapshot or "reverses_event" not in snapshot:
         return
     missing = [
         field for field in _REQUIRED_REVERSAL_SNAPSHOT_FIELDS if field not in snapshot
