@@ -15,6 +15,7 @@ The **accountable owner** is the person responsible for obtaining the decision. 
 | 7 | Commission execution ownership and pilot approval | 0005 | - | Product and Finance | - | Open | Incentive engine activation | - | - | - |
 | 8 | Close sign-off and evidence retention | 0006 | - | Finance / audit governance | - | Open | Period close automation | - | - | - |
 | 9 | Policy version scope and rollback authorization | 0007 | - | Architecture and accountable operations | - | Open | Version models, rollback procedure | - | - | - |
+| 10 | Stage 6 measurement integration (normalized facts into the single target-progress writer) | 0003, 0005 | Product owner | Product and Finance | - | Deferred by owner decision | Any further target measurement wiring | Integration deferred. Stage 6 accepted as adapter boundary plus single-ledger decision | 2026-12-19 | - |
 
 Each deferred decision must record an owner, a deadline and an explicit statement of what it blocks before Phase 2 can depend on it. Some decisions block only one capability. Manager override generation, for example, can stay disabled while independently approved functionality proceeds. A decision gate is not a global feature switch.
 
