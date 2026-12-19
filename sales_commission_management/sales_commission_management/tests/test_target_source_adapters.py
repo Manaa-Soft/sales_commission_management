@@ -71,6 +71,14 @@ class TestInvoiceSourceAdapter(unittest.TestCase):
         self.assertTrue(fact["is_return"])
         self.assertEqual(fact["return_against"], "SI-ORIGINAL")
 
+    def test_pos_invoice_uses_the_same_contract(self):
+        fact = adapters.normalize_invoice_fact(
+            _invoice(doctype="POS Invoice", name="POS-1")
+        )
+        self.assertEqual(fact["source_doctype"], "POS Invoice")
+        self.assertEqual(fact["source_document"], "POS-1")
+        self.assertEqual(len(fact["items"]), 1)
+
     def test_unsupported_source_raises(self):
         with self.assertRaises(ValueError):
             adapters.normalize_invoice_fact(_invoice(doctype="Purchase Invoice"))
