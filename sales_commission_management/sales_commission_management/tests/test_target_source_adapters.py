@@ -95,3 +95,77 @@ class TestInvoiceSourceAdapter(unittest.TestCase):
         self.assertEqual(
             frappe.db.count("Commission Target Progress Event"), before
         )
+
+
+def _payment(**overrides):
+    values = {
+        "doctype": "Payment Entry",
+        "name": "PE-ADAPT-1",
+        "payment_type": "Receive",
+        "posting_date": "2026-12-15",
+        "company": "C1",
+        "party": "CUST-1",
+        "paid_to_account_currency": "YER",
+        "currency": "YER",
+        "references": [
+            SimpleNamespace(
+                name="REF-2",
+                reference_doctype="Sales Invoice",
+                reference_name="SI-2",
+                allocated_amount=200,
+                outstanding_amount=0,
+                exchange_rate=1,
+            ),
+            SimpleNamespace(
+                name="REF-1",
+                reference_doctype="Sales Invoice",
+                reference_name="SI-1",
+                allocated_amount=100,
+                outstanding_amount=50,
+                exchange_rate=1,
+            ),
+            SimpleNamespace(
+                name="REF-3",
+                reference_doctype="Journal Entry",
+                reference_name="JE-1",
+                allocated_amount=5,
+                outstanding_amount=0,
+                exchange_rate=1,
+            ),
+        ],
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+class TestPaymentSourceAdapter(unittest.TestCase):
+    def test_keeps_only_sales_invoice_allocations_sorted(self):
+        fact = adapters.normalize_payment_fact(_payment())
+        self.assertEqual(fact["source_document"], "PE-ADAPT-1")
+        self.assertEqual(fact["party"], "CUST-1")
+        self.assertEqual(
+            [(row["invoice"], row["allocated_amount"]) for row in fact["references"]],
+            [("SI-1", 100.0), ("SI-2", 200.0)],
+        )
+
+    def test_non_receive_payment_rejected(self):
+        for payment_type in ("Pay", "Internal Transfer"):
+            with self.assertRaises(ValueError):
+                adapters.normalize_payment_fact(_payment(payment_type=payment_type))
+
+    def test_company_currency_is_frozen_with_the_amount(self):
+        fact = adapters.normalize_invoice_fact(
+            _invoice(), company_currency_resolver=lambda company: "YER"
+        )
+        self.assertEqual(fact["company_currency"], "YER")
+        explicit = adapters.normalize_invoice_fact(
+            _invoice(company_currency="USD"),
+            company_currency_resolver=lambda company: "YER",
+        )
+        self.assertEqual(explicit["company_currency"], "USD")
+
+    def test_is_deterministic_and_plain(self):
+        first = adapters.normalize_payment_fact(_payment())
+        second = adapters.normalize_payment_fact(_payment())
+        self.assertEqual(first, second)
+        self.assertIsInstance(first["references"], tuple)

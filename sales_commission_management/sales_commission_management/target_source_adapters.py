@@ -23,15 +23,25 @@ def _get(obj, fieldname, default=None):
     return getattr(obj, fieldname, default)
 
 
-def normalize_invoice_fact(doc):
+def normalize_invoice_fact(doc, company_currency_resolver=None):
     """Immutable item facts of one Sales or POS Invoice.
 
     Returns plain data (a dict holding a tuple of item dicts), never document
-    objects, so a later write cannot silently follow a mutated document.
+    objects. The tuple is a detached copy, not a deep-frozen structure:
+    consumers must treat it as read-only.
+
+    ``company_currency_resolver`` should be the site resolver
+    (Company.default_currency) at adaptation time. ``base_net_amount`` is a
+    company-currency amount, so its currency is frozen here and never
+    re-derived from a later Company lookup.
     """
     doctype = _get(doc, "doctype")
     if doctype not in SUPPORTED_SOURCES:
         raise ValueError("Unsupported target source {0}.".format(doctype))
+    company = _get(doc, "company")
+    company_currency = _get(doc, "company_currency")
+    if not company_currency and company and company_currency_resolver:
+        company_currency = company_currency_resolver(company)
     items = []
     for item in _get(doc, "items") or []:
         items.append(
@@ -49,9 +59,43 @@ def normalize_invoice_fact(doc):
         "source_doctype": doctype,
         "source_document": _get(doc, "name"),
         "posting_date": str(_get(doc, "posting_date") or ""),
-        "company": _get(doc, "company"),
+        "company": company,
         "currency": _get(doc, "currency"),
+        "company_currency": company_currency,
         "is_return": bool(_get(doc, "is_return")),
         "return_against": _get(doc, "return_against"),
         "items": tuple(items),
+    }
+
+
+def normalize_payment_fact(doc):
+    """Immutable allocation facts of one customer receipt (Payment Entry).
+
+    Only Sales Invoice allocations are kept. Plain data, sorted by invoice and
+    reference so the fact is deterministic.
+    """
+    if _get(doc, "payment_type") != "Receive":
+        raise ValueError("Only Receive Payment Entries allocate customer collections.")
+    references = []
+    for ref in _get(doc, "references") or []:
+        if _get(ref, "reference_doctype") != "Sales Invoice":
+            continue
+        references.append(
+            {
+                "payment_reference": _get(ref, "name"),
+                "invoice": _get(ref, "reference_name"),
+                "allocated_amount": flt(_get(ref, "allocated_amount")),
+                "outstanding_amount": flt(_get(ref, "outstanding_amount")),
+                "exchange_rate": flt(_get(ref, "exchange_rate")),
+            }
+        )
+    references.sort(key=lambda row: (row["invoice"] or "", row["payment_reference"] or ""))
+    return {
+        "source_doctype": _get(doc, "doctype"),
+        "source_document": _get(doc, "name"),
+        "posting_date": str(_get(doc, "posting_date") or ""),
+        "company": _get(doc, "company"),
+        "party": _get(doc, "party"),
+        "currency": _get(doc, "paid_to_account_currency") or _get(doc, "currency"),
+        "references": tuple(references),
     }
