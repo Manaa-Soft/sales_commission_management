@@ -1862,12 +1862,11 @@ def _load_invoice_attribution(doc, required=False):
         # Preserve the original invalid/missing contributor_source value so
         # audits and migration review can see what was replaced.
         parsed["_original_contributor_source"] = _cs
-        frappe.log_error(
+        frappe.logger().debug(
             "Normalizing invalid/missing contributor_source {0!r} to {1!r} in snapshot for {2}; "
             "record flagged as ambiguous legacy (contributors not reused).".format(
                 _cs, _inferred, getattr(doc, "name", None)
-            ),
-            "Commission Attribution",
+            )
         )
         parsed["contributor_source"] = _inferred
         parsed["_ambiguous_legacy"] = True
@@ -3805,11 +3804,10 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
         # Default to Sales Invoice Sales Team; Plan Contributors is an explicit,
         # exceptional choice and must not be inferred from contributor rows.
         contributor_source = "Sales Invoice Sales Team"
-        frappe.log_error(
+        frappe.logger().debug(
             "Inferred contributor_source {0!r} for Commission Plan {1} (original {2!r}).".format(
                 contributor_source, getattr(plan, "name", None), getattr(plan, "contributor_source", None)
-            ),
-            "Commission Attribution",
+            )
         )
 
     _is_pos_invoice = getattr(doc, "doctype", "") == "POS Invoice"
