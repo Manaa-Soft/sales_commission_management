@@ -24,6 +24,7 @@ from them. That mapping belongs to a later snapshot-schema slice.
 """
 
 import json
+import math
 
 import frappe
 from frappe import _
@@ -406,7 +407,7 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
     original_amount = abs(flt(_get(original, "credited_amount")))
     original_quantity = abs(flt(_get(original, "credited_quantity")))
     original_pct = flt(_get(original, "credit_split_pct"))
-    quantity_tolerance = _quantity_tolerance()
+    quantity_tolerance = sales_credit._quantity_tolerance()
     if abs(numeric["original_credited_amount"] - original_amount) > tolerance:
         frappe.throw(_("A return reversal snapshot names another original amount."))
     if (
