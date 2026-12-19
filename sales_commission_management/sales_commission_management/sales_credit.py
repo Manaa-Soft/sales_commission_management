@@ -116,6 +116,10 @@ IDENTITY_FIELDS = (
     "cumulative_reversed_quantity",
 )
 
+# Quantity is not money: it is rounded and compared at UOM precision, never at
+# the GL currency precision (a 0.004 kg difference is real, a 0.004 cent is not).
+QUANTITY_PRECISION = 6
+
 _CUMULATIVE_FIELDS = ("cumulative_reversed_amount", "cumulative_reversed_quantity")
 
 _SALES_PERSON = "Sales Person"
@@ -144,6 +148,10 @@ def _precision(precision=None):
 def _tolerance(precision):
     """Half of the smallest accounting unit at ``precision`` decimals."""
     return 0.5 * 10 ** -int(precision)
+
+
+def _quantity_tolerance():
+    return 0.5 * 10 ** -QUANTITY_PRECISION
 
 
 def _amount(value, precision):
@@ -375,7 +383,7 @@ def build_primary_credit_events(
         for row, row_amount, row_quantity in zip(
             primary_rows,
             _allocate_units(amount, weights, precision),
-            _allocate_units(quantity, weights, precision),
+            _allocate_units(quantity, weights, QUANTITY_PRECISION),
         ):
             row["allocated_amount"] = row_amount
             row["allocated_quantity"] = row_quantity
@@ -385,8 +393,8 @@ def build_primary_credit_events(
             row["allocated_amount"] = _amount(
                 amount * row["credit_split_pct"] / 100, precision
             )
-            row["allocated_quantity"] = _amount(
-                quantity * row["credit_split_pct"] / 100, precision
+            row["allocated_quantity"] = flt(
+                quantity * row["credit_split_pct"] / 100, QUANTITY_PRECISION
             )
 
     events = []
@@ -593,7 +601,7 @@ def reverse_credit_event(
             quantity_magnitude = max(original_quantity - already_qty, 0.0)
         else:
             quantity_magnitude = original_quantity * ratio
-        quantity_magnitude = _amount(quantity_magnitude, precision)
+        quantity_magnitude = flt(quantity_magnitude, QUANTITY_PRECISION)
         cumulative_amount = _amount(already + amount, precision)
         cumulative_quantity = None
         credited_amount = -math.copysign(amount, signed_amount)
@@ -615,11 +623,11 @@ def reverse_credit_event(
                     already_qty, original_quantity
                 )
             )
-        remaining_qty = _amount(original_quantity - already_qty, precision)
+        remaining_qty = flt(original_quantity - already_qty, QUANTITY_PRECISION)
         qty = remaining_qty if reversed_quantity is None else abs(flt(reversed_quantity))
         if not math.isfinite(qty):
             frappe.throw(_("Reversal quantity must be a finite number."))
-        qty = _amount(qty, precision)
+        qty = flt(qty, QUANTITY_PRECISION)
         if qty <= 0:
             frappe.throw(_("Reversal quantity must be greater than zero."))
         if qty > remaining_qty + tolerance:
@@ -630,12 +638,14 @@ def reverse_credit_event(
             )
         split_pct = -_amount(original_pct * qty / original_quantity, precision)
         cumulative_amount = None
-        cumulative_quantity = _amount(already_qty + qty, precision)
+        cumulative_quantity = flt(already_qty + qty, QUANTITY_PRECISION)
         credited_amount = 0.0
         credited_quantity = (
             -math.copysign(qty, signed_quantity) if signed_quantity else -qty
         )
-        remaining_balance = _amount(original_quantity - cumulative_quantity, precision)
+        remaining_balance = flt(
+            original_quantity - cumulative_quantity, QUANTITY_PRECISION
+        )
         balance_unit = "Quantity"
     else:
         frappe.throw(_("The original credit has nothing to reverse."))
@@ -878,6 +888,7 @@ def validate_credit_ledger(events, precision=None):
                 (cumulative, reversal_amount)
             )
         elif original_quantity > tolerance:
+            quantity_tolerance = _quantity_tolerance()
             reversal_quantity = abs(flt(_get(event, "credited_quantity")))
             if abs(flt(_get(event, "credited_amount"))) > tolerance:
                 frappe.throw(_("A quantity reversal must not carry an amount."))
@@ -887,13 +898,14 @@ def validate_credit_ledger(events, precision=None):
                     _("A reversal split percentage must match its reversed quantity.")
                 )
             cumulative = flt(_get(event, "cumulative_reversed_quantity"))
-            if cumulative < reversal_quantity - tolerance:
+            if cumulative < reversal_quantity - quantity_tolerance:
                 frappe.throw(
                     _("A reversal cumulative quantity cannot be smaller than itself.")
                 )
             if (
                 recorded is None
-                or abs(flt(recorded) - (original_quantity - cumulative)) > tolerance
+                or abs(flt(recorded) - (original_quantity - cumulative))
+                > quantity_tolerance
             ):
                 frappe.throw(
                     _("A reversal must record its truthful remaining balance.")
@@ -913,7 +925,7 @@ def validate_credit_ledger(events, precision=None):
             frappe.throw(_("Reversals exceed the original credit amount."))
     for original_key, total_reversed in reversed_quantities.items():
         original_quantity = abs(flt(_get(by_key[original_key], "credited_quantity")))
-        if total_reversed > original_quantity + tolerance:
+        if total_reversed > original_quantity + _quantity_tolerance():
             frappe.throw(_("Reversals exceed the original credit quantity."))
     # Every claimed cumulative must be supported by the reversals that
     # actually exist, in cumulative order.

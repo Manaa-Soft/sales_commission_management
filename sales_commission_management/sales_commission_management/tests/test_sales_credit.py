@@ -287,6 +287,25 @@ class TestPrimaryAllocation(unittest.TestCase):
         self.assertIsNone(event["derived_from_credit_event"])
         self.assertIsNone(event["reverses_event"])
 
+    def test_quantity_keeps_uom_precision(self):
+        # Quantity is not money: six decimals survive the allocation.
+        events = _build(
+            [_person()], measurement=_measurement(amount=100.0, quantity=0.123456)
+        )
+        self.assertEqual(events[0]["credited_quantity"], 0.123456)
+
+    def test_quantity_reversal_keeps_uom_precision(self):
+        original = _build(
+            [_person()], measurement=_measurement(amount=0.0, quantity=0.123456)
+        )[0]
+        reversal = sc.reverse_credit_event(
+            original, reversed_quantity=0.123456, precision=2
+        )
+        self.assertEqual(reversal["credited_quantity"], -0.123456)
+        self.assertTrue(
+            sc.validate_credit_ledger([original, reversal], precision=2)
+        )
+
     def test_event_keys_unique_per_recipient(self):
         events = _build([_person("SP-1", 50), _person("SP-2", 50)])
         keys = [e["event_key"] for e in events]

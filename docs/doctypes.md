@@ -464,6 +464,8 @@ Rules:
 - Permissions are read-only for all roles. The engine inserts with `ignore_permissions` inside the source transaction.
 - A source invoice cancellation posts reversals from the persisted originals regardless of the current feature flag or cutover date. Those settings govern new generation only.
 - Recorded limitation: the attribution snapshot does not yet freeze the participant-to-position mapping, so events carry no position evidence and manager roll-ups cannot yet be derived from them.
+- Retention and audit: submitted events are never deleted or cancelled (no role holds delete or cancel permission). Corrections are linked reversals, and the ledger is retained with its source documents. Authorized roles read and export it through the read-only Sales Credit Register report.
+- Quantity fields are rounded and reconciled at UOM precision (6 decimals), not at the GL currency precision.
 
 ## Organization model (Stage 2 architecture plan)
 
