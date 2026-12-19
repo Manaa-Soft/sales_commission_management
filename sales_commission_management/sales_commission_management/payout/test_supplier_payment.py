@@ -603,6 +603,17 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
             if covering:
                 fy = frappe.get_doc("Fiscal Year", covering[0])
                 companies = fy.companies or []
+                # Prune stale company references left by previous (failed) runs
+                # so a deleted company cannot block saving this Fiscal Year.
+                pruned = False
+                for row in list(companies):
+                    if not frappe.db.exists("Company", getattr(row, "company", None)):
+                        fy.companies.remove(row)
+                        pruned = True
+                if pruned:
+                    fy.flags.ignore_permissions = True
+                    fy.save(ignore_permissions=True)
+                    companies = fy.companies or []
                 # An empty companies table means the year applies globally;
                 # appending one company would restrict it for everyone else.
                 if companies and not any(
