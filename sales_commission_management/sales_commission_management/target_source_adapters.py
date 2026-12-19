@@ -85,6 +85,9 @@ def normalize_payment_fact(doc):
     allocated_currency = _get(doc, "party_account_currency") or _get(
         doc, "paid_from_account_currency"
     )
+    if not allocated_currency:
+        # Never return allocated amounts under an unknown currency.
+        raise ValueError("The payment allocation currency is unknown.")
     references = []
     for ref in _get(doc, "references") or []:
         if _get(ref, "reference_doctype") != "Sales Invoice":

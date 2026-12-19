@@ -162,6 +162,12 @@ class TestPaymentSourceAdapter(unittest.TestCase):
         )
         self.assertEqual(fact["allocated_amount_currency"], "EUR")
 
+    def test_missing_allocation_currency_rejected(self):
+        with self.assertRaises(ValueError):
+            adapters.normalize_payment_fact(
+                _payment(party_account_currency=None, paid_from_account_currency=None)
+            )
+
     def test_non_payment_entry_source_rejected(self):
         with self.assertRaises(ValueError):
             adapters.normalize_payment_fact(_payment(doctype="Journal Entry"))
