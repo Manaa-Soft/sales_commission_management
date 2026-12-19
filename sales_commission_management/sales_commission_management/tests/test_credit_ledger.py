@@ -482,6 +482,39 @@ class _LedgerFixture(_BaseTestCase):
         invoice.submit()
         return invoice
 
+    def _make_return_invoice(self, original, qty=None):
+        original_row = original.items[0]
+        return_invoice = frappe.get_doc(
+            {
+                "doctype": "Sales Invoice",
+                "customer": original.customer,
+                "company": original.company,
+                "is_return": 1,
+                "return_against": original.name,
+                "posting_date": original.posting_date,
+                "set_posting_time": 1,
+                "currency": original.currency,
+                "conversion_rate": 1,
+                "selling_price_list": "Standard Selling",
+                "price_list_currency": original.currency,
+                "plc_conversion_rate": 1,
+                "items": [
+                    {
+                        "item_code": original_row.item_code,
+                        "qty": qty if qty is not None else -original_row.qty,
+                        "rate": original_row.rate,
+                        "sales_invoice_item": original_row.name,
+                        "cost_center": original_row.cost_center,
+                        "income_account": original_row.income_account,
+                        "expense_account": original_row.expense_account,
+                    }
+                ],
+            }
+        )
+        return_invoice.insert(ignore_permissions=True)
+        return_invoice.submit()
+        return return_invoice
+
     def _events(self, invoice, event_type=None):
         filters = {"source_document": invoice.name}
         if event_type:
@@ -708,39 +741,6 @@ class TestCreditLedgerIntegration(_LedgerFixture):
                 self.assertRaises(frappe.ValidationError):
             cl.persist_credit_event(event)
 
-    def _make_return_invoice(self, original, qty=None):
-        original_row = original.items[0]
-        return_invoice = frappe.get_doc(
-            {
-                "doctype": "Sales Invoice",
-                "customer": original.customer,
-                "company": original.company,
-                "is_return": 1,
-                "return_against": original.name,
-                "posting_date": original.posting_date,
-                "set_posting_time": 1,
-                "currency": original.currency,
-                "conversion_rate": 1,
-                "selling_price_list": "Standard Selling",
-                "price_list_currency": original.currency,
-                "plc_conversion_rate": 1,
-                "items": [
-                    {
-                        "item_code": original_row.item_code,
-                        "qty": qty if qty is not None else -original_row.qty,
-                        "rate": original_row.rate,
-                        "sales_invoice_item": original_row.name,
-                        "cost_center": original_row.cost_center,
-                        "income_account": original_row.income_account,
-                        "expense_account": original_row.expense_account,
-                    }
-                ],
-            }
-        )
-        return_invoice.insert(ignore_permissions=True)
-        return_invoice.submit()
-        return return_invoice
-
     def _reversals_of(self, originals):
         return frappe.get_all(
             "Sales Credit Event",
@@ -886,6 +886,44 @@ class TestCreditLedgerCancellation(_LedgerFixture):
                 frappe.db.get_value("Sales Credit Event", original.name, "docstatus"),
                 1,
             )
+
+    def test_real_return_cancel_blocked_after_reversals(self):
+        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        invoice = self._make_invoice()
+        return_invoice = self._make_return_invoice(invoice)
+        self.assertGreater(
+            frappe.db.count("Sales Credit Event", {"event_type": "Reversal"}), 0
+        )
+        ledger_total = frappe.db.count("Sales Credit Event")
+        # The cancel is not automatically rolled back inside the test
+        # transaction, so take a savepoint to assert the failure's state.
+        frappe.db.savepoint("return_cancel")
+        try:
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                self._cancel(frappe.get_doc("Sales Invoice", return_invoice.name))
+        finally:
+            frappe.db.rollback(save_point="return_cancel")
+        # The message proves the credit-ledger guard raised, not another hook.
+        self.assertIn("posted credit reversals", str(ctx.exception))
+        self.assertEqual(
+            frappe.db.get_value("Sales Invoice", return_invoice.name, "docstatus"), 1
+        )
+        self.assertEqual(frappe.db.count("Sales Credit Event"), ledger_total)
+
+    def test_real_return_cancel_without_reversals_succeeds(self):
+        # The ledger was never on for the original, so this return has nothing
+        # to reverse; cancelling it must work whatever the flag says now.
+        invoice = self._make_invoice()
+        return_invoice = self._make_return_invoice(invoice)
+        # The class shares one transaction, so count only this invoice's rows.
+        self.assertEqual(
+            frappe.db.count("Sales Credit Event", {"source_document": invoice.name}),
+            0,
+        )
+        self._cancel(frappe.get_doc("Sales Invoice", return_invoice.name))
+        self.assertEqual(
+            frappe.db.get_value("Sales Invoice", return_invoice.name, "docstatus"), 2
+        )
 
     def test_real_cancel_reverses_after_flag_disabled(self):
         self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
@@ -1104,6 +1142,109 @@ class TestReturnReversalRules(unittest.TestCase):
                 {"base_net_amount": 1000.0, "stock_qty": 10.0},
                 reversal_rows=rows,
             )
+
+    def test_snapshot_without_reverses_event_is_rejected(self):
+        # No bypass: a row already attributed to this return must be verified.
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -400.0,
+                "credited_quantity": -4.0,
+                "calculation_snapshot": json.dumps({"reason": "Return RET-1"}),
+            }
+        ]
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1")],
+                {"base_net_amount": 1000.0, "stock_qty": 10.0},
+                reversal_rows=rows,
+            )
+
+    def test_null_required_snapshot_field_is_rejected(self):
+        # remaining_balance None must not pass as 0 through flt(None).
+        snapshot = self._complete_snapshot(1000.0, 10.0, 600.0, frozen_before=400.0)
+        snapshot["remaining_balance"] = None
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -600.0,
+                "credited_quantity": -6.0,
+                "cumulative_reversed_amount": 1000.0,
+                "credit_split_pct": -60.0,
+                "calculation_snapshot": json.dumps(snapshot),
+            }
+        ]
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1")],
+                {"base_net_amount": 1000.0, "stock_qty": 10.0},
+                doc=self._return_doc(base_net_amount=-600.0, stock_qty=-6.0),
+                reversal_rows=rows,
+            )
+
+    def test_boolean_snapshot_field_is_rejected(self):
+        # True coerces to 1.0 through flt; a boolean is not a number.
+        snapshot = self._complete_snapshot(1000.0, 10.0, 600.0, frozen_before=399.0)
+        snapshot["remaining_balance"] = True
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -600.0,
+                "credited_quantity": -6.0,
+                "cumulative_reversed_amount": 999.0,
+                "credit_split_pct": -60.0,
+                "calculation_snapshot": json.dumps(snapshot),
+            }
+        ]
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1")],
+                {"base_net_amount": 1000.0, "stock_qty": 10.0},
+                doc=self._return_doc(base_net_amount=-600.0, stock_qty=-6.0),
+                reversal_rows=rows,
+            )
+
+    def test_amount_partial_reversal_with_full_quantity_is_rejected(self):
+        # 40% of the amount reversed must not accept 100% of the quantity.
+        snapshot = self._complete_snapshot(1000.0, 10.0, 400.0)
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -400.0,
+                "credited_quantity": -10.0,
+                "cumulative_reversed_amount": 400.0,
+                "credit_split_pct": -40.0,
+                "calculation_snapshot": json.dumps(snapshot),
+            }
+        ]
+        with self.assertRaises(frappe.ValidationError):
+            self._run(
+                [self._original("K1")],
+                {"base_net_amount": 1000.0, "stock_qty": 10.0},
+                reversal_rows=rows,
+            )
+
+    def test_final_amount_partial_clears_quantity_is_accepted(self):
+        # Exhausting the amount legitimately clears the outstanding quantity.
+        snapshot = self._complete_snapshot(1000.0, 10.0, 600.0, frozen_before=400.0)
+        snapshot["already_reversed_quantity"] = 6.0
+        rows = [
+            {
+                "name": "R1",
+                "credited_amount": -600.0,
+                "credited_quantity": -4.0,
+                "cumulative_reversed_amount": 1000.0,
+                "credit_split_pct": -60.0,
+                "calculation_snapshot": json.dumps(snapshot),
+            }
+        ]
+        persisted = self._run(
+            [self._original("K1")],
+            {"base_net_amount": 1000.0, "stock_qty": 10.0},
+            doc=self._return_doc(base_net_amount=-600.0, stock_qty=-6.0),
+            reversal_rows=rows,
+        )
+        self.assertEqual(persisted, [])
 
     def test_duplicate_existing_reversals_fail(self):
         snapshot = self._complete_snapshot(1000.0, 10.0, 400.0)

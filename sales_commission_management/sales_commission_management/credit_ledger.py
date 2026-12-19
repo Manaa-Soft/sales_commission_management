@@ -343,6 +343,40 @@ _REQUIRED_REVERSAL_SNAPSHOT_FIELDS = (
 )
 
 
+_SNAPSHOT_REQUIRED_NUMBERS = (
+    "original_credited_amount",
+    "original_credited_quantity",
+    "already_reversed",
+    "already_reversed_quantity",
+    "remaining_balance",
+)
+_SNAPSHOT_NON_NEGATIVE = (
+    "already_reversed",
+    "already_reversed_quantity",
+    "reversed_amount",
+    "reversed_quantity",
+)
+
+
+def _snapshot_number(snapshot, field, optional=False):
+    """One snapshot number, strictly typed: no None-as-zero, no booleans."""
+    value = snapshot.get(field)
+    if value is None:
+        if optional:
+            return None
+        frappe.throw(_("The reversal snapshot field {0} is missing.").format(field))
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        frappe.throw(_("The reversal snapshot field {0} is not a number.").format(field))
+    number = flt(value)
+    if not math.isfinite(number):
+        frappe.throw(
+            _("The reversal snapshot field {0} is not a finite number.").format(field)
+        )
+    if field in _SNAPSHOT_NON_NEGATIVE and number < 0:
+        frappe.throw(_("The reversal snapshot field {0} is negative.").format(field))
+    return number
+
+
 def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_reason):
     """Verify a replay against the reversal's frozen snapshot.
 
@@ -351,12 +385,6 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
     calculation and is validated on its own unit (amount or quantity).
     """
     snapshot = _snapshot_dict(_get(row, "calculation_snapshot")) or {}
-    # Legacy reversal rows (created before this snapshot contract) carry no
-    # (or a pre-contract) snapshot lacking the required fields; skip
-    # verification for those. A snapshot that declares some but not all of the
-    # contract fields is incomplete and must still be rejected.
-    if not snapshot or "reverses_event" not in snapshot:
-        return
     missing = [
         field for field in _REQUIRED_REVERSAL_SNAPSHOT_FIELDS if field not in snapshot
     ]
@@ -371,36 +399,15 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
     if snapshot.get("reason") != expected_reason:
         frappe.throw(_("The reversal belongs to a different return."))
 
-    numeric = {}
-    for field in (
-        "already_reversed",
-        "already_reversed_quantity",
-        "reversed_amount",
-        "reversed_quantity",
-        "remaining_balance",
-        "original_credited_amount",
-        "original_credited_quantity",
-    ):
-        value = snapshot.get(field)
-        number = flt(value)
-        if value is not None and not math.isfinite(number):
-            frappe.throw(
-                _("The reversal snapshot field {0} is not a finite number.").format(
-                    field
-                )
-            )
-        if (
-            field
-            in (
-                "already_reversed",
-                "already_reversed_quantity",
-                "reversed_amount",
-                "reversed_quantity",
-            )
-            and number < 0
-        ):
-            frappe.throw(_("The reversal snapshot field {0} is negative.").format(field))
-        numeric[field] = number
+    numeric = {
+        field: _snapshot_number(snapshot, field) for field in _SNAPSHOT_REQUIRED_NUMBERS
+    }
+    numeric["reversed_amount"] = _snapshot_number(
+        snapshot, "reversed_amount", optional=True
+    )
+    numeric["reversed_quantity"] = _snapshot_number(
+        snapshot, "reversed_quantity", optional=True
+    )
 
     original_amount = abs(flt(_get(original, "credited_amount")))
     original_quantity = abs(flt(_get(original, "credited_quantity")))
@@ -415,14 +422,34 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
         frappe.throw(_("A return reversal snapshot names another original quantity."))
 
     if original_amount > tolerance:
-        frozen_before = numeric["already_reversed"]
         frozen_amount = numeric["reversed_amount"]
+        if frozen_amount is None or numeric["reversed_quantity"] is not None:
+            frappe.throw(
+                _("An amount reversal snapshot must record only a reversed amount.")
+            )
+        frozen_before = numeric["already_reversed"]
         expected = min(
             original_amount * ratio, max(original_amount - frozen_before, 0.0)
         )
         cumulative = frozen_before + frozen_amount
         expected_split = -original_pct * frozen_amount / original_amount
         quantity = abs(flt(_get(row, "credited_quantity")))
+        # The quantity follows the amount proportionally, or - only when this
+        # reversal exhausts the remaining amount - clears what is outstanding.
+        exhausts_amount = (
+            abs(frozen_amount - max(original_amount - frozen_before, 0.0))
+            <= tolerance
+        )
+        quantity_consistent = abs(
+            quantity - original_quantity * frozen_amount / original_amount
+        ) <= quantity_tolerance or (
+            exhausts_amount
+            and abs(
+                quantity
+                - max(original_quantity - numeric["already_reversed_quantity"], 0.0)
+            )
+            <= quantity_tolerance
+        )
         checks = [
             snapshot.get("balance_unit") == "Amount",
             abs(frozen_amount - expected) <= tolerance,
@@ -435,20 +462,15 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
             abs(numeric["remaining_balance"] - (original_amount - cumulative))
             <= tolerance,
             abs(flt(_get(row, "credit_split_pct")) - expected_split) <= tolerance,
-            snapshot.get("reversed_quantity") is None,
-            # The accompanying quantity follows the amount, or clears the
-            # outstanding quantity on a final partial.
-            abs(quantity - original_quantity * frozen_amount / original_amount)
-            <= quantity_tolerance
-            or abs(
-                quantity
-                - max(original_quantity - numeric["already_reversed_quantity"], 0.0)
-            )
-            <= quantity_tolerance,
+            quantity_consistent,
         ]
     else:
-        frozen_before = numeric["already_reversed_quantity"]
         frozen_quantity = numeric["reversed_quantity"]
+        if frozen_quantity is None or numeric["reversed_amount"] is not None:
+            frappe.throw(
+                _("A quantity reversal snapshot must record only a reversed quantity.")
+            )
+        frozen_before = numeric["already_reversed_quantity"]
         expected = min(
             original_quantity * ratio, max(original_quantity - frozen_before, 0.0)
         )
@@ -471,7 +493,6 @@ def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_r
             abs(numeric["remaining_balance"] - (original_quantity - cumulative))
             <= quantity_tolerance,
             abs(flt(_get(row, "credit_split_pct")) - expected_split) <= tolerance,
-            snapshot.get("reversed_amount") is None,
             abs(flt(_get(row, "credited_amount"))) <= tolerance,
         ]
     if not all(checks):
