@@ -1,0 +1,330 @@
+{
+ "actions": [],
+ "autoname": "naming_series:",
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "performance_target",
+  "target_version",
+  "company",
+  "owner_type",
+  "target_owner",
+  "column_break_identity",
+  "metric",
+  "measurement_basis",
+  "period_from",
+  "period_to",
+  "section_measurement",
+  "target_amount",
+  "achieved_amount",
+  "achieved_quantity",
+  "column_break_measurement",
+  "currency",
+  "uom",
+  "attainment_raw_pct",
+  "attainment_pct",
+  "status",
+  "section_evidence",
+  "as_of_cutoff",
+  "measurement_evidence_hash",
+  "column_break_evidence",
+  "rebuild_id",
+  "last_rebuilt_on",
+  "section_review",
+  "approval_status",
+  "review_notes"
+ ],
+ "fields": [
+  {
+   "default": "PA-.YYYY.-.####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Naming Series",
+   "options": "PA-.YYYY.-.####"
+  },
+  {
+   "fieldname": "performance_target",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Performance Target",
+   "options": "Performance Target",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fetch_from": "performance_target.plan_version",
+   "fieldname": "target_version",
+   "fieldtype": "Link",
+   "label": "Target Version",
+   "options": "Performance Plan Version",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.owner_type",
+   "fieldname": "owner_type",
+   "fieldtype": "Data",
+   "label": "Owner Type",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.target_owner",
+   "fieldname": "target_owner",
+   "fieldtype": "Data",
+   "label": "Target Owner",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "performance_target.metric",
+   "fieldname": "metric",
+   "fieldtype": "Data",
+   "label": "Metric",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.measurement_basis",
+   "fieldname": "measurement_basis",
+   "fieldtype": "Data",
+   "label": "Measurement Basis",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.period_from",
+   "fieldname": "period_from",
+   "fieldtype": "Date",
+   "label": "Period From",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.period_to",
+   "fieldname": "period_to",
+   "fieldtype": "Date",
+   "label": "Period To",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_measurement",
+   "fieldtype": "Section Break",
+   "label": "Measurement"
+  },
+  {
+   "fetch_from": "performance_target.target_value",
+   "fieldname": "target_amount",
+   "fieldtype": "Float",
+   "label": "Target Amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "achieved_amount",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Achieved Amount"
+  },
+  {
+   "fieldname": "achieved_quantity",
+   "fieldtype": "Float",
+   "label": "Achieved Quantity"
+  },
+  {
+   "fieldname": "column_break_measurement",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "performance_target.currency",
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "performance_target.uom",
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "description": "Unrounded source ratio. Use this for decisions.",
+   "fieldname": "attainment_raw_pct",
+   "fieldtype": "Float",
+   "label": "Attainment (unrounded)",
+   "read_only": 1
+  },
+  {
+   "description": "Rounded for display only.",
+   "fieldname": "attainment_pct",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Attainment %",
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Not Started\nIn Progress\nAchieved\nIncomplete",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_evidence",
+   "fieldtype": "Section Break",
+   "label": "Evidence"
+  },
+  {
+   "fieldname": "as_of_cutoff",
+   "fieldtype": "Datetime",
+   "in_standard_filter": 1,
+   "label": "As-of Cutoff",
+   "reqd": 1
+  },
+  {
+   "fieldname": "measurement_evidence_hash",
+   "fieldtype": "Data",
+   "label": "Measurement Evidence Hash",
+   "length": 64,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_evidence",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rebuild_id",
+   "fieldtype": "Data",
+   "label": "Rebuild ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_rebuilt_on",
+   "fieldtype": "Datetime",
+   "label": "Last Rebuilt On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_review",
+   "fieldtype": "Section Break",
+   "label": "Review"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "label": "Approval Status",
+   "options": "Draft\nReviewed\nApproved"
+  },
+  {
+   "fieldname": "review_notes",
+   "fieldtype": "Small Text",
+   "label": "Review Notes"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Performance Achievement",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Commission Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Performance Manager",
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 1,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Sales Performance User",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  },
+  {
+   "role": "Accounts Manager",
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 0,
+   "write": 0,
+   "submit": 0,
+   "cancel": 0,
+   "amend": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
