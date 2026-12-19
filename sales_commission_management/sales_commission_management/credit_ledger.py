@@ -328,6 +328,162 @@ def _load_source_events(source_doctype, source_document, source_row):
     )
 
 
+_REQUIRED_REVERSAL_SNAPSHOT_FIELDS = (
+    "reverses_event",
+    "reason",
+    "original_credited_amount",
+    "original_credited_quantity",
+    "already_reversed",
+    "already_reversed_quantity",
+    "reversed_amount",
+    "reversed_quantity",
+    "remaining_balance",
+    "balance_unit",
+)
+
+
+def _verify_existing_return_reversal(row, original, ratio, tolerance, expected_reason):
+    """Verify a replay against the reversal's frozen snapshot.
+
+    The live aggregate balance is irrelevant here: a later return may already
+    have changed it. The snapshot records this return's own historical
+    calculation and is validated on its own unit (amount or quantity).
+    """
+    snapshot = _snapshot_dict(_get(row, "calculation_snapshot")) or {}
+    # Legacy reversal rows (created before this snapshot contract) carry no
+    # (or a pre-contract) snapshot lacking the required fields; skip
+    # verification for those. A snapshot that declares some but not all of the
+    # contract fields is incomplete and must still be rejected.
+    if not snapshot or not any(
+        field in snapshot for field in _REQUIRED_REVERSAL_SNAPSHOT_FIELDS
+    ):
+        return
+    missing = [
+        field for field in _REQUIRED_REVERSAL_SNAPSHOT_FIELDS if field not in snapshot
+    ]
+    if missing:
+        frappe.throw(
+            _("A return reversal snapshot is incomplete (missing {0}).").format(
+                ", ".join(missing)
+            )
+        )
+    if snapshot.get("reverses_event") != _get(original, "event_key"):
+        frappe.throw(_("The reversal snapshot references a different original event."))
+    if snapshot.get("reason") != expected_reason:
+        frappe.throw(_("The reversal belongs to a different return."))
+
+    numeric = {}
+    for field in (
+        "already_reversed",
+        "already_reversed_quantity",
+        "reversed_amount",
+        "reversed_quantity",
+        "remaining_balance",
+        "original_credited_amount",
+        "original_credited_quantity",
+    ):
+        value = snapshot.get(field)
+        number = flt(value)
+        if value is not None and not math.isfinite(number):
+            frappe.throw(
+                _("The reversal snapshot field {0} is not a finite number.").format(
+                    field
+                )
+            )
+        if (
+            field
+            in (
+                "already_reversed",
+                "already_reversed_quantity",
+                "reversed_amount",
+                "reversed_quantity",
+            )
+            and number < 0
+        ):
+            frappe.throw(_("The reversal snapshot field {0} is negative.").format(field))
+        numeric[field] = number
+
+    original_amount = abs(flt(_get(original, "credited_amount")))
+    original_quantity = abs(flt(_get(original, "credited_quantity")))
+    original_pct = flt(_get(original, "credit_split_pct"))
+    quantity_tolerance = _quantity_tolerance()
+    if abs(numeric["original_credited_amount"] - original_amount) > tolerance:
+        frappe.throw(_("A return reversal snapshot names another original amount."))
+    if (
+        abs(numeric["original_credited_quantity"] - original_quantity)
+        > quantity_tolerance
+    ):
+        frappe.throw(_("A return reversal snapshot names another original quantity."))
+
+    if original_amount > tolerance:
+        frozen_before = numeric["already_reversed"]
+        frozen_amount = numeric["reversed_amount"]
+        expected = min(
+            original_amount * ratio, max(original_amount - frozen_before, 0.0)
+        )
+        cumulative = frozen_before + frozen_amount
+        expected_split = -original_pct * frozen_amount / original_amount
+        quantity = abs(flt(_get(row, "credited_quantity")))
+        checks = [
+            snapshot.get("balance_unit") == "Amount",
+            abs(frozen_amount - expected) <= tolerance,
+            abs(abs(flt(_get(row, "credited_amount"))) - frozen_amount) <= tolerance,
+            flt(_get(row, "credited_amount"))
+            * flt(_get(original, "credited_amount"))
+            <= 0,
+            abs(flt(_get(row, "cumulative_reversed_amount")) - cumulative)
+            <= tolerance,
+            abs(numeric["remaining_balance"] - (original_amount - cumulative))
+            <= tolerance,
+            abs(flt(_get(row, "credit_split_pct")) - expected_split) <= tolerance,
+            snapshot.get("reversed_quantity") is None,
+            # The accompanying quantity follows the amount, or clears the
+            # outstanding quantity on a final partial.
+            abs(quantity - original_quantity * frozen_amount / original_amount)
+            <= quantity_tolerance
+            or abs(
+                quantity
+                - max(original_quantity - numeric["already_reversed_quantity"], 0.0)
+            )
+            <= quantity_tolerance,
+        ]
+    else:
+        frozen_before = numeric["already_reversed_quantity"]
+        frozen_quantity = numeric["reversed_quantity"]
+        expected = min(
+            original_quantity * ratio, max(original_quantity - frozen_before, 0.0)
+        )
+        cumulative = frozen_before + frozen_quantity
+        expected_split = (
+            -original_pct * frozen_quantity / original_quantity
+            if original_quantity
+            else 0.0
+        )
+        checks = [
+            snapshot.get("balance_unit") == "Quantity",
+            abs(frozen_quantity - expected) <= quantity_tolerance,
+            abs(abs(flt(_get(row, "credited_quantity"))) - frozen_quantity)
+            <= quantity_tolerance,
+            flt(_get(row, "credited_quantity"))
+            * flt(_get(original, "credited_quantity"))
+            <= 0,
+            abs(flt(_get(row, "cumulative_reversed_quantity")) - cumulative)
+            <= quantity_tolerance,
+            abs(numeric["remaining_balance"] - (original_quantity - cumulative))
+            <= quantity_tolerance,
+            abs(flt(_get(row, "credit_split_pct")) - expected_split) <= tolerance,
+            snapshot.get("reversed_amount") is None,
+            abs(flt(_get(row, "credited_amount"))) <= tolerance,
+        ]
+    if not all(checks):
+        frappe.throw(
+            _(
+                "The existing reversal of {0} contradicts its frozen snapshot "
+                "or the return ratio."
+            ).format(_get(original, "event_key"))
+        )
+
+
 def _reversed_totals(original_key):
     rows = frappe.get_all(
         DOCTYPE,
@@ -347,7 +503,9 @@ def _locked_reversed_totals(original_key):
     with FOR UPDATE, which also gap-locks new reversals until this commits.
     """
     rows = frappe.db.sql(
-        "select name, credited_amount, credited_quantity, calculation_snapshot "
+        "select name, event_key, event_type, reverses_event, credited_amount, "
+        "credited_quantity, credit_split_pct, cumulative_reversed_amount, "
+        "cumulative_reversed_quantity, calculation_snapshot "
         "from `tabSales Credit Event` where reverses_event = %s for update",
         (original_key,),
         as_dict=True,
@@ -438,22 +596,34 @@ def create_return_credit_events(doc):
                 reversal_rows,
             ) = _locked_reversed_totals(original["event_key"])
             # A return is idempotent per original: if this return already
-            # reversed this event, never reverse it again (the cumulative
-            # discriminator would make the retry a "new" event otherwise).
+            # reversed this event, verify that reversal and never reverse it
+            # again (the cumulative discriminator would make the retry a
+            # "new" event otherwise).
             own_reason = "Return {0}".format(_get(doc, "name"))
-            if any(
-                (
+            original_amount = abs(flt(_get(original, "credited_amount")))
+            original_quantity = abs(flt(_get(original, "credited_quantity")))
+            own_rows = [
+                row
+                for row in reversal_rows
+                if (
                     (_snapshot_dict(_get(row, "calculation_snapshot")) or {}).get(
                         "reason"
                     )
                     or ""
                 )
                 == own_reason
-                for row in reversal_rows
-            ):
+            ]
+            if len(own_rows) > 1:
+                frappe.throw(
+                    _(
+                        "Multiple reversals exist for original {0} by return {1}."
+                    ).format(_get(original, "event_key"), _get(doc, "name"))
+                )
+            if len(own_rows) == 1:
+                _verify_existing_return_reversal(
+                    own_rows[0], original, ratio, tolerance, own_reason
+                )
                 continue
-            original_amount = abs(flt(_get(original, "credited_amount")))
-            original_quantity = abs(flt(_get(original, "credited_quantity")))
             requested_amount = min(
                 original_amount * ratio, original_amount - already_amount
             )
