@@ -5,6 +5,17 @@ persists them: it resolves each child's snapshot, reuses the engine validation
 (compatibility, 100% for complete groups, largest-remainder values) and freezes
 the approved result. A roll-up target is never a distribution child, and the
 100% rule applies only to a complete allocation group.
+
+Known limitations (Stage 5 acceptance defects, recorded 2026-12-19, not closed):
+
+- A partial allocation can exceed 100% when some children are unallocated.
+- An incomplete distribution can be submitted and marked Approved.
+- A caller-supplied version number bypasses automatic assignment, and
+  concurrent numbering is not serialized.
+- Superseding marks every previous submitted version superseded without
+  respecting their effective windows.
+- Approved distributions depend on live, mutable target definitions rather
+  than fully frozen calculation inputs.
 """
 
 import frappe
