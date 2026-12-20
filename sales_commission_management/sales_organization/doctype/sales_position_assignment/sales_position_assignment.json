@@ -38,6 +38,7 @@
       "fieldname": "participant_type",
       "fieldtype": "Select",
       "in_list_view": 1,
+      "in_standard_filter": 1,
       "label": "Participant Type",
       "options": "Sales Person\nSales Partner",
       "reqd": 1

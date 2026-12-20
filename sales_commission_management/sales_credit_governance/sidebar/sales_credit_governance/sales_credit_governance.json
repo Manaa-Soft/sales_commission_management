@@ -117,11 +117,11 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-20 20:00:00.000000",
+ "modified": "2026-12-20 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Credit Governance",
  "name": "Sales Credit Governance",
  "owner": "Administrator",
  "standard": 1,
- "title": "Sales Credit Governance"
+ "title": "Sales Credit Reports & Reconciliation"
 }

@@ -27,6 +27,7 @@ Phase 3 planning reference. It maps each record or function to who may see or ac
 | Sales Credit Event | No raw ledger | Limited diagnostic | Read/reconcile | Read/report | Manage | DocType permissions (read-only for all listed roles) |
 | Organization structure | Own profile | Read relevant scope | Read required scope | No | Manage | DocType permissions. **Gap**: needs company scoping in queries |
 | Period close/reopen | No | Sign-off | Close | Approve | Override | Role checks in `commission_period.py` |
+| Workspace Sales Commission Management | No | Visible | Visible | Manager only | Visible | Workspace roles (ADR-0008 decision 4) |
 | Workspace Sales Performance | Visible | Visible | Visible | No | Visible | Workspace roles (Phase 3) |
 | Workspace Sales Organization | No | No | Visible | No | Visible | Workspace roles (Phase 3) |
 | Workspace Sales Credit Governance | No | No | Visible | No | Visible | Workspace roles (Phase 3) |

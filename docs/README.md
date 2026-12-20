@@ -19,7 +19,8 @@ Two kinds of documents live here. **Reference** docs describe how the app works 
 | [Partner Contributor Compensation](partner-contributor-compensation-policy.md) | Decided policy for Sales Partner contributors |
 | [Quantity Normalization](quantity-normalization.md) | Target UOM normalization and its limits |
 | [Sales Performance and Incentive Architecture Plan](plan-sales-performance-incentive.md) | The seven-stage incentive plan and its contracts |
-| [Architecture Decision Records](adr/README.md) | Phase 1 decisions: modular monolith, domain boundaries, target model, credit policy, incentive integration, period governance, versioning |
+| [Architecture Decision Records](adr/README.md) | Phase 1 decisions: modular monolith, domain boundaries, target model, credit policy, incentive integration, period governance, versioning, Phase 0 decisions |
+| [Phase 0: Diagnostics and Navigation](phase0-diagnostics-and-navigation.md) | What Phase 0 changed, what was verified locally, and the bench gates still to run |
 | [Module Mapping Inventory](enterprise-spm-module-inventory.md) | Phase 2 plan: every asset's current and proposed module, decision, risk, migration order and rollback |
 | [Single-Ledger Compatibility Audit](enterprise-spm-single-ledger-audit.md) | Field-by-field mapping of the existing target progress ledger to the Performance Target contract, with the reuse decision and the six additive fields |
 | [Access Matrix](enterprise-spm-access-matrix.md) | Phase 3: roles, who may see or act on each record, how each rule is enforced today, and the remaining gaps |

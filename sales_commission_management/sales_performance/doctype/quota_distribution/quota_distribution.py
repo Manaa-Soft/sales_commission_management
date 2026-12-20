@@ -9,13 +9,15 @@ the approved result. A roll-up target is never a distribution child, and the
 Known limitations (Stage 5 acceptance defects, recorded 2026-12-19, not closed):
 
 - A partial allocation can exceed 100% when some children are unallocated.
-- An incomplete distribution can be submitted and marked Approved.
 - A caller-supplied version number bypasses automatic assignment, and
   concurrent numbering is not serialized.
 - Superseding marks every previous submitted version superseded without
   respecting their effective windows.
 - Approved distributions depend on live, mutable target definitions rather
   than fully frozen calculation inputs.
+
+An incomplete distribution can no longer be submitted: approval requires a
+complete allocation group totalling 100% (ADR-0008 decision 2).
 """
 
 import frappe
@@ -28,6 +30,7 @@ from sales_commission_management.sales_commission_management.performance_engine 
     resolve_distribution_values,
     validate_distribution_method,
     validate_quota_distribution,
+    validate_quota_distribution_for_approval,
 )
 
 
@@ -63,7 +66,7 @@ class QuotaDistribution(Document):
     def before_submit(self):
         if not self.items:
             frappe.throw(_("A quota distribution needs at least one child target."))
-        self.validate_distribution()
+        self.validate_distribution(for_approval=True)
         self.prepared_by = self.prepared_by or frappe.session.user
         self.approved_by = frappe.session.user
         self.approved_on = now()
@@ -117,7 +120,7 @@ class QuotaDistribution(Document):
         for row, share in zip(self.items, shares):
             row.distribution_pct = share
 
-    def validate_distribution(self):
+    def validate_distribution(self, for_approval=False):
         parent = _target_snapshot(self.parent_target)
         children = []
         seen = set()
@@ -151,7 +154,10 @@ class QuotaDistribution(Document):
         if not children:
             self.total_distribution_pct = 0
             return
-        validate_quota_distribution(parent, children, precision=2)
+        if for_approval:
+            validate_quota_distribution_for_approval(parent, children, precision=2)
+        else:
+            validate_quota_distribution(parent, children, precision=2)
         self.total_distribution_pct = sum(
             flt(child["distribution_pct"] or 0) for child in children
         )

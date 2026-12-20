@@ -1,7 +1,7 @@
 {
  "app": "sales_commission_management",
  "charts": [],
- "content": "[{\"id\":\"card0\",\"type\":\"card\",\"data\":{\"card_name\":\"Organization\",\"col\":4}}]",
+ "content": "[{\"id\":\"card0\",\"type\":\"card\",\"data\":{\"card_name\":\"Organization\",\"col\":6}},{\"id\":\"card1\",\"type\":\"card\",\"data\":{\"card_name\":\"Diagnostics\",\"col\":6}}]",
  "creation": "2026-12-18 00:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -14,15 +14,104 @@
  "is_hidden": 0,
  "label": "Sales Organization",
  "links": [
-  {"hidden": 0, "is_query_report": 0, "label": "Organization", "link_count": 6, "onboard": 0, "type": "Card Break"},
-  {"hidden": 0, "is_query_report": 0, "label": "Sales Position", "link_count": 0, "link_to": "Sales Position", "link_type": "DocType", "onboard": 0, "type": "Link"},
-  {"hidden": 0, "is_query_report": 0, "label": "Sales Position Assignment", "link_count": 0, "link_to": "Sales Position Assignment", "link_type": "DocType", "onboard": 0, "type": "Link"},
-  {"hidden": 0, "is_query_report": 0, "label": "Sales Organization Unit", "link_count": 0, "link_to": "Sales Organization Unit", "link_type": "DocType", "onboard": 0, "type": "Link"},
-  {"hidden": 0, "is_query_report": 0, "label": "Sales Organization Unit Membership", "link_count": 0, "link_to": "Sales Organization Unit Membership", "link_type": "DocType", "onboard": 0, "type": "Link"},
-  {"hidden": 0, "is_query_report": 0, "label": "Sales Position Relationship", "link_count": 0, "link_to": "Sales Position Relationship", "link_type": "DocType", "onboard": 0, "type": "Link"},
-  {"hidden": 0, "is_query_report": 0, "label": "Sales Territory Alignment", "link_count": 0, "link_to": "Sales Territory Alignment", "link_type": "DocType", "onboard": 0, "type": "Link"}
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Organization",
+   "link_count": 6,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Position",
+   "link_count": 0,
+   "link_to": "Sales Position",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Position Assignment",
+   "link_count": 0,
+   "link_to": "Sales Position Assignment",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Organization Unit",
+   "link_count": 0,
+   "link_to": "Sales Organization Unit",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Organization Unit Membership",
+   "link_count": 0,
+   "link_to": "Sales Organization Unit Membership",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Position Relationship",
+   "link_count": 0,
+   "link_to": "Sales Position Relationship",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Territory Alignment",
+   "link_count": 0,
+   "link_to": "Sales Territory Alignment",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Diagnostics",
+   "link_count": 2,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Map",
+   "link_count": 0,
+   "link_to": "Target Map",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Assignment Coverage",
+   "link_count": 0,
+   "link_to": "Assignment Coverage",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  }
  ],
- "modified": "2026-12-21 00:00:00.000000",
+ "modified": "2026-12-20 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Organization",
  "name": "Sales Organization",

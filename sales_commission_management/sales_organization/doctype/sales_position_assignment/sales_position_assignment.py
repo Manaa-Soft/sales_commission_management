@@ -13,7 +13,29 @@ class SalesPositionAssignment(Document):
         normalize_window(
             self.valid_from, self.valid_to, "Sales Position Assignment", self.name
         )
+        self.validate_participant()
         self.validate_no_overlap()
+
+    def validate_participant(self):
+        """A new seat is never given to a disabled participant.
+
+        Existing historical rows stay editable: the check applies only when
+        the assignment is new, so disabling a Sales Person does not rewrite
+        history.
+        """
+        if (
+            self.is_new()
+            and self.participant_type == "Sales Person"
+            and self.participant
+        ):
+            enabled = frappe.db.get_value("Sales Person", self.participant, "enabled")
+            if enabled is not None and not enabled:
+                frappe.throw(
+                    _(
+                        "Sales Person {0} is disabled; a new assignment cannot be "
+                        "created for it."
+                    ).format(self.participant)
+                )
 
     def validate_no_overlap(self):
         """A seat has one holder at a time: date windows never overlap."""

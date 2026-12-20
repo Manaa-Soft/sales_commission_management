@@ -11,6 +11,7 @@ Phase 1 of the enterprise SPM implementation plan. Each ADR states a decision, i
 | [0005](0005-incentive-to-commission-entry.md) | Incentive calculation to Commission Entry | proposed | 2026-12-18 |
 | [0006](0006-period-and-close-governance.md) | Period and close governance | proposed | 2026-12-18 |
 | [0007](0007-versioning-and-cutover.md) | Versioning and cutover | proposed | 2026-12-18 |
+| [0008](0008-phase0-architecture-decisions.md) | Phase 0 architecture decisions | accepted | 2026-12-20 |
 
 Status lifecycle: proposed, accepted, deprecated, or superseded by a later ADR. An ADR is accepted only after the listed deciders approve it. The open questions in each ADR are business decisions that code must not invent.
 

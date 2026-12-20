@@ -501,6 +501,30 @@ def validate_quota_distribution(parent, children, precision=None):
     return True
 
 
+def validate_quota_distribution_for_approval(parent, children, precision=None):
+    """Validate a distribution that is about to be approved; returns True.
+
+    An incomplete allocation group stays a draft and is never approved
+    (ADR-0008 decision 2). A complete group must total exactly 100% within the
+    configured precision, which ``validate_quota_distribution`` enforces.
+    """
+    precision = _precision(precision)
+    distributed = _distributed_children(parent, children)
+    unallocated = [
+        _get(child, "child")
+        for child in distributed
+        if _distribution_pct(child) is None
+    ]
+    if unallocated:
+        frappe.throw(
+            _(
+                "Cannot approve an incomplete quota distribution; these child "
+                "targets are unallocated: {0}."
+            ).format(", ".join(unallocated))
+        )
+    return validate_quota_distribution(parent, children, precision=precision)
+
+
 def _allocate_units(total, weights, precision):
     """Largest-remainder allocation of ``total`` over ``weights``.
 

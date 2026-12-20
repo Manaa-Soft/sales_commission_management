@@ -1,0 +1,46 @@
+{
+ "allow_roles": [
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  }
+ ],
+ "creation": "2026-12-20 00:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Module Onboarding",
+ "idx": 0,
+ "is_complete": 0,
+ "modified": "2026-12-20 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Commission Management",
+ "name": "Commission Management Onboarding",
+ "owner": "Administrator",
+ "steps": [
+  {
+   "is_optional": 0,
+   "step": "Commission Configure Settings"
+  },
+  {
+   "is_optional": 0,
+   "step": "Commission Create Plan"
+  },
+  {
+   "is_optional": 0,
+   "step": "Commission Open Period"
+  },
+  {
+   "is_optional": 1,
+   "step": "Commission Review Ledger"
+  },
+  {
+   "is_optional": 1,
+   "step": "Commission Reconcile Targets"
+  }
+ ],
+ "title": "Set up commission management"
+}

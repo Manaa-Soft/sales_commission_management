@@ -22,7 +22,7 @@
    "label": "Commission by Sales Partner"
   }
  ],
- "content": "[{\"id\":\"nc0\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Earned Commission\",\"col\":4}},{\"id\":\"nc1\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Payable Commission\",\"col\":4}},{\"id\":\"nc2\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Paid Commission\",\"col\":4}},{\"id\":\"nc3\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Outstanding Commission\",\"col\":4}},{\"id\":\"nc4\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Accrued Commission\",\"col\":4}},{\"id\":\"nc5\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Total Commission Entries\",\"col\":4}},{\"id\":\"ch0\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission Trend\",\"col\":12}},{\"id\":\"ch1\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Beneficiary Type\",\"col\":6}},{\"id\":\"ch2\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Sales Person\",\"col\":6}},{\"id\":\"ch3\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Sales Partner\",\"col\":6}},{\"id\":\"ch4\",\"type\":\"chart\",\"data\":{\"chart_name\":\"Commission by Status\",\"col\":6}}]",
+ "content": "[{\"id\":\"ob0\",\"type\":\"onboarding\",\"data\":{\"onboarding_name\":\"Commission Management Onboarding\",\"col\":12}},{\"id\":\"card0\",\"type\":\"card\",\"data\":{\"card_name\":\"Getting Started\",\"col\":4}},{\"id\":\"card1\",\"type\":\"card\",\"data\":{\"card_name\":\"Operations\",\"col\":4}},{\"id\":\"card2\",\"type\":\"card\",\"data\":{\"card_name\":\"Targets & Performance\",\"col\":4}},{\"id\":\"card3\",\"type\":\"card\",\"data\":{\"card_name\":\"Organization Diagnostics\",\"col\":4}},{\"id\":\"card4\",\"type\":\"card\",\"data\":{\"card_name\":\"Finance & Settlement Reports\",\"col\":4}},{\"id\":\"card5\",\"type\":\"card\",\"data\":{\"card_name\":\"Target & Slab Reports\",\"col\":4}}]",
  "creation": "2026-01-01 00:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -34,8 +34,487 @@
  "indicator_color": "#2980b9",
  "is_hidden": 0,
  "label": "Sales Commission Management",
- "links": [],
- "modified": "2026-12-22 00:00:00.000000",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Getting Started",
+   "link_count": 4,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Plan",
+   "link_count": 0,
+   "link_to": "Commission Plan",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Entry",
+   "link_count": 0,
+   "link_to": "Commission Entry",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Period",
+   "link_count": 0,
+   "link_to": "Commission Period",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Settings",
+   "link_count": 0,
+   "link_to": "Commission Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Operations",
+   "link_count": 3,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Settlement",
+   "link_count": 0,
+   "link_to": "Commission Settlement",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Accrual Batch",
+   "link_count": 0,
+   "link_to": "Commission Accrual Batch",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Payout Event",
+   "link_count": 0,
+   "link_to": "Commission Payout Event",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Targets & Performance",
+   "link_count": 4,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Target",
+   "link_count": 0,
+   "link_to": "Commission Target",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Target Achievement",
+   "link_count": 0,
+   "link_to": "Commission Target Achievement",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Commission Target Progress Event",
+   "link_count": 0,
+   "link_to": "Commission Target Progress Event",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Reconciliation",
+   "link_count": 0,
+   "link_to": "Target Reconciliation",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Organization Diagnostics",
+   "link_count": 2,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Map",
+   "link_count": 0,
+   "link_to": "Target Map",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Assignment Coverage",
+   "link_count": 0,
+   "link_to": "Assignment Coverage",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Finance & Settlement Reports",
+   "link_count": 22,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Accrual Register",
+   "link_count": 0,
+   "link_to": "Commission Accrual Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Payable Aging",
+   "link_count": 0,
+   "link_to": "Commission Payable Aging",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Gl Reconciliation",
+   "link_count": 0,
+   "link_to": "Commission Gl Reconciliation",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Register",
+   "link_count": 0,
+   "link_to": "Commission Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Collection Based Commission",
+   "link_count": 0,
+   "link_to": "Collection Based Commission",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Payment Allocation Register",
+   "link_count": 0,
+   "link_to": "Payment Allocation Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Settlement Register",
+   "link_count": 0,
+   "link_to": "Settlement Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Settlement Variance Report",
+   "link_count": 0,
+   "link_to": "Settlement Variance Report",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Settlement vs Actual Payments",
+   "link_count": 0,
+   "link_to": "Settlement vs Actual Payments",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Payout Event History",
+   "link_count": 0,
+   "link_to": "Commission Payout Event History",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Expense Analysis",
+   "link_count": 0,
+   "link_to": "Commission Expense Analysis",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Component Register",
+   "link_count": 0,
+   "link_to": "Commission Component Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Recoverable Commission",
+   "link_count": 0,
+   "link_to": "Recoverable Commission",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Returns And Clawbacks",
+   "link_count": 0,
+   "link_to": "Returns And Clawbacks",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Gross Profit Vs Commission",
+   "link_count": 0,
+   "link_to": "Gross Profit Vs Commission",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission ROI By Item Group",
+   "link_count": 0,
+   "link_to": "Commission Roi By Item Group",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission By Item",
+   "link_count": 0,
+   "link_to": "Commission By Item",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission By Item Group",
+   "link_count": 0,
+   "link_to": "Commission By Item Group",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission By Plan",
+   "link_count": 0,
+   "link_to": "Commission By Plan",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Sales Person Commission Statement",
+   "link_count": 0,
+   "link_to": "Sales Person Commission Statement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Sales Partner Commission Statement",
+   "link_count": 0,
+   "link_to": "Sales Partner Commission Statement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Sales Person Performance",
+   "link_count": 0,
+   "link_to": "Sales Person Performance",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Target & Slab Reports",
+   "link_count": 8,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Target Performance",
+   "link_count": 0,
+   "link_to": "Commission Target Performance",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Target Progress Event Register",
+   "link_count": 0,
+   "link_to": "Commission Target Progress Event Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Target Variance by Item Group",
+   "link_count": 0,
+   "link_to": "Commission Target Variance by Item Group",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Target Variance by Sales Partner",
+   "link_count": 0,
+   "link_to": "Commission Target Variance by Sales Partner",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Commission Target Variance by Sales Person",
+   "link_count": 0,
+   "link_to": "Commission Target Variance by Sales Person",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Slab Achievement",
+   "link_count": 0,
+   "link_to": "Slab Achievement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Achievement",
+   "link_count": 0,
+   "link_to": "Target Achievement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Achievement Register",
+   "link_count": 0,
+   "link_to": "Target Achievement Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-20 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Commission Management",
  "name": "Sales Commission Management",
@@ -70,7 +549,20 @@
  "public": 1,
  "quick_lists": [],
  "restrict_to_domain": "",
- "roles": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Sales Manager"
+  }
+ ],
  "sequence_id": 1.0,
  "shortcuts": [
   {
@@ -100,14 +592,6 @@
   {
    "color": "#2980b9",
    "doc_view": "List",
-   "label": "Commission Accrual Batch",
-   "link_to": "Commission Accrual Batch",
-   "type": "DocType",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "List",
    "label": "Commission Period",
    "link_to": "Commission Period",
    "type": "DocType",
@@ -123,30 +607,6 @@
   },
   {
    "color": "#2980b9",
-   "doc_view": "List",
-   "label": "Commission Target Achievement",
-   "link_to": "Commission Target Achievement",
-   "type": "DocType",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "List",
-   "label": "Commission Target Progress Event",
-   "link_to": "Commission Target Progress Event",
-   "type": "DocType",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "Form",
-   "label": "Commission Settings",
-   "link_to": "Commission Settings",
-   "type": "DocType",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
    "doc_view": "",
    "label": "Commission Register",
    "link_to": "Commission Register",
@@ -156,154 +616,18 @@
   {
    "color": "#2980b9",
    "doc_view": "",
-   "label": "Sales Person Statement",
-   "link_to": "Sales Person Commission Statement",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Sales Partner Statement",
-   "link_to": "Sales Partner Commission Statement",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission Payable & Aging",
+   "label": "Commission Payable Aging",
    "link_to": "Commission Payable Aging",
    "type": "Report",
    "url": ""
   },
   {
    "color": "#2980b9",
-   "doc_view": "",
-   "label": "GL Reconciliation",
-   "link_to": "Commission Gl Reconciliation",
-   "type": "Report",
+   "doc_view": "Form",
+   "label": "Commission Settings",
+   "link_to": "Commission Settings",
+   "type": "DocType",
    "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Collection-Based Commission",
-   "link_to": "Collection Based Commission",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Payment Allocation Register",
-   "link_to": "Payment Allocation Register",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission by Item",
-   "link_to": "Commission By Item",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission by Item Group",
-   "link_to": "Commission By Item Group",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission by Plan",
-   "link_to": "Commission By Plan",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Returns & Clawbacks",
-   "link_to": "Returns And Clawbacks",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Sales Person Performance",
-   "link_to": "Sales Person Performance",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission Accrual Register",
-   "link_to": "Commission Accrual Register",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Settlement Register",
-   "link_to": "Settlement Register",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Settlement Variance Report",
-   "link_to": "Settlement Variance Report",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission Expense Analysis",
-   "link_to": "Commission Expense Analysis",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Gross Profit vs Commission",
-   "link_to": "Gross Profit Vs Commission",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission ROI by Item Group",
-   "link_to": "Commission Roi By Item Group",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission Target Performance",
-   "link_to": "Commission Target Performance",
-   "type": "Report",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "",
-   "label": "Commission Dashboard",
-   "link_to": "/app/sales-commission-management/dashboard-view/Sales Commission Management",
-   "type": "URL",
-   "url": "/app/sales-commission-management/dashboard-view/Sales Commission Management"
   }
  ],
  "sidebar_items": [
@@ -339,7 +663,8 @@
    "icon": "settings",
    "indent": 1,
    "keep_closed": 0,
-   "label": "Plans & Rules",
+   "label": "Commission Setup",
+   "link_to": "",
    "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -364,8 +689,8 @@
    "icon": "",
    "indent": 0,
    "keep_closed": 0,
-   "label": "Commission Rule",
-   "link_to": "Commission Rule",
+   "label": "Commission Period",
+   "link_to": "Commission Period",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -377,21 +702,8 @@
    "icon": "",
    "indent": 0,
    "keep_closed": 0,
-   "label": "Commission Slab",
-   "link_to": "Commission Slab",
-   "link_type": "DocType",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "icon": "",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Commission Contributor",
-   "link_to": "Commission Contributor",
+   "label": "Commission Settings",
+   "link_to": "Commission Settings",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -404,6 +716,7 @@
    "indent": 1,
    "keep_closed": 0,
    "label": "Commission Ledger",
+   "link_to": "",
    "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -423,12 +736,52 @@
    "type": "Link"
   },
   {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Target",
+   "link_to": "Commission Target",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Target Achievement",
+   "link_to": "Commission Target Achievement",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Target Progress Event",
+   "link_to": "Commission Target Progress Event",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
    "child": 0,
    "collapsible": 1,
    "icon": "coins",
    "indent": 1,
    "keep_closed": 0,
    "label": "Settlements",
+   "link_to": "",
    "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -476,10 +829,11 @@
   {
    "child": 0,
    "collapsible": 1,
-   "icon": "calendar",
+   "icon": "file-text",
    "indent": 1,
    "keep_closed": 0,
-   "label": "Periods & Targets",
+   "label": "Reports",
+   "link_to": "",
    "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -491,9 +845,9 @@
    "icon": "",
    "indent": 0,
    "keep_closed": 0,
-   "label": "Commission Period",
-   "link_to": "Commission Period",
-   "link_type": "DocType",
+   "label": "Commission Register",
+   "link_to": "Commission Register",
+   "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link"
@@ -504,9 +858,74 @@
    "icon": "",
    "indent": 0,
    "keep_closed": 0,
-   "label": "Commission Target",
-   "link_to": "Commission Target",
-   "link_type": "DocType",
+   "label": "Collection Based Commission",
+   "link_to": "Collection Based Commission",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Payable Aging",
+   "link_to": "Commission Payable Aging",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Gl Reconciliation",
+   "link_to": "Commission Gl Reconciliation",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Settlement Register",
+   "link_to": "Settlement Register",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Target Performance",
+   "link_to": "Commission Target Performance",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Target Reconciliation",
+   "link_to": "Target Reconciliation",
+   "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link"
@@ -514,10 +933,11 @@
   {
    "child": 0,
    "collapsible": 1,
-   "icon": "settings",
+   "icon": "users",
    "indent": 1,
    "keep_closed": 0,
-   "label": "Settings",
+   "label": "Organization Diagnostics",
+   "link_to": "",
    "link_type": "",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -529,9 +949,22 @@
    "icon": "",
    "indent": 0,
    "keep_closed": 0,
-   "label": "Commission Settings",
-   "link_to": "Commission Settings",
-   "link_type": "DocType",
+   "label": "Target Map",
+   "link_to": "Target Map",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Assignment Coverage",
+   "link_to": "Assignment Coverage",
+   "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link"
@@ -539,5 +972,6 @@
  ],
  "standard": 1,
  "title": "Sales Commission Management",
- "type": "Workspace"
+ "type": "Workspace",
+ "module_onboarding": "Commission Management Onboarding"
 }
