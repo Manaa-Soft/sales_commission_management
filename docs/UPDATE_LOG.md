@@ -1,4 +1,13 @@
-﻿## 2026-12-15
+﻿## 2026-12-20
+
+### Stage 7 completion evidence + Stage 8: Collection Attribution Register report
+- Stage 7: added the MariaDB concurrent-return race test (`tests/test_return_race.py`): two real return submissions in parallel connections, barrier at the `_lock_source_event` boundary, 60%-of-row returns, full-ledger validation, committed-fixture cleanup with settings restored. 3 consecutive green runs on manaa-soft; removing the lock makes the test fail (deadlock), so it is a real regression test. The full application suite is green on manaa-soft: 479 integration tests OK (2 skipped) and 787 unit tests OK.
+- Order-dependent supplier-payment test fixed: deleting a test Commission Entry reverts its naming series, so the next test's entry reused the name and inherited stale payout events. Cleanup now removes this test's payout events before the entry; `payout.test_supplier_payment` 36 OK.
+- Fiscal Year fixtures in `test_payout_lifecycle`, `test_commission_payout_event` and `test_unreconciliation` now prune stale company references before saving (same fix as `6de3777`), so deleted test companies cannot block them: `test_payout_lifecycle` 21 OK (2 skipped).
+- New Script Report `Collection Attribution Register` (ref: Commission Collection Allocation Event; roles System Manager/Commission Manager/Accounts Manager): payment entry and reference row, allocation delta in party and company currency, collection ratio before/after, and the reversal chain. Filters: company (required), date range, payment entry, reference document, operation type. Query policy: `frappe.get_list` (document and User Permission checks apply), `limit_page_length=0`, role-gated execute, no `get_all` on financial data.
+- Tests: collection attribution register 9 OK (company required, date-range validation, filter mapping, open-ended dates, permission-aware get_list and no get_all, complete field list, amount/ratio normalization, columns+data, seller denied, a real ledger row listed). Live read-only run on manaa-soft: report registered, 16 columns, executes as Administrator.
+
+## 2026-12-15
 
 ### Fix: fresh-install migration queried a nonexistent legacy Commission Settings table
 - `migrate_commission_settings_legacy_data.ensure()` now records whether the legacy table existed before flipping `issingle`, and only verifies leftover rows when it did. A fresh site (Single DocType, values in `tabSingles`) completes instead of raising `(1146, "Table '...tabCommission Settings' doesn't exist")` during app installation; table-backed sites still migrate, verify and remove their rows.
