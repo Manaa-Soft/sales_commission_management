@@ -515,6 +515,18 @@ def _reversed_totals(original_key):
     return already_amount, already_quantity
 
 
+def _lock_source_event(original_name):
+    """Serialize one original event's cumulative reversed balance.
+
+    Row-level FOR UPDATE lock on the original: every return reversing this
+    event waits here, so the balance read afterwards is never stale.
+    """
+    frappe.db.sql(
+        "select name from `tabSales Credit Event` where name=%s for update",
+        (original_name,),
+    )
+
+
 def _locked_reversed_totals(original_key):
     """Current locking read of one original's reversals.
 
@@ -606,10 +618,7 @@ def create_return_credit_events(doc):
             _get(doc, "doctype"), return_against, original_row
         ):
             # Serialize this original's cumulative reversed balance.
-            frappe.db.sql(
-                "select name from `tabSales Credit Event` where name=%s for update",
-                (original["name"],),
-            )
+            _lock_source_event(_get(original, "name"))
             (
                 already_amount,
                 already_quantity,

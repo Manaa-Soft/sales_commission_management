@@ -8,6 +8,7 @@ unchanged in both states.
 """
 
 import json
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -22,6 +23,7 @@ except ImportError:
 
 from sales_commission_management.sales_commission_management import (
     credit_ledger as cl,
+    sales_credit,
 )
 
 
@@ -482,7 +484,8 @@ class _LedgerFixture(_BaseTestCase):
         invoice.submit()
         return invoice
 
-    def _make_return_invoice(self, original, qty=None):
+    def _build_return_invoice(self, original, qty=None):
+        """A saved draft return, without submitting it."""
         original_row = original.items[0]
         return_invoice = frappe.get_doc(
             {
@@ -512,6 +515,10 @@ class _LedgerFixture(_BaseTestCase):
             }
         )
         return_invoice.insert(ignore_permissions=True)
+        return return_invoice
+
+    def _make_return_invoice(self, original, qty=None):
+        return_invoice = self._build_return_invoice(original, qty)
         return_invoice.submit()
         return return_invoice
 
