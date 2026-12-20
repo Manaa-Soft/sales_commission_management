@@ -76,29 +76,11 @@ def _resolve_accounts(settings, company):
     Applies company-specific mapping row first, then per-field defaults from
     Commission Settings. Never mixes accounts across companies.
     """
-    accrued = None
-    payable = None
-    if settings:
-        for row in (getattr(settings, "account_mappings", None) or []):
-            if getattr(row, "company", None) == company and _cint_safe(
-                getattr(row, "enabled", 1)
-            ):
-                accrued = getattr(row, "accrued_commission_payable_account", None) or accrued
-                payable = getattr(row, "commission_payable_account", None) or payable
-                break
-        # Per-field defaults (not only when the whole mapping table is empty).
-        if not accrued:
-            accrued = getattr(settings, "default_accrued_liability_account", None)
-        if not payable:
-            payable = getattr(settings, "default_commission_payable_account", None)
-    return accrued, payable
+    from sales_commission_management.sales_commission_management.report_utils import (
+        resolve_commission_accounts,
+    )
 
-
-def _cint_safe(v):
-    try:
-        return frappe.utils.cint(v)
-    except Exception:
-        return 1 if v else 0
+    return resolve_commission_accounts(settings, company)
 
 
 def _company_currency(company):
