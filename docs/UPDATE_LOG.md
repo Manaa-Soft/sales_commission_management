@@ -7,6 +7,32 @@
 - New Script Report `Collection Attribution Register` (ref: Commission Collection Allocation Event; roles System Manager/Commission Manager/Accounts Manager): payment entry and reference row, allocation delta in party and company currency, collection ratio before/after, and the reversal chain. Filters: company (required), date range, payment entry, reference document, operation type. Query policy: `frappe.get_list` (document and User Permission checks apply), `limit_page_length=0`, role-gated execute, no `get_all` on financial data.
 - Tests: collection attribution register 9 OK (company required, date-range validation, filter mapping, open-ended dates, permission-aware get_list and no get_all, complete field list, amount/ratio normalization, columns+data, seller denied, a real ledger row listed). Live read-only run on manaa-soft: report registered, 16 columns, executes as Administrator.
 
+## 2026-12-19
+
+### Enterprise SPM: target source facts, performance achievement, return credit handling and the credit register
+- Target source layer: normalized target source fact adapter (`88d2b19`), complete source fact contract for invoices and payments (`2a06dbd`), POS Invoice source fact coverage (`50ebeff`), explicit payment allocation currency with unknown currencies rejected (`e546399`, `51e24e0`), extended target ledger plus the legacy target adapter (`5ee574d`).
+- Performance data: Quota Distribution persistence (`a609a6d`), Performance Achievement projection (`55d86f1`); Quota Distribution acceptance defects and the Stage 6 measurement integration deferral recorded in docs (`629c7ff`, `eb4175c`).
+- Return credit handling: a Sales Invoice return now reverses the original credit instead of creating a second negative stream (`a77cd68`); reversal basis, fallback and guard corrected (`b2e32ae`); per-return idempotency with the balance read under the original-event lock (`ea63623`); UOM tolerance on the quantity-only path (`f0179e4`); legacy reversal snapshots skipped (`46556b5`, `6943e2f`) with a missing math import fixed (`e40b24f`); replays verified against strict frozen snapshots (`4b2404b`) and retry/replay tests given complete snapshots (`78abd33`).
+- Read-only `Sales Credit Register` report added (`8ef3b43`); quantity kept at UOM precision and ledger retention documented (`d5fe143`).
+- Test hygiene: stale company references pruned in Fiscal Year fixtures (`6de3777`); legacy contributor-source and cleanup Error Log noise reduced (`efdb958`).
+
+## 2026-12-18
+
+### Enterprise SPM: module boundaries, roles, workspaces and the performance model
+- Phase 0 baseline (`9f5a57c`) and Phase 1 architecture decision records (`6ae05d8`, `21ae682`, `02e2844`), finalized ADR contracts plus the approval register (`78963e3`, `8bac27a`), behavior-preserving module mapping inventory (`32632d3`, `56defd8`).
+- Sales Performance, Sales Organization and Sales Credit Governance modules scaffolded (`93ce806`); six organization DocTypes moved into Sales Organization (`1d80e8b`); ERPNext-style workspaces and sidebars (`da18ead`), app dock (`a1df6a7`), module roles and role-based workspace visibility (`7058c79`).
+- Commission Entry access: seller-role isolation (`5f44d02`), finalized role policy (`c3280ac`), effective-dated seller visibility scoped by the sales hierarchy (`2174754`, `6958812`).
+- Performance model: Performance Plan and Performance Plan Version (`a49e499`), first-class Performance Target (`a012d70`).
+- Attribution evidence: participant-to-position evidence frozen in the snapshot (`a2dbf50`), seat ambiguity and v8 evidence fail closed (`aaee7f3`), one strict schema parser with participant identity checks (`7307a39`), fractional/boolean schema versions covered (`710804c`), inclusive effective-date interval semantics pinned (`55e5c09`), module ownership guard stabilized against the approved DocType sets (`b34b7e3`, `5761b7e`).
+
+## 2026-12-17
+
+### Enterprise SPM: organization resolution, the calculation engines and the durable sales credit ledger
+- Sales Organization: units, memberships and position relationships (`849b50d`), effective-dated Sales Territory Alignment (`f992a68`), organization model resolved as of a date (`0693cd1`), organization model review findings closed (`0b0a19e`), effective-dated transaction dimensions frozen into the attribution snapshot (`b97b28e`).
+- Engines: Sales Credit engine (`8601f9e`), independent Performance engine (`698a7a1`), Incentive engine (`ed77741`), Incentive Governance (`6b0bd7b`), hardened against fail-open evidence (`6f3fbf2`), credit reversal proven to match its original identity (`123956b`).
+- Durable Sales Credit ledger (`e0fb258`); a persisted credit is reversed regardless of the current ledger flag (`c7746ea`); PR review correctness findings closed (`d3371ae`); frozen target plan versions reused on replay and returns (`fd99610`); frozen partner allocation preserved in target progress (`843f2c2`); ledger and measurement findings of the second review closed (`5e06e34`); frozen target plan set persisted with the invoice (`2cea16c`); migrate resetting a cleared snapshot cutover documented (`054388c`).
+- Living documentation rewritten against the current code (`0b94c72`); enterprise SPM AI implementation roadmap added, indexed and linked (`b1199b5`, `2be5d35`, `287bbf7`, merged as PR #8 `eec44b0`), then used to start the enterprise SPM plan (`24671e9`).
+
 ## 2026-12-15
 
 ### Fix: fresh-install migration queried a nonexistent legacy Commission Settings table
