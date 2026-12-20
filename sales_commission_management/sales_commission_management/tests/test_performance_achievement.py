@@ -28,7 +28,7 @@ class TestPerformanceAchievement(_BaseTestCase):
                 "doctype": "Performance Plan Version",
                 "plan": self.plan.name,
                 "effective_from": "2026-01-01",
-                "metrics_policy": "[]",
+                "metrics_policy": "[{\"metric\": \"Net Sales\"}, {\"metric\": \"Quantity\"}]",
                 "owner_types": '["Sales Person"]',
                 "scope_policy": "{}",
             }
@@ -123,7 +123,7 @@ class TestPerformanceAchievement(_BaseTestCase):
                 "doctype": "Performance Plan Version",
                 "plan": self.plan.name,
                 "effective_from": "2027-01-01",
-                "metrics_policy": "[]",
+                "metrics_policy": "[{\"metric\": \"Net Sales\"}, {\"metric\": \"Quantity\"}]",
                 "owner_types": '["Sales Person"]',
                 "scope_policy": "{}",
             }

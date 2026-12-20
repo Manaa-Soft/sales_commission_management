@@ -26,6 +26,10 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
+from sales_commission_management.sales_performance.performance_contract import (
+    SCOPE_DIMENSIONS,
+)
+
 BASIS_ACTUAL_TRANSACTION = "Actual Transaction"
 BASIS_DIRECT_SALES_CREDIT = "Direct Sales Credit"
 BASIS_TEAM_ROLLUP = "Team Roll-up"
@@ -45,7 +49,6 @@ MEASUREMENT_BASES = (
 )
 
 DISTRIBUTION_METHODS = ("Manual", "Even", "Historical", "Weighted")
-
 STATUS_NOT_STARTED = "Not Started"
 STATUS_IN_PROGRESS = "In Progress"
 STATUS_ACHIEVED = "Achieved"
@@ -60,7 +63,7 @@ _FACT_BASIS_METRICS = {
     BASIS_COLLECTED_SALES: "Collected Net Sales",
 }
 
-_SCOPE_KEYS = ("company", "region", "item_group", "item_code", "customer")
+_SCOPE_KEYS = SCOPE_DIMENSIONS
 
 _MISSING = object()
 
@@ -283,6 +286,16 @@ def measure_fact_basis(facts, basis, scope=None, owner=None, precision=None):
     return result
 
 
+def _target_owner(target):
+    """The target's owner value.
+
+    The DocType field is ``target_owner``; ``owner`` is kept for callers that
+    pass an abstract target dict (and is Frappe's record-creator field on a
+    real document, so it must never be preferred).
+    """
+    return _get(target, "target_owner") or _get(target, "owner")
+
+
 def evaluate_target(target, measurement, precision=None):
     """Attainment of one target against one measurement.
 
@@ -304,7 +317,7 @@ def evaluate_target(target, measurement, precision=None):
         _get(measurement, "owner_type"),
         _get(measurement, "owner"),
     )
-    target_owner = (_get(target, "owner_type"), _get(target, "owner"))
+    target_owner = (_get(target, "owner_type"), _target_owner(target))
     if any(target_owner) and measurement_owner != target_owner:
         # A target with an owner can only be measured by that owner - a
         # measurement without an owner is not proof it belongs to them.
@@ -380,7 +393,7 @@ def evaluate_target(target, measurement, precision=None):
     return {
         "target": _get(target, "name"),
         "owner_type": _get(target, "owner_type"),
-        "owner": _get(target, "owner"),
+        "owner": _target_owner(target),
         "metric": metric,
         "measurement_basis": _get(measurement, "basis"),
         "target_value": target_value,

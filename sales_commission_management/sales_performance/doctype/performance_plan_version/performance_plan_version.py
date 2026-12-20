@@ -14,6 +14,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, now
 
+from sales_commission_management.sales_performance import performance_contract as contract
+
 # Fields that carry semantic meaning. Identity, audit and approval metadata
 # (name, plan, version_no, supersedes, approved_by/on, docstatus) are excluded
 # so identical configuration hashes identically.
@@ -183,24 +185,36 @@ class PerformancePlanVersion(Document):
             )
 
     def validate_policies(self):
+        parsed = {}
         for field in JSON_FIELDS:
             value = self.get(field)
             if value in (None, ""):
+                parsed[field] = None
                 continue
             try:
-                parsed = json.loads(value)
+                parsed[field] = json.loads(value)
             except ValueError:
-                frappe.throw(_("{0} must be valid JSON.").format(self.meta.get_label(field)))
-            if field == "owner_types":
-                if not isinstance(parsed, list) or not parsed:
-                    frappe.throw(_("Owner Types must be a non-empty JSON list."))
+                frappe.throw(
+                    _("{0} must be valid JSON.").format(_(self.meta.get_label(field)))
+                )
         for field in REQUIRED_JSON_FIELDS:
             if self.get(field) in (None, ""):
                 frappe.throw(
                     _("{0} is required before a version can be approved.").format(
-                        self.meta.get_label(field)
+                        _(self.meta.get_label(field))
                     )
                 )
+        errors = contract.version_policy_errors(
+            metrics_policy=parsed.get("metrics_policy"),
+            owner_types=parsed.get("owner_types"),
+            scope_policy=parsed.get("scope_policy"),
+            quota_policy=parsed.get("quota_policy"),
+            source_adapter_versions=parsed.get("source_adapter_versions"),
+            credit_factor_policy=self.get("credit_factor_policy"),
+            currency_normalization_policy=self.get("currency_normalization_policy"),
+        )
+        if errors:
+            frappe.throw("<br>".join(_(error) for error in errors))
 
     def validate_overlap(self):
         others = frappe.get_all(

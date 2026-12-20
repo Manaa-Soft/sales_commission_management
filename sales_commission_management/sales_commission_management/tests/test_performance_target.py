@@ -28,7 +28,7 @@ class TestPerformanceTarget(_BaseTestCase):
                 "doctype": "Performance Plan Version",
                 "plan": self.plan.name,
                 "effective_from": "2026-01-01",
-                "metrics_policy": '[{"metric": "Net Sales"}]',
+                "metrics_policy": '[{"metric": "Net Sales"}, {"metric": "Quantity"}]',
                 "owner_types": '["Sales Person", "Territory"]',
                 "scope_policy": '{"dimensions": ["region"]}',
                 "source_adapter_versions": '{"invoice": "1"}',
@@ -85,7 +85,7 @@ class TestPerformanceTarget(_BaseTestCase):
                 "doctype": "Performance Plan Version",
                 "plan": self.plan.name,
                 "effective_from": "2027-01-01",
-                "metrics_policy": "[]",
+                "metrics_policy": "[{\"metric\": \"Net Sales\"}, {\"metric\": \"Quantity\"}]",
                 "owner_types": '["Sales Person"]',
                 "scope_policy": "{}",
             }
@@ -107,6 +107,39 @@ class TestPerformanceTarget(_BaseTestCase):
             ignore_permissions=True
         )
         self.assertEqual(target.metric, "Quantity")
+        # A site default currency may be filled on insert; a Quantity target
+        # stores none.
+        self.assertFalse(target.currency)
+
+    def test_monetary_rejects_uom(self):
+        uom = frappe.get_all("UOM", pluck="name", limit=1)
+        if not uom:
+            uom = [
+                frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"})
+                .insert(ignore_permissions=True)
+                .name
+            ]
+        with self.assertRaises(frappe.ValidationError):
+            self._target(uom=uom[0]).insert(ignore_permissions=True)
+
+    def test_actual_transaction_rejected_for_owner_scoped_target(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._target(measurement_basis="Actual Transaction").insert(
+                ignore_permissions=True
+            )
+
+    def test_metric_outside_version_policy_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._target(metric="Gross Profit", measurement_basis="Gross Profit").insert(
+                ignore_permissions=True
+            )
+
+    def test_scope_outside_version_policy_rejected(self):
+        item = frappe.get_all("Item", pluck="name", limit=1)
+        if not item:
+            self.skipTest("No Item on the site")
+        with self.assertRaises(frappe.ValidationError):
+            self._target(item_code=item[0]).insert(ignore_permissions=True)
 
     def test_monetary_requires_currency(self):
         # A configured site may fill a default currency on insert, so the

@@ -29,7 +29,7 @@ class TestQuotaDistribution(_BaseTestCase):
                 "doctype": "Performance Plan Version",
                 "plan": self.plan.name,
                 "effective_from": "2026-01-01",
-                "metrics_policy": "[]",
+                "metrics_policy": "[{\"metric\": \"Net Sales\"}, {\"metric\": \"Quantity\"}, {\"metric\": \"Gross Profit\"}]",
                 "owner_types": '["Sales Person"]',
                 "scope_policy": "{}",
             }
@@ -113,7 +113,7 @@ class TestQuotaDistribution(_BaseTestCase):
             self._distribution([(rollup.name, 100)]).insert(ignore_permissions=True)
 
     def test_incompatible_metric_rejected(self):
-        other = self._target(metric="Gross Profit")
+        other = self._target(metric="Gross Profit", measurement_basis="Gross Profit")
         with self.assertRaises(frappe.ValidationError):
             self._distribution([(other.name, 100)]).insert(ignore_permissions=True)
 
@@ -140,7 +140,7 @@ class TestQuotaDistribution(_BaseTestCase):
                 "doctype": "Performance Plan Version",
                 "plan": other_plan.name,
                 "effective_from": "2026-01-01",
-                "metrics_policy": "[]",
+                "metrics_policy": "[{\"metric\": \"Net Sales\"}, {\"metric\": \"Quantity\"}, {\"metric\": \"Gross Profit\"}]",
                 "owner_types": '["Sales Person"]',
                 "scope_policy": "{}",
             }
