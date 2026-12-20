@@ -918,6 +918,19 @@ class TestSupplierPaymentHandler(IntegrationTestCase):
                     "DELETE FROM `tabCommission Payout Event` WHERE event_key LIKE %s",
                     (f"%{uid}%",),
                 )
+            # Payout events created by the settlement handler have a
+            # deterministic event key without the test uid. Remove them before
+            # the Commission Entry is deleted: deleting the entry reverts the
+            # naming series, and the next test's entry would otherwise inherit
+            # this test's payout history under the recycled name.
+            for field, attr in (
+                ("commission_entry", "commission_entry"),
+                ("settlement", "settlement"),
+                ("source_name", "payment_entry"),
+            ):
+                value = getattr(self, attr, None)
+                if value:
+                    frappe.db.delete("Commission Payout Event", {field: value})
         except Exception as _ce:
             frappe.logger().debug(frappe.get_traceback())
             try:

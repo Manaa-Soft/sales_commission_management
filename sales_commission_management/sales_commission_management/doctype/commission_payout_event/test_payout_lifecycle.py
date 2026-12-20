@@ -17,7 +17,20 @@ class TestPayoutLifecycle(IntegrationTestCase):
             if not frappe.db.exists("Fiscal Year", fy_name):
                 continue
             fy = frappe.get_doc("Fiscal Year", fy_name)
-            if not any(getattr(row, "company", None) == company for row in (fy.companies or [])):
+            companies = fy.companies or []
+            # Prune stale company references left by previous (failed) runs
+            # so a deleted company cannot block saving this Fiscal Year.
+            pruned = False
+            for row in list(companies):
+                row_company = getattr(row, "company", None)
+                if not row_company or not frappe.db.exists("Company", row_company):
+                    fy.companies.remove(row)
+                    pruned = True
+            if pruned:
+                fy.flags.ignore_permissions = True
+                fy.save(ignore_permissions=True)
+                companies = fy.companies or []
+            if not any(getattr(row, "company", None) == company for row in companies):
                 fy.append("companies", {"company": company})
                 fy.flags.ignore_permissions = True
                 fy.save(ignore_permissions=True)
