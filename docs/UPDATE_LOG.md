@@ -12,6 +12,7 @@
 - POS Invoice source support in the sales credit ledger: the credit hooks now run on POS Invoice submit and cancellation (`hooks.py`), and POS returns map their original row through `pos_invoice_item` with the original measure read from `POS Invoice Item` (`_original_invoice_row`, `_original_row_measure(source_doctype)`). Generation itself was already source-agnostic (the document's own items and frozen snapshot).
 - Tests: POS source 6 OK - a real POS Invoice lifecycle (POS Profile, POS Opening Entry, POS Settings invoice type and a dedicated non-stock item built in the test) where submit creates credit and the POS return reverses the original to zero, plus unit tests for the row mapping, the measure doctype, Sales Invoice preference and POS source identity. Credit ledger regression 53 OK; concurrent return race 1 OK.
 - Delivery Note source support closed by policy decision (owner, 2026-12-20): the Sales Invoice / POS Invoice remains the only credit source, so Delivery Note creates no credit events and its returns have no credit to reverse. No code change; this is the business policy the implementation plan required before adding DN support.
+- Sales Credit Governance workspace and sidebar now expose the governance reports: a Reports card (workspace content and links) with Sales Credit Register, Collection Attribution Register and GL Component Reconciliation, plus matching sidebar items. Verified on manaa-soft after migrate (workspace 6 links, sidebar 7 items).
 
 ## 2026-12-19
 
