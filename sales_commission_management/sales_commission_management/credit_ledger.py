@@ -547,9 +547,21 @@ def _locked_reversed_totals(original_key):
     return already_amount, already_quantity, rows
 
 
-def _original_row_measure(original_row):
+def _original_invoice_row(item):
+    """The original invoice row a return row corrects, across source doctypes."""
+    return (
+        _get(item, "sales_invoice_item")
+        or _get(item, "si_detail")
+        or _get(item, "pos_invoice_item")
+    )
+
+
+def _original_row_measure(original_row, source_doctype="Sales Invoice"):
+    item_doctype = (
+        "POS Invoice Item" if source_doctype == "POS Invoice" else "Sales Invoice Item"
+    )
     return frappe.db.get_value(
-        "Sales Invoice Item",
+        item_doctype,
         original_row,
         ["base_net_amount", "stock_qty", "qty"],
         as_dict=True,
@@ -599,7 +611,7 @@ def create_return_credit_events(doc):
     quantity_tolerance = 0.5 * 10 ** -sales_credit.QUANTITY_PRECISION
     ratio_by_row = {}
     for item in _get(doc, "items") or []:
-        original_row = _get(item, "sales_invoice_item") or _get(item, "si_detail")
+        original_row = _original_invoice_row(item)
         if not original_row:
             frappe.throw(
                 _(
@@ -607,7 +619,10 @@ def create_return_credit_events(doc):
                     "credit reversal requires the original row."
                 ).format(_get(item, "name") or _get(item, "idx"))
             )
-        ratio = _return_ratio(item, _original_row_measure(original_row))
+        ratio = _return_ratio(
+            item,
+            _original_row_measure(original_row, _get(doc, "doctype")),
+        )
         if ratio <= 0:
             continue
         ratio_by_row[original_row] = min(ratio_by_row.get(original_row, 0.0) + ratio, 1.0)
@@ -696,7 +711,7 @@ def _ensure_return_cancel_allowed(doc):
         return
     own_reason = "Return {0}".format(_get(doc, "name"))
     for item in _get(doc, "items") or []:
-        original_row = _get(item, "sales_invoice_item") or _get(item, "si_detail")
+        original_row = _original_invoice_row(item)
         if not original_row:
             continue
         for original in _load_source_events(
