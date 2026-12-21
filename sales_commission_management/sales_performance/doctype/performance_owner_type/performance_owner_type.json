@@ -1,0 +1,32 @@
+{
+ "actions": [],
+ "autoname": "field:owner_type_key",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": ["owner_type_key", "label", "enabled"],
+ "fields": [
+  {"fieldname": "owner_type_key", "fieldtype": "Data", "label": "Key", "reqd": 1, "unique": 1, "in_list_view": 1},
+  {"fieldname": "label", "fieldtype": "Data", "label": "Display Label", "in_list_view": 1},
+  {"default": "1", "fieldname": "enabled", "fieldtype": "Check", "label": "Enabled", "in_list_view": 1}
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Performance Owner Type",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "share": 1, "write": 1},
+  {"role": "Sales Performance Manager", "create": 0, "delete": 0, "email": 0, "export": 1, "print": 1, "read": 1, "report": 1, "share": 0, "write": 0},
+  {"role": "Sales Performance User", "create": 0, "delete": 0, "email": 0, "export": 0, "print": 1, "read": 1, "report": 1, "share": 0, "write": 0},
+  {"role": "Commission Manager", "create": 0, "delete": 0, "email": 0, "export": 1, "print": 1, "read": 1, "report": 1, "share": 0, "write": 0},
+  {"role": "Accounts Manager", "create": 0, "delete": 0, "email": 0, "export": 1, "print": 1, "read": 1, "report": 1, "share": 0, "write": 0}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
