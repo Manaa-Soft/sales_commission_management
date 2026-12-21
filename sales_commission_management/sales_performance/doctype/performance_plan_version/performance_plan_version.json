@@ -13,9 +13,22 @@
   "supersedes",
   "column_break_identity",
   "schema_version",
+  "configuration_schema",
   "measurement_engine_version",
   "effective_from",
   "effective_to",
+  "section_structured",
+  "metric_policies",
+  "column_break_structured",
+  "allowed_owner_types",
+  "allowed_scope_dimensions",
+  "section_policy_defaults",
+  "currency_normalization",
+  "target_credit_method",
+  "target_credit_factor",
+  "column_break_policy_defaults",
+  "default_distribution_method",
+  "require_complete_allocation",
   "section_policies",
   "metrics_policy",
   "owner_types",
@@ -84,7 +97,19 @@
    "fieldname": "schema_version",
    "fieldtype": "Int",
    "label": "Version Schema",
-   "reqd": 1
+   "reqd": 1,
+   "read_only": 1,
+   "description": "1 = V1 legacy JSON, 2 = V2 structured. Server-managed."
+  },
+  {
+   "default": "V1 Legacy JSON",
+   "fieldname": "configuration_schema",
+   "fieldtype": "Select",
+   "label": "Configuration Schema",
+   "options": "V1 Legacy JSON\nV2 Structured",
+   "read_only": 0,
+   "in_list_view": 0,
+   "description": "V1 uses legacy JSON policies; V2 uses structured fields and metric policy rows. New versions should use V2."
   },
   {
    "default": "1",
@@ -108,30 +133,105 @@
    "search_index": 1
   },
   {
-   "fieldname": "section_policies",
+   "fieldname": "section_structured",
    "fieldtype": "Section Break",
-   "label": "Frozen Policies"
+   "label": "Structured Configuration (V2)"
   },
   {
-   "description": "JSON: supported metrics and their measurement basis.",
+   "fieldname": "metric_policies",
+   "fieldtype": "Table",
+   "label": "Metric Policies",
+   "options": "Performance Metric Policy",
+   "description": "V2: one row per metric. Required for V2 versions."
+  },
+  {
+   "fieldname": "column_break_structured",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "allowed_owner_types",
+   "fieldtype": "Table MultiSelect",
+   "label": "Allowed Owner Types",
+   "options": "Performance Plan Version Owner Type",
+   "description": "V2: permitted owner types selected from the registry."
+  },
+  {
+   "fieldname": "allowed_scope_dimensions",
+   "fieldtype": "Table MultiSelect",
+   "label": "Allowed Scope Dimensions",
+   "options": "Performance Plan Version Scope Dimension",
+   "description": "V2: measurable scope dimensions selected from the registry."
+  },
+  {
+   "fieldname": "section_policy_defaults",
+   "fieldtype": "Section Break",
+   "label": "Policy Defaults (V2)"
+  },
+  {
+   "fieldname": "currency_normalization",
+   "fieldtype": "Select",
+   "label": "Currency Normalization",
+   "options": "\nCompany Currency\nTransaction Currency",
+   "description": "Parent default. Metric rows inherit this unless a metric-specific override is added."
+  },
+  {
+   "fieldname": "target_credit_method",
+   "fieldtype": "Select",
+   "label": "Target Credit Method",
+   "options": "\nManual\nEven\nHistorical\nWeighted",
+   "description": "Default quota/target credit distribution method."
+  },
+  {
+   "fieldname": "target_credit_factor",
+   "fieldtype": "Percent",
+   "label": "Target Credit Factor",
+   "description": "Default credit factor percentage (100 = full credit)."
+  },
+  {
+   "fieldname": "column_break_policy_defaults",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "default_distribution_method",
+   "fieldtype": "Select",
+   "label": "Default Distribution Method",
+   "options": "\nManual\nEven\nHistorical\nWeighted"
+  },
+  {
+   "default": "0",
+   "fieldname": "require_complete_allocation",
+   "fieldtype": "Check",
+   "label": "Require Complete Allocation"
+  },
+  {
+   "fieldname": "section_policies",
+   "fieldtype": "Section Break",
+   "label": "Legacy Policies (V1 / read-only reference)",
+   "collapsible": 1
+  },
+  {
+   "description": "Legacy V1 JSON: supported metrics and their measurement basis. V2 uses Metric Policies rows.",
    "fieldname": "metrics_policy",
    "fieldtype": "Code",
    "label": "Metrics Policy",
-   "options": "JSON"
+   "options": "JSON",
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
-   "description": "JSON list of permitted owner types. Empty is rejected.",
+   "description": "Legacy V1 JSON list of permitted owner types. V2 uses Allowed Owner Types.",
    "fieldname": "owner_types",
    "fieldtype": "Code",
    "label": "Owner Types",
-   "options": "JSON"
+   "options": "JSON",
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
-   "description": "JSON: scope schema (region, item group, item code, customer group, channel, company).",
+   "description": "Legacy V1 JSON scope schema. V2 uses Allowed Scope Dimensions.",
    "fieldname": "scope_policy",
    "fieldtype": "Code",
    "label": "Scope Policy",
-   "options": "JSON"
+   "options": "JSON",
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
    "fieldname": "column_break_policies",
@@ -140,26 +240,33 @@
   {
    "fieldname": "credit_factor_policy",
    "fieldtype": "Data",
-   "label": "Target Credit Factor Policy"
+   "label": "Target Credit Factor Policy",
+   "description": "Legacy V1 target credit factor. V2 uses Target Credit Method/Factor.",
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
    "fieldname": "currency_normalization_policy",
    "fieldtype": "Data",
-   "label": "Currency and UOM Normalization Policy"
+   "label": "Currency and UOM Normalization Policy",
+   "description": "Legacy V1 currency/UOM normalization policy. V2 uses Currency Normalization.",
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
-   "description": "JSON: quota distribution policy. Completion rules stay unapproved.",
+   "description": "Legacy V1 JSON quota policy. V2 uses structured quota fields.",
    "fieldname": "quota_policy",
    "fieldtype": "Code",
    "label": "Quota Policy",
-   "options": "JSON"
+   "options": "JSON",
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
-   "description": "JSON: source adapter names and versions this version was approved with.",
+   "description": "JSON: source adapter names and versions this version was approved with. Server-managed.",
    "fieldname": "source_adapter_versions",
    "fieldtype": "Code",
    "label": "Source Adapter Versions",
-   "options": "JSON"
+   "options": "JSON",
+   "read_only": 1,
+   "read_only_depends_on": "eval:doc.configuration_schema=='V2 Structured' || doc.docstatus==1"
   },
   {
    "fieldname": "section_approval",

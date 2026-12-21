@@ -90,6 +90,23 @@ OWNER_TYPES = (
 
 DISTRIBUTION_METHODS = ("Manual", "Even", "Historical", "Weighted")
 
+# V2 structured configuration (Milestone B). Code-owned constants: registry
+# keys and adapter versions are frozen into approved versions; labels are not.
+AGGREGATION_METHODS = ("Sum", "Count")
+CURRENCY_NORMALIZATION_POLICIES = ("Company Currency", "Transaction Currency")
+SOURCE_ADAPTERS = (
+    "Actual Transaction",
+    "Direct Sales Credit",
+    "Team Roll-up",
+    "Management Roll-up",
+    "Partner Credit",
+    "Collected Sales",
+    "Gross Profit",
+)
+
+SCHEMA_V1 = 1
+SCHEMA_V2 = 2
+
 
 def measurement_contract_errors(metric, basis, currency=None, uom=None, owner_type=None):
     """Every rule one target measurement must satisfy before it is saved."""
@@ -263,4 +280,222 @@ def version_policy_errors(
     errors += source_adapter_versions_errors(source_adapter_versions)
     errors += credit_factor_policy_errors(credit_factor_policy)
     errors += currency_normalization_policy_errors(currency_normalization_policy)
+    return errors
+
+
+def _norm_token(value):
+    return "" if value in (None, "") else str(value).strip()
+
+
+def _metric_policy_row_errors(row, index):
+    """Validate one V2 metric policy row. Errors name the row and field."""
+    prefix = "Metric Policy row {0}".format(index)
+    errors = []
+    if not isinstance(row, dict):
+        return ["{0}: must be an object.".format(prefix)]
+    metric_code = _norm_token(row.get("metric_code"))
+    metric = _norm_token(row.get("metric"))
+    basis = _norm_token(row.get("measurement_basis"))
+    aggregation = _norm_token(row.get("aggregation_method")) or "Sum"
+    source_adapter = _norm_token(row.get("source_adapter"))
+    enabled = row.get("enabled")
+
+    if not metric_code:
+        errors.append("{0} (metric_code): Metric Code is required.".format(prefix))
+    if metric not in METRICS:
+        errors.append(
+            "{0} (metric): {1} is not supported; use one of {2}.".format(
+                prefix, metric or "-", ", ".join(METRICS)
+            )
+        )
+    if basis not in MEASUREMENT_BASES:
+        errors.append(
+            "{0} (measurement_basis): {1} is not supported; use one of {2}.".format(
+                prefix, basis or "-", ", ".join(MEASUREMENT_BASES)
+            )
+        )
+    if metric in METRICS and basis in MEASUREMENT_BASES:
+        if basis not in METRIC_BASIS_COMPATIBILITY[metric]:
+            errors.append(
+                "{0} (metric/measurement_basis): {1} cannot be measured with {2}; compatible bases: {3}.".format(
+                    prefix, metric, basis, ", ".join(METRIC_BASIS_COMPATIBILITY[metric])
+                )
+            )
+    if aggregation not in AGGREGATION_METHODS:
+        errors.append(
+            "{0} (aggregation_method): {1} is not supported; use one of {2}.".format(
+                prefix, aggregation or "-", ", ".join(AGGREGATION_METHODS)
+            )
+        )
+    if source_adapter and source_adapter not in SOURCE_ADAPTERS:
+        errors.append(
+            "{0} (source_adapter): {1} is not a registered source adapter; use one of {2}.".format(
+                prefix, source_adapter, ", ".join(SOURCE_ADAPTERS)
+            )
+        )
+    # Metric-specific UOM policy: Quantity requires a policy.
+    uom_policy = _norm_token(row.get("uom_policy"))
+    if metric == QUANTITY_METRIC and not uom_policy:
+        errors.append(
+            "{0} (uom_policy): a Quantity metric requires a UOM policy.".format(prefix)
+        )
+    if metric in MONETARY_METRICS and uom_policy:
+        # Monetary metrics must not carry a UOM policy.
+        errors.append(
+            "{0} (uom_policy): a monetary metric cannot carry a UOM policy.".format(prefix)
+        )
+    if enabled not in (None, "", 0, 1, True, False, "0", "1"):
+        errors.append("{0} (enabled): must be 0 or 1.".format(prefix))
+    return errors
+
+
+def metric_policies_v2_errors(rows):
+    """Validate V2 metric policy rows (list of dicts)."""
+    if not isinstance(rows, list) or not rows:
+        return ["Metric Policies: at least one metric policy row is required for a V2 version."]
+    errors = []
+    seen_codes = set()
+    seen_pairs = set()
+    for index, row in enumerate(rows, 1):
+        errors.extend(_metric_policy_row_errors(row, index))
+        if not isinstance(row, dict):
+            continue
+        code = _norm_token(row.get("metric_code")).lower()
+        metric = _norm_token(row.get("metric"))
+        basis = _norm_token(row.get("measurement_basis"))
+        if code:
+            if code in seen_codes:
+                errors.append(
+                    "Metric Policy row {0} (metric_code): duplicate metric code '{1}'.".format(
+                        index, row.get("metric_code")
+                    )
+                )
+            seen_codes.add(code)
+        pair = (metric, basis)
+        if metric and basis and pair in seen_pairs:
+            errors.append(
+                "Metric Policy row {0} (metric/measurement_basis): duplicate pair {1}/{2}.".format(
+                    index, metric, basis
+                )
+            )
+        if metric and basis:
+            seen_pairs.add(pair)
+    return errors
+
+
+def owner_type_keys_errors(keys, allowed_keys=None):
+    """Validate a list of owner-type registry keys (V2)."""
+    if not isinstance(keys, list) or not keys:
+        return ["Allowed Owner Types: at least one owner type is required for a V2 version."]
+    errors = []
+    seen = set()
+    for key in keys:
+        token = _norm_token(key)
+        if not token:
+            errors.append("Allowed Owner Types: an empty owner type key is not allowed.")
+            continue
+        if token in seen:
+            errors.append("Allowed Owner Types: duplicate owner type '{0}'.".format(token))
+        seen.add(token)
+        if allowed_keys is not None and token not in allowed_keys:
+            errors.append(
+                "Allowed Owner Types: '{0}' is not an active registered owner type.".format(token)
+            )
+        elif allowed_keys is None and token not in OWNER_TYPES:
+            # Fallback to static contract when registry not provided.
+            errors.append(
+                "Allowed Owner Types: '{0}' is not a supported owner type; use one of {1}.".format(
+                    token, ", ".join(OWNER_TYPES)
+                )
+            )
+    return errors
+
+
+def scope_dimension_keys_errors(keys, allowed_keys=None):
+    """Validate a list of scope-dimension registry keys (V2). Empty means no restriction."""
+    if keys in (None, "", []):
+        return []
+    if not isinstance(keys, list):
+        return ["Allowed Scope Dimensions: must be a list of registry keys."]
+    errors = []
+    seen = set()
+    for key in keys:
+        token = _norm_token(key)
+        if not token:
+            errors.append("Allowed Scope Dimensions: an empty dimension key is not allowed.")
+            continue
+        if token in seen:
+            errors.append("Allowed Scope Dimensions: duplicate dimension '{0}'.".format(token))
+        seen.add(token)
+        if allowed_keys is not None and token not in allowed_keys:
+            errors.append(
+                "Allowed Scope Dimensions: '{0}' is not an active registered scope dimension.".format(token)
+            )
+        elif allowed_keys is None and token not in SCOPE_DIMENSIONS:
+            errors.append(
+                "Allowed Scope Dimensions: '{0}' is not a supported dimension; use one of {1}.".format(
+                    token, ", ".join(SCOPE_DIMENSIONS)
+                )
+            )
+    return errors
+
+
+def currency_normalization_v2_errors(value):
+    value = _norm_token(value)
+    if not value:
+        return []
+    if value not in CURRENCY_NORMALIZATION_POLICIES:
+        return [
+            "Currency Normalization: '{0}' is not supported; use one of {1}.".format(
+                value, ", ".join(CURRENCY_NORMALIZATION_POLICIES)
+            )
+        ]
+    return []
+
+
+def target_credit_factor_v2_errors(value):
+    if value in (None, ""):
+        return []
+    try:
+        factor = float(value)
+    except (TypeError, ValueError):
+        return ["Target Credit Factor: must be a number."]
+    if factor < 0 or factor > 100:
+        return ["Target Credit Factor: must be between 0 and 100."]
+    return []
+
+
+def distribution_method_v2_errors(value, field_label="Default Distribution Method"):
+    value = _norm_token(value)
+    if not value:
+        return []
+    if value not in DISTRIBUTION_METHODS:
+        return [
+            "{0}: '{1}' is not supported; use one of {2}.".format(
+                field_label, value, ", ".join(DISTRIBUTION_METHODS)
+            )
+        ]
+    return []
+
+
+def version_v2_policy_errors(
+    metric_policies,
+    owner_type_keys,
+    scope_dimension_keys=None,
+    currency_normalization=None,
+    target_credit_method=None,
+    target_credit_factor=None,
+    default_distribution_method=None,
+    allowed_owner_keys=None,
+    allowed_scope_keys=None,
+):
+    """Aggregate V2 validation errors (names row/field)."""
+    errors = []
+    errors += metric_policies_v2_errors(metric_policies)
+    errors += owner_type_keys_errors(owner_type_keys, allowed_keys=allowed_owner_keys)
+    errors += scope_dimension_keys_errors(scope_dimension_keys, allowed_keys=allowed_scope_keys)
+    errors += currency_normalization_v2_errors(currency_normalization)
+    errors += distribution_method_v2_errors(target_credit_method, "Target Credit Method")
+    errors += target_credit_factor_v2_errors(target_credit_factor)
+    errors += distribution_method_v2_errors(default_distribution_method, "Default Distribution Method")
     return errors

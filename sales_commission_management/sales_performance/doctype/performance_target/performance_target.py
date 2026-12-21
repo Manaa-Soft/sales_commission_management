@@ -15,6 +15,9 @@ from frappe.model.document import Document
 from frappe.utils import getdate, now
 
 from sales_commission_management.sales_performance import performance_contract as contract
+from sales_commission_management.sales_performance.doctype.performance_plan_version.performance_plan_version import (
+    version_contract,
+)
 
 MONETARY_METRICS = contract.MONETARY_METRICS
 
@@ -94,29 +97,18 @@ class PerformanceTarget(Document):
             frappe.throw(_("An approved Performance Target cannot be deleted."))
 
     def validate_plan_version(self):
-        version = frappe.db.get_value(
-            "Performance Plan Version",
-            self.plan_version,
-            [
-                "plan",
-                "docstatus",
-                "effective_from",
-                "effective_to",
-                "metrics_policy",
-                "owner_types",
-                "scope_policy",
-            ],
-            as_dict=True,
-        )
-        if not version:
-            frappe.throw(_("Plan Version {0} does not exist.").format(self.plan_version))
-        if version.get("plan") != self.performance_plan:
+        version_name = self.plan_version
+        if not version_name or not frappe.db.exists("Performance Plan Version", version_name):
+            frappe.throw(_("Plan Version {0} does not exist.").format(version_name))
+        # Load full doc so V2 structured rows (child tables) are available.
+        version = frappe.get_doc("Performance Plan Version", version_name)
+        if version.plan != self.performance_plan:
             frappe.throw(
                 _("Plan Version {0} does not belong to plan {1}.").format(
                     self.plan_version, self.performance_plan
                 )
             )
-        if version.get("docstatus") != 1:
+        if version.docstatus != 1:
             frappe.throw(
                 _(
                     "Plan Version {0} is not approved; a target requires an "
@@ -126,13 +118,19 @@ class PerformanceTarget(Document):
         self.validate_version_authorization(version)
 
     def validate_version_authorization(self, version):
-        """The approved version is the policy contract this target must obey."""
+        """The approved version is the policy contract this target must obey.
+
+        Works for V1 (legacy JSON) and V2 (structured) versions via the
+        normalized version contract.
+        """
+        contract_data = version_contract(version)
         errors = []
-        allowed_metrics = {
-            row.get("metric")
-            for row in _policy_list(version.get("metrics_policy"))
-            if isinstance(row, dict) and row.get("metric")
-        }
+
+        metric_rows = [
+            row for row in (contract_data.get("metrics") or [])
+            if isinstance(row, dict) and row.get("metric") and row.get("enabled", 1)
+        ]
+        allowed_metrics = {row.get("metric") for row in metric_rows}
         if self.metric not in allowed_metrics:
             errors.append(
                 _(
@@ -143,7 +141,23 @@ class PerformanceTarget(Document):
                     ", ".join(sorted(allowed_metrics)) or _("none"),
                 )
             )
-        owner_types = _policy_list(version.get("owner_types"))
+        else:
+            # V2 metric policies pin the measurement basis (B3). V1 rows may have no basis.
+            matching = [row for row in metric_rows if row.get("metric") == self.metric]
+            pinned_bases = {row.get("basis") for row in matching if row.get("basis")}
+            if pinned_bases and self.measurement_basis not in pinned_bases:
+                errors.append(
+                    _(
+                        "Plan Version {0} metric {1} requires measurement basis {2} (got {3})."
+                    ).format(
+                        self.plan_version,
+                        self.metric,
+                        ", ".join(sorted(pinned_bases)),
+                        self.measurement_basis or "-",
+                    )
+                )
+
+        owner_types = contract_data.get("owner_types") or []
         if self.owner_type not in owner_types:
             errors.append(
                 _(
@@ -154,8 +168,11 @@ class PerformanceTarget(Document):
                     ", ".join(owner_types) or _("none"),
                 )
             )
-        dimensions = _policy_dict(version.get("scope_policy")).get("dimensions")
-        if dimensions is not None:
+
+        dimensions = contract_data.get("scope_dimensions")
+        # None/[] means no scope restriction in V1; in V2 an explicit empty list
+        # also means no dimension restriction was selected (dimensions are optional).
+        if dimensions:
             for fieldname in _TARGET_SCOPE_FIELDS:
                 if self.get(fieldname) and fieldname not in dimensions:
                     errors.append(
@@ -163,6 +180,7 @@ class PerformanceTarget(Document):
                             "Plan Version {0} does not authorize scope dimension {1}."
                         ).format(self.plan_version, fieldname)
                     )
+
         effective_from = version.get("effective_from")
         effective_to = version.get("effective_to")
         if self.period_from and effective_from:

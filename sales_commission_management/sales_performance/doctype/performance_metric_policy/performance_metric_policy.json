@@ -1,0 +1,95 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "metric_code",
+  "metric",
+  "measurement_basis",
+  "aggregation_method",
+  "source_adapter",
+  "column_break_1",
+  "inclusion_policy",
+  "uom_policy",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "metric_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Metric Code",
+   "reqd": 1,
+   "description": "Stable identifier for this metric inside the version."
+  },
+  {
+   "fieldname": "metric",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Metric",
+   "options": "\nNet Sales\nGross Profit\nNet Profit\nQuantity\nCollected Net Sales",
+   "reqd": 1
+  },
+  {
+   "fieldname": "measurement_basis",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Measurement Basis",
+   "options": "\nActual Transaction\nDirect Sales Credit\nTeam Roll-up\nManagement Roll-up\nPartner Credit\nCollected Sales\nGross Profit",
+   "reqd": 1
+  },
+  {
+   "default": "Sum",
+   "fieldname": "aggregation_method",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Aggregation Method",
+   "options": "Sum\nCount",
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_adapter",
+   "fieldtype": "Data",
+   "label": "Source Adapter",
+   "description": "Approved measurement source adapter key (frozen by server metadata)."
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "inclusion_policy",
+   "fieldtype": "Small Text",
+   "label": "Inclusion Policy",
+   "description": "Metric-specific inclusion rules (e.g. freight, free items, returns)."
+  },
+  {
+   "fieldname": "uom_policy",
+   "fieldtype": "Data",
+   "label": "UOM Policy",
+   "description": "Metric-specific UOM normalization policy (required for Quantity)."
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Performance Metric Policy",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
