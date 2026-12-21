@@ -29,6 +29,8 @@ EVIDENCE_FIELDS = (
     "as_of_cutoff",
     "period_from",
     "period_to",
+    "measurement_status",
+    "measurement_diagnostic",
 )
 
 # Changing one of these changes what the projection claims, so an approved
@@ -41,6 +43,8 @@ MEASURED_FIELDS = (
     "attainment_pct",
     "measurement_evidence_hash",
     "status",
+    "measurement_status",
+    "measurement_diagnostic",
 )
 
 # Stored Float columns read back 0.0 where an in-memory doc may hold None.
@@ -63,10 +67,50 @@ NUMERIC_EVIDENCE_FIELDS = (
     "achieved_quantity",
 )
 
+DIAGNOSTIC_STATUSES = ("No Evidence", "Complete", "Incomplete")
+
+
+def _canonical_diagnostic(value):
+    """Canonical structured diagnostic for hashing (never formatted text)."""
+    if value in (None, ""):
+        return {"measurement_status": "No Evidence", "diagnostics": []}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {"measurement_status": "No Evidence", "diagnostics": [{"reason_code": "legacy_note", "message": value}]}
+    if not isinstance(value, dict):
+        return {"measurement_status": "No Evidence", "diagnostics": []}
+    status = value.get("measurement_status") or "No Evidence"
+    diagnostics = value.get("diagnostics") or []
+    if not isinstance(diagnostics, list):
+        diagnostics = []
+    norm = []
+    for item in diagnostics:
+        if not isinstance(item, dict):
+            continue
+        norm.append({
+            "reason_code": item.get("reason_code") or "",
+            "source_doctype": item.get("source_doctype") or "",
+            "source_document": item.get("source_document") or "",
+            "source_row": item.get("source_row") or "",
+            "resolution_status": item.get("resolution_status") or "",
+        })
+    norm.sort(key=lambda x: (x["reason_code"], x["source_doctype"], x["source_document"], x["source_row"], x["resolution_status"]))
+    return {"measurement_status": status, "diagnostics": norm}
+
 
 def compute_measurement_evidence_hash(source):
     payload = {}
+    # Legacy compatibility: old achievements had no diagnostic fields; keep their
+    # hash stable when those fields are still unset.
+    legacy_diag = (
+        (source.get("measurement_status") if hasattr(source, "get") else getattr(source, "measurement_status", None)) in (None, "")
+        and (source.get("measurement_diagnostic") if hasattr(source, "get") else getattr(source, "measurement_diagnostic", None)) in (None, "", "{}", '{"diagnostics":[],"measurement_status":"No Evidence"}')
+    )
     for field in EVIDENCE_FIELDS:
+        if legacy_diag and field in ("measurement_status", "measurement_diagnostic"):
+            continue
         value = (
             source.get(field)
             if hasattr(source, "get")
@@ -74,6 +118,10 @@ def compute_measurement_evidence_hash(source):
         )
         if field == "as_of_cutoff":
             value = str(value or "")
+        elif field == "measurement_diagnostic":
+            value = _canonical_diagnostic(value)
+        elif field == "measurement_status":
+            value = value or "No Evidence"
         elif field in NUMERIC_EVIDENCE_FIELDS or isinstance(value, float):
             # An int in memory and its stored Float must hash the same, or a
             # reload alone would look like new evidence.
@@ -87,6 +135,7 @@ class PerformanceAchievement(Document):
     def validate(self):
         self.validate_target_version()
         self.compute_attainment()
+        self.normalize_measurement_status()
         self.compute_evidence()
         self.validate_unique_snapshot()
         self.validate_approval_change()
@@ -147,6 +196,7 @@ class PerformanceAchievement(Document):
             self.attainment_raw_pct = None
             self.attainment_pct = None
             self.status = "Incomplete"
+            self.measurement_status = "Incomplete"
             return
         raw = achieved / target * 100.0
         self.attainment_raw_pct = raw
@@ -157,6 +207,27 @@ class PerformanceAchievement(Document):
             self.status = "Achieved"
         else:
             self.status = "In Progress"
+        # measurement_status is set by rebuild/measurement; default only when unset.
+        if not self.get("measurement_status"):
+            # leave unset for legacy-hash compat; normalize will handle non-approved cases
+            pass
+
+    def normalize_measurement_status(self):
+        # Never mutate an approved achievement's evidence fields.
+        if self.approval_status == "Approved":
+            return
+        status = self.get("measurement_status")
+        diagnostic = self.get("measurement_diagnostic")
+        if status not in DIAGNOSTIC_STATUSES:
+            # Preserve legacy empty state for untouched drafts only when both unset.
+            if not status and not diagnostic:
+                # Leave unset so legacy hash stays stable until a real rebuild sets it.
+                return
+            status = status or "No Evidence"
+        diag = _canonical_diagnostic(diagnostic)
+        diag["measurement_status"] = status or "No Evidence"
+        self.measurement_diagnostic = json.dumps(diag, sort_keys=True, separators=(",", ":"), default=str)
+        self.measurement_status = status or "No Evidence" 
 
     def compute_evidence(self):
         new_hash = compute_measurement_evidence_hash(self)

@@ -27,6 +27,8 @@
   "attainment_raw_pct",
   "attainment_pct",
   "status",
+  "measurement_status",
+  "measurement_diagnostic",
   "section_evidence",
   "as_of_cutoff",
   "measurement_evidence_hash",
@@ -262,6 +264,23 @@
    "fieldname": "review_notes",
    "fieldtype": "Small Text",
    "label": "Review Notes"
+  },
+  {
+   "default": "No Evidence",
+   "fieldname": "measurement_status",
+   "fieldtype": "Select",
+   "label": "Measurement Status",
+   "options": "No Evidence\nComplete\nIncomplete",
+   "read_only": 1,
+   "description": "Complete = all in-scope facts resolved (zero may be valid). Incomplete = relevant facts unresolved. No Evidence = no completed measurement/coverage proof."
+  },
+  {
+   "fieldname": "measurement_diagnostic",
+   "fieldtype": "Code",
+   "label": "Measurement Diagnostic",
+   "options": "JSON",
+   "read_only": 1,
+   "description": "Canonical structured diagnostic evidence (reason codes + source refs). Human text is derived from this."
   }
  ],
  "index_web_pages_for_search": 1,
