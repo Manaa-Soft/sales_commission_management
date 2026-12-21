@@ -304,6 +304,40 @@ class TestPerformancePlanVersionV2(_BaseTestCase):
         self.assertEqual(net["basis"], "Direct Sales Credit")
 
 
+    def test_legacy_approved_v2_count_still_resolves_and_hash_stable(self):
+        # Simulate a legacy approved V2 record whose metric row used Count
+        # (accepted before aggregation-compatibility). It must remain readable,
+        # keep its original hash, and expose a legacy warning. The engine
+        # measures by metric semantics (Sum) regardless of this field.
+        doc = self._v2_version()
+        doc.flags.ignore_validate = True
+        doc.insert(ignore_permissions=True)
+        # Force legacy Count into the stored child row (pre-rule data).
+        row_name = doc.metric_policies[0].name
+        frappe.db.set_value("Performance Metric Policy", row_name, "aggregation_method", "Count")
+        doc.reload()
+        doc.db_set("docstatus", 1)
+        doc.db_set("configuration_schema", "V2 Structured")
+        doc.db_set("schema_version", 2)
+        legacy_hash = compute_config_hash(doc)
+        doc.db_set("config_hash", legacy_hash)
+        doc.reload()
+        self.assertEqual(int(doc.docstatus), 1)
+        self.assertEqual(doc.config_hash, legacy_hash)
+        # Read-path: resolver works, warning surfaced, hash unchanged.
+        c = version_contract(doc)
+        self.assertEqual(c["metrics"][0]["aggregation_method"], "Count")
+        self.assertTrue(any("legacy" in w.lower() for w in c.get("warnings", [])), c.get("warnings"))
+        self.assertEqual(compute_config_hash(doc), legacy_hash)
+
+    def test_new_v2_count_rejected_on_submit(self):
+        doc = self._v2_version()
+        doc.metric_policies[0].aggregation_method = "Count"
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            doc.insert(ignore_permissions=True)
+        self.assertIn("aggregation_method", str(ctx.exception).lower())
+
+
 class TestPerformanceTargetV2Contract(_BaseTestCase):
     def setUp(self):
         super().setUp()

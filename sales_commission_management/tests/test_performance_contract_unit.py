@@ -81,6 +81,33 @@ class TestMeasurementContract(unittest.TestCase):
         )
 
 
+class TestAggregationCompatibility(unittest.TestCase):
+    def test_all_current_metrics_require_sum(self):
+        for metric in contract.METRICS:
+            self.assertEqual(contract.AGGREGATION_BY_METRIC.get(metric), ("Sum",))
+
+    def test_count_rejected_for_gross_profit(self):
+        errors = contract._metric_policy_row_errors(
+            {"metric_code": "GP", "metric": "Gross Profit", "measurement_basis": "Gross Profit", "aggregation_method": "Count", "enabled": 1},
+            1,
+        )
+        self.assertTrue(any("aggregation" in e.lower() and "Gross Profit" in e for e in errors), errors)
+
+    def test_sum_accepted_for_gross_profit(self):
+        errors = contract._metric_policy_row_errors(
+            {"metric_code": "GP", "metric": "Gross Profit", "measurement_basis": "Gross Profit", "aggregation_method": "Sum", "enabled": 1},
+            1,
+        )
+        self.assertEqual(errors, [])
+
+    def test_count_rejected_for_quantity(self):
+        errors = contract._metric_policy_row_errors(
+            {"metric_code": "Q", "metric": "Quantity", "measurement_basis": "Direct Sales Credit", "aggregation_method": "Count", "uom_policy": "transaction_uom", "enabled": 1},
+            1,
+        )
+        self.assertTrue(any("aggregation" in e.lower() for e in errors), errors)
+
+
 class TestVersionPolicies(unittest.TestCase):
     def test_metrics_policy_must_be_a_non_empty_list(self):
         self.assertTrue(contract.metrics_policy_errors([]))

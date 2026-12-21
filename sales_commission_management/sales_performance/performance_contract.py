@@ -93,6 +93,18 @@ DISTRIBUTION_METHODS = ("Manual", "Even", "Historical", "Weighted")
 # V2 structured configuration (Milestone B). Code-owned constants: registry
 # keys and adapter versions are frozen into approved versions; labels are not.
 AGGREGATION_METHODS = ("Sum", "Count")
+
+# Aggregation is a semantic property of the metric. Current metrics are all
+# summed by the engine; Count is reserved for a future count-like metric and
+# must not be accepted for monetary/quantity metrics (it would be silently
+# ignored by target_performance, or worse, misread as a transaction count).
+AGGREGATION_BY_METRIC = {
+    "Net Sales": ("Sum",),
+    "Gross Profit": ("Sum",),
+    "Net Profit": ("Sum",),
+    "Quantity": ("Sum",),
+    "Collected Net Sales": ("Sum",),
+}
 CURRENCY_NORMALIZATION_POLICIES = ("Company Currency", "Transaction Currency")
 SOURCE_ADAPTERS = (
     "Actual Transaction",
@@ -327,6 +339,12 @@ def _metric_policy_row_errors(row, index):
                 prefix, aggregation or "-", ", ".join(AGGREGATION_METHODS)
             )
         )
+    elif metric in AGGREGATION_BY_METRIC and aggregation not in AGGREGATION_BY_METRIC[metric]:
+        errors.append(
+            "{0} (aggregation_method): {1} is not valid for metric {2}; allowed: {3}.".format(
+                prefix, aggregation, metric, ", ".join(AGGREGATION_BY_METRIC[metric])
+            )
+        )
     if source_adapter and source_adapter not in SOURCE_ADAPTERS:
         errors.append(
             "{0} (source_adapter): {1} is not a registered source adapter; use one of {2}.".format(
@@ -480,6 +498,28 @@ def distribution_method_v2_errors(value, field_label="Default Distribution Metho
             )
         ]
     return []
+
+
+
+def metric_policy_warnings(rows):
+    """Non-blocking warnings for legacy approved rows that predate a stricter rule."""
+    warnings = []
+    if not isinstance(rows, list):
+        return warnings
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            continue
+        metric = _norm_token(row.get("metric"))
+        aggregation = _norm_token(row.get("aggregation_method")) or "Sum"
+        allowed = AGGREGATION_BY_METRIC.get(metric)
+        if allowed and aggregation not in allowed:
+            warnings.append(
+                "Metric Policy row {0} ({1}): aggregation '{2}' is legacy; metric semantics use {3}. "
+                "Preserve the approved record; correct only via a new version.".format(
+                    index, metric or "-", aggregation, ", ".join(allowed)
+                )
+            )
+    return warnings
 
 
 def version_v2_policy_errors(

@@ -454,6 +454,7 @@ def version_contract(source):
             "target_credit_factor": _get(source, "target_credit_factor"),
             "default_distribution_method": _norm(_get(source, "default_distribution_method")),
             "require_complete_allocation": 1 if _get(source, "require_complete_allocation") in (1, True, "1") else 0,
+            "warnings": contract.metric_policy_warnings(metric_rows),
         }
 
     # V1
@@ -497,6 +498,7 @@ def version_contract(source):
         "target_credit_factor": _get(source, "credit_factor_policy"),
         "default_distribution_method": (quota_policy.get("method") if isinstance(quota_policy, dict) else None) or "",
         "require_complete_allocation": bool((quota_policy or {}).get("require_complete_allocation")) if isinstance(quota_policy, dict) else False,
+        "warnings": [],
     }
 
 
