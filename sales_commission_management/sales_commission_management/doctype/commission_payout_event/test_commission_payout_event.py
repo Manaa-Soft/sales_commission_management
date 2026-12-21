@@ -316,7 +316,9 @@ class TestCommissionPayoutEvent(IntegrationTestCase):
     def _make_event(self, event_key, **overrides):
         data = {
             "doctype": "Commission Payout Event",
-            "event_key": event_key,
+            # Unique per test instance so leftovers from an earlier run can
+            # never collide; deliberate duplicates inside one test still do.
+            "event_key": f"{event_key}-{self.uid}",
             "event_type": "Payout",
             "posting_date": "2025-06-15",
             "evidence_level": "ERP Payment Voucher",
