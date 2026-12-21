@@ -78,6 +78,9 @@ class TestPhase0DiagnosticsUnit(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._original = {name: mod for name, mod in sys.modules.items() if name == "frappe" or name.startswith("frappe.")}
+        # Registered before the stub is installed: a stub left in sys.modules
+        # poisons every later test in this process, even when this class fails.
+        cls.addClassCleanup(cls._restore_modules)
         cls.frappe = _install_frappe_stub()
         sys.modules["frappe"] = cls.frappe
         sys.modules["frappe.utils"] = cls.frappe.utils
@@ -105,16 +108,20 @@ class TestPhase0DiagnosticsUnit(unittest.TestCase):
         cls.effective_dating = importlib.import_module(cls.names[4])
 
     @classmethod
-    def tearDownClass(cls):
-        for name in cls.names:
-            if cls.saved.get(name) is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = cls.saved[name]
+    def _restore_modules(cls):
         for name in list(sys.modules):
             if name == "frappe" or name.startswith("frappe."):
                 sys.modules.pop(name, None)
         sys.modules.update(cls._original)
+
+    @classmethod
+    def tearDownClass(cls):
+        for name in getattr(cls, "names", []):
+            if cls.saved.get(name) is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = cls.saved[name]
+        cls._restore_modules()
 
     def _row(self, **kwargs):
         return self.frappe._dict(kwargs)

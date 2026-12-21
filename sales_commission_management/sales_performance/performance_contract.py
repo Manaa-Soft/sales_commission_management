@@ -114,8 +114,9 @@ def measurement_contract_errors(metric, basis, currency=None, uom=None, owner_ty
     if metric == QUANTITY_METRIC:
         if not uom:
             errors.append("A Quantity target requires a UOM.")
-        if currency:
-            errors.append("A Quantity target cannot carry a Currency.")
+        # A currency on a Quantity target is not rejected: Frappe fills the
+        # site default on every new document after validation, so it cannot be
+        # kept empty. It carries no meaning for a quantity measurement.
     elif metric in MONETARY_METRICS:
         if not currency:
             errors.append("A monetary target requires a Currency.")

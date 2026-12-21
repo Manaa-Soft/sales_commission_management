@@ -107,9 +107,6 @@ class TestPerformanceTarget(_BaseTestCase):
             ignore_permissions=True
         )
         self.assertEqual(target.metric, "Quantity")
-        # A site default currency may be filled on insert; a Quantity target
-        # stores none.
-        self.assertFalse(target.currency)
 
     def test_monetary_rejects_uom(self):
         uom = frappe.get_all("UOM", pluck="name", limit=1)
@@ -173,3 +170,56 @@ class TestPerformanceTarget(_BaseTestCase):
     def test_rollup_target_allowed(self):
         target = self._target(is_rollup=1).insert(ignore_permissions=True)
         self.assertEqual(target.is_rollup, 1)
+
+    def test_target_can_be_approved(self):
+        target = self._target().insert(ignore_permissions=True)
+        target.submit()
+        self.assertEqual(target.docstatus, 1)
+        self.assertEqual(target.status, "Approved")
+        self.assertEqual(target.approved_by, frappe.session.user)
+        self.assertTrue(target.approved_on)
+        self.assertEqual(len(target.config_hash), 64)
+
+    def test_config_hash_is_stable_and_sensitive(self):
+        first = self._target()
+        second = self._target()
+        self.assertEqual(first._compute_config_hash(), second._compute_config_hash())
+        self.assertNotEqual(
+            first._compute_config_hash(), self._target(target_value=2000)._compute_config_hash()
+        )
+
+    def test_approved_target_cannot_be_cancelled(self):
+        target = self._target().insert(ignore_permissions=True)
+        target.submit()
+        with self.assertRaises(frappe.ValidationError):
+            target.cancel()
+
+    def test_approved_target_cannot_be_deleted(self):
+        target = self._target().insert(ignore_permissions=True)
+        target.submit()
+        with self.assertRaises(frappe.ValidationError):
+            frappe.delete_doc(
+                "Performance Target", target.name, ignore_permissions=True
+            )
+
+    def test_approved_target_is_immutable(self):
+        target = self._target().insert(ignore_permissions=True)
+        target.submit()
+        target.target_value = 5
+        target.flags.ignore_validate_update_after_submit = True
+        with self.assertRaises(frappe.ValidationError):
+            target.save()
+
+    def test_successor_requires_effective_from(self):
+        original = self._target().insert(ignore_permissions=True)
+        original.submit()
+        with self.assertRaises(frappe.ValidationError):
+            self._target(supersedes=original.name).insert(ignore_permissions=True)
+
+    def test_overlapping_approved_target_is_rejected(self):
+        first = self._target().insert(ignore_permissions=True)
+        first.submit()
+        second = self._target(effective_from="2026-01-01")
+        second.insert(ignore_permissions=True)
+        with self.assertRaises(frappe.ValidationError):
+            second.submit()

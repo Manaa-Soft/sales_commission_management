@@ -47,10 +47,19 @@ class TestMeasurementContract(unittest.TestCase):
         )
         self.assertTrue(any("Measurement Basis Vibes" in error for error in errors))
 
-    def test_quantity_requires_uom_and_rejects_currency(self):
-        errors = contract.measurement_contract_errors("Quantity", "Direct Sales Credit", currency="USD")
+    def test_quantity_requires_uom(self):
+        errors = contract.measurement_contract_errors("Quantity", "Direct Sales Credit")
         self.assertTrue(any("requires a UOM" in error for error in errors))
-        self.assertTrue(any("cannot carry a Currency" in error for error in errors))
+
+    def test_quantity_currency_is_not_rejected(self):
+        # Frappe fills the site default currency after validation, so the
+        # contract cannot require it to be empty.
+        self.assertEqual(
+            contract.measurement_contract_errors(
+                "Quantity", "Direct Sales Credit", currency="USD", uom="Nos"
+            ),
+            [],
+        )
 
     def test_monetary_requires_currency_and_rejects_uom(self):
         errors = contract.measurement_contract_errors("Net Sales", "Direct Sales Credit", uom="Nos")

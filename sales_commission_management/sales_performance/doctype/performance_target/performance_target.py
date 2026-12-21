@@ -1,11 +1,18 @@
-"""Performance Target: first-class target owned by a performance plan version."""
+"""Performance Target: first-class target owned by a performance plan version.
 
+A target is a governed definition: it is validated against its approved
+Performance Plan Version, and approval (submit) freezes it. An approved target
+is never edited, cancelled or deleted - a successor target replaces it for a
+future effective period.
+"""
+
+import hashlib
 import json
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate
+from frappe.utils import getdate, now
 
 from sales_commission_management.sales_performance import performance_contract as contract
 
@@ -14,12 +21,77 @@ MONETARY_METRICS = contract.MONETARY_METRICS
 # Target fields that carry a scope dimension.
 _TARGET_SCOPE_FIELDS = ("region", "item_group", "item_code", "customer_group", "channel")
 
+# Fields that define the target. Approval freezes them; changing any of them
+# requires a successor target.
+_SEMANTIC_FIELDS = (
+    "performance_plan",
+    "plan_version",
+    "owner_type",
+    "target_owner",
+    "metric",
+    "measurement_basis",
+    "target_value",
+    "currency",
+    "uom",
+    "period_from",
+    "period_to",
+    "region",
+    "item_group",
+    "item_code",
+    "customer_group",
+    "channel",
+    "effective_from",
+    "effective_to",
+    "supersedes",
+)
+
 
 class PerformanceTarget(Document):
     def validate(self):
         self.validate_plan_version()
         self.validate_measurement()
         self.validate_period()
+        self.validate_effective_window()
+        self.validate_supersedes()
+
+    def before_submit(self):
+        # Approval is the boundary: every rule is re-proven on the exact
+        # definition that is about to be frozen.
+        self.validate()
+        self.validate_no_approved_overlap()
+        self.config_hash = self._compute_config_hash()
+        self.approved_by = frappe.session.user
+        self.approved_on = now()
+        self.status = "Approved"
+
+    def before_update_after_submit(self):
+        before = self.get_doc_before_save()
+        if before is None:
+            return
+        changed = [
+            field
+            for field in _SEMANTIC_FIELDS
+            if (self.get(field) or None) != (before.get(field) or None)
+        ]
+        if changed:
+            frappe.throw(
+                _(
+                    "An approved Performance Target is immutable; changed: {0}. "
+                    "Create a successor target instead."
+                ).format(", ".join(changed))
+            )
+
+    def on_cancel(self):
+        frappe.throw(
+            _(
+                "An approved Performance Target cannot be cancelled; "
+                "create a successor target instead."
+            )
+        )
+
+    def on_trash(self):
+        if self.docstatus == 1:
+            frappe.throw(_("An approved Performance Target cannot be deleted."))
 
     def validate_plan_version(self):
         version = frappe.db.get_value(
@@ -111,10 +183,6 @@ class PerformanceTarget(Document):
             frappe.throw("<br>".join(errors))
 
     def validate_measurement(self):
-        if self.metric == contract.QUANTITY_METRIC:
-            # Currency is meaningless for a Quantity target and can arrive from
-            # the site's global default, so it is cleared rather than stored.
-            self.currency = None
         errors = contract.measurement_contract_errors(
             self.metric,
             self.measurement_basis,
@@ -131,6 +199,112 @@ class PerformanceTarget(Document):
         if self.period_from and self.period_to:
             if getdate(self.period_to) < getdate(self.period_from):
                 frappe.throw(_("Period To cannot be before Period From."))
+
+    def validate_effective_window(self):
+        if self.effective_from and self.effective_to:
+            if getdate(self.effective_to) < getdate(self.effective_from):
+                frappe.throw(_("Effective To cannot be before Effective From."))
+
+    def validate_supersedes(self):
+        if not self.supersedes:
+            return
+        if self.supersedes == self.name:
+            frappe.throw(_("A target cannot supersede itself."))
+        superseded = frappe.db.get_value(
+            "Performance Target",
+            self.supersedes,
+            ["docstatus", "effective_from", "performance_plan"],
+            as_dict=True,
+        )
+        if not superseded:
+            frappe.throw(
+                _("Superseded target {0} does not exist.").format(self.supersedes)
+            )
+        if superseded.get("docstatus") != 1:
+            frappe.throw(
+                _("Superseded target {0} is not approved.").format(self.supersedes)
+            )
+        if superseded.get("performance_plan") != self.performance_plan:
+            frappe.throw(_("A successor must belong to the same Performance Plan."))
+        if not self.effective_from:
+            frappe.throw(_("A successor target requires an Effective From date."))
+        if superseded.get("effective_from"):
+            if getdate(self.effective_from) < getdate(superseded.effective_from):
+                frappe.throw(
+                    _("A successor cannot start before the target it supersedes.")
+                )
+
+    def validate_no_approved_overlap(self):
+        """One approved definition per plan, owner, metric, basis and scope/period."""
+        if not (self.period_from and self.period_to):
+            return
+        others = frappe.get_all(
+            "Performance Target",
+            filters={
+                "name": ["!=", self.name or ""],
+                "docstatus": 1,
+                "performance_plan": self.performance_plan,
+                "owner_type": self.owner_type or "",
+                "target_owner": self.target_owner or "",
+                "metric": self.metric or "",
+                "measurement_basis": self.measurement_basis or "",
+            },
+            fields=[
+                "name",
+                "period_from",
+                "period_to",
+                "effective_from",
+                "effective_to",
+                "region",
+                "item_group",
+                "item_code",
+                "customer_group",
+                "channel",
+            ],
+        )
+        for other in others or []:
+            if not _windows_overlap(
+                self.period_from, self.period_to, other.period_from, other.period_to
+            ):
+                continue
+            if not _windows_overlap(
+                self.effective_from,
+                self.effective_to,
+                other.effective_from,
+                other.effective_to,
+            ):
+                continue
+            if any(
+                (self.get(field) or "") != (other.get(field) or "")
+                for field in ("region", "item_group", "item_code", "customer_group", "channel")
+            ):
+                continue
+            frappe.throw(
+                _(
+                    "Another approved target for the same plan, owner, metric, "
+                    "basis and scope overlaps period {0} to {1}."
+                ).format(self.period_from, self.period_to)
+            )
+
+    def _compute_config_hash(self):
+        payload = {field: self.get(field) for field in _SEMANTIC_FIELDS}
+        canonical = json.dumps(
+            payload, sort_keys=True, default=str, separators=(",", ":")
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _windows_overlap(start_a, end_a, start_b, end_b):
+    """Inclusive window overlap; a missing start or end is open-ended."""
+    start_a = getdate(start_a) if start_a else None
+    end_a = getdate(end_a) if end_a else None
+    start_b = getdate(start_b) if start_b else None
+    end_b = getdate(end_b) if end_b else None
+    if end_b and start_a and start_a > end_b:
+        return False
+    if end_a and start_b and start_b > end_a:
+        return False
+    return True
 
 
 def _policy_json(raw, default):

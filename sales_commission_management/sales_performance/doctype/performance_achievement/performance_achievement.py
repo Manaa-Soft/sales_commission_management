@@ -57,6 +57,13 @@ DATETIME_FIELDS = ("as_of_cutoff",)
 TOLERANCE = 0.005
 
 
+NUMERIC_EVIDENCE_FIELDS = (
+    "target_amount",
+    "achieved_amount",
+    "achieved_quantity",
+)
+
+
 def compute_measurement_evidence_hash(source):
     payload = {}
     for field in EVIDENCE_FIELDS:
@@ -67,8 +74,10 @@ def compute_measurement_evidence_hash(source):
         )
         if field == "as_of_cutoff":
             value = str(value or "")
-        elif isinstance(value, float):
-            value = round(value, 9)
+        elif field in NUMERIC_EVIDENCE_FIELDS or isinstance(value, float):
+            # An int in memory and its stored Float must hash the same, or a
+            # reload alone would look like new evidence.
+            value = round(float(value or 0), 9)
         payload[field] = value
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -80,7 +89,30 @@ class PerformanceAchievement(Document):
         self.compute_attainment()
         self.compute_evidence()
         self.validate_unique_snapshot()
+        self.validate_approval_change()
         self.validate_approved_immutability()
+
+    def validate_approval_change(self):
+        """Approval Status only changes through the review action."""
+        if self.is_new():
+            return
+        before = self.get_doc_before_save()
+        if not before:
+            return
+        if (before.get("approval_status") or "Draft") == (
+            self.get("approval_status") or "Draft"
+        ):
+            return
+        if not (
+            getattr(self.flags, "approval_action", False)
+            or getattr(self.flags, "approval_reset", False)
+        ):
+            frappe.throw(
+                _(
+                    "Approval Status changes only through the review action "
+                    "(a direct edit is not an approval)."
+                )
+            )
 
     def validate_target_version(self):
         if not self.performance_target:
@@ -129,6 +161,14 @@ class PerformanceAchievement(Document):
     def compute_evidence(self):
         new_hash = compute_measurement_evidence_hash(self)
         if self.is_new() or new_hash != (self.measurement_evidence_hash or ""):
+            if not self.is_new() and self.approval_status == "Approved":
+                # A rebuild with different evidence cannot inherit the old
+                # approval: it was granted for another measurement.
+                self.flags.approval_reset = True
+                self.approval_status = "Draft"
+                self.approved_by = None
+                self.approved_on = None
+                self.approved_evidence_hash = None
             self.measurement_evidence_hash = new_hash
             self.rebuild_id = "RB-" + new_hash[:12]
             self.last_rebuilt_on = now()
@@ -170,3 +210,43 @@ class PerformanceAchievement(Document):
                         field
                     )
                 )
+
+
+APPROVAL_ROLES = ("System Manager", "Sales Performance Manager")
+_APPROVAL_STATUSES = ("Draft", "Reviewed", "Approved")
+
+
+@frappe.whitelist(methods=["POST"])
+def review_achievement(name: str, approval_status: str, notes: str | None = None):
+    """The only path that changes an achievement's approval.
+
+    Records who approved which evidence hash: a later rebuild with different
+    evidence cannot keep that approval.
+    """
+    if not set(frappe.get_roles()) & set(APPROVAL_ROLES):
+        frappe.throw(
+            _("You are not permitted to review performance achievements."),
+            frappe.PermissionError,
+        )
+    if approval_status not in _APPROVAL_STATUSES:
+        frappe.throw(_("Approval Status {0} is invalid.").format(approval_status))
+    doc = frappe.get_doc("Performance Achievement", name)
+    doc.check_permission("write")
+    doc.approval_status = approval_status
+    if notes is not None:
+        doc.review_notes = notes
+    if approval_status == "Approved":
+        if not doc.measurement_evidence_hash:
+            frappe.throw(
+                _("Cannot approve an achievement without measurement evidence.")
+            )
+        doc.approved_by = frappe.session.user
+        doc.approved_on = now()
+        doc.approved_evidence_hash = doc.measurement_evidence_hash
+    else:
+        doc.approved_by = None
+        doc.approved_on = None
+        doc.approved_evidence_hash = None
+    doc.flags.approval_action = True
+    doc.save()
+    return doc.name

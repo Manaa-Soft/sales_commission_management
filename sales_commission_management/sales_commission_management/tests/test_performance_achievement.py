@@ -138,16 +138,41 @@ class TestPerformanceAchievement(_BaseTestCase):
         with self.assertRaises(frappe.ValidationError):
             self._achievement().insert(ignore_permissions=True)
 
-    def test_approved_achievement_is_immutable(self):
-        doc = self._achievement().insert(ignore_permissions=True)
-        doc.approval_status = "Approved"
-        doc.save(ignore_permissions=True)
-        doc.achieved_amount = 700
-        with self.assertRaises(frappe.ValidationError):
-            doc.save(ignore_permissions=True)
-
     def test_non_finite_achieved_rejected(self):
         with self.assertRaises(frappe.ValidationError):
             self._achievement(achieved_amount=float("nan")).insert(
                 ignore_permissions=True
             )
+
+    def test_direct_approval_status_change_is_rejected(self):
+        doc = self._achievement().insert(ignore_permissions=True)
+        doc.approval_status = "Approved"
+        with self.assertRaises(frappe.ValidationError):
+            doc.save(ignore_permissions=True)
+
+    def test_review_action_records_approver_and_evidence(self):
+        from sales_commission_management.sales_performance.doctype.performance_achievement.performance_achievement import (
+            review_achievement,
+        )
+
+        doc = self._achievement().insert(ignore_permissions=True)
+        review_achievement(doc.name, "Approved")
+        doc.reload()
+        self.assertEqual(doc.approval_status, "Approved")
+        self.assertEqual(doc.approved_by, frappe.session.user)
+        self.assertTrue(doc.approved_on)
+        self.assertEqual(doc.approved_evidence_hash, doc.measurement_evidence_hash)
+
+    def test_rebuild_with_new_evidence_resets_approval(self):
+        from sales_commission_management.sales_performance.doctype.performance_achievement.performance_achievement import (
+            review_achievement,
+        )
+
+        doc = self._achievement().insert(ignore_permissions=True)
+        review_achievement(doc.name, "Approved")
+        doc.reload()
+        doc.achieved_amount = 700
+        doc.save(ignore_permissions=True)
+        self.assertEqual(doc.approval_status, "Draft")
+        self.assertFalse(doc.approved_by)
+        self.assertFalse(doc.approved_evidence_hash)

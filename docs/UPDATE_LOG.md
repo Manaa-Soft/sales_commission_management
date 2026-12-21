@@ -1,4 +1,14 @@
-﻿## 2026-12-20
+﻿## 2026-12-21
+
+### Phase 2: Performance Target governance and approval (Milestone A)
+- `Performance Target` is now a governed definition: submittable, with `approved_by`, `approved_on`, a SHA-256 configuration hash, `supersedes`, and an effective window. Submission re-proves the full contract (approved version authorization, measurement rules, period window) and records the approval identity.
+- An approved target is immutable, cannot be cancelled or deleted, and is replaced only by a successor target that starts after the target it supersedes. Two approved targets with the same plan, owner, metric, basis, scope and overlapping period/effective window are rejected.
+- Permission ownership corrected: Sales Performance Manager owns Performance approvals (Plan, Plan Version, Target), Commission Manager is read-only on those records. System Manager keeps full administration.
+- `Performance Achievement` approval left the editable status field: `approval_status` is read-only, changes only through the `review_achievement` action (role-gated, records approver, timestamp and the approved evidence hash), and a rebuild with different evidence resets the approval instead of inheriting it.
+- Evidence hash stability fixed: int-in-memory vs stored Float values now hash identically, so a reload alone is not mistaken for new evidence.
+- Tests: performance target 21 OK, performance achievement 11 OK, quota distribution 13 OK.
+
+## 2026-12-20
 
 ### Phase 0: architecture decisions, diagnostics and navigation
 - ADR-0008 records the five approved Phase 0 decisions. Approval-register row 5 is approved (owner types `["Sales Person"]`, quota method `manual`); row 10 keeps the measurement-integration deferral and now names ADR-0008. See `docs/adr/0008-phase0-architecture-decisions.md`.
