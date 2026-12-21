@@ -349,10 +349,12 @@ def _metric_policy_row_errors(row, index):
     return errors
 
 
-def metric_policies_v2_errors(rows):
+def metric_policies_v2_errors(rows, require_complete=True):
     """Validate V2 metric policy rows (list of dicts)."""
     if not isinstance(rows, list) or not rows:
-        return ["Metric Policies: at least one metric policy row is required for a V2 version."]
+        if require_complete:
+            return ["Metric Policies: at least one metric policy row is required for a V2 version."]
+        return []
     errors = []
     seen_codes = set()
     seen_pairs = set()
@@ -383,10 +385,12 @@ def metric_policies_v2_errors(rows):
     return errors
 
 
-def owner_type_keys_errors(keys, allowed_keys=None):
+def owner_type_keys_errors(keys, allowed_keys=None, require_complete=True):
     """Validate a list of owner-type registry keys (V2)."""
     if not isinstance(keys, list) or not keys:
-        return ["Allowed Owner Types: at least one owner type is required for a V2 version."]
+        if require_complete:
+            return ["Allowed Owner Types: at least one owner type is required for a V2 version."]
+        return []
     errors = []
     seen = set()
     for key in keys:
@@ -488,11 +492,12 @@ def version_v2_policy_errors(
     default_distribution_method=None,
     allowed_owner_keys=None,
     allowed_scope_keys=None,
+    require_complete=True,
 ):
     """Aggregate V2 validation errors (names row/field)."""
     errors = []
-    errors += metric_policies_v2_errors(metric_policies)
-    errors += owner_type_keys_errors(owner_type_keys, allowed_keys=allowed_owner_keys)
+    errors += metric_policies_v2_errors(metric_policies, require_complete=require_complete)
+    errors += owner_type_keys_errors(owner_type_keys, allowed_keys=allowed_owner_keys, require_complete=require_complete)
     errors += scope_dimension_keys_errors(scope_dimension_keys, allowed_keys=allowed_scope_keys)
     errors += currency_normalization_v2_errors(currency_normalization)
     errors += distribution_method_v2_errors(target_credit_method, "Target Credit Method")

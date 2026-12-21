@@ -160,16 +160,19 @@ class TestPerformancePlanVersionV2(_BaseTestCase):
 
     # ---- V2 validation ---------------------------------------------------
 
-    def test_v2_requires_metric_policies(self):
+    def test_v2_requires_metric_policies_on_submit(self):
         doc = self._v2_version(metric_policies=[])
+        # Draft save allowed (incomplete draft); submit is the completeness gate.
+        doc.insert(ignore_permissions=True)
         with self.assertRaises(frappe.ValidationError) as ctx:
-            doc.insert(ignore_permissions=True)
+            doc.submit()
         self.assertIn("Metric Policies", str(ctx.exception))
 
-    def test_v2_requires_owner_types(self):
+    def test_v2_requires_owner_types_on_submit(self):
         doc = self._v2_version(allowed_owner_types=[])
+        doc.insert(ignore_permissions=True)
         with self.assertRaises(frappe.ValidationError) as ctx:
-            doc.insert(ignore_permissions=True)
+            doc.submit()
         self.assertIn("Allowed Owner Types", str(ctx.exception))
 
     def test_v2_rejects_duplicate_metric_basis_pair(self):

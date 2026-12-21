@@ -363,7 +363,7 @@ def _active_registry_keys(doctype, key_field):
     )
 
 
-def _validate_v2(doc):
+def _validate_v2(doc, require_complete=True):
     errors = []
     metric_rows = _metric_policy_rows(doc)
     owner_type_keys = _link_keys(doc, "allowed_owner_types", "owner_type")
@@ -382,6 +382,7 @@ def _validate_v2(doc):
         default_distribution_method=doc.get("default_distribution_method"),
         allowed_owner_keys=allowed_owner_keys,
         allowed_scope_keys=allowed_scope_keys,
+        require_complete=require_complete,
     )
 
     # Target credit method/factor coherence
@@ -521,7 +522,7 @@ class PerformancePlanVersion(Document):
         _sync_schema_fields(self)
         self.validate_window()
         self.validate_version_number()
-        self.validate_policies()
+        self.validate_policies(require_complete=False)
         if self.docstatus == 1:
             self.validate_overlap()
         if self.docstatus == 0:
@@ -533,7 +534,7 @@ class PerformancePlanVersion(Document):
         # A V1 draft that has no structured data remains V1.
         self.validate_window()
         self.validate_version_number()
-        self.validate_policies()
+        self.validate_policies(require_complete=True)
         self.validate_overlap()
         self.config_hash = compute_config_hash(self)
         self.approved_by = frappe.session.user
@@ -599,9 +600,12 @@ class PerformancePlanVersion(Document):
                 )
             )
 
-    def validate_policies(self):
+    def validate_policies(self, require_complete=None):
+        if require_complete is None:
+            # Draft saves may be incomplete; submission must be complete.
+            require_complete = self.docstatus == 1
         if is_v2(self):
-            errors = _validate_v2(self)
+            errors = _validate_v2(self, require_complete=require_complete)
         else:
             errors = _validate_v1(self)
         if errors:
