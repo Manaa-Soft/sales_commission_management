@@ -16,6 +16,38 @@ def _is_sales_invoice(doc) -> bool:
 	return getattr(doc, "doctype", None) == "Sales Invoice"
 
 
+def _measurement_trigger_for_docstatus(docstatus) -> str:
+	return "Invoice Cancel" if int(docstatus or 0) == 2 else "Invoice Submit"
+
+
+def _stable_measurement_cutoff(source_modified=None):
+	"""Use source modified timestamp as stable run cutoff/watermark when available."""
+	return source_modified or now_datetime()
+
+
+def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docstatus=None, source_modified=None, company=None, trigger):
+	"""Create durable Pending run visibility before enqueueing background work."""
+	if not frappe.db.table_exists("Performance Measurement Run"):
+		return None
+	try:
+		from sales_commission_management.sales_performance.performance_ledger import start_measurement_run
+
+		cutoff = _stable_measurement_cutoff(source_modified)
+		return start_measurement_run(
+			source_doctype=source_doctype,
+			source_name=source_name,
+			source_docstatus=source_docstatus,
+			source_modified=source_modified,
+			company=company,
+			cutoff=cutoff,
+			trigger=trigger,
+			status="Pending",
+		)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), f"Performance pending run creation failed for {source_doctype} {source_name}")
+		return None
+
+
 def enqueue_invoice_refresh(doc, method=None):
 	"""Enqueue Performance Achievement refresh after SI submit/cancel commit."""
 	if not _is_sales_invoice(doc):
@@ -26,6 +58,15 @@ def enqueue_invoice_refresh(doc, method=None):
 	if not frappe.db.table_exists("Performance Target"):
 		return
 
+	trigger = _measurement_trigger_for_docstatus(getattr(doc, "docstatus", 0))
+	_ensure_pending_measurement_run(
+		source_doctype=doc.doctype,
+		source_name=doc.name,
+		source_docstatus=getattr(doc, "docstatus", None),
+		source_modified=getattr(doc, "modified", None),
+		company=getattr(doc, "company", None),
+		trigger=trigger,
+	)
 	frappe.enqueue(
 		"sales_commission_management.sales_performance.performance_refresh.refresh_for_invoice",
 		queue="long",
@@ -75,6 +116,80 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 			company=invoice.get("company"),
 			trigger="Invoice Cancel" if int(invoice.get("docstatus") or 0) == 2 else "Invoice Submit",
 		)
+
+
+def enqueue_pos_invoice_refresh(doc, method=None):
+	"""Enqueue Performance refresh visibility for POS Invoice submit/cancel.
+
+	POS fact measurement is not yet implemented in the SI-only adapter; we still
+	record durable run visibility so operators can see pending/complete state.
+	"""
+	if getattr(doc, "doctype", None) != "POS Invoice":
+		return
+	if int(getattr(doc, "docstatus", 0) or 0) not in (1, 2):
+		return
+	if not frappe.db.table_exists("Performance Target"):
+		return
+	trigger = _measurement_trigger_for_docstatus(getattr(doc, "docstatus", 0))
+	_ensure_pending_measurement_run(
+		source_doctype=doc.doctype,
+		source_name=doc.name,
+		source_docstatus=getattr(doc, "docstatus", None),
+		source_modified=getattr(doc, "modified", None),
+		company=getattr(doc, "company", None),
+		trigger=trigger,
+	)
+	frappe.enqueue(
+		"sales_commission_management.sales_performance.performance_refresh.refresh_for_pos_invoice",
+		queue="long",
+		enqueue_after_commit=True,
+		source_doctype=doc.doctype,
+		source_name=doc.name,
+		source_docstatus=int(getattr(doc, "docstatus", 0) or 0),
+		source_modified=getattr(doc, "modified", None),
+		company=getattr(doc, "company", None),
+		trigger=trigger,
+	)
+
+
+def refresh_for_pos_invoice(source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, trigger=None):
+	"""Durable adapter for POS Invoice events.
+
+	Current measurement adapter is Sales-Invoice-only; record an explicit
+	incomplete run outcome instead of silently dropping the event.
+	"""
+	if source_doctype != "POS Invoice" or not source_name:
+		return
+	trigger = trigger or _measurement_trigger_for_docstatus(source_docstatus)
+	run_name = None
+	try:
+		if frappe.db.table_exists("Performance Measurement Run"):
+			from sales_commission_management.sales_performance.performance_ledger import start_measurement_run, finish_measurement_run
+			run_name = start_measurement_run(
+				source_doctype=source_doctype,
+				source_name=source_name,
+				source_docstatus=source_docstatus,
+				source_modified=source_modified,
+				company=company,
+				cutoff=_stable_measurement_cutoff(source_modified),
+				trigger=trigger,
+				status="Running",
+			)
+			finish_measurement_run(
+				run_name,
+				status="Completed",
+				measurement_outcome="Incomplete",
+				error_message="POS Invoice fact adapter not implemented; Sales Invoice-only measurement adapter cannot measure POS source facts.",
+				totals={"targets_selected": 0, "targets_measured": 0, "events_created": 0, "events_reversed": 0, "unresolved_count": 0},
+			)
+	except Exception:
+		try:
+			if run_name and frappe.db.table_exists("Performance Measurement Run"):
+				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
+				finish_measurement_run(run_name, status="Failed", error_message=frappe.get_traceback())
+		except Exception:
+			pass
+		frappe.log_error(frappe.get_traceback(), f"Performance POS refresh failed for {source_name}")
 
 
 def enqueue_delivery_note_refresh(doc, method=None):
@@ -128,11 +243,22 @@ def refresh_for_delivery_note(delivery_note: str):
 		refresh_for_invoice("Sales Invoice", si_name)
 
 
-def backfill_performance_progress_events(company: str | None = None):
-	"""Backfill progress events + achievements for approved targets (admin use)."""
+
+
+
+@frappe.whitelist(methods=["POST"])
+def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
+	"""Reconciliation for downstream cost-source changes.
+
+	Gross Profit can change after SI submit when DN/PR/PI/SLE-backed cost evidence
+	changes. Delivery Notes are mapped directly; other cost-source events may use
+	this reconciliation to rebuild current draft Gross Profit achievements.
+	"""
+	if not frappe.has_permission("Performance Target", "read"):
+		frappe.throw(frappe._("Not permitted to reconcile performance targets."), frappe.PermissionError)
 	if not frappe.db.table_exists("Performance Target"):
 		return []
-	filters = {"docstatus": 1}
+	filters = {"docstatus": 1, "measurement_basis": "Gross Profit"}
 	if company:
 		filters["company"] = company
 	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
@@ -141,21 +267,19 @@ def backfill_performance_progress_events(company: str | None = None):
 	return targets
 
 
-def refresh_open_gross_profit_targets(company: str | None = None):
-	"""Reconciliation for downstream cost-source changes.
-
-	Gross Profit can change after SI submit when DN/PR/PI/SLE-backed cost evidence
-	changes. Delivery Notes are mapped directly; other cost-source events may use
-	this reconciliation to rebuild current draft Gross Profit achievements.
-	"""
+@frappe.whitelist(methods=["POST"])
+def backfill_performance_progress_events(company: str | None = None) -> list[str]:
+	"""Backfill progress events + achievements for approved targets (admin use)."""
+	if not frappe.has_permission("Performance Target", "write"):
+		frappe.throw(frappe._("Not permitted to backfill performance targets."), frappe.PermissionError)
 	if not frappe.db.table_exists("Performance Target"):
 		return []
-	filters = {"docstatus": 1, "measurement_basis": "Gross Profit"}
+	filters = {"docstatus": 1}
 	if company:
 		filters["company"] = company
 	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
 	for name in targets:
-		_rebuild_target_snapshot(name)
+		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger="Manual Rebuild")
 	return targets
 
 
@@ -207,11 +331,28 @@ def _affected_targets(invoice: dict) -> list[str]:
 			"customer_group",
 			"region",
 			"channel",
+			"superseded_by_target",
+			"superseded_on",
+			"effective_from",
+			"effective_to",
 		],
 	)
 
 	affected: list[str] = []
 	for target in candidates:
+		# Successor/watermark revisioning: superseded targets are historical snapshots.
+		# Do not attribute source facts on/after supersession watermark to the old target.
+		if target.get("superseded_by_target"):
+			superseded_on = target.get("superseded_on") or target.get("effective_to")
+			if not superseded_on or str(posting_date) >= str(superseded_on):
+				continue
+		# Respect target effective window when present (effective_to handled by supersession).
+		effective_from = target.get("effective_from")
+		if effective_from and str(posting_date) < str(effective_from):
+			continue
+		effective_to = target.get("effective_to")
+		if effective_to and str(posting_date) > str(effective_to):
+			continue
 		if _target_matches_invoice(target, invoice, item_codes=item_codes, item_groups=item_groups):
 			affected.append(target["name"])
 	# Stable order, dedup.
@@ -301,7 +442,11 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 				(target_name,),
 			)
 		draft = _current_draft_snapshot(target_name)
-		cutoff = now_datetime()
+		# Watermark/cutoff: keep source-modified watermark for durable run identity,
+		# but use an actual evaluation cutoff for measurement.
+		evaluation_cutoff = now_datetime()
+		run_cutoff = _stable_measurement_cutoff(source_modified) if source_doctype and source_name else evaluation_cutoff
+		cutoff = evaluation_cutoff
 		# Measurement run record (best effort)
 		try:
 			if frappe.db.table_exists("Performance Measurement Run"):
@@ -315,8 +460,10 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 					source_docstatus=source_docstatus,
 					source_modified=source_modified,
 					company=company,
-					cutoff=cutoff,
+					cutoff=run_cutoff,
 					trigger=trigger,
+					status="Running",
+					job_id=getattr(frappe.local, "job_id", None) or frappe.get_request_header("X-Frappe-Job-Id") if getattr(frappe, "get_request_header", None) else None,
 				)
 		except Exception:
 			run_name = None

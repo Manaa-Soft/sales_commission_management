@@ -166,3 +166,62 @@ class TestPerformanceRefresh(unittest.TestCase):
 			pr.refresh_for_delivery_note("DN-1")
 
 		self.assertEqual([c.args for c in refresh.call_args_list], [("Sales Invoice", "SINV-1"), ("Sales Invoice", "SINV-2")])
+
+	def test_enqueue_creates_pending_measurement_run_before_enqueue(self):
+		doc = SimpleNamespace(doctype="Sales Invoice", docstatus=1, name="SINV-1", modified="2026-12-15 08:00:00", company="ACME")
+		with patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch.object(pr, "_ensure_pending_measurement_run") as ensure_pending, 			patch.object(pr.frappe, "enqueue") as enqueue:
+			pr.enqueue_invoice_refresh(doc)
+		ensure_pending.assert_called_once_with(
+			source_doctype="Sales Invoice",
+			source_name="SINV-1",
+			source_docstatus=1,
+			source_modified="2026-12-15 08:00:00",
+			company="ACME",
+			trigger="Invoice Submit",
+		)
+		enqueue.assert_called_once()
+
+	def test_pos_enqueue_creates_pending_run_and_enqueues_adapter(self):
+		doc = SimpleNamespace(doctype="POS Invoice", docstatus=2, name="POS-1", modified="2026-12-15 09:00:00", company="ACME")
+		with patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch.object(pr, "_ensure_pending_measurement_run") as ensure_pending, 			patch.object(pr.frappe, "enqueue") as enqueue:
+			pr.enqueue_pos_invoice_refresh(doc)
+		ensure_pending.assert_called_once()
+		kwargs = ensure_pending.call_args.kwargs
+		self.assertEqual(kwargs["source_doctype"], "POS Invoice")
+		self.assertEqual(kwargs["trigger"], "Invoice Cancel")
+		enqueue.assert_called_once()
+		self.assertIn("refresh_for_pos_invoice", enqueue.call_args.args[0])
+
+	def test_pos_refresh_marks_incomplete_when_adapter_not_implemented(self):
+		with patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch("sales_commission_management.sales_performance.performance_ledger.start_measurement_run", return_value="PMR-1") as start_run, 			patch("sales_commission_management.sales_performance.performance_ledger.finish_measurement_run") as finish_run:
+			pr.refresh_for_pos_invoice("POS Invoice", "POS-1", source_docstatus=1, source_modified="2026-12-15 09:00:00", company="ACME", trigger="Invoice Submit")
+		start_run.assert_called_once()
+		finish_run.assert_called_once()
+		self.assertEqual(finish_run.call_args.kwargs["status"], "Completed")
+		self.assertEqual(finish_run.call_args.kwargs["measurement_outcome"], "Incomplete")
+
+	def test_superseded_target_excluded_after_watermark(self):
+		invoice = {
+			"name": "SINV-1",
+			"company": "ACME",
+			"posting_date": "2026-12-10",
+			"customer": "CUST-1",
+			"customer_group": "Retail",
+		}
+		targets = [
+			{"name": "PT-OLD", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "superseded_by_target": "PT-NEW", "superseded_on": "2026-12-01", "effective_from": None, "effective_to": None},
+			{"name": "PT-ACTIVE", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "superseded_by_target": None, "superseded_on": None, "effective_from": None, "effective_to": None},
+			{"name": "PT-FUTURE-SUPERSEDED", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "superseded_by_target": "PT-NEW2", "superseded_on": "2026-12-31", "effective_from": None, "effective_to": None},
+		]
+		with patch.object(pr.frappe, "get_all") as get_all:
+			def side_effect(doctype, *args, **kwargs):
+				if doctype == "Sales Invoice Item":
+					return [{"item_code": "ITEM-1", "item_group": "G1"}]
+				if doctype == "Sales Team":
+					return [{"sales_person": "SP-1"}]
+				if doctype == "Performance Target":
+					return targets
+				return []
+			get_all.side_effect = side_effect
+			names = pr._affected_targets(invoice)
+		self.assertEqual(names, ["PT-ACTIVE", "PT-FUTURE-SUPERSEDED"])

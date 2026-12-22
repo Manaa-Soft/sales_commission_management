@@ -48,6 +48,7 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
             "sales_commission_management.sales_commission_management.credit_ledger.create_sales_credit_events",
+            "sales_commission_management.sales_performance.performance_refresh.enqueue_pos_invoice_refresh",
         ],
         "before_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
@@ -55,6 +56,7 @@ doc_events = {
         "on_cancel": [
             "sales_commission_management.sales_commission_management.target_progress.reverse_invoice_target_progress_events",
             "sales_commission_management.sales_commission_management.credit_ledger.reverse_sales_credit_events",
+            "sales_commission_management.sales_performance.performance_refresh.enqueue_pos_invoice_refresh",
         ],
     },
     "Delivery Note": {

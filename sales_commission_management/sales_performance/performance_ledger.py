@@ -78,38 +78,92 @@ def create_progress_event(values: dict, *, ignore_permissions: bool = True):
     return doc.name
 
 
-def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, cutoff=None, trigger="Invoice Submit", idempotency_key=None):
+def _measurement_idempotency_key(*, source_doctype, source_name, trigger, cutoff):
+    return _hash({
+        "source_doctype": source_doctype,
+        "source_name": source_name,
+        "trigger": trigger,
+        "cutoff": str(cutoff or ""),
+    })
+
+
+def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, cutoff=None, trigger="Invoice Submit", idempotency_key=None, status="Running", job_id=None):
+    """Create or claim a measurement run.
+
+    Durable visibility: callers may create a Pending run before enqueueing work,
+    then claim it as Running when the worker starts. Idempotent by idempotency_key.
+    """
     if not idempotency_key:
-        idempotency_key = _hash({
-            "source_doctype": source_doctype,
-            "source_name": source_name,
-            "trigger": trigger,
-            "cutoff": str(cutoff or ""),
-        })
-    existing = frappe.db.exists("Performance Measurement Run", {"idempotency_key": idempotency_key})
+        idempotency_key = _measurement_idempotency_key(
+            source_doctype=source_doctype,
+            source_name=source_name,
+            trigger=trigger,
+            cutoff=cutoff,
+        )
+    existing = frappe.db.get_value(
+        "Performance Measurement Run",
+        {"idempotency_key": idempotency_key},
+        ["name", "status"],
+        as_dict=True,
+    )
     if existing:
-        return existing
-    doc = frappe.get_doc({
+        # Claim a pending run when worker starts.
+        if status == "Running" and existing.status == "Pending":
+            doc = frappe.get_doc("Performance Measurement Run", existing.name)
+            doc.status = "Running"
+            doc.started_at = doc.started_at or now_datetime()
+            doc.attempt_count = int(doc.attempt_count or 0) + 1
+            if job_id:
+                doc.job_id = job_id
+            doc.save(ignore_permissions=True)
+            return doc.name
+        # If caller asked for Pending but run already exists (any state), keep it.
+        return existing.name
+
+    values = {
         "doctype": "Performance Measurement Run",
         "idempotency_key": idempotency_key,
         "trigger": trigger,
-        "status": "Running",
+        "status": status,
         "source_doctype": source_doctype,
         "source_name": source_name,
         "source_docstatus": source_docstatus,
         "source_modified": source_modified,
         "company": company,
         "cutoff": cutoff,
-        "started_at": now_datetime(),
-    })
+    }
+    if status == "Running":
+        values["started_at"] = now_datetime()
+        values["attempt_count"] = 1
+        if job_id:
+            values["job_id"] = job_id
+    doc = frappe.get_doc(values)
     try:
         doc.insert(ignore_permissions=True)
         return doc.name
     except Exception:
         # Race-safe fallback for duplicate idempotency key.
-        existing = frappe.db.exists("Performance Measurement Run", {"idempotency_key": idempotency_key})
+        existing = frappe.db.get_value(
+            "Performance Measurement Run",
+            {"idempotency_key": idempotency_key},
+            ["name", "status"],
+            as_dict=True,
+        )
         if existing:
-            return existing
+            if status == "Running" and existing.status == "Pending":
+                return start_measurement_run(
+                    source_doctype=source_doctype,
+                    source_name=source_name,
+                    source_docstatus=source_docstatus,
+                    source_modified=source_modified,
+                    company=company,
+                    cutoff=cutoff,
+                    trigger=trigger,
+                    idempotency_key=idempotency_key,
+                    status="Running",
+                    job_id=job_id,
+                )
+            return existing.name
         raise
 
 
@@ -123,12 +177,15 @@ def finish_measurement_run(run_name: str, *, status: str, measurement_outcome: s
     if status == "Completed":
         doc.measurement_outcome = measurement_outcome or "Incomplete"
     if error_message:
-        doc.error_message = error_message[:1000]
+        doc.error_message = str(error_message)[:1000]
     totals = totals or {}
-    for k in ("targets_selected", "targets_measured", "events_created", "events_reversed", "events_superseded"):
+    for k in ("targets_selected", "targets_measured", "events_created", "events_reversed", "unresolved_count", "attempt_count"):
         if k in totals:
             doc.set(k, totals[k])
-    doc.ended_at = now_datetime()
+    # Schema field is completed_at (not ended_at).
+    doc.completed_at = now_datetime()
+    if not doc.started_at:
+        doc.started_at = doc.completed_at
     doc.save(ignore_permissions=True)
 
 
