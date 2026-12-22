@@ -101,7 +101,7 @@ def _target_scope(target):
         value = target.get(key)
         if value:
             scope[key] = value
-    # channel/customer_group are target fields but not engine scope keys; handled separately.
+    # channel/customer_group are target dimensions filtered directly by the fact adapter.
     return scope
 
 
@@ -486,6 +486,11 @@ def _invoice_rows_for_scope(target, as_of_cutoff=None):
 		query = query.where(sii.item_code == target.item_code)
 	if target.item_group:
 		query = query.where(sii.item_group == target.item_group)
+	customer = getattr(target, "customer", None)
+	if not customer and hasattr(target, "get"):
+		customer = target.get("customer")
+	if customer:
+		query = query.where(si.customer == customer)
 	customer_group = getattr(target, "customer_group", None)
 	if not customer_group and hasattr(target, "get"):
 		customer_group = target.get("customer_group")
@@ -904,6 +909,7 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_
     doc.measurement_status = result.get("measurement_status") or "No Evidence"
     doc.measurement_diagnostic = json.dumps(stored_result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
 
+    doc.flags.from_measurement_rebuild = True
     doc.save(ignore_permissions=True)
     return {"achievement": doc.name, "result": result}
 

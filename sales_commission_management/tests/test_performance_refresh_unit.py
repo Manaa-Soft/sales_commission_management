@@ -86,6 +86,15 @@ class TestPerformanceRefresh(unittest.TestCase):
 				"channel": None,
 			},
 			{
+				"name": "PT-WRONG-CUSTOMER",
+				"item_code": "ITEM-1",
+				"item_group": "G1",
+				"customer": "OTHER",
+				"customer_group": "Retail",
+				"region": None,
+				"channel": None,
+			},
+			{
 				"name": "PT-REGION",
 				"item_code": None,
 				"item_group": None,
@@ -102,12 +111,31 @@ class TestPerformanceRefresh(unittest.TestCase):
 				if doctype == "Sales Team":
 					return [{"sales_person": "SP-1"}]
 				if doctype == "Performance Target":
+					# Ensure selector requests the schema fields used by matching.
+					self.assertIn("customer", kwargs.get("fields", []))
+					self.assertIn("customer_group", kwargs.get("fields", []))
 					return targets
 				return []
 
 			get_all.side_effect = side_effect
 			names = pr._affected_targets(invoice)
 		self.assertEqual(names, ["PT-OK"])
+
+	def test_refresh_for_invoice_logs_target_selection_failure(self):
+		invoice = {
+			"name": "SINV-1",
+			"docstatus": 1,
+			"company": "ACME",
+			"posting_date": "2026-12-10",
+			"posting_time": "20:01:00",
+			"customer": "CUST-1",
+			"customer_group": "Retail",
+		}
+		with patch.object(pr.frappe.db, "exists", return_value=True), 			patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch.object(pr.frappe.db, "get_value", return_value=invoice), 			patch.object(pr, "_affected_targets", side_effect=Exception("boom")), 			patch.object(pr.frappe, "log_error") as log_error, 			patch.object(pr, "_rebuild_target_snapshot") as rebuild:
+			pr.refresh_for_invoice("Sales Invoice", "SINV-1")
+		log_error.assert_called_once()
+		self.assertIn("SINV-1", log_error.call_args.args[1])
+		rebuild.assert_not_called()
 
 	def test_delivery_note_refresh_maps_linked_sales_invoices(self):
 		doc = SimpleNamespace(doctype="Delivery Note", docstatus=1, name="DN-1")

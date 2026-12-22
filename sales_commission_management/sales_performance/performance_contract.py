@@ -77,7 +77,7 @@ METRIC_BASIS_COMPATIBILITY = {
 
 # The scope dimensions the measurement path can actually filter on. An
 # authoring surface must not accept a dimension the engine rejects.
-SCOPE_DIMENSIONS = ("company", "region", "item_group", "item_code", "customer")
+SCOPE_DIMENSIONS = ("company", "region", "item_group", "item_code", "customer", "customer_group")
 
 # Owner types the app can resolve as a Dynamic Link owner.
 OWNER_TYPES = (

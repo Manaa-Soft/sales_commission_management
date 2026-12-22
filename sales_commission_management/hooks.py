@@ -116,6 +116,7 @@ scheduler_events = {
     "daily": [
         "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.recompute_period_slabs",
         "sales_commission_management.sales_commission_management.target_performance.enqueue_scheduled_target_achievement_refresh",
+        "sales_commission_management.sales_performance.performance_refresh.refresh_open_gross_profit_targets",
     ]
 }
 

@@ -139,12 +139,14 @@
    "fieldname": "achieved_amount",
    "fieldtype": "Float",
    "in_list_view": 1,
-   "label": "Achieved Amount"
+   "label": "Achieved Amount",
+   "read_only": 1
   },
   {
    "fieldname": "achieved_quantity",
    "fieldtype": "Float",
-   "label": "Achieved Quantity"
+   "label": "Achieved Quantity",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_measurement",

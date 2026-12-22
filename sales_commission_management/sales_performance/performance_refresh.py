@@ -55,7 +55,14 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 	if not invoice or int(invoice.get("docstatus") or 0) not in (1, 2):
 		return
 
-	targets = _affected_targets(invoice)
+	try:
+		targets = _affected_targets(invoice)
+	except Exception:
+		frappe.log_error(
+			frappe.get_traceback(),
+			f"Performance target selection failed for Sales Invoice {source_name}",
+		)
+		return
 	for target_name in targets:
 		_rebuild_target_snapshot(target_name)
 
@@ -238,6 +245,21 @@ def _current_draft_snapshot(target_name: str):
 		limit_page_length=1,
 	)
 	return rows[0] if rows else None
+
+
+def refresh_for_target(target_name: str):
+	"""Rebuild a single approved Performance Target's current draft achievement.
+
+	Used when a target is approved after historical source facts already exist.
+	"""
+	if not target_name or not frappe.db.exists("Performance Target", target_name):
+		return
+	if not frappe.db.table_exists("Performance Target"):
+		return
+	target = frappe.db.get_value("Performance Target", target_name, ["name", "docstatus"], as_dict=True)
+	if not target or int(target.get("docstatus") or 0) != 1:
+		return
+	_rebuild_target_snapshot(target_name)
 
 
 def _rebuild_target_snapshot(target_name: str):

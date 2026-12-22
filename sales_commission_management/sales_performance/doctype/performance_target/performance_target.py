@@ -22,7 +22,7 @@ from sales_commission_management.sales_performance.doctype.performance_plan_vers
 MONETARY_METRICS = contract.MONETARY_METRICS
 
 # Target fields that carry a scope dimension.
-_TARGET_SCOPE_FIELDS = ("region", "item_group", "item_code", "customer_group", "channel")
+_TARGET_SCOPE_FIELDS = ("region", "item_group", "item_code", "customer_group", "customer", "channel")
 
 # Fields that define the target. Approval freezes them; changing any of them
 # requires a successor target.
@@ -43,6 +43,7 @@ _SEMANTIC_FIELDS = (
     "item_group",
     "item_code",
     "customer_group",
+    "customer",
     "channel",
     "target_credit_method",
     "is_rollup",
@@ -71,6 +72,17 @@ class PerformanceTarget(Document):
         self.approved_by = frappe.session.user
         self.approved_on = now()
         self.status = "Approved"
+
+    def on_submit(self):
+        """Enqueue initial measurement so approved targets measure existing facts."""
+        if not frappe.db.table_exists("Performance Target"):
+            return
+        frappe.enqueue(
+            "sales_commission_management.sales_performance.performance_refresh.refresh_for_target",
+            queue="long",
+            enqueue_after_commit=True,
+            target_name=self.name,
+        )
 
     def before_update_after_submit(self):
         before = self.get_doc_before_save()
@@ -282,6 +294,7 @@ class PerformanceTarget(Document):
                 "item_group",
                 "item_code",
                 "customer_group",
+                "customer",
                 "channel",
             ],
         )
@@ -299,7 +312,7 @@ class PerformanceTarget(Document):
                 continue
             if any(
                 (self.get(field) or "") != (other.get(field) or "")
-                for field in ("region", "item_group", "item_code", "customer_group", "channel")
+                for field in _TARGET_SCOPE_FIELDS
             ):
                 continue
             frappe.throw(

@@ -26,6 +26,7 @@
   "item_group",
   "item_code",
   "customer_group",
+  "customer",
   "channel",
   "section_policy",
   "target_credit_method",
@@ -180,6 +181,12 @@
    "fieldtype": "Link",
    "label": "Customer Group",
    "options": "Customer Group"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer"
   },
   {
    "fieldname": "channel",

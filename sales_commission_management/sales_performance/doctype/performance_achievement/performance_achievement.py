@@ -47,6 +47,33 @@ MEASURED_FIELDS = (
     "measurement_diagnostic",
 )
 
+# Only the measurement service may write calculated fields on drafts.
+ENGINE_FIELDS = (
+    "performance_target",
+    "target_version",
+    "company",
+    "owner_type",
+    "target_owner",
+    "metric",
+    "measurement_basis",
+    "period_from",
+    "period_to",
+    "target_amount",
+    "achieved_amount",
+    "achieved_quantity",
+    "currency",
+    "uom",
+    "attainment_raw_pct",
+    "attainment_pct",
+    "status",
+    "measurement_status",
+    "measurement_diagnostic",
+    "as_of_cutoff",
+    "measurement_evidence_hash",
+    "rebuild_id",
+    "last_rebuilt_on",
+)
+
 # Stored Float columns read back 0.0 where an in-memory doc may hold None.
 NUMERIC_FIELDS = (
     "achieved_amount",
@@ -133,6 +160,7 @@ def compute_measurement_evidence_hash(source):
 
 class PerformanceAchievement(Document):
     def validate(self):
+        self.validate_engine_write_access()
         self.validate_target_version()
         self.compute_attainment()
         self.normalize_measurement_status()
@@ -140,6 +168,41 @@ class PerformanceAchievement(Document):
         self.validate_unique_snapshot()
         self.validate_approval_change()
         self.validate_approved_immutability()
+
+    def _field_changed(self, field):
+        before = self.get_doc_before_save()
+        if not before:
+            return self.get(field) not in (None, "", 0, 0.0)
+        before_value = before.get(field)
+        current = self.get(field)
+        if field in NUMERIC_FIELDS:
+            return abs(flt(before_value) - flt(current)) > 1e-9
+        if field in DATETIME_FIELDS:
+            return get_datetime(before_value) != get_datetime(current)
+        return (before_value or None) != (current or None)
+
+    def validate_engine_write_access(self):
+        """Only the measurement service may create/update calculated achievement fields."""
+        if getattr(self.flags, "from_measurement_rebuild", False):
+            return
+        if getattr(self.flags, "approval_action", False):
+            changed = [f for f in ENGINE_FIELDS if self._field_changed(f)]
+            if changed:
+                frappe.throw(
+                    _(
+                        "Review action cannot change calculated achievement fields ({0})."
+                    ).format(", ".join(changed))
+                )
+            return
+        if self.is_new():
+            frappe.throw(_("Performance Achievement is system-generated and cannot be created manually."))
+        changed = [f for f in ENGINE_FIELDS if self._field_changed(f)]
+        if changed:
+            frappe.throw(
+                _(
+                    "Performance Achievement calculated fields are system-generated ({0})."
+                ).format(", ".join(changed))
+            )
 
     def validate_approval_change(self):
         """Approval Status only changes through the review action."""
@@ -187,10 +250,12 @@ class PerformanceAchievement(Document):
 
     def compute_attainment(self):
         target = flt(self.target_amount)
-        achieved = flt(self.achieved_amount)
+        amount = flt(self.achieved_amount)
         quantity = flt(self.achieved_quantity)
-        if not math.isfinite(achieved) or not math.isfinite(quantity):
+        if not math.isfinite(amount) or not math.isfinite(quantity):
             frappe.throw(_("Achieved amounts must be finite numbers."))
+        metric = (self.get("metric") or "").strip()
+        achieved = quantity if metric == "Quantity" else amount
         if target <= 0:
             # No denominator: never fabricate attainment.
             self.attainment_raw_pct = None
