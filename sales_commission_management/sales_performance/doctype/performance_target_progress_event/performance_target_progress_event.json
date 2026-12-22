@@ -145,7 +145,8 @@
    "reqd": 1,
    "read_only": 1,
    "in_standard_filter": 1,
-   "search_index": 1
+   "search_index": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "plan_version",
@@ -178,7 +179,8 @@
    "options": "owner_type",
    "reqd": 1,
    "read_only": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "metric",
@@ -244,7 +246,8 @@
    "fieldtype": "Data",
    "read_only": 1,
    "search_index": 1,
-   "description": "Source child row name when attribution is row-level."
+   "description": "Source child row name when attribution is row-level.",
+   "in_list_view": 1
   },
   {
    "fieldname": "source_modified",
@@ -285,7 +288,8 @@
    "label": "Metric Amount",
    "fieldtype": "Float",
    "read_only": 1,
-   "description": "Signed metric contribution in metric unit. Reversals are negative."
+   "description": "Signed metric contribution in metric unit. Reversals are negative.",
+   "in_list_view": 1
   },
   {
    "fieldname": "metric_unit",
@@ -549,5 +553,5 @@
  "sort_field": "posting_date",
  "sort_order": "DESC",
  "index_web_pages_for_search": 0,
- "search_fields": "event_key,logical_key,event_type,posting_date,company,performance_target,calculation_status"
+ "search_fields": "event_key,logical_key,event_type,posting_date,company,performance_target,target_owner,source_document,source_row,calculation_status"
 }

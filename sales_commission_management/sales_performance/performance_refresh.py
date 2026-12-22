@@ -321,21 +321,21 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 		except Exception:
 			run_name = None
 
+		events_created = 0
+		events_reversed = 0
+
 		# On cancellation, append reversals for existing source credit events.
 		if int(source_docstatus or 0) == 2 and source_doctype and source_name:
-			try:
-				if frappe.db.table_exists("Performance Target Progress Event"):
-					from sales_commission_management.sales_performance.performance_ledger import (
-						reverse_source_events_for_target,
-					)
-					reverse_source_events_for_target(
-						target_name=target_name,
-						source_doctype=source_doctype,
-						source_name=source_name,
-						measurement_run=run_name,
-					)
-			except Exception:
-				frappe.log_error(frappe.get_traceback(), f"Performance reversal write failed for {target_name}")
+			if frappe.db.table_exists("Performance Target Progress Event"):
+				from sales_commission_management.sales_performance.performance_ledger import (
+					reverse_source_events_for_target,
+				)
+				events_reversed = reverse_source_events_for_target(
+					target_name=target_name,
+					source_doctype=source_doctype,
+					source_name=source_name,
+					measurement_run=run_name,
+				) or 0
 
 		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
 
@@ -345,21 +345,18 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 			from sales_commission_management.sales_performance.performance_ledger import (
 				record_target_measurement,
 			)
-			record_target_measurement(target, result, measurement_run=run_name, source_doctype=source_doctype, source_name=source_name)
+			events_created = record_target_measurement(target, result, measurement_run=run_name, source_doctype=source_doctype, source_name=source_name) or 0
 
 		# Event-sourced aggregate overrides measured totals when ledger has events.
-		try:
-			if frappe.db.table_exists("Performance Target Progress Event"):
-				from sales_commission_management.sales_performance.performance_ledger import aggregate_target_from_events
-				agg = aggregate_target_from_events(target_name)
-				if agg.get("count"):
-					result["achieved_amount"] = agg["achieved_amount"]
-					result["achieved_quantity"] = agg["achieved_quantity"]
-					result["measurement_status"] = agg["measurement_status"]
-					result.setdefault("diagnostic_payload", {})
-					result["diagnostic_payload"]["event_aggregate"] = agg
-		except Exception:
-			frappe.log_error(frappe.get_traceback(), f"Performance event aggregation failed for {target_name}")
+		if frappe.db.table_exists("Performance Target Progress Event"):
+			from sales_commission_management.sales_performance.performance_ledger import aggregate_target_from_events
+			agg = aggregate_target_from_events(target_name)
+			if agg.get("count"):
+				result["achieved_amount"] = agg["achieved_amount"]
+				result["achieved_quantity"] = agg["achieved_quantity"]
+				result["measurement_status"] = agg["measurement_status"]
+				result.setdefault("diagnostic_payload", {})
+				result["diagnostic_payload"]["event_aggregate"] = agg
 
 		# Upsert achievement directly (single measurement pass).
 		target = frappe.get_doc("Performance Target", target_name)
@@ -394,7 +391,17 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 		try:
 			if run_name and frappe.db.table_exists("Performance Measurement Run"):
 				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
-				finish_measurement_run(run_name, status="Completed", measurement_outcome=result.get("measurement_status"), totals={"targets_selected": 1, "targets_measured": 1})
+				finish_measurement_run(
+					run_name,
+					status="Completed",
+					measurement_outcome=result.get("measurement_status"),
+					totals={
+						"targets_selected": 1,
+						"targets_measured": 1,
+						"events_created": events_created,
+						"events_reversed": events_reversed,
+					},
+				)
 		except Exception:
 			pass
 		return rebuild

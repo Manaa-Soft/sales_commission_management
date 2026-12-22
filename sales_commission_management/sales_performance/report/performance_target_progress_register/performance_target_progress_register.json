@@ -1,0 +1,100 @@
+{
+ "add_total_row": 0,
+ "columns": [],
+ "creation": "2026-12-23 00:00:00.000000",
+ "disabled": 0,
+ "docstatus": 0,
+ "doctype": "Report",
+ "filters": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 0
+  },
+  {
+   "fieldname": "performance_target",
+   "fieldtype": "Link",
+   "label": "Performance Target",
+   "options": "Performance Target",
+   "reqd": 0
+  },
+  {
+   "fieldname": "owner_type",
+   "fieldtype": "Data",
+   "label": "Owner Type",
+   "reqd": 0
+  },
+  {
+   "fieldname": "target_owner",
+   "fieldtype": "Data",
+   "label": "Target Owner",
+   "reqd": 0
+  },
+  {
+   "fieldname": "source_document",
+   "fieldtype": "Link",
+   "label": "Source Document (Sales Invoice)",
+   "options": "Sales Invoice",
+   "reqd": 0
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item Code",
+   "options": "Item",
+   "reqd": 0
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From Date",
+   "reqd": 0
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To Date",
+   "reqd": 0
+  },
+  {
+   "fieldname": "event_type",
+   "fieldtype": "Select",
+   "label": "Event Type",
+   "options": "\nCredit\nReversal\nAdjustment",
+   "reqd": 0
+  },
+  {
+   "fieldname": "calculation_status",
+   "fieldtype": "Select",
+   "label": "Calculation Status",
+   "options": "\nComplete\nIncomplete\nError",
+   "reqd": 0
+  }
+ ],
+ "idx": 0,
+ "is_standard": "Yes",
+ "module": "Sales Performance",
+ "name": "Performance Target Progress Register",
+ "owner": "Administrator",
+ "prepared_report": 0,
+ "ref_doctype": "Performance Target Progress Event",
+ "report_name": "Performance Target Progress Register",
+ "report_type": "Script Report",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Performance Manager"
+  },
+  {
+   "role": "Sales Performance User"
+  },
+  {
+   "role": "Accounts Manager"
+  }
+ ],
+ "timeout": 0
+}

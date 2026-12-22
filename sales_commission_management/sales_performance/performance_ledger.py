@@ -145,7 +145,14 @@ def _find_latest_credit(logical_key: str):
     rows = frappe.get_all(
         "Performance Target Progress Event",
         filters={"logical_key": logical_key, "event_type": "Credit"},
-        fields=["name", "event_key", "logical_key", "calculation_status", "credited_amount", "credited_quantity", "metric_amount", "qty", "base_net_amount", "resolved_cost_company", "currency", "uom", "allocation_pct", "posting_date", "reason_code", "evidence_json"],
+        fields=[
+            "name", "event_key", "logical_key", "calculation_status", "credited_amount",
+            "credited_quantity", "metric_amount", "qty", "base_net_amount", "resolved_cost_company",
+            "currency", "uom", "allocation_pct", "posting_date", "reason_code", "evidence_json",
+            "company", "performance_target", "plan_version", "config_hash", "owner_type",
+            "target_owner", "source_doctype", "source_document", "source_row", "measurement_basis",
+            "period_from", "period_to", "metric",
+        ],
         order_by="creation desc",
         limit_page_length=1,
     )
@@ -216,9 +223,12 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
 
     latest = _find_latest_credit(logical_key)
     if latest and latest.name != event_key and not _is_reversed(latest.name):
-        # Evidence changed: reverse old credit, then insert new credit revision.
-        reverse_source_events_for_target(target_name=target.name, source_doctype=source_doctype_row, source_name=source_document_row, measurement_run=measurement_run)
-        # refresh latest state after reversal
+        # Evidence changed: reverse only this logical contribution, then insert new revision.
+        _reverse_event_row(
+            latest,
+            reason_code="evidence_changed",
+            measurement_run=measurement_run,
+        )
     create_progress_event(payload)
     return event_key
 
@@ -280,6 +290,58 @@ def record_target_measurement(target, result, *, measurement_run=None, source_do
     return len(rows)
 
 
+def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancelled"):
+    """Append a reversal for one credit event row. Idempotent by reversal event key."""
+    row_name = row.get("name") if isinstance(row, dict) else getattr(row, "name", None)
+    logical_key = row.get("logical_key") if isinstance(row, dict) else getattr(row, "logical_key", None)
+    if not row_name or not logical_key:
+        raise ValueError("credit event row must include name and logical_key")
+    reversal_key = make_event_key(logical_key=logical_key, event_type="Reversal", reverses_event=row_name)
+    if _event_exists(reversal_key):
+        return None
+
+    def _get(field):
+        return row.get(field) if isinstance(row, dict) else getattr(row, field, None)
+
+    metric = _get("metric")
+    signed = _get("credited_amount") if metric != "Quantity" else _get("credited_quantity")
+    if signed is None:
+        signed = _get("metric_amount")
+    signed = -abs(flt(signed))
+
+    create_progress_event({
+        "name": reversal_key,
+        "event_key": reversal_key,
+        "logical_key": logical_key,
+        "event_type": "Reversal",
+        "reverses_event": row_name,
+        "company": _get("company"),
+        "performance_target": _get("performance_target"),
+        "plan_version": _get("plan_version"),
+        "config_hash": _get("config_hash"),
+        "owner_type": _get("owner_type"),
+        "target_owner": _get("target_owner"),
+        "source_doctype": _get("source_doctype"),
+        "source_document": _get("source_document"),
+        "source_row": _get("source_row"),
+        "posting_date": str(_get("posting_date") or now_datetime())[:10],
+        "metric": metric,
+        "measurement_basis": _get("measurement_basis"),
+        "period_from": _get("period_from"),
+        "period_to": _get("period_to"),
+        "calculation_status": "Complete",
+        "reason_code": reason_code,
+        "credited_amount": signed if metric != "Quantity" else None,
+        "credited_quantity": signed if metric == "Quantity" else None,
+        "metric_amount": signed,
+        "currency": _get("currency"),
+        "uom": _get("uom"),
+        "measurement_run": measurement_run,
+        "evidence_json": json.dumps({"reverses_event": row_name, "reason": reason_code}, sort_keys=True),
+    })
+    return reversal_key
+
+
 def reverse_source_events_for_target(*, target_name: str, source_doctype: str, source_name: str, measurement_run: str | None = None):
     """Append reversal events for existing credit events of a source doc (cancel)."""
     if not frappe.db.table_exists("Performance Target Progress Event"):
@@ -292,48 +354,17 @@ def reverse_source_events_for_target(*, target_name: str, source_doctype: str, s
             "source_document": source_name,
             "event_type": "Credit",
         },
-        fields=["name", "event_key", "logical_key", "credited_amount", "credited_quantity", "metric_amount", "metric", "company", "plan_version", "config_hash", "owner_type", "target_owner", "source_row", "posting_date", "measurement_basis", "period_from", "period_to", "currency", "uom"],
+        fields=[
+            "name", "event_key", "logical_key", "credited_amount", "credited_quantity",
+            "metric_amount", "metric", "company", "plan_version", "config_hash", "owner_type",
+            "target_owner", "source_doctype", "source_document", "source_row", "posting_date",
+            "measurement_basis", "period_from", "period_to", "currency", "uom",
+        ],
     )
     created = 0
     for row in rows:
-        reversal_key = make_event_key(logical_key=row.logical_key, event_type="Reversal", reverses_event=row.name)
-        if _event_exists(reversal_key):
-            continue
-        signed = row.credited_amount if row.metric != "Quantity" else row.credited_quantity
-        if signed is None:
-            signed = row.metric_amount
-        signed = -abs(flt(signed))
-        create_progress_event({
-            "name": reversal_key,
-            "event_key": reversal_key,
-            "logical_key": row.logical_key,
-            "event_type": "Reversal",
-            "reverses_event": row.name,
-            "company": row.company,
-            "performance_target": target_name,
-            "plan_version": row.plan_version,
-            "config_hash": row.get("config_hash") if isinstance(row, dict) else getattr(row, "config_hash", None),
-            "owner_type": row.owner_type,
-            "target_owner": row.target_owner,
-            "source_doctype": source_doctype,
-            "source_document": source_name,
-            "source_row": row.source_row,
-            "posting_date": str(row.posting_date or now_datetime())[:10],
-            "metric": row.metric,
-            "measurement_basis": row.measurement_basis,
-            "period_from": row.period_from,
-            "period_to": row.period_to,
-            "calculation_status": "Complete",
-            "reason_code": "source_cancelled",
-            "credited_amount": signed if row.metric != "Quantity" else None,
-            "credited_quantity": signed if row.metric == "Quantity" else None,
-            "metric_amount": signed,
-            "currency": row.currency,
-            "uom": row.uom,
-            "measurement_run": measurement_run,
-            "evidence_json": json.dumps({"reverses_event": row.name, "reason": "source_cancelled"}, sort_keys=True),
-        })
-        created += 1
+        if _reverse_event_row(row, measurement_run=measurement_run, reason_code="source_cancelled"):
+            created += 1
     return created
 
 

@@ -84,7 +84,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Reports",
-   "link_count": 1,
+   "link_count": 3,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -94,6 +94,26 @@
    "label": "Performance Measurement Diagnostic",
    "link_count": 0,
    "link_to": "Performance Measurement Diagnostic",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Performance Target Progress Register",
+   "link_count": 0,
+   "link_to": "Performance Target Progress Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Reconciliation",
+   "link_count": 0,
+   "link_to": "Target Reconciliation",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
