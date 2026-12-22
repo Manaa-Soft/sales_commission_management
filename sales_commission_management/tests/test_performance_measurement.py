@@ -1,5 +1,6 @@
 ﻿"""Regression tests for Performance Measurement correctness fixes."""
 
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -447,7 +448,7 @@ class TestMeasurementSourceRowAccess(unittest.TestCase):
         with patch.object(pm.frappe, "only_for"), \
              patch.object(pm.frappe.db, "get_value", return_value=target), \
              patch.object(pm.frappe, "get_roles", return_value=["Sales Performance User"]), \
-             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None: False if dt == "Sales Invoice" else True), \
+             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None, doc=None: False if dt == "Sales Invoice" else True), \
              patch.object(pm.frappe, "session", SimpleNamespace(user="user@example.com")), \
              patch("sales_commission_management.sales_commission_management.permissions.get_user_sales_person", return_value="SP-OWNER"), \
              patch.object(pm, "_measure_performance_target", return_value=result):
@@ -477,10 +478,143 @@ class TestMeasurementSourceRowAccess(unittest.TestCase):
              patch.object(pm, "_assert_performance_target_access", return_value={"name": "PT-1"}), \
              patch.object(pm, "_rebuild_performance_achievement", return_value={"achievement": "PA-1", "result": result}), \
              patch.object(pm.frappe, "get_roles", return_value=["Sales Performance Manager"]), \
-             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None: False if dt == "Sales Invoice" else True), \
+             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None, doc=None: False if dt == "Sales Invoice" else True), \
              patch.object(pm.frappe, "session", SimpleNamespace(user="manager@example.com")):
             res = pm.rebuild_performance_achievement("PT-1")
 
         self.assertEqual(res["achievement"], "PA-1")
         self.assertNotIn("measurement_rows", res["result"])
         self.assertTrue(any(d.get("reason_code") == "source_rows_hidden" for d in res["result"].get("diagnostics") or []))
+
+    def test_measurement_hides_invoice_refs_in_diagnostics_for_unauthorized_user(self):
+        target = self._target_row(target_owner="SP-OWNER")
+        result = {
+            "measurement_rows": [{"source_document": "SINV-SECRET", "source_row": "ROW-1"}],
+            "diagnostics": [
+                {
+                    "reason_code": "no_sle",
+                    "source_doctype": "Sales Invoice",
+                    "source_document": "SINV-SECRET",
+                    "source_row": "ROW-1",
+                    "resolution_status": "Unresolved",
+                    "message": "Gross Profit cost evidence unresolved for in-scope row.",
+                }
+            ],
+            "diagnostic_payload": {"diagnostics": []},
+        }
+        result["diagnostic_payload"]["diagnostics"] = list(result["diagnostics"])
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance User"]), \
+             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None, doc=None: False if dt == "Sales Invoice" else True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="user@example.com")), \
+             patch("sales_commission_management.sales_commission_management.permissions.get_user_sales_person", return_value="SP-OWNER"), \
+             patch.object(pm, "_measure_performance_target", return_value=result):
+            res = pm.measure_performance_target("PT-1")
+
+        self.assertNotIn("measurement_rows", res)
+        serialized = json.dumps(res, default=str)
+        self.assertNotIn("SINV-SECRET", serialized)
+        self.assertNotIn("ROW-1", serialized)
+        self.assertTrue(any(d.get("reason_code") == "no_sle" for d in res.get("diagnostics") or []))
+        self.assertTrue(any(d.get("reason_code") == "source_refs_hidden" for d in res.get("diagnostics") or []))
+
+    def test_report_hides_invoice_refs_for_unauthorized_user(self):
+        from sales_commission_management.sales_performance.report.performance_measurement_diagnostic import (
+            performance_measurement_diagnostic as report,
+        )
+
+        result = {
+            "performance_target": "PT-1",
+            "target_version": "PV-1",
+            "as_of_cutoff": "2026-12-31 23:59:59",
+            "coverage_status": "Covered",
+            "measurement_status": "Incomplete",
+            "achieved_amount": 0,
+            "achieved_quantity": 0,
+            "currency": "USD",
+            "uom": "Nos",
+            "diagnostics": [
+                {
+                    "reason_code": "no_sle",
+                    "source_doctype": "Sales Invoice",
+                    "source_document": "SINV-SECRET",
+                    "source_row": "ROW-1",
+                    "resolution_status": "Unresolved",
+                    "message": "Gross Profit cost evidence unresolved for in-scope row.",
+                }
+            ],
+            "diagnostic_payload": {"diagnostics": []},
+        }
+        result["diagnostic_payload"]["diagnostics"] = list(result["diagnostics"])
+        with patch.object(report.frappe, "only_for"), \
+             patch.object(report, "_assert_performance_target_access", return_value=None), \
+             patch.object(report, "_measure_performance_target", return_value=result), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance User"]), \
+             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None, doc=None: False if dt == "Sales Invoice" else True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="user@example.com")):
+            _cols, data = report.execute({"performance_target": "PT-1"})
+
+        rendered = json.dumps(data, default=str)
+        self.assertNotIn("SINV-SECRET", rendered)
+        self.assertNotIn("ROW-1", rendered)
+        self.assertTrue(any(row.get("field") == "measurement_status" for row in data))
+
+    def test_rebuild_persists_redacted_diagnostic_refs(self):
+        target = SimpleNamespace(
+            name="PT-1",
+            plan_version="PV-1",
+            company="ACME",
+            owner_type="Sales Person",
+            target_owner="SP-1",
+            metric="Gross Profit",
+            measurement_basis="Gross Profit",
+            period_from="2026-01-01",
+            period_to="2026-12-31",
+            target_value=100,
+            currency="USD",
+            uom="Nos",
+        )
+        result = {
+            "as_of_cutoff": "2026-12-31 23:59:59",
+            "achieved_amount": 0,
+            "achieved_quantity": 0,
+            "currency": "USD",
+            "uom": "Nos",
+            "measurement_status": "Incomplete",
+            "diagnostics": [
+                {
+                    "reason_code": "no_sle",
+                    "source_doctype": "Sales Invoice",
+                    "source_document": "SINV-SECRET",
+                    "source_row": "ROW-1",
+                    "resolution_status": "Unresolved",
+                    "message": "Gross Profit cost evidence unresolved for in-scope row.",
+                }
+            ],
+            "diagnostic_payload": {"diagnostics": []},
+        }
+        result["diagnostic_payload"]["diagnostics"] = list(result["diagnostics"])
+
+        class _Doc:
+            def __init__(self):
+                self.name = "PA-1"
+                self.saved = False
+
+            def save(self, ignore_permissions=False):
+                self.saved = ignore_permissions
+
+        doc = _Doc()
+        with patch.object(pm, "_measure_performance_target", return_value=result), \
+             patch.object(pm.frappe, "get_doc", side_effect=lambda *a, **k: target if a and a[0] == "Performance Target" else doc), \
+             patch.object(pm.frappe.db, "get_value", return_value=None), \
+             patch.object(pm.frappe, "new_doc", return_value=doc):
+            res = pm._rebuild_performance_achievement("PT-1")
+
+        self.assertEqual(res["achievement"], "PA-1")
+        self.assertTrue(doc.saved)
+        stored = json.loads(doc.measurement_diagnostic)
+        serialized = json.dumps(stored, default=str)
+        self.assertNotIn("SINV-SECRET", serialized)
+        self.assertNotIn("ROW-1", serialized)
+        self.assertTrue(any(d.get("reason_code") == "no_sle" for d in stored.get("diagnostics") or []))

@@ -170,25 +170,124 @@ def _assert_target_in_manager_scope(target, *, user=None):
     frappe.throw(_("Not permitted to access this Performance Target."), frappe.PermissionError)
 
 
-def _can_access_measurement_source_rows(user=None):
-    """Source rows are Sales Invoice evidence; require independent source-read access."""
+def _is_privileged_measurement_user(user=None):
     user = user or frappe.session.user
     roles = set(frappe.get_roles(user))
-    if user == "Administrator" or "System Manager" in roles:
+    return user == "Administrator" or "System Manager" in roles
+
+
+def _can_access_source_document(source_doctype, source_document=None, user=None):
+    """Check independent access to a source document (per-document when provided)."""
+    user = user or frappe.session.user
+    if _is_privileged_measurement_user(user=user):
         return True
-    return bool(frappe.has_permission("Sales Invoice", ptype="read", user=user))
+    if not source_doctype:
+        return True
+    if source_document:
+        return bool(
+            frappe.has_permission(
+                source_doctype,
+                ptype="read",
+                doc=source_document,
+                user=user,
+            )
+        )
+    return bool(frappe.has_permission(source_doctype, ptype="read", user=user))
+
+
+def _can_access_measurement_source_rows(user=None, source_document=None):
+    """Source rows are Sales Invoice evidence; require independent source-read access."""
+    return _can_access_source_document("Sales Invoice", source_document=source_document, user=user)
+
+
+def _redact_diagnostic_source_refs(diagnostic):
+    """Remove source document identifiers while preserving reason/status/count semantics."""
+    if not isinstance(diagnostic, dict):
+        return diagnostic
+    redacted = dict(diagnostic)
+    had_source_ref = bool(redacted.get("source_document") or redacted.get("source_row"))
+    if redacted.get("source_document"):
+        redacted["source_document"] = ""
+    if redacted.get("source_row"):
+        redacted["source_row"] = ""
+    # Keep source_doctype only as non-identifying type context when no document ref remains.
+    if had_source_ref and redacted.get("source_doctype") and not redacted.get("source_document"):
+        # preserve doctype type; it's not a record identifier
+        pass
+    return redacted
+
+
+def _sanitize_diagnostics_for_user(diagnostics, user=None, access_cache=None):
+    sanitized = []
+    redacted_any = False
+    access_cache = {} if access_cache is None else access_cache
+    for diag in (diagnostics or []):
+        if not isinstance(diag, dict):
+            sanitized.append(diag)
+            continue
+        source_doctype = diag.get("source_doctype") or ""
+        source_document = diag.get("source_document") or ""
+        key = (source_doctype, source_document, user)
+        if source_document:
+            if key not in access_cache:
+                access_cache[key] = _can_access_source_document(
+                    source_doctype, source_document=source_document, user=user
+                )
+            if not access_cache[key]:
+                sanitized.append(_redact_diagnostic_source_refs(diag))
+                redacted_any = True
+            else:
+                sanitized.append(dict(diag))
+        else:
+            # No concrete document reference; keep as-is.
+            sanitized.append(dict(diag))
+    return sanitized, redacted_any
+
+
+def _sanitize_measurement_rows_for_user(rows, user=None, access_cache=None):
+    visible = []
+    hidden_count = 0
+    access_cache = {} if access_cache is None else access_cache
+    for row in (rows or []):
+        if not isinstance(row, dict):
+            continue
+        source_doctype = row.get("source_doctype") or "Sales Invoice"
+        source_document = row.get("source_document") or ""
+        key = (source_doctype, source_document, user)
+        if key not in access_cache:
+            access_cache[key] = _can_access_source_document(
+                source_doctype, source_document=source_document or None, user=user
+            )
+        if not access_cache[key]:
+            hidden_count += 1
+            continue
+        visible.append(row)
+    return visible, hidden_count
 
 
 def _sanitize_measurement_result_for_user(result, user=None):
-    """Hide invoice-level evidence when the caller lacks Sales Invoice read access."""
-    if not isinstance(result, dict) or "measurement_rows" not in result:
+    """Hide invoice-level evidence when the caller lacks independent source read access."""
+    if not isinstance(result, dict):
         return result
-    if _can_access_measurement_source_rows(user=user):
+    if _is_privileged_measurement_user(user=user):
         return result
 
     sanitized = dict(result)
-    hidden_rows = sanitized.pop("measurement_rows", None) or []
-    diagnostics = list(sanitized.get("diagnostics") or [])
+    access_cache = {}
+    diagnostics, redacted_diag_refs = _sanitize_diagnostics_for_user(
+        sanitized.get("diagnostics") or [], user=user, access_cache=access_cache
+    )
+
+    hidden_rows = 0
+    if "measurement_rows" in sanitized:
+        visible_rows, hidden_rows = _sanitize_measurement_rows_for_user(
+            sanitized.get("measurement_rows") or [], user=user, access_cache=access_cache
+        )
+        if hidden_rows:
+            sanitized["measurement_rows"] = visible_rows
+        else:
+            sanitized["measurement_rows"] = visible_rows
+
     if hidden_rows:
         diagnostics.append(
             _diag(
@@ -198,10 +297,58 @@ def _sanitize_measurement_result_for_user(result, user=None):
                 message="Invoice-level measurement rows were omitted because the caller lacks independent Sales Invoice read access.",
             )
         )
+    if redacted_diag_refs:
+        diagnostics.append(
+            _diag(
+                "source_refs_hidden",
+                source_doctype="Sales Invoice",
+                resolution_status="Resolved",
+                message="Invoice-level diagnostic source references were omitted because the caller lacks independent Sales Invoice read access.",
+            )
+        )
+
+    if hidden_rows or redacted_diag_refs or "diagnostics" in sanitized or "diagnostic_payload" in sanitized:
         sanitized["diagnostics"] = diagnostics
         payload = dict(sanitized.get("diagnostic_payload") or {})
         payload["diagnostics"] = diagnostics
+        if hidden_rows and "measurement_rows" in payload:
+            # never persist/expose raw rows in payload
+            payload["measurement_rows"] = []
         sanitized["diagnostic_payload"] = payload
+
+    # If all rows were hidden, remove the key to avoid implying empty evidence shape? keep key with empty list is also fine.
+    # Existing behavior removed the key when hidden; preserve that.
+    if hidden_rows and not sanitized.get("measurement_rows"):
+        sanitized.pop("measurement_rows", None)
+
+    return sanitized
+
+
+def _sanitize_measurement_result_for_storage(result):
+    """Redact source-document identifiers before persisting diagnostic snapshots.
+
+    Stored Performance Achievement records are readable by roles that may not have
+    access to the underlying Sales Invoices. Keep reason codes/status/counts/messages.
+    """
+    if not isinstance(result, dict):
+        return result
+    sanitized = dict(result)
+    # Never persist row-level evidence payload.
+    sanitized.pop("measurement_rows", None)
+
+    redacted_diags = []
+    for diag in (sanitized.get("diagnostics") or []):
+        if isinstance(diag, dict) and (diag.get("source_document") or diag.get("source_row")):
+            redacted_diags.append(_redact_diagnostic_source_refs(diag))
+        elif isinstance(diag, dict):
+            redacted_diags.append(dict(diag))
+        else:
+            redacted_diags.append(diag)
+    sanitized["diagnostics"] = redacted_diags
+    payload = dict(sanitized.get("diagnostic_payload") or {})
+    payload["diagnostics"] = redacted_diags
+    payload.pop("measurement_rows", None)
+    sanitized["diagnostic_payload"] = payload
     return sanitized
 
 
@@ -698,6 +845,11 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
         doc.performance_target = target_name
         doc.as_of_cutoff = cutoff
 
+    # Persist a redacted diagnostic snapshot; the DocType is readable by roles that
+    # may not have Sales Invoice access. Live API/report responses apply per-user
+    # source-document authorization.
+    stored_result = _sanitize_measurement_result_for_storage(result)
+
     doc.target_version = target.plan_version
     doc.company = target.company
     doc.owner_type = target.owner_type
@@ -712,7 +864,7 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
     doc.currency = result.get("currency") or target.currency
     doc.uom = result.get("uom") or target.uom
     doc.measurement_status = result.get("measurement_status") or "No Evidence"
-    doc.measurement_diagnostic = json.dumps(result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
+    doc.measurement_diagnostic = json.dumps(stored_result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
 
     doc.save(ignore_permissions=True)
     return {"achievement": doc.name, "result": result}
