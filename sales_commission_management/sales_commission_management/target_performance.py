@@ -65,6 +65,7 @@ def _resolve_target_period_window(target, fallback_from, fallback_to):
 from sales_commission_management.sales_commission_management.cost_evidence import (  # noqa: E402
     _company_currency,
     _conversion_factor_item_to_uom,
+    _item_group_ancestors,
     _sum_outgoing_sle_cost,
     _get_sle_stream,
     _resolve_outgoing_sle_cost,

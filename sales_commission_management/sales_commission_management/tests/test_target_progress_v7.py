@@ -691,3 +691,24 @@ class TestMatchedQualificationLifecycle(unittest.TestCase):
             reversal["target_config_hash"], tp._target_config_hash(target)
         )
         self.assertNotEqual(reversal["event_key"], "EK-ORIG")
+
+
+class TestTargetProgressImports(unittest.TestCase):
+    def test_item_group_ancestors_is_reexported(self):
+        from sales_commission_management.sales_commission_management import (
+            target_performance,
+            target_progress,
+        )
+        from sales_commission_management.sales_commission_management.cost_evidence import (
+            _item_group_ancestors as cost_item_group_ancestors,
+        )
+
+        self.assertTrue(callable(target_performance._item_group_ancestors))
+        self.assertIs(
+            target_progress._item_group_ancestors,
+            target_performance._item_group_ancestors,
+        )
+        self.assertIs(
+            target_performance._item_group_ancestors,
+            cost_item_group_ancestors,
+        )
