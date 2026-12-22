@@ -339,16 +339,13 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 
 		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
 
-		# Best-effort immutable ledger record (Phase 2). Do not block achievement rebuild.
-		try:
-			if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
-				target = frappe.get_doc("Performance Target", target_name)
-				from sales_commission_management.sales_performance.performance_ledger import (
-					record_target_measurement,
-				)
-				record_target_measurement(target, result, measurement_run=run_name, source_doctype=source_doctype, source_name=source_name)
-		except Exception:
-			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
+		# Immutable ledger record (Phase 2). Failure must not be reported as success.
+		if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
+			target = frappe.get_doc("Performance Target", target_name)
+			from sales_commission_management.sales_performance.performance_ledger import (
+				record_target_measurement,
+			)
+			record_target_measurement(target, result, measurement_run=run_name, source_doctype=source_doctype, source_name=source_name)
 
 		# Event-sourced aggregate overrides measured totals when ledger has events.
 		try:
