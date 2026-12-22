@@ -276,7 +276,8 @@
    "fieldtype": "Link",
    "options": "Performance Measurement Run",
    "read_only": 1,
-   "search_index": 1
+   "search_index": 1,
+   "in_standard_filter": 1
   },
   {
    "fieldname": "section_measurement",
@@ -339,7 +340,8 @@
    "fieldtype": "Link",
    "options": "Currency",
    "read_only": 1,
-   "description": "Currency of credited_amount."
+   "description": "Currency of credited_amount.",
+   "in_list_view": 1
   },
   {
    "fieldname": "company_currency",
@@ -373,7 +375,8 @@
    "label": "Item Code",
    "fieldtype": "Link",
    "options": "Item",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "item_group",
@@ -425,7 +428,8 @@
    "label": "Source UOM",
    "fieldtype": "Link",
    "options": "UOM",
-   "read_only": 1
+   "read_only": 1,
+   "in_list_view": 1
   },
   {
    "fieldname": "stock_uom",

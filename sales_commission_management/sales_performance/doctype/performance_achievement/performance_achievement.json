@@ -29,6 +29,7 @@
   "status",
   "measurement_status",
   "measurement_diagnostic",
+  "last_measurement_run",
   "section_evidence",
   "as_of_cutoff",
   "measurement_evidence_hash",
@@ -40,7 +41,12 @@
   "approved_by",
   "approved_on",
   "approved_evidence_hash",
-  "review_notes"
+  "review_notes",
+  "revision_no",
+  "supersedes_achievement",
+  "event_count",
+  "complete_event_count",
+  "unresolved_event_count"
  ],
  "fields": [
   {
@@ -187,9 +193,10 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "in_list_view": 1,
-   "label": "Status",
-   "options": "Not Started\nIn Progress\nAchieved\nIncomplete\nNo Evidence",
-   "read_only": 1
+   "label": "Achievement Status",
+   "options": "Not Started\nIn Progress\nAchieved\nOverachieved",
+   "read_only": 1,
+   "description": "Achievement outcome from verified totals. Measurement completeness is tracked separately."
   },
   {
    "fieldname": "section_evidence",
@@ -274,15 +281,56 @@
    "label": "Measurement Status",
    "options": "No Evidence\nComplete\nIncomplete",
    "read_only": 1,
-   "description": "Complete = all in-scope facts resolved (zero may be valid). Incomplete = relevant facts unresolved. No Evidence = no completed measurement/coverage proof."
+   "description": "Complete = all eligible evidence resolved. Incomplete = unresolved evidence exists. No Evidence = no completed measurement/coverage proof."
   },
   {
    "fieldname": "measurement_diagnostic",
    "fieldtype": "Code",
-   "label": "Measurement Diagnostic",
+   "label": "Measurement Diagnostic / Evidence",
    "options": "JSON",
    "read_only": 1,
    "description": "Canonical structured diagnostic evidence (reason codes + source refs). Human text is derived from this."
+  },
+  {
+   "fieldname": "event_count",
+   "fieldtype": "Int",
+   "label": "Event Count",
+   "read_only": 1,
+   "description": "Total progress events included in the current measurement."
+  },
+  {
+   "fieldname": "complete_event_count",
+   "fieldtype": "Int",
+   "label": "Complete Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "unresolved_event_count",
+   "fieldtype": "Int",
+   "label": "Unresolved Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_measurement_run",
+   "fieldtype": "Link",
+   "label": "Last Measurement Run",
+   "options": "Performance Measurement Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supersedes_achievement",
+   "fieldtype": "Link",
+   "label": "Supersedes Achievement",
+   "options": "Performance Achievement",
+   "read_only": 1,
+   "description": "Prior approved achievement this revision replaces."
+  },
+  {
+   "fieldname": "revision_no",
+   "fieldtype": "Int",
+   "label": "Revision No",
+   "read_only": 1,
+   "default": "1"
   }
  ],
  "index_web_pages_for_search": 1,

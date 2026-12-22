@@ -68,6 +68,12 @@ ENGINE_FIELDS = (
     "status",
     "measurement_status",
     "measurement_diagnostic",
+    "event_count",
+    "complete_event_count",
+    "unresolved_event_count",
+    "last_measurement_run",
+    "supersedes_achievement",
+    "revision_no",
     "as_of_cutoff",
     "measurement_evidence_hash",
     "rebuild_id",
@@ -260,27 +266,21 @@ class PerformanceAchievement(Document):
             # No denominator: never fabricate attainment.
             self.attainment_raw_pct = None
             self.attainment_pct = None
-            self.status = "Incomplete"
+            self.status = "Not Started"
             self.measurement_status = "Incomplete"
             return
         raw = achieved / target * 100.0
         self.attainment_raw_pct = raw
         self.attainment_pct = flt(raw, 2)
-        if achieved >= target - TOLERANCE and achieved > 0:
+        # Achievement status is outcome-only. Measurement completeness is tracked separately.
+        if achieved > target + TOLERANCE:
+            self.status = "Overachieved"
+        elif achieved >= target - TOLERANCE and target > 0:
             self.status = "Achieved"
         elif achieved > 0:
             self.status = "In Progress"
         else:
-            # No achieved progress. Distinguish a proven empty result from missing/incomplete measurement.
-            ms = self.get("measurement_status")
-            if ms == "Incomplete":
-                self.status = "Incomplete"
-            elif ms in (None, "", "No Evidence"):
-                # Keep legacy default for untouched records; explicit No Evidence stays visible.
-                self.status = "Not Started" if not ms else "No Evidence"
-            else:
-                self.status = "Not Started"
-        # measurement_status is set by rebuild/measurement; default only when unset.
+            self.status = "Not Started"
 
     def normalize_measurement_status(self):
         # Never mutate an approved achievement's evidence fields.

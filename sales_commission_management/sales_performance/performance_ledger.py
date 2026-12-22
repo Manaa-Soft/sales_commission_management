@@ -1,4 +1,4 @@
-"""Performance Target Progress Event writer (Phase 2).
+﻿"""Performance Target Progress Event writer (Phase 2).
 
 Immutable ledger: append-only revisions. Never updates/deletes events.
 """
@@ -102,8 +102,15 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
         "cutoff": cutoff,
         "started_at": now_datetime(),
     })
-    doc.insert(ignore_permissions=True)
-    return doc.name
+    try:
+        doc.insert(ignore_permissions=True)
+        return doc.name
+    except Exception:
+        # Race-safe fallback for duplicate idempotency key.
+        existing = frappe.db.exists("Performance Measurement Run", {"idempotency_key": idempotency_key})
+        if existing:
+            return existing
+        raise
 
 
 def finish_measurement_run(run_name: str, *, status: str, measurement_outcome: str | None = None, error_message: str | None = None, totals: dict | None = None):
@@ -229,65 +236,44 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
             reason_code="evidence_changed",
             measurement_run=measurement_run,
         )
+        payload["supersedes_event"] = latest.name
     create_progress_event(payload)
-    return event_key
-
+    return event_key, logical_key
 
 def record_target_measurement(target, result, *, measurement_run=None, source_doctype=None, source_name=None):
-    """Record measurement facts as immutable progress events. Idempotent."""
-    rows = result.get("measurement_rows") or []
-    diagnostics = result.get("diagnostics") or []
+    """Record measurement facts as immutable progress events. Idempotent.
 
-    if not rows:
-        logical_key = make_logical_key(
-            target_name=target.name,
-            plan_version=target.plan_version,
-            config_hash=getattr(target, "config_hash", "") or "",
-            owner_type=target.owner_type,
-            target_owner=target.target_owner,
-            source_doctype=source_doctype or "Manual",
-            source_document=source_name or target.name,
-            source_row="__summary__",
-            metric=target.metric,
-            measurement_basis=target.measurement_basis,
-        )
-        event_key = make_event_key(logical_key=logical_key, event_type="Credit")
-        status = "Complete" if result.get("measurement_status") == "Complete" else "Incomplete"
-        reason = (diagnostics[0].get("reason_code") if diagnostics else "") or ("" if status == "Complete" else "no_fact_rows")
-        create_progress_event({
-            "name": event_key,
-            "event_key": event_key,
-            "logical_key": logical_key,
-            "event_type": "Credit",
-            "company": target.company,
-            "performance_target": target.name,
-            "plan_version": target.plan_version,
-            "config_hash": getattr(target, "config_hash", None),
-            "owner_type": target.owner_type,
-            "target_owner": target.target_owner,
-            "source_doctype": source_doctype or "Manual",
-            "source_document": source_name or target.name,
-            "source_row": "__summary__",
-            "posting_date": str(result.get("as_of_cutoff") or now_datetime())[:10],
-            "metric": target.metric,
-            "measurement_basis": target.measurement_basis,
-            "period_from": target.period_from,
-            "period_to": target.period_to,
-            "calculation_status": status,
-            "reason_code": reason,
-            "credited_amount": result.get("achieved_amount") if target.metric != "Quantity" else None,
-            "credited_quantity": result.get("achieved_quantity") if target.metric == "Quantity" else None,
-            "metric_amount": result.get("achieved_amount") if target.metric != "Quantity" else result.get("achieved_quantity"),
-            "currency": result.get("currency"),
-            "uom": result.get("uom"),
-            "measurement_run": measurement_run,
-            "evidence_json": json.dumps(result.get("diagnostic_payload") or {}, sort_keys=True, default=str),
-        })
-        return 1
+    Only transaction-level source rows become Credit events. When no rows are
+    returned, no synthetic transaction event is created; the achievement snapshot
+    carries the measurement_status (No Evidence / Complete / Incomplete).
+    """
+    rows = result.get("measurement_rows") or []
+    seen_logical_keys: set[str] = set()
+    created = 0
 
     for row in rows:
-        _record_credit_for_row(target, result, row, measurement_run=measurement_run, source_doctype=source_doctype, source_name=source_name)
-    return len(rows)
+        _event_key, logical_key = _record_credit_for_row(
+            target, result, row,
+            measurement_run=measurement_run,
+            source_doctype=source_doctype,
+            source_name=source_name,
+        )
+        seen_logical_keys.add(logical_key)
+        created += 1
+
+    # Reverse stale credits for this same source document/target that are no
+    # longer present in the measured row set (row removed, scope changed, etc.).
+    reversed_stale = 0
+    if source_doctype and source_name:
+        reversed_stale = reverse_stale_source_events_for_target(
+            target_name=target.name,
+            source_doctype=source_doctype,
+            source_name=source_name,
+            seen_logical_keys=seen_logical_keys,
+            measurement_run=measurement_run,
+        )
+
+    return {"events_created": created, "events_reversed_stale": reversed_stale}
 
 
 def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancelled"):
@@ -368,14 +354,58 @@ def reverse_source_events_for_target(*, target_name: str, source_doctype: str, s
     return created
 
 
+def reverse_stale_source_events_for_target(*, target_name: str, source_doctype: str, source_name: str, seen_logical_keys: set[str], measurement_run: str | None = None):
+    """Reverse credit events for a source/target that were not produced by the latest measurement.
+
+    This keeps the ledger deterministic when source rows disappear or fall out of scope.
+    """
+    if not frappe.db.table_exists("Performance Target Progress Event"):
+        return 0
+    rows = frappe.get_all(
+        "Performance Target Progress Event",
+        filters={
+            "performance_target": target_name,
+            "source_doctype": source_doctype,
+            "source_document": source_name,
+            "event_type": "Credit",
+        },
+        fields=[
+            "name", "event_key", "logical_key", "credited_amount", "credited_quantity",
+            "metric_amount", "metric", "company", "plan_version", "config_hash", "owner_type",
+            "target_owner", "source_doctype", "source_document", "source_row", "posting_date",
+            "measurement_basis", "period_from", "period_to", "currency", "uom",
+        ],
+    )
+    created = 0
+    for row in rows:
+        logical_key = row.get("logical_key") if isinstance(row, dict) else getattr(row, "logical_key", None)
+        if logical_key in seen_logical_keys:
+            continue
+        if _is_reversed(row.get("name") if isinstance(row, dict) else row.name):
+            continue
+        if _reverse_event_row(row, measurement_run=measurement_run, reason_code="source_row_no_longer_eligible"):
+            created += 1
+    return created
+
+
 def aggregate_target_from_events(target_name: str) -> dict:
     """Aggregate achievement from immutable progress events.
 
     Reversals negate prior credits. Incomplete/error events are excluded from
-    achieved totals but reported.
+    achieved totals but reported as unresolved evidence.
     """
     if not frappe.db.table_exists("Performance Target Progress Event"):
-        return {"achieved_amount": 0, "achieved_quantity": 0, "complete": 0, "incomplete": 0, "count": 0, "measurement_status": "No Evidence"}
+        return {
+            "achieved_amount": 0,
+            "achieved_quantity": 0,
+            "complete": 0,
+            "incomplete": 0,
+            "count": 0,
+            "event_count": 0,
+            "complete_count": 0,
+            "unresolved_count": 0,
+            "measurement_status": "No Evidence",
+        }
     rows = frappe.get_all(
         "Performance Target Progress Event",
         filters={"performance_target": target_name},
@@ -401,11 +431,17 @@ def aggregate_target_from_events(target_name: str) -> dict:
         else:
             val = credited_amount if credited_amount is not None else metric_amount
             achieved_amount += flt(val)
+
+    count = len(rows)
+    measurement_status = "No Evidence" if count == 0 else ("Complete" if incomplete == 0 else "Incomplete")
     return {
         "achieved_amount": achieved_amount,
         "achieved_quantity": achieved_quantity,
         "complete": complete,
         "incomplete": incomplete,
-        "count": len(rows),
-        "measurement_status": "Complete" if incomplete == 0 else "Incomplete",
+        "count": count,
+        "event_count": count,
+        "complete_count": complete,
+        "unresolved_count": incomplete,
+        "measurement_status": measurement_status,
     }

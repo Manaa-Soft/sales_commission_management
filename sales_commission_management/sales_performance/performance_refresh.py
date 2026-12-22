@@ -345,7 +345,15 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 			from sales_commission_management.sales_performance.performance_ledger import (
 				record_target_measurement,
 			)
-			events_created = record_target_measurement(target, result, measurement_run=run_name, source_doctype=source_doctype, source_name=source_name) or 0
+			ledger_result = record_target_measurement(
+				target, result, measurement_run=run_name,
+				source_doctype=source_doctype, source_name=source_name,
+			)
+			if isinstance(ledger_result, dict):
+				events_created = int(ledger_result.get("events_created") or 0)
+				events_reversed += int(ledger_result.get("events_reversed_stale") or 0)
+			else:
+				events_created = int(ledger_result or 0)
 
 		# Event-sourced aggregate overrides measured totals when ledger has events.
 		if frappe.db.table_exists("Performance Target Progress Event"):
@@ -355,6 +363,10 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 				result["achieved_amount"] = agg["achieved_amount"]
 				result["achieved_quantity"] = agg["achieved_quantity"]
 				result["measurement_status"] = agg["measurement_status"]
+				result.setdefault("diagnostic_payload", {})
+				result["diagnostic_payload"]["event_aggregate"] = agg
+			else:
+				# No transaction events recorded: keep measured status (No Evidence/Complete/Incomplete).
 				result.setdefault("diagnostic_payload", {})
 				result["diagnostic_payload"]["event_aggregate"] = agg
 
@@ -386,6 +398,14 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 		doc.uom = result.get("uom") or target.uom
 		doc.measurement_status = result.get("measurement_status") or "No Evidence"
 		doc.measurement_diagnostic = json.dumps(result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
+		agg_payload = (result.get("diagnostic_payload") or {}).get("event_aggregate") or {}
+		if hasattr(doc, "event_count"):
+			doc.event_count = int(agg_payload.get("event_count") or agg_payload.get("count") or 0)
+			doc.complete_event_count = int(agg_payload.get("complete_count") or agg_payload.get("complete") or 0)
+			doc.unresolved_event_count = int(agg_payload.get("unresolved_count") or agg_payload.get("incomplete") or 0)
+		if hasattr(doc, "last_measurement_run") and run_name:
+			doc.last_measurement_run = run_name
+		doc.flags.from_measurement_rebuild = True
 		doc.save(ignore_permissions=True)
 		rebuild = {"achievement": doc.name, "result": result}
 		try:
