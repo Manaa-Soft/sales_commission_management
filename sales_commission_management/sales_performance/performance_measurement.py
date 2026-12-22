@@ -1,0 +1,470 @@
+"""Performance measurement contract (Phase 2B).
+
+Single authoritative measurement-result shape consumed by Performance
+Achievement rebuild and diagnostic reports. Owns no targets, no commission
+ledgers, and no achievement persistence.
+
+Independence rules:
+- Uses Performance's own fact path and the neutral cost/source resolver.
+- Never reads Commission Target Progress Events or Commission Entries as
+  performance facts.
+- A zero result is "Complete" only when source coverage is proven and all
+  in-scope facts resolved; unresolved facts produce "Incomplete"; missing
+  coverage proof produces "No Evidence".
+"""
+
+from __future__ import annotations
+
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import flt, now_datetime
+
+from sales_commission_management.sales_commission_management import performance_engine as pe
+from sales_commission_management.sales_commission_management.cost_evidence import (
+    resolve_posted_cost_result,
+)
+from sales_commission_management.sales_performance.doctype.performance_achievement.performance_achievement import (
+    compute_measurement_evidence_hash,
+)
+from sales_commission_management.sales_performance.doctype.performance_plan_version.performance_plan_version import (
+    version_contract,
+)
+
+MEASUREMENT_STATUSES = ("Complete", "Incomplete", "No Evidence")
+COVERAGE_STATUSES = ("Covered", "Uncovered", "Unknown")
+
+
+def _diag(reason_code, *, source_doctype="", source_document="", source_row="", resolution_status="Unresolved", message=""):
+    d = {
+        "reason_code": reason_code or "",
+        "source_doctype": source_doctype or "",
+        "source_document": source_document or "",
+        "source_row": source_row or "",
+        "resolution_status": resolution_status or "Unresolved",
+    }
+    if message:
+        d["message"] = message
+    return d
+
+
+def measurement_status_for(coverage_status, diagnostics):
+    """Derive measurement status from coverage + diagnostics."""
+    if coverage_status != "Covered":
+        return "No Evidence"
+    for d in (diagnostics or []):
+        rs = (d.get("resolution_status") or "").lower()
+        if rs in ("unresolved", "incomplete", "error", ""):
+            if d.get("reason_code") or rs:
+                return "Incomplete"
+    return "Complete"
+
+
+def build_measurement_result(
+    *,
+    target,
+    target_version,
+    as_of_cutoff,
+    coverage_status,
+    achieved_amount=None,
+    achieved_quantity=None,
+    currency=None,
+    uom=None,
+    diagnostics=None,
+):
+    diagnostics = list(diagnostics or [])
+    status = measurement_status_for(coverage_status, diagnostics)
+    return {
+        "performance_target": target,
+        "target_version": target_version,
+        "as_of_cutoff": str(as_of_cutoff) if as_of_cutoff else None,
+        "coverage_status": coverage_status,
+        "measurement_status": status,
+        "achieved_amount": achieved_amount,
+        "achieved_quantity": achieved_quantity,
+        "currency": currency,
+        "uom": uom,
+        "diagnostics": diagnostics,
+        "diagnostic_payload": {
+            "measurement_status": status,
+            "coverage_status": coverage_status,
+            "diagnostics": diagnostics,
+        },
+    }
+
+
+def _target_scope(target):
+    scope = {}
+    # Engine scope keys: company, region, item_group, item_code, customer
+    for key in ("company", "region", "item_group", "item_code", "customer"):
+        value = target.get(key)
+        if value:
+            scope[key] = value
+    # channel/customer_group are target fields but not engine scope keys; handled separately.
+    return scope
+
+
+def _load_target(target_name):
+    target = frappe.get_doc("Performance Target", target_name)
+    if int(target.docstatus) != 1:
+        frappe.throw(_("Performance Target {0} is not approved.").format(target_name))
+    return target
+
+
+def _load_version(target):
+    version = frappe.get_doc("Performance Plan Version", target.plan_version)
+    if int(version.docstatus) != 1:
+        frappe.throw(_("Plan Version {0} is not approved.").format(target.plan_version))
+    if version.plan != target.performance_plan:
+        frappe.throw(_("Plan Version does not belong to the target's plan."))
+    return version
+
+
+def _credit_events_for_target(target):
+    """Load sales credit events for credit-basis measurement.
+
+    Reads Sales Credit Event ledger (Stage 4) - not commission entries and not
+    commission target progress events.
+    """
+    if not frappe.db.table_exists("tabSales Credit Event"):
+        return [], [_diag("missing_sales_credit_ledger", resolution_status="Unresolved", message="Sales Credit Event table is missing")]
+    filters = {"docstatus": 1, "metric": target.metric}
+    if target.company:
+        filters["company"] = target.company
+    rows = frappe.get_all(
+        "Sales Credit Event",
+        filters=filters,
+        fields=[
+            "name", "recipient_type", "recipient_id", "credit_pool", "credit_type",
+            "event_type", "metric", "credited_amount", "credited_quantity",
+            "currency", "uom", "region", "item_group", "item_code", "customer",
+            "company", "derived_from_credit_event", "source_doctype", "source_document", "source_row",
+        ],
+    )
+    # Period filter by source posting date when possible.
+    out = []
+    for row in rows:
+        posting_date = None
+        if row.get("source_doctype") and row.get("source_document"):
+            try:
+                posting_date = frappe.db.get_value(row["source_doctype"], row["source_document"], "posting_date")
+            except Exception:
+                posting_date = None
+        if posting_date:
+            if str(posting_date) < str(target.period_from) or str(posting_date) > str(target.period_to):
+                continue
+            row["posting_date"] = posting_date
+        else:
+            # No period proof.
+            row["_missing_posting_date"] = True
+        out.append(row)
+    return out, []
+
+
+def _invoice_rows_for_scope(target):
+    """Source invoice rows in period/scope (facts only, no commission ledgers)."""
+    conditions = ["si.docstatus = 1", "si.posting_date between %s and %s"]
+    params = [target.period_from, target.period_to]
+    if target.company:
+        conditions.append("si.company = %s")
+        params.append(target.company)
+    if target.item_code:
+        conditions.append("sii.item_code = %s")
+        params.append(target.item_code)
+    if target.item_group:
+        conditions.append("sii.item_group = %s")
+        params.append(target.item_group)
+    if target.get("customer_group"):
+        conditions.append("si.customer_group = %s")
+        params.append(target.customer_group)
+    # region/channel are not directly on SI; left to no-match/diagnostic if set.
+    sql = f"""
+        select
+            si.name as source_document,
+            si.posting_date,
+            si.company,
+            si.customer,
+            si.customer_group,
+            si.currency,
+            si.conversion_rate,
+            sii.name as source_row,
+            sii.item_code,
+            sii.item_group,
+            sii.qty,
+            sii.stock_qty,
+            sii.uom,
+            sii.stock_uom,
+            sii.base_net_amount,
+            sii.net_amount,
+            sii.income_account,
+            sii.cost_center
+        from `tabSales Invoice Item` sii
+        join `tabSales Invoice` si on si.name = sii.parent
+        where {' and '.join(conditions)}
+        order by si.posting_date, si.name, sii.idx
+    """
+    return frappe.db.sql(sql, params, as_dict=True)
+
+
+def _owners_for_invoice(source_document, owner_type, owner):
+    """Independent owner attribution proof for a source invoice."""
+    if owner_type == "Sales Person":
+        rows = frappe.get_all(
+            "Sales Team",
+            filters={"parenttype": "Sales Invoice", "parent": source_document, "sales_person": owner},
+            fields=["sales_person", "allocated_percentage"],
+        )
+        return rows
+    # For other owner types, no independent attribution wired yet.
+    return None
+
+
+def _gross_profit_facts(target):
+    diagnostics = []
+    # Unsupported owner attribution for fact basis.
+    if target.owner_type != "Sales Person":
+        diagnostics.append(_diag(
+            "owner_attribution_not_implemented",
+            resolution_status="Unresolved",
+            message=f"No independent owner attribution is wired for owner type {target.owner_type} on fact basis {target.measurement_basis}."
+        ))
+        return [], diagnostics, "Unknown"
+
+    # Unsupported scope dimensions for this adapter.
+    if target.get("region") or target.get("channel"):
+        diagnostics.append(_diag(
+            "scope_not_implemented",
+            resolution_status="Unresolved",
+            message="Region/channel scope is not implemented for Gross Profit fact measurement."
+        ))
+        return [], diagnostics, "Unknown"
+
+    try:
+        rows = _invoice_rows_for_scope(target)
+    except Exception as e:
+        diagnostics.append(_diag("source_query_error", resolution_status="Error", message=str(e)))
+        return [], diagnostics, "Unknown"
+
+    facts = []
+    covered = "Covered"
+    for row in rows:
+        owners = _owners_for_invoice(row.source_document, target.owner_type, target.target_owner)
+        if not owners:
+            # row exists but not attributed to this owner - not a fact for this target
+            continue
+        # Resolve gross profit
+        item_obj = frappe._dict({
+            "name": row.source_row,
+            "parent": row.source_document,
+            "item_code": row.item_code,
+            "item_group": row.item_group,
+            "base_net_amount": row.base_net_amount,
+            "net_amount": row.net_amount,
+            "qty": row.qty,
+            "stock_qty": row.stock_qty,
+            "uom": row.uom,
+            "stock_uom": row.stock_uom,
+            "income_account": row.income_account,
+            "cost_center": row.cost_center,
+        })
+        cost = resolve_posted_cost_result(item_obj, target.company, target.currency, doc=None)
+        if not isinstance(cost, dict) or cost.get("resolution_status") != "Resolved":
+            diagnostics.append(_diag(
+                cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved",
+                source_doctype="Sales Invoice",
+                source_document=row.source_document,
+                source_row=row.source_row,
+                resolution_status=(cost.get("resolution_status") if isinstance(cost, dict) else "Unresolved"),
+                message="Gross Profit cost evidence unresolved for in-scope row."
+            ))
+            continue
+        gp = flt(row.base_net_amount) - flt(cost.get("amount_company"))
+        facts.append({
+            "metric": "Gross Profit",
+            "amount": gp,
+            "quantity": flt(row.qty),
+            "currency": target.currency,
+            "uom": row.uom,
+            "company": row.company,
+            "item_code": row.item_code,
+            "item_group": row.item_group,
+            "customer": row.customer,
+            "source_doctype": "Sales Invoice",
+            "source_document": row.source_document,
+            "source_row": row.source_row,
+        })
+
+    return facts, diagnostics, covered
+
+
+def measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=None, facts=None, coverage_status=None):
+    """Authoritative measurement for one approved Performance Target."""
+    target = _load_target(target_name)
+    version = _load_version(target)
+    contract = version_contract(version)
+
+    if as_of_cutoff is None:
+        as_of_cutoff = now_datetime()
+
+    diagnostics = []
+    for w in (contract.get("warnings") or []):
+        diagnostics.append(_diag("legacy_policy_warning", resolution_status="Resolved", message=w))
+
+    owner = {"owner_type": target.owner_type, "owner": target.target_owner}
+    scope = _target_scope(target)
+    basis = target.measurement_basis
+
+    if basis in pe._CREDIT_BASIS_SELECTORS:
+        rows = credit_events
+        row_diags = []
+        cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
+        if rows is None:
+            rows, row_diags = _credit_events_for_target(target)
+        diagnostics.extend(row_diags)
+        if coverage_status is None and row_diags:
+            cov = "Unknown"
+        # If we couldn't prove period for any rows, mark No Evidence.
+        missing_period = [r for r in (rows or []) if r.get("_missing_posting_date")]
+        if missing_period:
+            diagnostics.append(_diag("missing_posting_date", resolution_status="Unresolved", message="Some credit events have no provable posting date for period filtering."))
+            cov = "Unknown"
+        try:
+            # strip helper flag
+            clean_rows = []
+            for r in (rows or []):
+                rr = dict(r)
+                rr.pop("_missing_posting_date", None)
+                clean_rows.append(rr)
+            measurement = pe.measure_credit_basis(clean_rows, basis, scope=scope, owner=owner)
+            result = build_measurement_result(
+                target=target.name,
+                target_version=target.plan_version,
+                as_of_cutoff=as_of_cutoff,
+                coverage_status=cov,
+                achieved_amount=measurement.get("amount"),
+                achieved_quantity=measurement.get("quantity"),
+                currency=measurement.get("currency") or target.currency,
+                uom=measurement.get("uom") or target.uom,
+                diagnostics=diagnostics,
+            )
+            result["measurement"] = measurement
+            return result
+        except Exception as e:
+            diagnostics.append(_diag("measurement_error", resolution_status="Error", message=str(e)))
+            return build_measurement_result(
+                target=target.name,
+                target_version=target.plan_version,
+                as_of_cutoff=as_of_cutoff,
+                coverage_status="Unknown",
+                achieved_amount=0,
+                achieved_quantity=0,
+                currency=target.currency,
+                uom=target.uom,
+                diagnostics=diagnostics,
+            )
+
+    if basis in pe._FACT_BASIS_METRICS:
+        rows = facts
+        cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
+        if rows is None:
+            if basis == "Gross Profit":
+                rows, row_diags, cov = _gross_profit_facts(target)
+                diagnostics.extend(row_diags)
+            else:
+                diagnostics.append(_diag(
+                    "fact_source_not_implemented",
+                    resolution_status="Unresolved",
+                    message=f"No Performance fact source adapter is wired for basis {basis}."
+                ))
+                cov = "Unknown"
+                rows = []
+        if cov != "Covered" and not rows:
+            return build_measurement_result(
+                target=target.name,
+                target_version=target.plan_version,
+                as_of_cutoff=as_of_cutoff,
+                coverage_status=cov,
+                achieved_amount=0,
+                achieved_quantity=0,
+                currency=target.currency,
+                uom=target.uom,
+                diagnostics=diagnostics,
+            )
+        try:
+            measurement = pe.measure_fact_basis(rows or [], basis, scope=scope, owner=owner)
+            return build_measurement_result(
+                target=target.name,
+                target_version=target.plan_version,
+                as_of_cutoff=as_of_cutoff,
+                coverage_status=cov,
+                achieved_amount=measurement.get("amount"),
+                achieved_quantity=measurement.get("quantity"),
+                currency=measurement.get("currency") or target.currency,
+                uom=measurement.get("uom") or target.uom,
+                diagnostics=diagnostics,
+            )
+        except Exception as e:
+            diagnostics.append(_diag("measurement_error", resolution_status="Error", message=str(e)))
+            return build_measurement_result(
+                target=target.name,
+                target_version=target.plan_version,
+                as_of_cutoff=as_of_cutoff,
+                coverage_status="Unknown",
+                achieved_amount=0,
+                achieved_quantity=0,
+                currency=target.currency,
+                uom=target.uom,
+                diagnostics=diagnostics,
+            )
+
+    diagnostics.append(_diag("unsupported_basis", resolution_status="Error", message=f"Unsupported basis {basis}"))
+    return build_measurement_result(
+        target=target.name,
+        target_version=target.plan_version,
+        as_of_cutoff=as_of_cutoff,
+        coverage_status="Unknown",
+        achieved_amount=0,
+        achieved_quantity=0,
+        currency=target.currency,
+        uom=target.uom,
+        diagnostics=diagnostics,
+    )
+
+
+def rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
+    """Rebuild (upsert) Performance Achievement for one target."""
+    result = measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
+    target = frappe.get_doc("Performance Target", target_name)
+    cutoff = result["as_of_cutoff"]
+
+    existing = frappe.db.get_value(
+        "Performance Achievement",
+        {"performance_target": target_name, "as_of_cutoff": cutoff},
+        "name",
+    )
+    if existing:
+        doc = frappe.get_doc("Performance Achievement", existing)
+    else:
+        doc = frappe.new_doc("Performance Achievement")
+        doc.performance_target = target_name
+        doc.as_of_cutoff = cutoff
+
+    doc.target_version = target.plan_version
+    doc.company = target.company
+    doc.owner_type = target.owner_type
+    doc.target_owner = target.target_owner
+    doc.metric = target.metric
+    doc.measurement_basis = target.measurement_basis
+    doc.period_from = target.period_from
+    doc.period_to = target.period_to
+    doc.target_amount = target.target_value
+    doc.achieved_amount = flt(result.get("achieved_amount"))
+    doc.achieved_quantity = flt(result.get("achieved_quantity"))
+    doc.currency = result.get("currency") or target.currency
+    doc.uom = result.get("uom") or target.uom
+    doc.measurement_status = result.get("measurement_status") or "No Evidence"
+    doc.measurement_diagnostic = json.dumps(result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
+
+    doc.save(ignore_permissions=True)
+    return {"achievement": doc.name, "result": result}
