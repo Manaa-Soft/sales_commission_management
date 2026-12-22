@@ -49,7 +49,7 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 	invoice = frappe.db.get_value(
 		"Sales Invoice",
 		source_name,
-		["name", "docstatus", "company", "posting_date", "posting_time", "customer", "customer_group"],
+		["name", "docstatus", "company", "posting_date", "posting_time", "customer", "customer_group", "modified"],
 		as_dict=True,
 	)
 	if not invoice or int(invoice.get("docstatus") or 0) not in (1, 2):
@@ -64,7 +64,15 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 		)
 		return
 	for target_name in targets:
-		_rebuild_target_snapshot(target_name, source_doctype=source_doctype, source_name=source_name)
+		_rebuild_target_snapshot(
+			target_name,
+			source_doctype=source_doctype,
+			source_name=source_name,
+			source_docstatus=invoice.get("docstatus"),
+			source_modified=invoice.get("modified"),
+			company=invoice.get("company"),
+			trigger="Invoice Cancel" if int(invoice.get("docstatus") or 0) == 2 else "Invoice Submit",
+		)
 
 
 def enqueue_delivery_note_refresh(doc, method=None):
@@ -262,13 +270,14 @@ def refresh_for_target(target_name: str):
 	_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
 
 
-def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = None, source_name: str | None = None):
+def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = None, source_name: str | None = None, source_docstatus: int | None = None, source_modified=None, company: str | None = None, trigger: str = "Invoice Submit"):
 	"""Refresh the current draft Performance Achievement without touching approved ones."""
 	from sales_commission_management.sales_performance.performance_measurement import (
 		_measure_performance_target,
 		_rebuild_performance_achievement,
 	)
 
+	run_name = None
 	try:
 		# Serialize per target to avoid duplicate/stale draft snapshots.
 		if frappe.db.table_exists("Performance Target"):
@@ -278,21 +287,71 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 			)
 		draft = _current_draft_snapshot(target_name)
 		cutoff = now_datetime()
+		# Measurement run record (best effort)
+		try:
+			if frappe.db.table_exists("Performance Measurement Run"):
+				from sales_commission_management.sales_performance.performance_ledger import (
+					start_measurement_run,
+					finish_measurement_run,
+				)
+				run_name = start_measurement_run(
+					source_doctype=source_doctype or "Manual",
+					source_name=source_name or target_name,
+					source_docstatus=source_docstatus,
+					source_modified=source_modified,
+					company=company,
+					cutoff=cutoff,
+					trigger=trigger,
+				)
+		except Exception:
+			run_name = None
+
+		# On cancellation, append reversals for existing source credit events.
+		if int(source_docstatus or 0) == 2 and source_doctype and source_name:
+			try:
+				if frappe.db.table_exists("Performance Target Progress Event"):
+					from sales_commission_management.sales_performance.performance_ledger import (
+						reverse_source_events_for_target,
+					)
+					reverse_source_events_for_target(
+						target_name=target_name,
+						source_doctype=source_doctype,
+						source_name=source_name,
+						measurement_run=run_name,
+					)
+			except Exception:
+				frappe.log_error(frappe.get_traceback(), f"Performance reversal write failed for {target_name}")
+
 		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
+
 		# Best-effort immutable ledger record (Phase 2). Do not block achievement rebuild.
 		try:
-			if frappe.db.table_exists("Performance Target Progress Event"):
+			if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
 				target = frappe.get_doc("Performance Target", target_name)
 				from sales_commission_management.sales_performance.performance_ledger import (
 					record_target_measurement,
 				)
-				record_target_measurement(target, result, source_doctype=source_doctype, source_name=source_name)
+				record_target_measurement(target, result, measurement_run=run_name, source_doctype=source_doctype, source_name=source_name)
 		except Exception:
 			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
-		_rebuild_performance_achievement(
+
+		rebuild = _rebuild_performance_achievement(
 			target_name,
 			as_of_cutoff=cutoff,
 			refresh_draft_name=(draft.get("name") if draft else None),
 		)
+		try:
+			if run_name and frappe.db.table_exists("Performance Measurement Run"):
+				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
+				finish_measurement_run(run_name, status="Completed", measurement_outcome=result.get("measurement_status"), totals={"targets_selected": 1, "targets_measured": 1})
+		except Exception:
+			pass
+		return rebuild
 	except Exception:
+		try:
+			if run_name and frappe.db.table_exists("Performance Measurement Run"):
+				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
+				finish_measurement_run(run_name, status="Failed", error_message=frappe.get_traceback())
+		except Exception:
+			pass
 		frappe.log_error(frappe.get_traceback(), f"Performance refresh failed for {target_name}")

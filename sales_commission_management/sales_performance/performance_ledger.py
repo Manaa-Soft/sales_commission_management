@@ -58,18 +58,135 @@ def create_progress_event(values: dict, *, ignore_permissions: bool = True):
     return doc.name
 
 
-def record_target_measurement(target, result, *, measurement_run=None, source_doctype=None, source_name=None):
-    """Record measurement facts as immutable progress events.
+def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, cutoff=None, trigger="Invoice Submit", idempotency_key=None):
+    if not idempotency_key:
+        idempotency_key = _hash({
+            "source_doctype": source_doctype,
+            "source_name": source_name,
+            "trigger": trigger,
+            "cutoff": str(cutoff or ""),
+        })
+    existing = frappe.db.exists("Performance Measurement Run", {"idempotency_key": idempotency_key})
+    if existing:
+        return existing
+    doc = frappe.get_doc({
+        "doctype": "Performance Measurement Run",
+        "idempotency_key": idempotency_key,
+        "trigger": trigger,
+        "status": "Running",
+        "source_doctype": source_doctype,
+        "source_name": source_name,
+        "source_docstatus": source_docstatus,
+        "source_modified": source_modified,
+        "company": company,
+        "cutoff": cutoff,
+        "started_at": now_datetime(),
+    })
+    doc.insert(ignore_permissions=True)
+    return doc.name
 
-    For each resolved fact row in result.measurement_rows, create a Credit event.
-    Rows with unresolved diagnostics are recorded as Incomplete Credit events with reason.
-    Idempotent by event_key (logical key + credit + run=None => stable per fact).
-    """
+
+def finish_measurement_run(run_name: str, *, status: str, measurement_outcome: str | None = None, error_message: str | None = None, totals: dict | None = None):
+    if not run_name or not frappe.db.exists("Performance Measurement Run", run_name):
+        return
+    doc = frappe.get_doc("Performance Measurement Run", run_name)
+    if doc.status in {"Completed", "Failed"}:
+        return
+    doc.status = status
+    if status == "Completed":
+        doc.measurement_outcome = measurement_outcome or "Incomplete"
+    if error_message:
+        doc.error_message = error_message[:1000]
+    totals = totals or {}
+    for k in ("targets_selected", "targets_measured", "events_created", "events_reversed", "events_superseded"):
+        if k in totals:
+            doc.set(k, totals[k])
+    doc.ended_at = now_datetime()
+    doc.save(ignore_permissions=True)
+
+
+def _signed_value(target, row_or_result):
+    if target.metric == "Quantity":
+        v = row_or_result.get("credited_quantity")
+        if v is None:
+            v = row_or_result.get("metric_amount")
+        if v is None:
+            v = row_or_result.get("quantity")
+        return flt(v)
+    v = row_or_result.get("credited_amount")
+    if v is None:
+        v = row_or_result.get("metric_amount")
+    if v is None:
+        v = row_or_result.get("amount")
+    return flt(v)
+
+
+def _record_credit_for_row(target, result, row, *, measurement_run=None, source_doctype=None, source_name=None):
+    source_doctype_row = row.get("source_doctype") or source_doctype or "Sales Invoice"
+    source_document_row = row.get("source_document") or source_name or ""
+    source_row_name = row.get("source_row") or ""
+    logical_key = make_logical_key(
+        target_name=target.name,
+        plan_version=target.plan_version,
+        config_hash=getattr(target, "config_hash", "") or "",
+        owner_type=target.owner_type,
+        target_owner=target.target_owner,
+        source_doctype=source_doctype_row,
+        source_document=source_document_row,
+        source_row=source_row_name,
+        metric=target.metric,
+        measurement_basis=target.measurement_basis,
+    )
+    event_key = make_event_key(logical_key=logical_key, event_type="Credit")
+    amount = row.get("amount")
+    qty = row.get("quantity")
+    payload = {
+        "name": event_key,
+        "event_key": event_key,
+        "logical_key": logical_key,
+        "event_type": "Credit",
+        "company": target.company,
+        "performance_target": target.name,
+        "plan_version": target.plan_version,
+        "target_config_hash": getattr(target, "config_hash", None),
+        "owner_type": target.owner_type,
+        "target_owner": target.target_owner,
+        "source_doctype": source_doctype_row,
+        "source_document": source_document_row,
+        "source_row": source_row_name,
+        "posting_date": str(row.get("posting_date") or result.get("as_of_cutoff") or now_datetime())[:10],
+        "metric": target.metric,
+        "measurement_basis": target.measurement_basis,
+        "period_from": target.period_from,
+        "period_to": target.period_to,
+        "calculation_status": "Complete" if row.get("resolution_status", "Resolved") == "Resolved" else "Incomplete",
+        "reason_code": row.get("reason_code") or "",
+        "base_net_amount": row.get("base_net_amount"),
+        "resolved_cost_company": row.get("resolved_cost_company"),
+        "gross_profit_company": row.get("gross_profit_company") if target.metric == "Gross Profit" else None,
+        "metric_amount": amount,
+        "credited_amount": amount if target.metric != "Quantity" else None,
+        "credited_quantity": qty if target.metric == "Quantity" else None,
+        "quantity": qty,
+        "currency": row.get("currency") or result.get("currency"),
+        "uom": row.get("uom") or result.get("uom"),
+        "allocation_percentage": row.get("allocation_percentage"),
+        "team_allocation_percentage": row.get("team_allocation_percentage"),
+        "item_code": row.get("item_code"),
+        "item_group": row.get("item_group"),
+        "customer": row.get("customer"),
+        "measurement_run": measurement_run,
+        "evidence_json": json.dumps(row, sort_keys=True, default=str),
+    }
+    create_progress_event(payload)
+    return event_key
+
+
+def record_target_measurement(target, result, *, measurement_run=None, source_doctype=None, source_name=None):
+    """Record measurement facts as immutable progress events. Idempotent."""
     rows = result.get("measurement_rows") or []
     diagnostics = result.get("diagnostics") or []
-    created = 0
 
-    # If we have no fact rows, record a synthetic summary event for traceability.
     if not rows:
         logical_key = make_logical_key(
             target_name=target.name,
@@ -83,8 +200,8 @@ def record_target_measurement(target, result, *, measurement_run=None, source_do
             metric=target.metric,
             measurement_basis=target.measurement_basis,
         )
-        event_key = make_event_key(logical_key=logical_key, event_type="Credit", run_id=(measurement_run or ""))
-        status = "Incomplete" if result.get("measurement_status") != "Complete" else "Complete"
+        event_key = make_event_key(logical_key=logical_key, event_type="Credit")
+        status = "Complete" if result.get("measurement_status") == "Complete" else "Incomplete"
         reason = (diagnostics[0].get("reason_code") if diagnostics else "") or ("" if status == "Complete" else "no_fact_rows")
         create_progress_event({
             "name": event_key,
@@ -118,61 +235,62 @@ def record_target_measurement(target, result, *, measurement_run=None, source_do
         return 1
 
     for row in rows:
-        source_doctype_row = row.get("source_doctype") or source_doctype or "Sales Invoice"
-        source_document_row = row.get("source_document") or source_name or ""
-        source_row_name = row.get("source_row") or ""
-        logical_key = make_logical_key(
-            target_name=target.name,
-            plan_version=target.plan_version,
-            config_hash=getattr(target, "config_hash", "") or "",
-            owner_type=target.owner_type,
-            target_owner=target.target_owner,
-            source_doctype=source_doctype_row,
-            source_document=source_document_row,
-            source_row=source_row_name,
-            metric=target.metric,
-            measurement_basis=target.measurement_basis,
-        )
-        event_key = make_event_key(logical_key=logical_key, event_type="Credit", run_id=(measurement_run or ""))
-        amount = row.get("amount")
-        qty = row.get("quantity")
-        create_progress_event({
-            "name": event_key,
-            "event_key": event_key,
-            "logical_key": logical_key,
+        _record_credit_for_row(target, result, row, measurement_run=measurement_run, source_doctype=source_doctype, source_name=source_name)
+    return len(rows)
+
+
+def reverse_source_events_for_target(*, target_name: str, source_doctype: str, source_name: str, measurement_run: str | None = None):
+    """Append reversal events for existing credit events of a source doc (cancel)."""
+    if not frappe.db.table_exists("Performance Target Progress Event"):
+        return 0
+    rows = frappe.get_all(
+        "Performance Target Progress Event",
+        filters={
+            "performance_target": target_name,
+            "source_doctype": source_doctype,
+            "source_document": source_name,
             "event_type": "Credit",
-            "company": target.company,
-            "performance_target": target.name,
-            "plan_version": target.plan_version,
-            "target_config_hash": getattr(target, "config_hash", None),
-            "owner_type": target.owner_type,
-            "target_owner": target.target_owner,
-            "source_doctype": source_doctype_row,
-            "source_document": source_document_row,
-            "source_row": source_row_name,
-            "posting_date": str(row.get("posting_date") or result.get("as_of_cutoff") or now_datetime())[:10],
-            "metric": target.metric,
-            "measurement_basis": target.measurement_basis,
-            "period_from": target.period_from,
-            "period_to": target.period_to,
-            "calculation_status": "Complete" if row.get("resolution_status", "Resolved") == "Resolved" else "Incomplete",
-            "reason_code": row.get("reason_code") or "",
-            "base_net_amount": row.get("base_net_amount"),
-            "resolved_cost_company": row.get("resolved_cost_company"),
-            "gross_profit_company": row.get("gross_profit_company") if target.metric == "Gross Profit" else None,
-            "metric_amount": amount,
-            "credited_amount": amount if target.metric != "Quantity" else None,
-            "credited_quantity": qty if target.metric == "Quantity" else None,
-            "quantity": qty,
-            "currency": row.get("currency") or result.get("currency"),
-            "uom": row.get("uom") or result.get("uom"),
-            "allocation_percentage": row.get("allocation_percentage"),
-            "team_allocation_percentage": row.get("team_allocation_percentage"),
-            "item_code": row.get("item_code"),
-            "item_group": row.get("item_group"),
-            "customer": row.get("customer"),
+        },
+        fields=["name", "event_key", "logical_key", "credited_amount", "credited_quantity", "metric_amount", "metric", "company", "plan_version", "target_config_hash", "owner_type", "target_owner", "source_row", "posting_date", "measurement_basis", "period_from", "period_to", "currency", "uom"],
+    )
+    created = 0
+    for row in rows:
+        reversal_key = make_event_key(logical_key=row.logical_key, event_type="Reversal", reverses_event=row.name)
+        if _event_exists(reversal_key):
+            continue
+        signed = row.credited_amount if row.metric != "Quantity" else row.credited_quantity
+        if signed is None:
+            signed = row.metric_amount
+        signed = -abs(flt(signed))
+        create_progress_event({
+            "name": reversal_key,
+            "event_key": reversal_key,
+            "logical_key": row.logical_key,
+            "event_type": "Reversal",
+            "reverses_event": row.name,
+            "company": row.company,
+            "performance_target": target_name,
+            "plan_version": row.plan_version,
+            "target_config_hash": row.target_config_hash,
+            "owner_type": row.owner_type,
+            "target_owner": row.target_owner,
+            "source_doctype": source_doctype,
+            "source_document": source_name,
+            "source_row": row.source_row,
+            "posting_date": str(row.posting_date or now_datetime())[:10],
+            "metric": row.metric,
+            "measurement_basis": row.measurement_basis,
+            "period_from": row.period_from,
+            "period_to": row.period_to,
+            "calculation_status": "Complete",
+            "reason_code": "source_cancelled",
+            "credited_amount": signed if row.metric != "Quantity" else None,
+            "credited_quantity": signed if row.metric == "Quantity" else None,
+            "metric_amount": signed,
+            "currency": row.currency,
+            "uom": row.uom,
             "measurement_run": measurement_run,
-            "evidence_json": json.dumps(row, sort_keys=True, default=str),
+            "evidence_json": json.dumps({"reverses_event": row.name, "reason": "source_cancelled"}, sort_keys=True),
         })
         created += 1
     return created
