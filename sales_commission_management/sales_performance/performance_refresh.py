@@ -1,4 +1,4 @@
-﻿"""Sales Performance refresh triggers (independent of Commission).
+"""Sales Performance refresh triggers (independent of Commission).
 
 Listens to Sales Invoice lifecycle events and rebuilds affected Performance
 Achievements. This module never reads Commission Plan/Entry/Target Progress.
@@ -486,21 +486,25 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 
 		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
 
-		# Immutable ledger record (Phase 2). Failure must not be reported as success.
-		if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
-			target = frappe.get_doc("Performance Target", target_name)
-			from sales_commission_management.sales_performance.performance_ledger import (
-				record_target_measurement,
-			)
-			ledger_result = record_target_measurement(
-				target, result, measurement_run=run_name,
-				source_doctype=source_doctype, source_name=source_name,
-			)
-			if isinstance(ledger_result, dict):
-				events_created = int(ledger_result.get("events_created") or 0)
-				events_reversed += int(ledger_result.get("events_reversed_stale") or 0)
-			else:
-				events_created = int(ledger_result or 0)
+		# Immutable ledger record (Phase 2).
+		try:
+			if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
+				target = frappe.get_doc("Performance Target", target_name)
+				from sales_commission_management.sales_performance.performance_ledger import (
+					record_target_measurement,
+				)
+				ledger_result = record_target_measurement(
+					target, result, measurement_run=run_name,
+					source_doctype=source_doctype, source_name=source_name,
+				)
+				if isinstance(ledger_result, dict):
+					events_created = int(ledger_result.get("events_created") or 0)
+					events_reversed += int(ledger_result.get("events_reversed_stale") or 0)
+				else:
+					events_created = int(ledger_result or 0)
+		except Exception as e:
+			ledger_error = e
+			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
 
 		# Event-sourced aggregate overrides measured totals when ledger has events.
 		if frappe.db.table_exists("Performance Target Progress Event"):
