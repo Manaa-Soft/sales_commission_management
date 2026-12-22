@@ -340,6 +340,22 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 			as_of_cutoff=cutoff,
 			refresh_draft_name=(draft.get("name") if draft else None),
 		)
+		# Prefer event-sourced aggregate when ledger exists.
+		try:
+			if frappe.db.table_exists("Performance Target Progress Event"):
+				from sales_commission_management.sales_performance.performance_ledger import aggregate_target_from_events
+				agg = aggregate_target_from_events(target_name)
+				if agg.get("count"):
+					ach_name = rebuild.get("achievement") if isinstance(rebuild, dict) else None
+					if ach_name and frappe.db.exists("Performance Achievement", ach_name):
+						doc = frappe.get_doc("Performance Achievement", ach_name)
+						if doc.approval_status != "Approved":
+							doc.achieved_amount = agg["achieved_amount"]
+							doc.achieved_quantity = agg["achieved_quantity"]
+							doc.measurement_status = agg["measurement_status"]
+							doc.save(ignore_permissions=True)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), f"Performance event aggregation failed for {target_name}")
 		try:
 			if run_name and frappe.db.table_exists("Performance Measurement Run"):
 				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
