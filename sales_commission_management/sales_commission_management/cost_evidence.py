@@ -341,7 +341,7 @@ def _resolve_outgoing_sle_cost(
 
 def _posting_datetime_for_item(item, voucher_no, source_doctype):
     pd = getattr(item, "posting_date", None)
-    pt = getattr(item, "posting_time", None)
+    pt = getattr(item, "posting_time", None) or "00:00:00"
     if pd:
         return pd, pt
     if voucher_no and source_doctype in ("Sales Invoice", "POS Invoice"):
@@ -351,12 +351,12 @@ def _posting_datetime_for_item(item, voucher_no, source_doctype):
             )
             if row:
                 pd = row.get("posting_date") if isinstance(row, dict) else getattr(row, "posting_date", None)
-                pt = row.get("posting_time") if isinstance(row, dict) else getattr(row, "posting_time", None)
+                pt = (row.get("posting_time") if isinstance(row, dict) else getattr(row, "posting_time", None)) or "00:00:00"
                 if pd:
                     return pd, pt
         except Exception:
             pass
-    return None, None
+    return None, "00:00:00" 
 
 
 def _stock_qty_for_item(item):

@@ -628,7 +628,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             "doctype": "Sales Invoice",
             "name": row.source_document,
             "posting_date": row.posting_date,
-            "posting_time": row.posting_time,
+            "posting_time": row.posting_time or "00:00:00",
             "company": row.company,
             "update_stock": row.update_stock,
             "set_warehouse": row.set_warehouse,
@@ -648,7 +648,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             facts.append({
                 "metric": "Gross Profit",
                 "amount": None,
-                "quantity": flt(row.qty) * flt(pct) / 100.0,
+                "quantity": flt(row.qty) * flt(applied_pct) / 100.0,
                 "currency": fact_currency,
                 "uom": row.uom,
                 "company": row.company,
@@ -661,7 +661,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
                 "posting_date": row.posting_date,
                 "base_net_amount": flt(row.base_net_amount),
                 "resolved_cost_company": (flt(cost.get("amount_company")) if isinstance(cost, dict) and cost.get("amount_company") is not None else None),
-                "allocation_percentage": flt(pct),
+                "allocation_percentage": flt(applied_pct),
                 "resolution_status": (cost.get("resolution_status") if isinstance(cost, dict) else "Unresolved"),
                 "reason_code": reason,
             })
