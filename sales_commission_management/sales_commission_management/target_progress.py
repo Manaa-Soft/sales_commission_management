@@ -907,6 +907,11 @@ def _compute_credited_value(target, metric_result, allocation_pct, doc):
             credited_qty = credited_qty * flt(allocation_pct) / 100.0
         result["credited_quantity"] = credited_qty
         result["source_uom"] = source_uom
+        # Monetary conversion is not applicable for Quantity targets.
+        result["company_currency_amount"] = None
+        result["credited_amount"] = None
+        result["source_to_company_exchange_rate"] = None
+        result["company_to_target_exchange_rate"] = None
         result["calculation_status"] = "Complete"
         return result
 
