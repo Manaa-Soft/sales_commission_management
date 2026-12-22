@@ -19,7 +19,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, now_datetime
+from frappe.utils import flt, get_datetime, now_datetime
 
 from sales_commission_management.sales_commission_management import performance_engine as pe
 from sales_commission_management.sales_commission_management.cost_evidence import (
@@ -167,8 +167,33 @@ def _invoice_rows_for_scope(target, as_of_cutoff=None):
     conditions = ["si.docstatus = 1", "si.posting_date between %s and %s"]
     params = [target.period_from, target.period_to]
     if as_of_cutoff:
-        conditions.append("si.posting_date <= %s")
-        params.append(getattr(as_of_cutoff, "date", lambda: as_of_cutoff)() if hasattr(as_of_cutoff, "date") else as_of_cutoff)
+        # Historical cutoff is a full posting datetime boundary, not date-only.
+        # Compare using posting_date + posting_time (missing time treated as 00:00:00).
+        # NOTE: this enforces economic posting timestamp; it does not prove the
+        # document was known/submitted by cutoff when backdated entries exist.
+        raw_cutoff = as_of_cutoff
+        cutoff_dt = get_datetime(raw_cutoff)
+        # Preserve legacy inclusive behavior for date-only cutoffs.
+        is_date_only = False
+        if isinstance(raw_cutoff, str):
+            is_date_only = len(raw_cutoff.strip()) <= 10
+        else:
+            try:
+                import datetime as _dt
+
+                is_date_only = isinstance(raw_cutoff, _dt.date) and not isinstance(raw_cutoff, _dt.datetime)
+            except Exception:
+                is_date_only = False
+        if is_date_only:
+            cutoff_date = cutoff_dt.date()
+            cutoff_time = "23:59:59.999999"
+        else:
+            cutoff_date = cutoff_dt.date()
+            cutoff_time = cutoff_dt.time().strftime("%H:%M:%S.%f")
+        conditions.append(
+            "(si.posting_date < %s OR (si.posting_date = %s AND IFNULL(si.posting_time, '00:00:00') <= %s))"
+        )
+        params.extend([cutoff_date, cutoff_date, cutoff_time])
     if target.company:
         conditions.append("si.company = %s")
         params.append(target.company)
@@ -252,11 +277,27 @@ def _gross_profit_facts(target, as_of_cutoff=None):
         ))
         return [], diagnostics, "Unknown"
 
+    company_currency = None
+    if target.company:
+        try:
+            company_currency = frappe.get_cached_value("Company", target.company, "default_currency")
+        except Exception:
+            company_currency = frappe.db.get_value("Company", target.company, "default_currency")
+    fact_currency = company_currency or target.currency
+    target_currency_differs = bool(target.currency and company_currency and target.currency != company_currency)
+
     try:
         rows = _invoice_rows_for_scope(target, as_of_cutoff=as_of_cutoff)
     except Exception as e:
         diagnostics.append(_diag("source_query_error", resolution_status="Error", message=str(e)))
         return [], diagnostics, "Unknown"
+
+    # Coverage contract: this adapter scans Sales Invoice rows only.
+    diagnostics.append(_diag(
+        "coverage_limited_sales_invoice_only",
+        resolution_status="Resolved",
+        message="Gross Profit fact adapter scanned Sales Invoice rows only; POS Invoices are not included.",
+    ))
 
     facts = []
     covered = "Covered"
@@ -265,6 +306,17 @@ def _gross_profit_facts(target, as_of_cutoff=None):
         if not owners:
             # row exists but not attributed to this owner - not a fact for this target
             continue
+
+        # Apply Sales Team allocation percentage (default 100 when field is absent).
+        pct = None
+        for owner_row in owners:
+            val = owner_row.get("allocated_percentage")
+            if val is None:
+                continue
+            pct = (pct or 0.0) + flt(val)
+        if pct is None:
+            pct = 100.0
+
         # Resolve gross profit
         item_obj = frappe._dict({
             "name": row.source_row,
@@ -296,7 +348,8 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             "update_stock": row.update_stock,
             "set_warehouse": row.set_warehouse,
         })
-        cost = resolve_posted_cost_result(item_obj, target.company, target.currency, doc=doc_ctx)
+        # Cost resolver expects/returns company currency amounts.
+        cost = resolve_posted_cost_result(item_obj, target.company, company_currency or target.currency, doc=doc_ctx)
         if not isinstance(cost, dict) or cost.get("resolution_status") != "Resolved":
             diagnostics.append(_diag(
                 (cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved") or "cost_unresolved",
@@ -307,12 +360,41 @@ def _gross_profit_facts(target, as_of_cutoff=None):
                 message="Gross Profit cost evidence unresolved for in-scope row."
             ))
             continue
-        gp = flt(row.base_net_amount) - flt(cost.get("amount_company"))
+
+        gp = (flt(row.base_net_amount) - flt(cost.get("amount_company"))) * flt(pct) / 100.0
+        qty = flt(row.qty) * flt(pct) / 100.0
+        amount_currency = fact_currency
+        amount_value = gp
+        if target_currency_differs:
+            converted = None
+            try:
+                from erpnext.setup.utils import get_exchange_rate
+
+                rate = get_exchange_rate(company_currency, target.currency, row.posting_date)
+                if rate:
+                    converted = flt(gp) * flt(rate)
+            except Exception:
+                converted = None
+            if converted is None:
+                diagnostics.append(_diag(
+                    "currency_conversion_not_supported",
+                    source_doctype="Sales Invoice",
+                    source_document=row.source_document,
+                    source_row=row.source_row,
+                    resolution_status="Unresolved",
+                    message=(
+                        f"Cannot convert Gross Profit from {company_currency} to {target.currency} for posting date {row.posting_date}."
+                    ),
+                ))
+                continue
+            amount_value = flt(converted, 6)
+            amount_currency = target.currency
+
         facts.append({
             "metric": "Gross Profit",
-            "amount": gp,
-            "quantity": flt(row.qty),
-            "currency": target.currency,
+            "amount": amount_value,
+            "quantity": qty,
+            "currency": amount_currency,
             "uom": row.uom,
             "company": row.company,
             "item_code": row.item_code,
@@ -321,6 +403,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             "source_doctype": "Sales Invoice",
             "source_document": row.source_document,
             "source_row": row.source_row,
+            "allocation_percentage": flt(pct),
         })
 
     return facts, diagnostics, covered
@@ -505,7 +588,10 @@ def measure_performance_target(target_name, as_of_cutoff=None):
     return _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def rebuild_performance_achievement(target_name, as_of_cutoff=None):
     """Rebuild (upsert) Performance Achievement for one target."""
+    frappe.only_for(("System Manager", "Sales Performance Manager"))
+    if not target_name:
+        frappe.throw(_("target_name is required."))
     return _rebuild_performance_achievement(target_name, as_of_cutoff=as_of_cutoff)
