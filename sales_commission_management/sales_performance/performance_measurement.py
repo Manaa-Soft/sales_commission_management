@@ -474,7 +474,8 @@ def _invoice_rows_for_scope(target, as_of_cutoff=None):
 		else:
 			cutoff_date = cutoff_dt.date()
 			cutoff_time = cutoff_dt.time().strftime("%H:%M:%S.%f")
-		posting_time = frappe.qb.functions.IfNull(si.posting_time, "00:00:00")
+		from frappe.query_builder.functions import Coalesce
+		posting_time = Coalesce(si.posting_time, "00:00:00")
 		query = query.where(
 			(si.posting_date < cutoff_date)
 			| ((si.posting_date == cutoff_date) & (posting_time <= cutoff_time))
