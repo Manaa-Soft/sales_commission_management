@@ -64,7 +64,7 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 		)
 		return
 	for target_name in targets:
-		_rebuild_target_snapshot(target_name)
+		_rebuild_target_snapshot(target_name, source_doctype=source_doctype, source_name=source_name)
 
 
 def enqueue_delivery_note_refresh(doc, method=None):
@@ -259,12 +259,13 @@ def refresh_for_target(target_name: str):
 	target = frappe.db.get_value("Performance Target", target_name, ["name", "docstatus"], as_dict=True)
 	if not target or int(target.get("docstatus") or 0) != 1:
 		return
-	_rebuild_target_snapshot(target_name)
+	_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
 
 
-def _rebuild_target_snapshot(target_name: str):
+def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = None, source_name: str | None = None):
 	"""Refresh the current draft Performance Achievement without touching approved ones."""
 	from sales_commission_management.sales_performance.performance_measurement import (
+		_measure_performance_target,
 		_rebuild_performance_achievement,
 	)
 
@@ -277,6 +278,17 @@ def _rebuild_target_snapshot(target_name: str):
 			)
 		draft = _current_draft_snapshot(target_name)
 		cutoff = now_datetime()
+		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
+		# Best-effort immutable ledger record (Phase 2). Do not block achievement rebuild.
+		try:
+			if frappe.db.table_exists("Performance Target Progress Event"):
+				target = frappe.get_doc("Performance Target", target_name)
+				from sales_commission_management.sales_performance.performance_ledger import (
+					record_target_measurement,
+				)
+				record_target_measurement(target, result, source_doctype=source_doctype, source_name=source_name)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
 		_rebuild_performance_achievement(
 			target_name,
 			as_of_cutoff=cutoff,
