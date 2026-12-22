@@ -298,7 +298,7 @@ def _gross_profit_facts(target):
     return facts, diagnostics, covered
 
 
-def measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=None, facts=None, coverage_status=None):
+def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=None, facts=None, coverage_status=None):
     """Authoritative measurement for one approved Performance Target."""
     target = _load_target(target_name)
     version = _load_version(target)
@@ -432,9 +432,9 @@ def measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=
     )
 
 
-def rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
+def _rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
     """Rebuild (upsert) Performance Achievement for one target."""
-    result = measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
+    result = _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
     target = frappe.get_doc("Performance Target", target_name)
     cutoff = result["as_of_cutoff"]
 
@@ -468,3 +468,16 @@ def rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
 
     doc.save(ignore_permissions=True)
     return {"achievement": doc.name, "result": result}
+
+
+@frappe.whitelist()
+def measure_performance_target(target_name, as_of_cutoff=None):
+    """Read-only diagnostic/measurement view (Phase 3)."""
+    frappe.only_for(("System Manager", "Sales Performance Manager", "Sales Performance User", "Commission Manager", "Accounts Manager"))
+    return _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
+
+
+@frappe.whitelist()
+def rebuild_performance_achievement(target_name, as_of_cutoff=None):
+    """Rebuild (upsert) Performance Achievement for one target."""
+    return _rebuild_performance_achievement(target_name, as_of_cutoff=as_of_cutoff)
