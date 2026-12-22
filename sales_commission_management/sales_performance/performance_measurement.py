@@ -203,9 +203,12 @@ def _invoice_rows_for_scope(target, as_of_cutoff=None):
     if target.item_group:
         conditions.append("sii.item_group = %s")
         params.append(target.item_group)
-    if target.get("customer_group"):
+    customer_group = getattr(target, "customer_group", None)
+    if not customer_group and hasattr(target, "get"):
+        customer_group = target.get("customer_group")
+    if customer_group:
         conditions.append("si.customer_group = %s")
-        params.append(target.customer_group)
+        params.append(customer_group)
     # region/channel are not directly on SI; left to no-match/diagnostic if set.
     sql = f"""
         select
@@ -314,22 +317,35 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             # row exists but not attributed to this owner - not a fact for this target
             continue
 
-        # Resolve Sales Team allocation evidence (default 100 when field is absent).
+        # Resolve Sales Team allocation evidence.
         team_pct = None
+        has_null_allocation = False
         for owner_row in owners:
             val = owner_row.get("allocated_percentage")
-            if val is None:
+            if val is None or val == "":
+                has_null_allocation = True
                 continue
             team_pct = (team_pct or 0.0) + flt(val)
-        if team_pct is None:
-            team_pct = 100.0
 
         credit_method = (target.get("target_credit_method") or "Full Value").strip()
         if credit_method == "Allocated Share":
+            if team_pct is None or has_null_allocation:
+                diagnostics.append(_diag(
+                    "missing_sales_team_allocation",
+                    source_doctype="Sales Invoice",
+                    source_document=row.source_document,
+                    source_row=row.source_row,
+                    resolution_status="Unresolved",
+                    message="Allocated Share target requires Sales Team allocation evidence; missing/null allocated_percentage cannot be treated as full allocation.",
+                ))
+                continue
             applied_pct = flt(team_pct)
+            team_allocation_evidence = flt(team_pct)
         else:
             # Full Value (default): credit the full in-scope fact to the attributed owner.
+            # Missing Sales Team percentage does not block Full Value credit.
             applied_pct = 100.0
+            team_allocation_evidence = flt(team_pct) if team_pct is not None else None
 
         # Resolve gross profit
         item_obj = frappe._dict({
@@ -418,7 +434,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             "source_document": row.source_document,
             "source_row": row.source_row,
             "allocation_percentage": flt(applied_pct),
-            "team_allocation_percentage": flt(team_pct),
+            "team_allocation_percentage": team_allocation_evidence,
             "target_credit_method": credit_method,
         })
 
@@ -507,7 +523,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
                 cov = "Unknown"
                 rows = []
         if cov != "Covered" and not rows:
-            return build_measurement_result(
+            result = build_measurement_result(
                 target=target.name,
                 target_version=target.plan_version,
                 as_of_cutoff=as_of_cutoff,
@@ -518,9 +534,11 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
                 uom=target.uom,
                 diagnostics=diagnostics,
             )
+            result["measurement_rows"] = []
+            return result
         try:
             measurement = pe.measure_fact_basis(rows or [], basis, scope=scope, owner=owner)
-            return build_measurement_result(
+            result = build_measurement_result(
                 target=target.name,
                 target_version=target.plan_version,
                 as_of_cutoff=as_of_cutoff,
@@ -531,6 +549,9 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
                 uom=measurement.get("uom") or target.uom,
                 diagnostics=diagnostics,
             )
+            result["measurement"] = measurement
+            result["measurement_rows"] = rows or []
+            return result
         except Exception as e:
             diagnostics.append(_diag("measurement_error", resolution_status="Error", message=str(e)))
             return build_measurement_result(
@@ -598,14 +619,14 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
 
 
 @frappe.whitelist()
-def measure_performance_target(target_name, as_of_cutoff=None):
+def measure_performance_target(target_name: str, as_of_cutoff: str | None = None):
     """Read-only diagnostic/measurement view (Phase 3)."""
     frappe.only_for(("System Manager", "Sales Performance Manager", "Sales Performance User", "Commission Manager", "Accounts Manager"))
     return _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
 
 
 @frappe.whitelist(methods=["POST"])
-def rebuild_performance_achievement(target_name, as_of_cutoff=None):
+def rebuild_performance_achievement(target_name: str, as_of_cutoff: str | None = None):
     """Rebuild (upsert) Performance Achievement for one target."""
     frappe.only_for(("System Manager", "Sales Performance Manager"))
     if not target_name:

@@ -187,6 +187,40 @@ class TestGrossProfitFacts(unittest.TestCase):
                 self.assertAlmostEqual(facts[0]["amount"], expected_amount)
                 self.assertAlmostEqual(facts[0]["quantity"], expected_qty)
 
+    def test_allocated_share_missing_allocation_fails_closed(self):
+        target = self._target(target_credit_method="Allocated Share")
+        rows = [self._row()]
+        with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
+             patch.object(pm, "_owners_for_invoice", return_value=[{"allocated_percentage": None}]), \
+             patch.object(pm.frappe, "get_cached_value", return_value="YER"), \
+             patch.object(pm, "resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 200}) as resolve:
+            facts, diagnostics, coverage = pm._gross_profit_facts(target, as_of_cutoff="2026-12-31 23:59:59")
+
+        self.assertEqual(facts, [])
+        self.assertEqual(coverage, "Covered")
+        self.assertTrue(any(
+            d["reason_code"] == "missing_sales_team_allocation" and d["resolution_status"] == "Unresolved"
+            for d in diagnostics
+        ))
+        resolve.assert_not_called()
+
+    def test_full_value_missing_allocation_does_not_block_credit(self):
+        target = self._target(target_credit_method="Full Value")
+        rows = [self._row()]
+        with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
+             patch.object(pm, "_owners_for_invoice", return_value=[{"allocated_percentage": None}]), \
+             patch.object(pm.frappe, "get_cached_value", return_value="YER"), \
+             patch.object(pm, "resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 200}):
+            facts, diagnostics, coverage = pm._gross_profit_facts(target, as_of_cutoff="2026-12-31 23:59:59")
+
+        self.assertEqual(coverage, "Covered")
+        self.assertEqual(len(facts), 1)
+        self.assertAlmostEqual(facts[0]["amount"], (1000 - 200) * 1.0)
+        self.assertAlmostEqual(facts[0]["quantity"], 10 * 1.0)
+        self.assertEqual(facts[0]["allocation_percentage"], 100.0)
+        self.assertIsNone(facts[0]["team_allocation_percentage"])
+        self.assertFalse(any(d["reason_code"] == "missing_sales_team_allocation" for d in diagnostics))
+
     def test_currency_mismatch_fails_closed_when_rate_unavailable(self):
         target = self._target(currency="USD")
         rows = [self._row()]
@@ -227,6 +261,37 @@ class TestGrossProfitFacts(unittest.TestCase):
         self.assertEqual(facts, [])
         self.assertEqual(coverage, "Covered")
         self.assertTrue(any(d["reason_code"] == "no_sle" and d["resolution_status"] == "Unresolved" for d in diagnostics))
+
+    def test_measurement_result_includes_measurement_rows_for_fact_basis(self):
+        target = self._target(performance_plan="PLAN-1", plan_version="PV-1", period_from="2026-01-01", period_to="2026-12-31", uom="Nos")
+        version = SimpleNamespace(plan="PLAN-1")
+        contract = {"warnings": []}
+        facts = [{
+            "metric": "Gross Profit",
+            "amount": 800,
+            "quantity": 10,
+            "currency": "YER",
+            "uom": "Nos",
+            "source_document": "SINV-1",
+            "source_row": "SINV-1-ROW-1",
+            "allocation_percentage": 100.0,
+            "team_allocation_percentage": 25.0,
+            "target_credit_method": "Full Value",
+        }]
+        measurement = {"basis": "Gross Profit", "metric": "Gross Profit", "amount": 800, "quantity": 10, "currency": "YER", "uom": "Nos", "count": 1}
+        with patch.object(pm, "_load_target", return_value=target), \
+             patch.object(pm, "_load_version", return_value=version), \
+             patch.object(pm, "version_contract", return_value=contract), \
+             patch.object(pm, "_gross_profit_facts", return_value=(facts, [], "Covered")), \
+             patch.object(pm.pe, "measure_fact_basis", return_value=measurement):
+            result = pm._measure_performance_target("PT-1", as_of_cutoff="2026-12-31 23:59:59")
+
+        self.assertEqual(result["measurement_status"], "Complete")
+        self.assertIn("measurement_rows", result)
+        self.assertEqual(len(result["measurement_rows"]), 1)
+        self.assertEqual(result["measurement_rows"][0]["source_row"], "SINV-1-ROW-1")
+        self.assertEqual(result["measurement_rows"][0]["allocation_percentage"], 100.0)
+        self.assertNotIn("measurement_rows", result.get("diagnostic_payload", {}))
 
     def test_uses_company_currency_for_cost_resolver(self):
         target = self._target(currency="YER")
