@@ -26,6 +26,7 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
             "sales_commission_management.sales_commission_management.credit_ledger.create_sales_credit_events",
+            "sales_commission_management.sales_performance.performance_refresh.enqueue_invoice_refresh",
         ],
         "before_cancel": [
             # Runs before docstatus becomes cancelled: reversal Commission
@@ -38,6 +39,7 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reconcile_return_cancellation",
             "sales_commission_management.sales_commission_management.target_progress.reverse_invoice_target_progress_events",
             "sales_commission_management.sales_commission_management.credit_ledger.reverse_sales_credit_events",
+            "sales_commission_management.sales_performance.performance_refresh.enqueue_invoice_refresh",
         ],
         "before_update_after_submit": "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.neutralize_native_commission_on_update",
     },

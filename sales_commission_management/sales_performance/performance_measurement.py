@@ -410,89 +410,91 @@ def _credit_events_for_target(target):
 
 
 def _invoice_rows_for_scope(target, as_of_cutoff=None):
-    """Source invoice rows in period/scope (facts only, no commission ledgers)."""
-    conditions = ["si.docstatus = 1", "si.posting_date between %s and %s"]
-    params = [target.period_from, target.period_to]
-    if as_of_cutoff:
-        # Historical cutoff is a full posting datetime boundary, not date-only.
-        # Compare using posting_date + posting_time (missing time treated as 00:00:00).
-        # NOTE: this enforces economic posting timestamp; it does not prove the
-        # document was known/submitted by cutoff when backdated entries exist.
-        raw_cutoff = as_of_cutoff
-        cutoff_dt = get_datetime(raw_cutoff)
-        # Preserve legacy inclusive behavior for date-only cutoffs.
-        is_date_only = False
-        if isinstance(raw_cutoff, str):
-            is_date_only = len(raw_cutoff.strip()) <= 10
-        else:
-            try:
-                import datetime as _dt
+	"""Source invoice rows in period/scope (facts only, no commission ledgers)."""
+	si = frappe.qb.DocType("Sales Invoice")
+	sii = frappe.qb.DocType("Sales Invoice Item")
+	query = (
+		frappe.qb.from_(sii)
+		.inner_join(si)
+		.on(si.name == sii.parent)
+		.select(
+			si.name.as_("source_document"),
+			si.posting_date,
+			si.posting_time,
+			si.company,
+			si.customer,
+			si.customer_group,
+			si.currency,
+			si.conversion_rate,
+			si.update_stock,
+			si.set_warehouse,
+			sii.name.as_("source_row"),
+			sii.item_code,
+			sii.item_group,
+			sii.qty,
+			sii.stock_qty,
+			sii.uom,
+			sii.stock_uom,
+			sii.base_net_amount,
+			sii.net_amount,
+			sii.income_account,
+			sii.cost_center,
+			sii.warehouse,
+			sii.delivered_by_supplier,
+			sii.dn_detail,
+			sii.delivery_note,
+			sii.so_detail,
+			sii.sales_order,
+		)
+		.where(si.docstatus == 1)
+		.where(si.posting_date[target.period_from:target.period_to])
+	)
 
-                is_date_only = isinstance(raw_cutoff, _dt.date) and not isinstance(raw_cutoff, _dt.datetime)
-            except Exception:
-                is_date_only = False
-        if is_date_only:
-            cutoff_date = cutoff_dt.date()
-            cutoff_time = "23:59:59.999999"
-        else:
-            cutoff_date = cutoff_dt.date()
-            cutoff_time = cutoff_dt.time().strftime("%H:%M:%S.%f")
-        conditions.append(
-            "(si.posting_date < %s OR (si.posting_date = %s AND IFNULL(si.posting_time, '00:00:00') <= %s))"
-        )
-        params.extend([cutoff_date, cutoff_date, cutoff_time])
-    if target.company:
-        conditions.append("si.company = %s")
-        params.append(target.company)
-    if target.item_code:
-        conditions.append("sii.item_code = %s")
-        params.append(target.item_code)
-    if target.item_group:
-        conditions.append("sii.item_group = %s")
-        params.append(target.item_group)
-    customer_group = getattr(target, "customer_group", None)
-    if not customer_group and hasattr(target, "get"):
-        customer_group = target.get("customer_group")
-    if customer_group:
-        conditions.append("si.customer_group = %s")
-        params.append(customer_group)
-    # region/channel are not directly on SI; left to no-match/diagnostic if set.
-    sql = f"""
-        select
-            si.name as source_document,
-            si.posting_date,
-            si.posting_time,
-            si.company,
-            si.customer,
-            si.customer_group,
-            si.currency,
-            si.conversion_rate,
-            si.update_stock,
-            si.set_warehouse,
-            sii.name as source_row,
-            sii.item_code,
-            sii.item_group,
-            sii.qty,
-            sii.stock_qty,
-            sii.uom,
-            sii.stock_uom,
-            sii.base_net_amount,
-            sii.net_amount,
-            sii.income_account,
-            sii.cost_center,
-            sii.warehouse,
-            sii.delivered_by_supplier,
-            sii.dn_detail,
-            sii.delivery_note,
-            sii.so_detail,
-            sii.sales_order
-        from `tabSales Invoice Item` sii
-        join `tabSales Invoice` si on si.name = sii.parent
-        where {' and '.join(conditions)}
-        order by si.posting_date, si.name, sii.idx
-    """
-    return frappe.db.sql(sql, params, as_dict=True)
+	if as_of_cutoff:
+		# Historical cutoff is a full posting datetime boundary, not date-only.
+		# Compare using posting_date + posting_time (missing time treated as 00:00:00).
+		# NOTE: this enforces economic posting timestamp; it does not prove the
+		# document was known/submitted by cutoff when backdated entries exist.
+		raw_cutoff = as_of_cutoff
+		cutoff_dt = get_datetime(raw_cutoff)
+		# Preserve legacy inclusive behavior for date-only cutoffs.
+		is_date_only = False
+		if isinstance(raw_cutoff, str):
+			is_date_only = len(raw_cutoff.strip()) <= 10
+		else:
+			try:
+				import datetime as _dt
 
+				is_date_only = isinstance(raw_cutoff, _dt.date) and not isinstance(raw_cutoff, _dt.datetime)
+			except Exception:
+				is_date_only = False
+		if is_date_only:
+			cutoff_date = cutoff_dt.date()
+			cutoff_time = "23:59:59.999999"
+		else:
+			cutoff_date = cutoff_dt.date()
+			cutoff_time = cutoff_dt.time().strftime("%H:%M:%S.%f")
+		posting_time = frappe.qb.functions.IfNull(si.posting_time, "00:00:00")
+		query = query.where(
+			(si.posting_date < cutoff_date)
+			| ((si.posting_date == cutoff_date) & (posting_time <= cutoff_time))
+		)
+
+	if target.company:
+		query = query.where(si.company == target.company)
+	if target.item_code:
+		query = query.where(sii.item_code == target.item_code)
+	if target.item_group:
+		query = query.where(sii.item_group == target.item_group)
+	customer_group = getattr(target, "customer_group", None)
+	if not customer_group and hasattr(target, "get"):
+		customer_group = target.get("customer_group")
+	if customer_group:
+		query = query.where(si.customer_group == customer_group)
+
+	# region/channel are not directly on SI; left to no-match/diagnostic if set.
+	query = query.orderby(si.posting_date).orderby(si.name).orderby(sii.idx)
+	return query.run(as_dict=True)
 
 def _owners_for_invoice(source_document, owner_type, owner):
     """Independent owner attribution proof for a source invoice."""
