@@ -162,10 +162,13 @@ def _credit_events_for_target(target):
     return out, []
 
 
-def _invoice_rows_for_scope(target):
+def _invoice_rows_for_scope(target, as_of_cutoff=None):
     """Source invoice rows in period/scope (facts only, no commission ledgers)."""
     conditions = ["si.docstatus = 1", "si.posting_date between %s and %s"]
     params = [target.period_from, target.period_to]
+    if as_of_cutoff:
+        conditions.append("si.posting_date <= %s")
+        params.append(getattr(as_of_cutoff, "date", lambda: as_of_cutoff)() if hasattr(as_of_cutoff, "date") else as_of_cutoff)
     if target.company:
         conditions.append("si.company = %s")
         params.append(target.company)
@@ -183,11 +186,14 @@ def _invoice_rows_for_scope(target):
         select
             si.name as source_document,
             si.posting_date,
+            si.posting_time,
             si.company,
             si.customer,
             si.customer_group,
             si.currency,
             si.conversion_rate,
+            si.update_stock,
+            si.set_warehouse,
             sii.name as source_row,
             sii.item_code,
             sii.item_group,
@@ -198,7 +204,13 @@ def _invoice_rows_for_scope(target):
             sii.base_net_amount,
             sii.net_amount,
             sii.income_account,
-            sii.cost_center
+            sii.cost_center,
+            sii.warehouse,
+            sii.delivered_by_supplier,
+            sii.dn_detail,
+            sii.delivery_note,
+            sii.so_detail,
+            sii.sales_order
         from `tabSales Invoice Item` sii
         join `tabSales Invoice` si on si.name = sii.parent
         where {' and '.join(conditions)}
@@ -220,7 +232,7 @@ def _owners_for_invoice(source_document, owner_type, owner):
     return None
 
 
-def _gross_profit_facts(target):
+def _gross_profit_facts(target, as_of_cutoff=None):
     diagnostics = []
     # Unsupported owner attribution for fact basis.
     if target.owner_type != "Sales Person":
@@ -241,7 +253,7 @@ def _gross_profit_facts(target):
         return [], diagnostics, "Unknown"
 
     try:
-        rows = _invoice_rows_for_scope(target)
+        rows = _invoice_rows_for_scope(target, as_of_cutoff=as_of_cutoff)
     except Exception as e:
         diagnostics.append(_diag("source_query_error", resolution_status="Error", message=str(e)))
         return [], diagnostics, "Unknown"
@@ -267,11 +279,27 @@ def _gross_profit_facts(target):
             "stock_uom": row.stock_uom,
             "income_account": row.income_account,
             "cost_center": row.cost_center,
+            "warehouse": row.warehouse or row.set_warehouse,
+            "delivered_by_supplier": row.delivered_by_supplier,
+            "dn_detail": row.dn_detail,
+            "delivery_note": row.delivery_note,
+            "so_detail": row.so_detail,
+            "sales_order": row.sales_order,
+            "posting_date": row.posting_date,
         })
-        cost = resolve_posted_cost_result(item_obj, target.company, target.currency, doc=None)
+        doc_ctx = frappe._dict({
+            "doctype": "Sales Invoice",
+            "name": row.source_document,
+            "posting_date": row.posting_date,
+            "posting_time": row.posting_time,
+            "company": row.company,
+            "update_stock": row.update_stock,
+            "set_warehouse": row.set_warehouse,
+        })
+        cost = resolve_posted_cost_result(item_obj, target.company, target.currency, doc=doc_ctx)
         if not isinstance(cost, dict) or cost.get("resolution_status") != "Resolved":
             diagnostics.append(_diag(
-                cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved",
+                (cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved") or "cost_unresolved",
                 source_doctype="Sales Invoice",
                 source_document=row.source_document,
                 source_row=row.source_row,
@@ -369,7 +397,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
         cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
         if rows is None:
             if basis == "Gross Profit":
-                rows, row_diags, cov = _gross_profit_facts(target)
+                rows, row_diags, cov = _gross_profit_facts(target, as_of_cutoff=as_of_cutoff)
                 diagnostics.extend(row_diags)
             else:
                 diagnostics.append(_diag(

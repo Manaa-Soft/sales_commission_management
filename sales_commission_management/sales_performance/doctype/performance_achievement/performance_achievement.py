@@ -201,16 +201,21 @@ class PerformanceAchievement(Document):
         raw = achieved / target * 100.0
         self.attainment_raw_pct = raw
         self.attainment_pct = flt(raw, 2)
-        if achieved <= 0:
-            self.status = "Not Started"
-        elif achieved >= target - TOLERANCE:
+        if achieved >= target - TOLERANCE and achieved > 0:
             self.status = "Achieved"
-        else:
+        elif achieved > 0:
             self.status = "In Progress"
+        else:
+            # No achieved progress. Distinguish a proven empty result from missing/incomplete measurement.
+            ms = self.get("measurement_status")
+            if ms == "Incomplete":
+                self.status = "Incomplete"
+            elif ms in (None, "", "No Evidence"):
+                # Keep legacy default for untouched records; explicit No Evidence stays visible.
+                self.status = "Not Started" if not ms else "No Evidence"
+            else:
+                self.status = "Not Started"
         # measurement_status is set by rebuild/measurement; default only when unset.
-        if not self.get("measurement_status"):
-            # leave unset for legacy-hash compat; normalize will handle non-approved cases
-            pass
 
     def normalize_measurement_status(self):
         # Never mutate an approved achievement's evidence fields.
