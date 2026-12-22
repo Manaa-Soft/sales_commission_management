@@ -6,8 +6,10 @@ Achievements. This module never reads Commission Plan/Entry/Target Progress.
 
 from __future__ import annotations
 
+import json
+
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import flt, now_datetime
 
 
 def _is_sales_invoice(doc) -> bool:
@@ -124,6 +126,19 @@ def refresh_for_delivery_note(delivery_note: str):
 		return
 	for si_name in _sales_invoices_for_delivery_note(delivery_note):
 		refresh_for_invoice("Sales Invoice", si_name)
+
+
+def backfill_performance_progress_events(company: str | None = None):
+	"""Backfill progress events + achievements for approved targets (admin use)."""
+	if not frappe.db.table_exists("Performance Target"):
+		return []
+	filters = {"docstatus": 1}
+	if company:
+		filters["company"] = company
+	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
+	for name in targets:
+		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger="Manual Rebuild")
+	return targets
 
 
 def refresh_open_gross_profit_targets(company: str | None = None):
@@ -335,27 +350,50 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 		except Exception:
 			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
 
-		rebuild = _rebuild_performance_achievement(
-			target_name,
-			as_of_cutoff=cutoff,
-			refresh_draft_name=(draft.get("name") if draft else None),
-		)
-		# Prefer event-sourced aggregate when ledger exists.
+		# Event-sourced aggregate overrides measured totals when ledger has events.
 		try:
 			if frappe.db.table_exists("Performance Target Progress Event"):
 				from sales_commission_management.sales_performance.performance_ledger import aggregate_target_from_events
 				agg = aggregate_target_from_events(target_name)
 				if agg.get("count"):
-					ach_name = rebuild.get("achievement") if isinstance(rebuild, dict) else None
-					if ach_name and frappe.db.exists("Performance Achievement", ach_name):
-						doc = frappe.get_doc("Performance Achievement", ach_name)
-						if doc.approval_status != "Approved":
-							doc.achieved_amount = agg["achieved_amount"]
-							doc.achieved_quantity = agg["achieved_quantity"]
-							doc.measurement_status = agg["measurement_status"]
-							doc.save(ignore_permissions=True)
+					result["achieved_amount"] = agg["achieved_amount"]
+					result["achieved_quantity"] = agg["achieved_quantity"]
+					result["measurement_status"] = agg["measurement_status"]
+					result.setdefault("diagnostic_payload", {})
+					result["diagnostic_payload"]["event_aggregate"] = agg
 		except Exception:
 			frappe.log_error(frappe.get_traceback(), f"Performance event aggregation failed for {target_name}")
+
+		# Upsert achievement directly (single measurement pass).
+		target = frappe.get_doc("Performance Target", target_name)
+		existing = (draft.get("name") if draft else None) or frappe.db.get_value(
+			"Performance Achievement",
+			{"performance_target": target_name, "as_of_cutoff": str(cutoff)},
+			"name",
+		)
+		if existing:
+			doc = frappe.get_doc("Performance Achievement", existing)
+		else:
+			doc = frappe.new_doc("Performance Achievement")
+			doc.performance_target = target_name
+			doc.as_of_cutoff = cutoff
+		doc.target_version = target.plan_version
+		doc.company = target.company
+		doc.owner_type = target.owner_type
+		doc.target_owner = target.target_owner
+		doc.metric = target.metric
+		doc.measurement_basis = target.measurement_basis
+		doc.period_from = target.period_from
+		doc.period_to = target.period_to
+		doc.target_amount = target.target_value
+		doc.achieved_amount = flt(result.get("achieved_amount"))
+		doc.achieved_quantity = flt(result.get("achieved_quantity"))
+		doc.currency = result.get("currency") or target.currency
+		doc.uom = result.get("uom") or target.uom
+		doc.measurement_status = result.get("measurement_status") or "No Evidence"
+		doc.measurement_diagnostic = json.dumps(result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
+		doc.save(ignore_permissions=True)
+		rebuild = {"achievement": doc.name, "result": result}
 		try:
 			if run_name and frappe.db.table_exists("Performance Measurement Run"):
 				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
