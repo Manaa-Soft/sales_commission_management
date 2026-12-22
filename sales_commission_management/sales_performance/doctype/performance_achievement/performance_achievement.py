@@ -237,9 +237,9 @@ class PerformanceAchievement(Document):
     def compute_evidence(self):
         new_hash = compute_measurement_evidence_hash(self)
         if self.is_new() or new_hash != (self.measurement_evidence_hash or ""):
-            if not self.is_new() and self.approval_status == "Approved":
-                # A rebuild with different evidence cannot inherit the old
-                # approval: it was granted for another measurement.
+            if not self.is_new() and (self.approval_status or "Draft") in ("Approved", "Reviewed"):
+                # A rebuild with different evidence cannot inherit an old review/approval:
+                # it was granted for another measurement. Keep review notes as history.
                 self.flags.approval_reset = True
                 self.approval_status = "Draft"
                 self.approved_by = None

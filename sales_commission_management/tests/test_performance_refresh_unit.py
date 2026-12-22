@@ -26,6 +26,38 @@ class TestPerformanceRefresh(unittest.TestCase):
 			pr.enqueue_invoice_refresh(doc)
 		enqueue.assert_not_called()
 
+	def test_refresh_advances_existing_draft_cutoff(self):
+		draft = {"name": "PA-OLD", "as_of_cutoff": "2026-12-10 00:00:00", "approval_status": "Draft"}
+		with patch.object(pr, "_current_draft_snapshot", return_value=draft), \
+			patch.object(pr, "now_datetime", return_value="2026-12-15 08:00:00"), \
+			patch.object(pr.frappe.db, "sql") as sql, \
+			patch.object(pr.frappe.db, "table_exists", return_value=True), \
+			patch("sales_commission_management.sales_performance.performance_measurement._rebuild_performance_achievement") as rebuild:
+			pr._rebuild_target_snapshot("PT-1")
+
+		sql.assert_called_once()
+		args = sql.call_args[0]
+		self.assertIn("for update", args[0].lower())
+		rebuild.assert_called_once_with(
+			"PT-1",
+			as_of_cutoff="2026-12-15 08:00:00",
+			refresh_draft_name="PA-OLD",
+		)
+
+	def test_refresh_uses_fresh_cutoff_when_no_draft_exists(self):
+		with patch.object(pr, "_current_draft_snapshot", return_value=None), \
+			patch.object(pr, "now_datetime", return_value="2026-12-15 08:00:00"), \
+			patch.object(pr.frappe.db, "sql"), \
+			patch.object(pr.frappe.db, "table_exists", return_value=True), \
+			patch("sales_commission_management.sales_performance.performance_measurement._rebuild_performance_achievement") as rebuild:
+			pr._rebuild_target_snapshot("PT-1")
+
+		rebuild.assert_called_once_with(
+			"PT-1",
+			as_of_cutoff="2026-12-15 08:00:00",
+			refresh_draft_name=None,
+		)
+
 	def test_target_matching_is_conservative(self):
 		invoice = {
 			"name": "SINV-1",
@@ -76,3 +108,33 @@ class TestPerformanceRefresh(unittest.TestCase):
 			get_all.side_effect = side_effect
 			names = pr._affected_targets(invoice)
 		self.assertEqual(names, ["PT-OK"])
+
+	def test_delivery_note_refresh_maps_linked_sales_invoices(self):
+		doc = SimpleNamespace(doctype="Delivery Note", docstatus=1, name="DN-1")
+		with patch.object(pr.frappe.db, "table_exists", return_value=True), patch.object(
+			pr.frappe, "enqueue"
+		) as enqueue:
+			pr.enqueue_delivery_note_refresh(doc)
+		enqueue.assert_called_once()
+		_, kwargs = enqueue.call_args
+		self.assertEqual(kwargs.get("delivery_note"), "DN-1")
+
+		with patch.object(pr.frappe, "get_all") as get_all, patch.object(
+			pr.frappe.db, "exists", return_value=True
+		), patch.object(pr.frappe.db, "table_exists", return_value=True), patch.object(
+			pr, "refresh_for_invoice"
+		) as refresh:
+			def side_effect(doctype, *args, **kwargs):
+				if doctype == "Sales Invoice Item":
+					if kwargs.get("filters", {}).get("delivery_note") == "DN-1":
+						return ["SINV-1"]
+					if "dn_detail" in kwargs.get("filters", {}):
+						return ["SINV-1", "SINV-2"]
+				if doctype == "Delivery Note Item":
+					return ["DNI-1"]
+				return []
+
+			get_all.side_effect = side_effect
+			pr.refresh_for_delivery_note("DN-1")
+
+		self.assertEqual([c.args for c in refresh.call_args_list], [("Sales Invoice", "SINV-1"), ("Sales Invoice", "SINV-2")])

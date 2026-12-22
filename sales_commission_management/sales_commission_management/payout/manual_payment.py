@@ -593,7 +593,8 @@ def _assert_manual_payout_permission(settlement=None, **kwargs):
         kwargs, "source_name", "evidence_reference", "evidence", "reference", "voucher", "voucher_no"
     )
     if source_doctype in ("Payment Entry", "Journal Entry") and source_name and frappe.db.exists(source_doctype, source_name):
-        if not frappe.has_permission(source_doctype, ptype="read", doc=source_name, user=frappe.session.user):
+        # The public endpoint may link the voucher to the settlement (write).
+        if not frappe.has_permission(source_doctype, ptype="write", doc=source_name, user=frappe.session.user):
             frappe.throw(_("You do not have permission to use this payment evidence."), frappe.PermissionError)
 
 

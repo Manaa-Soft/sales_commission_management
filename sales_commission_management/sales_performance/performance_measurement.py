@@ -829,22 +829,58 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
     )
 
 
-def _rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
+def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_draft_name=None, **kwargs):
     """Rebuild (upsert) Performance Achievement for one target."""
     result = _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
     target = frappe.get_doc("Performance Target", target_name)
     cutoff = result["as_of_cutoff"]
 
-    existing = frappe.db.get_value(
-        "Performance Achievement",
-        {"performance_target": target_name, "as_of_cutoff": cutoff},
-        "name",
-    )
+    existing = None
+    if refresh_draft_name:
+        existing_row = frappe.db.get_value(
+            "Performance Achievement",
+            refresh_draft_name,
+            ["name", "approval_status", "performance_target"],
+            as_dict=True,
+        )
+        # Only refresh the intended non-approved snapshot for this target.
+        if (
+            existing_row
+            and existing_row.get("performance_target") == target_name
+            and existing_row.get("approval_status") != "Approved"
+        ):
+            existing = existing_row["name"]
+        if not existing:
+            # Stale name: keep a deterministic current non-approved draft.
+            rows = frappe.get_all(
+                "Performance Achievement",
+                filters={"performance_target": target_name, "approval_status": ["!=", "Approved"]},
+                fields=["name"],
+                order_by="modified desc",
+                limit_page_length=1,
+            )
+            existing = rows[0]["name"] if rows else None
+
+    if not existing and not refresh_draft_name:
+        existing = frappe.db.get_value(
+            "Performance Achievement",
+            {"performance_target": target_name, "as_of_cutoff": cutoff},
+            "name",
+        )
+
     if existing:
         doc = frappe.get_doc("Performance Achievement", existing)
+        # Never mutate an approved snapshot through refresh/rebuild.
+        if doc.approval_status == "Approved" and refresh_draft_name:
+            frappe.throw(
+                frappe._("Cannot refresh an approved Performance Achievement: {0}").format(doc.name)
+            )
     else:
         doc = frappe.new_doc("Performance Achievement")
         doc.performance_target = target_name
+
+    # Always persist the measurement cutoff (refresh advances draft cutoff).
+    if doc.approval_status != "Approved":
         doc.as_of_cutoff = cutoff
 
     # Persist a redacted diagnostic snapshot; the DocType is readable by roles that

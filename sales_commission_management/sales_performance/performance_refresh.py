@@ -60,6 +60,75 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 		_rebuild_target_snapshot(target_name)
 
 
+def enqueue_delivery_note_refresh(doc, method=None):
+	"""Enqueue Performance refresh for Sales Invoices linked to a Delivery Note.
+
+	Gross Profit cost evidence can depend on Delivery Note / SLE facts; when a DN
+	submits or cancels, linked Sales Invoices must be remeasured.
+	"""
+	if getattr(doc, "doctype", None) != "Delivery Note":
+		return
+	if int(getattr(doc, "docstatus", 0) or 0) not in (1, 2):
+		return
+	if not frappe.db.table_exists("Performance Target"):
+		return
+	frappe.enqueue(
+		"sales_commission_management.sales_performance.performance_refresh.refresh_for_delivery_note",
+		queue="long",
+		enqueue_after_commit=True,
+		delivery_note=doc.name,
+	)
+
+
+def _sales_invoices_for_delivery_note(delivery_note: str) -> list[str]:
+	"""Conservatively map a Delivery Note to submitted Sales Invoices."""
+	if not delivery_note:
+		return []
+	rows = frappe.get_all(
+		"Sales Invoice Item",
+		filters={"delivery_note": delivery_note, "docstatus": 1},
+		pluck="parent",
+	)
+	dn_items = frappe.get_all("Delivery Note Item", filters={"parent": delivery_note}, pluck="name")
+	if dn_items:
+		rows.extend(
+			frappe.get_all(
+				"Sales Invoice Item",
+				filters={"dn_detail": ["in", dn_items], "docstatus": 1},
+				pluck="parent",
+			)
+		)
+	return list(dict.fromkeys([r for r in rows if r]))
+
+
+def refresh_for_delivery_note(delivery_note: str):
+	"""Refresh Performance Achievements affected by a Delivery Note cost-source change."""
+	if not delivery_note or not frappe.db.exists("Delivery Note", delivery_note):
+		return
+	if not frappe.db.table_exists("Performance Target"):
+		return
+	for si_name in _sales_invoices_for_delivery_note(delivery_note):
+		refresh_for_invoice("Sales Invoice", si_name)
+
+
+def refresh_open_gross_profit_targets(company: str | None = None):
+	"""Reconciliation for downstream cost-source changes.
+
+	Gross Profit can change after SI submit when DN/PR/PI/SLE-backed cost evidence
+	changes. Delivery Notes are mapped directly; other cost-source events may use
+	this reconciliation to rebuild current draft Gross Profit achievements.
+	"""
+	if not frappe.db.table_exists("Performance Target"):
+		return []
+	filters = {"docstatus": 1, "measurement_basis": "Gross Profit"}
+	if company:
+		filters["company"] = company
+	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
+	for name in targets:
+		_rebuild_target_snapshot(name)
+	return targets
+
+
 def _affected_targets(invoice: dict) -> list[str]:
 	"""Conservatively select approved Performance Targets affected by an invoice."""
 	posting_date = invoice.get("posting_date")
@@ -150,44 +219,46 @@ def _target_matches_invoice(
 	return True
 
 
-def _draft_cutoff_for_target(target_name: str):
-	"""Return cutoff for a current draft snapshot.
+def _current_draft_snapshot(target_name: str):
+	"""Return latest non-approved Performance Achievement for target.
 
-	Reuses the latest non-approved snapshot cutoff to avoid snapshot explosion.
-	Never targets an Approved snapshot. Returns None only when the target cannot
-	be rebuilt safely.
+	Never targets an Approved snapshot.
 	"""
 	if not frappe.db.table_exists("Performance Achievement"):
-		return now_datetime()
+		return None
 
-	draft = frappe.get_all(
+	rows = frappe.get_all(
 		"Performance Achievement",
 		filters={
 			"performance_target": target_name,
 			"approval_status": ["!=", "Approved"],
 		},
-		fields=["name", "as_of_cutoff"],
+		fields=["name", "as_of_cutoff", "approval_status"],
 		order_by="modified desc",
 		limit_page_length=1,
 	)
-	if draft and draft[0].get("as_of_cutoff"):
-		return draft[0]["as_of_cutoff"]
-
-	# No draft exists. Use a fresh cutoff so we never overwrite an approved snapshot.
-	return now_datetime()
+	return rows[0] if rows else None
 
 
 def _rebuild_target_snapshot(target_name: str):
-	"""Upsert a current draft Performance Achievement without touching approved ones."""
+	"""Refresh the current draft Performance Achievement without touching approved ones."""
 	from sales_commission_management.sales_performance.performance_measurement import (
 		_rebuild_performance_achievement,
 	)
 
-	cutoff = _draft_cutoff_for_target(target_name)
-	if cutoff is None:
-		return
-
 	try:
-		_rebuild_performance_achievement(target_name, as_of_cutoff=cutoff)
+		# Serialize per target to avoid duplicate/stale draft snapshots.
+		if frappe.db.table_exists("Performance Target"):
+			frappe.db.sql(
+				"select name from `tabPerformance Target` where name=%s for update",
+				(target_name,),
+			)
+		draft = _current_draft_snapshot(target_name)
+		cutoff = now_datetime()
+		_rebuild_performance_achievement(
+			target_name,
+			as_of_cutoff=cutoff,
+			refresh_draft_name=(draft.get("name") if draft else None),
+		)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), f"Performance refresh failed for {target_name}")
