@@ -283,8 +283,15 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             company_currency = frappe.get_cached_value("Company", target.company, "default_currency")
         except Exception:
             company_currency = frappe.db.get_value("Company", target.company, "default_currency")
-    fact_currency = company_currency or target.currency
-    target_currency_differs = bool(target.currency and company_currency and target.currency != company_currency)
+    if not company_currency:
+        diagnostics.append(_diag(
+            "missing_company_currency",
+            resolution_status="Unresolved",
+            message="Company currency is required for Gross Profit measurement; cannot resolve fact currency safely.",
+        ))
+        return [], diagnostics, "Covered"
+    fact_currency = company_currency
+    target_currency_differs = bool(target.currency and target.currency != company_currency)
 
     try:
         rows = _invoice_rows_for_scope(target, as_of_cutoff=as_of_cutoff)
@@ -307,15 +314,22 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             # row exists but not attributed to this owner - not a fact for this target
             continue
 
-        # Apply Sales Team allocation percentage (default 100 when field is absent).
-        pct = None
+        # Resolve Sales Team allocation evidence (default 100 when field is absent).
+        team_pct = None
         for owner_row in owners:
             val = owner_row.get("allocated_percentage")
             if val is None:
                 continue
-            pct = (pct or 0.0) + flt(val)
-        if pct is None:
-            pct = 100.0
+            team_pct = (team_pct or 0.0) + flt(val)
+        if team_pct is None:
+            team_pct = 100.0
+
+        credit_method = (target.get("target_credit_method") or "Full Value").strip()
+        if credit_method == "Allocated Share":
+            applied_pct = flt(team_pct)
+        else:
+            # Full Value (default): credit the full in-scope fact to the attributed owner.
+            applied_pct = 100.0
 
         # Resolve gross profit
         item_obj = frappe._dict({
@@ -349,7 +363,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             "set_warehouse": row.set_warehouse,
         })
         # Cost resolver expects/returns company currency amounts.
-        cost = resolve_posted_cost_result(item_obj, target.company, company_currency or target.currency, doc=doc_ctx)
+        cost = resolve_posted_cost_result(item_obj, target.company, company_currency, doc=doc_ctx)
         if not isinstance(cost, dict) or cost.get("resolution_status") != "Resolved":
             diagnostics.append(_diag(
                 (cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved") or "cost_unresolved",
@@ -361,8 +375,8 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             ))
             continue
 
-        gp = (flt(row.base_net_amount) - flt(cost.get("amount_company"))) * flt(pct) / 100.0
-        qty = flt(row.qty) * flt(pct) / 100.0
+        gp = (flt(row.base_net_amount) - flt(cost.get("amount_company"))) * flt(applied_pct) / 100.0
+        qty = flt(row.qty) * flt(applied_pct) / 100.0
         amount_currency = fact_currency
         amount_value = gp
         if target_currency_differs:
@@ -403,7 +417,9 @@ def _gross_profit_facts(target, as_of_cutoff=None):
             "source_doctype": "Sales Invoice",
             "source_document": row.source_document,
             "source_row": row.source_row,
-            "allocation_percentage": flt(pct),
+            "allocation_percentage": flt(applied_pct),
+            "team_allocation_percentage": flt(team_pct),
+            "target_credit_method": credit_method,
         })
 
     return facts, diagnostics, covered

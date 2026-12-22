@@ -29,6 +29,7 @@ _TARGET_SCOPE_FIELDS = ("region", "item_group", "item_code", "customer_group", "
 _SEMANTIC_FIELDS = (
     "performance_plan",
     "plan_version",
+    "company",
     "owner_type",
     "target_owner",
     "metric",
@@ -43,9 +44,13 @@ _SEMANTIC_FIELDS = (
     "item_code",
     "customer_group",
     "channel",
+    "target_credit_method",
+    "is_rollup",
     "effective_from",
     "effective_to",
     "supersedes",
+    "legacy_source_type",
+    "legacy_source_id",
 )
 
 

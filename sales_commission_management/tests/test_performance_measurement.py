@@ -76,6 +76,7 @@ class TestGrossProfitFacts(unittest.TestCase):
             currency="YER",
             region=None,
             channel=None,
+            target_credit_method="Full Value",
         )
         data.update(overrides)
         return _Target(**data)
@@ -111,8 +112,8 @@ class TestGrossProfitFacts(unittest.TestCase):
             "sales_order": None,
         })
 
-    def test_allocation_percentage_scales_gross_profit(self):
-        target = self._target()
+    def test_allocation_percentage_scales_gross_profit_when_allocated_share(self):
+        target = self._target(target_credit_method="Allocated Share")
         rows = [self._row()]
 
         with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
@@ -125,7 +126,66 @@ class TestGrossProfitFacts(unittest.TestCase):
         self.assertEqual(len(facts), 1)
         self.assertAlmostEqual(facts[0]["amount"], (1000 - 200) * 0.25)
         self.assertAlmostEqual(facts[0]["quantity"], 10 * 0.25)
+        self.assertEqual(facts[0]["allocation_percentage"], 25.0)
+        self.assertEqual(facts[0]["team_allocation_percentage"], 25.0)
+        self.assertEqual(facts[0]["target_credit_method"], "Allocated Share")
         self.assertTrue(any(d["reason_code"] == "coverage_limited_sales_invoice_only" for d in diagnostics))
+
+    def test_full_value_uses_full_amount_and_quantity_despite_team_allocation(self):
+        target = self._target(target_credit_method="Full Value")
+        rows = [self._row()]
+
+        with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
+             patch.object(pm, "_owners_for_invoice", return_value=[{"allocated_percentage": 25}]), \
+             patch.object(pm.frappe, "get_cached_value", return_value="YER"), \
+             patch.object(pm, "resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 200}):
+            facts, diagnostics, coverage = pm._gross_profit_facts(target, as_of_cutoff="2026-12-31 23:59:59")
+
+        self.assertEqual(coverage, "Covered")
+        self.assertEqual(len(facts), 1)
+        self.assertAlmostEqual(facts[0]["amount"], (1000 - 200) * 1.0)
+        self.assertAlmostEqual(facts[0]["quantity"], 10 * 1.0)
+        self.assertEqual(facts[0]["allocation_percentage"], 100.0)
+        self.assertEqual(facts[0]["team_allocation_percentage"], 25.0)
+        self.assertEqual(facts[0]["target_credit_method"], "Full Value")
+
+    def test_default_credit_method_treats_as_full_value(self):
+        target = self._target()
+        del target.__dict__["target_credit_method"]
+        rows = [self._row()]
+
+        with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
+             patch.object(pm, "_owners_for_invoice", return_value=[{"allocated_percentage": 25}]), \
+             patch.object(pm.frappe, "get_cached_value", return_value="YER"), \
+             patch.object(pm, "resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 200}):
+            facts, diagnostics, coverage = pm._gross_profit_facts(target, as_of_cutoff="2026-12-31 23:59:59")
+
+        self.assertEqual(coverage, "Covered")
+        self.assertAlmostEqual(facts[0]["amount"], (1000 - 200) * 1.0)
+        self.assertAlmostEqual(facts[0]["quantity"], 10 * 1.0)
+        self.assertEqual(facts[0]["target_credit_method"], "Full Value")
+
+    def test_credit_method_matrix_gross_profit_and_quantity(self):
+        rows = [self._row()]
+        cases = [
+            ("Full Value", 25, (1000 - 200) * 1.0, 10 * 1.0),
+            ("Allocated Share", 25, (1000 - 200) * 0.25, 10 * 0.25),
+            ("Allocated Share", 100, (1000 - 200) * 1.0, 10 * 1.0),
+            ("Full Value", 100, (1000 - 200) * 1.0, 10 * 1.0),
+        ]
+        for credit_method, team_pct, expected_amount, expected_qty in cases:
+            with self.subTest(credit_method=credit_method, team_pct=team_pct):
+                target = self._target(target_credit_method=credit_method)
+                with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
+                     patch.object(pm, "_owners_for_invoice", return_value=[{"allocated_percentage": team_pct}]), \
+                     patch.object(pm.frappe, "get_cached_value", return_value="YER"), \
+                     patch.object(pm, "resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 200}):
+                    facts, diagnostics, coverage = pm._gross_profit_facts(target, as_of_cutoff="2026-12-31 23:59:59")
+
+                self.assertEqual(coverage, "Covered")
+                self.assertEqual(len(facts), 1)
+                self.assertAlmostEqual(facts[0]["amount"], expected_amount)
+                self.assertAlmostEqual(facts[0]["quantity"], expected_qty)
 
     def test_currency_mismatch_fails_closed_when_rate_unavailable(self):
         target = self._target(currency="USD")
@@ -139,6 +199,21 @@ class TestGrossProfitFacts(unittest.TestCase):
         self.assertEqual(facts, [])
         self.assertEqual(coverage, "Covered")
         self.assertTrue(any(d["reason_code"] == "currency_conversion_not_supported" for d in diagnostics))
+
+    def test_missing_company_currency_fails_closed(self):
+        target = self._target(currency="YER")
+        rows = [self._row()]
+        with patch.object(pm, "_invoice_rows_for_scope", return_value=rows), \
+             patch.object(pm, "_owners_for_invoice", return_value=[{"allocated_percentage": 100}]), \
+             patch.object(pm.frappe, "get_cached_value", return_value=None), \
+             patch.object(pm.frappe.db, "get_value", return_value=None), \
+             patch.object(pm, "resolve_posted_cost_result", return_value={"resolution_status": "Resolved", "amount_company": 200}) as resolve:
+            facts, diagnostics, coverage = pm._gross_profit_facts(target, as_of_cutoff="2026-12-31 23:59:59")
+
+        self.assertEqual(facts, [])
+        self.assertEqual(coverage, "Covered")
+        self.assertTrue(any(d["reason_code"] == "missing_company_currency" and d["resolution_status"] == "Unresolved" for d in diagnostics))
+        resolve.assert_not_called()
 
     def test_unresolved_cost_marks_incomplete_diagnostic(self):
         target = self._target()
