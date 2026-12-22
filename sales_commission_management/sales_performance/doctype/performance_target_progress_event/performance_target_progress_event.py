@@ -1,0 +1,123 @@
+# Copyright (c) 2026, LogiSoft and contributors
+# For license information, please see license.txt
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import flt
+
+
+class PerformanceTargetProgressEvent(Document):
+	def validate(self):
+		if not self.is_new():
+			frappe.throw(_("Performance Target Progress Event records are immutable."))
+		self._validate_identity()
+		self._validate_references()
+		self._validate_amount_semantics()
+
+	def before_save(self):
+		if not self.is_new():
+			frappe.throw(_("Performance Target Progress Event records are immutable."))
+
+	def on_trash(self):
+		frappe.throw(_("Performance Target Progress Event records cannot be deleted."))
+
+	def _validate_identity(self):
+		if not (self.event_key or "").strip():
+			frappe.throw(_("Event Key is required."))
+		if not (self.logical_key or "").strip():
+			frappe.throw(_("Logical Key is required."))
+		if not (self.company or "").strip():
+			frappe.throw(_("Company is required."))
+		if not (self.performance_target or "").strip():
+			frappe.throw(_("Performance Target is required."))
+		if not (self.plan_version or "").strip():
+			frappe.throw(_("Plan Version is required."))
+		if not (self.config_hash or "").strip():
+			frappe.throw(_("Target Configuration Hash is required."))
+		if not (self.source_doctype or "").strip() or not (self.source_document or "").strip():
+			frappe.throw(_("Source reference is required."))
+		if not (self.metric or "").strip():
+			frappe.throw(_("Metric is required."))
+		if not (self.measurement_basis or "").strip():
+			frappe.throw(_("Measurement Basis is required."))
+		if self.event_type not in {"Credit", "Reversal", "Adjustment"}:
+			frappe.throw(_("Event Type must be Credit, Reversal, or Adjustment."))
+
+	def _validate_references(self):
+		if self.reverses_event:
+			if self.event_type != "Reversal":
+				frappe.throw(_("Only Reversal events may reference reverses_event."))
+			if self.reverses_event == self.name or self.reverses_event == self.event_key:
+				frappe.throw(_("An event cannot reverse itself."))
+			original = frappe.db.get_value(
+				"Performance Target Progress Event",
+				self.reverses_event,
+				["name", "event_type", "performance_target", "logical_key"],
+				as_dict=True,
+			)
+			if not original:
+				frappe.throw(_("Reversed event {0} does not exist.").format(self.reverses_event))
+			if original.event_type == "Reversal":
+				frappe.throw(_("A Reversal event cannot be reversed by another reversal."))
+			if original.performance_target != self.performance_target:
+				frappe.throw(_("Reversal must reference an event for the same Performance Target."))
+			if original.logical_key != self.logical_key:
+				frappe.throw(_("Reversal must reference an event with the same logical key."))
+			duplicate = frappe.db.exists(
+				"Performance Target Progress Event",
+				{
+					"reverses_event": self.reverses_event,
+					"event_type": "Reversal",
+					"name": ["!=", self.name or self.event_key or ""],
+				},
+			)
+			if duplicate:
+				frappe.throw(_("Event {0} has already been reversed by {1}.").format(self.reverses_event, duplicate))
+		elif self.event_type == "Reversal":
+			frappe.throw(_("Reversal events must reference reverses_event."))
+
+		if self.supersedes_event:
+			if self.supersedes_event == self.name or self.supersedes_event == self.event_key:
+				frappe.throw(_("An event cannot supersede itself."))
+			prior = frappe.db.get_value(
+				"Performance Target Progress Event",
+				self.supersedes_event,
+				["name", "performance_target", "logical_key"],
+				as_dict=True,
+			)
+			if not prior:
+				frappe.throw(_("Superseded event {0} does not exist.").format(self.supersedes_event))
+			if prior.performance_target != self.performance_target:
+				frappe.throw(_("Superseded event must belong to the same Performance Target."))
+			if prior.logical_key != self.logical_key:
+				frappe.throw(_("Superseded event must have the same logical key."))
+
+		if self.event_type == "Adjustment" and not (self.reason_code or "").strip():
+			frappe.throw(_("Adjustment events require a reason code."))
+
+	def _validate_amount_semantics(self):
+		status = self.calculation_status or "Incomplete"
+		if status == "Complete":
+			if self.metric == "Quantity":
+				if self.credited_quantity is None and self.metric_amount is None:
+					frappe.throw(_("Complete quantity events require a credited quantity or metric amount."))
+			else:
+				if self.credited_amount is None and self.metric_amount is None:
+					frappe.throw(_("Complete monetary events require a credited amount or metric amount."))
+
+		if self.event_type == "Reversal":
+			# Reversals must carry a negative signed contribution.
+			if self.metric == "Quantity":
+				value = self.credited_quantity if self.credited_quantity is not None else self.metric_amount
+			else:
+				value = self.credited_amount if self.credited_amount is not None else self.metric_amount
+			if value is not None and flt(value) > 0:
+				frappe.throw(_("Reversal events must not carry a positive credited value."))
+		elif self.event_type == "Credit":
+			if self.metric == "Quantity":
+				value = self.credited_quantity if self.credited_quantity is not None else self.metric_amount
+			else:
+				value = self.credited_amount if self.credited_amount is not None else self.metric_amount
+			if value is not None and flt(value) < 0:
+				frappe.throw(_("Credit events must not carry a negative credited value."))

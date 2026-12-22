@@ -1,0 +1,553 @@
+{
+ "doctype": "DocType",
+ "name": "Performance Target Progress Event",
+ "module": "Sales Performance",
+ "title_field": "event_key",
+ "engine": "InnoDB",
+ "autoname": "field:event_key",
+ "allow_rename": 0,
+ "track_changes": 0,
+ "editable_grid": 0,
+ "field_order": [
+  "event_key",
+  "logical_key",
+  "event_type",
+  "calculation_status",
+  "posting_date",
+  "section_scope",
+  "company",
+  "performance_target",
+  "plan_version",
+  "config_hash",
+  "owner_type",
+  "target_owner",
+  "metric",
+  "measurement_basis",
+  "period_from",
+  "period_to",
+  "as_of_source_date",
+  "section_source",
+  "source_doctype",
+  "source_document",
+  "source_row",
+  "source_modified",
+  "source_revision",
+  "attribution_reference",
+  "measurement_run",
+  "section_measurement",
+  "metric_amount",
+  "metric_unit",
+  "credited_amount",
+  "credited_quantity",
+  "normalized_qty",
+  "measurement_uom",
+  "conversion_factor",
+  "currency",
+  "company_currency",
+  "source_currency",
+  "exchange_rate",
+  "section_evidence",
+  "item_code",
+  "item_group",
+  "customer",
+  "customer_group",
+  "region",
+  "channel",
+  "qty",
+  "stock_qty",
+  "uom",
+  "stock_uom",
+  "base_net_amount",
+  "resolved_cost_company",
+  "allocation_pct",
+  "source_snapshot_hash",
+  "cost_evidence_hash",
+  "reason_code",
+  "evidence_json",
+  "source_ref_hidden",
+  "section_audit",
+  "supersedes_event",
+  "reverses_event"
+ ],
+ "fields": [
+  {
+   "fieldname": "event_key",
+   "label": "Event Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "bold": 1,
+   "in_global_search": 1,
+   "description": "Immutable event revision key (hash of logical contribution + event type + evidence revision)."
+  },
+  {
+   "fieldname": "logical_key",
+   "label": "Logical Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1,
+   "in_list_view": 1,
+   "description": "Identifies the logical contribution (target, version, owner, source, attribution component) independently of revisions."
+  },
+  {
+   "fieldname": "event_type",
+   "label": "Event Type",
+   "fieldtype": "Select",
+   "options": "Credit\nReversal\nAdjustment",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "calculation_status",
+   "label": "Calculation Status",
+   "fieldtype": "Select",
+   "options": "Complete\nIncomplete\nError",
+   "default": "Incomplete",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "label": "Posting Date",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_scope",
+   "label": "Target Scope",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "performance_target",
+   "label": "Performance Target",
+   "fieldtype": "Link",
+   "options": "Performance Target",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "plan_version",
+   "label": "Plan Version",
+   "fieldtype": "Link",
+   "options": "Performance Plan Version",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "config_hash",
+   "label": "Target Configuration Hash",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Frozen target configuration hash at measurement time."
+  },
+  {
+   "fieldname": "owner_type",
+   "label": "Owner Type",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_owner",
+   "label": "Target Owner",
+   "fieldtype": "Dynamic Link",
+   "options": "owner_type",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "metric",
+   "label": "Metric",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "measurement_basis",
+   "label": "Measurement Basis",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_from",
+   "label": "Period From",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_to",
+   "label": "Period To",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "as_of_source_date",
+   "label": "As-of Source Date",
+   "fieldtype": "Date",
+   "read_only": 1,
+   "description": "Posting/effective date of the source fact used for this event."
+  },
+  {
+   "fieldname": "section_source",
+   "label": "Source Reference",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "source_doctype",
+   "label": "Source DocType",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_document",
+   "label": "Source Document",
+   "fieldtype": "Dynamic Link",
+   "options": "source_doctype",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_row",
+   "label": "Source Row",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "search_index": 1,
+   "description": "Source child row name when attribution is row-level."
+  },
+  {
+   "fieldname": "source_modified",
+   "label": "Source Modified",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "description": "Source document modified timestamp captured for evidence revision."
+  },
+  {
+   "fieldname": "source_revision",
+   "label": "Source Revision",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "Optional source revision/hash token used to detect evidence changes."
+  },
+  {
+   "fieldname": "attribution_reference",
+   "label": "Attribution Reference",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "Identifies the specific attribution/allocation component that produced this contribution."
+  },
+  {
+   "fieldname": "measurement_run",
+   "label": "Measurement Run",
+   "fieldtype": "Link",
+   "options": "Performance Measurement Run",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "section_measurement",
+   "label": "Measurement",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "metric_amount",
+   "label": "Metric Amount",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "description": "Signed metric contribution in metric unit. Reversals are negative."
+  },
+  {
+   "fieldname": "metric_unit",
+   "label": "Metric Unit",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "Unit/currency label for metric_amount (for audit; currency fields remain authoritative for money)."
+  },
+  {
+   "fieldname": "credited_amount",
+   "label": "Credited Amount",
+   "fieldtype": "Currency",
+   "options": "currency",
+   "read_only": 1,
+   "description": "Signed monetary contribution in target/company currency as configured."
+  },
+  {
+   "fieldname": "credited_quantity",
+   "label": "Credited Quantity",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "description": "Signed quantity contribution in measurement UOM."
+  },
+  {
+   "fieldname": "normalized_qty",
+   "label": "Normalized Quantity",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "measurement_uom",
+   "label": "Measurement UOM",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "conversion_factor",
+   "label": "Conversion Factor",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "precision": "9"
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "read_only": 1,
+   "description": "Currency of credited_amount."
+  },
+  {
+   "fieldname": "company_currency",
+   "label": "Company Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_currency",
+   "label": "Source Currency",
+   "fieldtype": "Link",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "exchange_rate",
+   "label": "Exchange Rate",
+   "fieldtype": "Float",
+   "read_only": 1,
+   "precision": "9"
+  },
+  {
+   "fieldname": "section_evidence",
+   "label": "Evidence",
+   "fieldtype": "Section Break",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "item_code",
+   "label": "Item Code",
+   "fieldtype": "Link",
+   "options": "Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_group",
+   "label": "Item Group",
+   "fieldtype": "Link",
+   "options": "Item Group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "label": "Customer",
+   "fieldtype": "Link",
+   "options": "Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_group",
+   "label": "Customer Group",
+   "fieldtype": "Link",
+   "options": "Customer Group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "region",
+   "label": "Region",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "channel",
+   "label": "Channel",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "qty",
+   "label": "Source Quantity",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_qty",
+   "label": "Stock Quantity",
+   "fieldtype": "Float",
+   "read_only": 1
+  },
+  {
+   "fieldname": "uom",
+   "label": "Source UOM",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_uom",
+   "label": "Stock UOM",
+   "fieldtype": "Link",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "base_net_amount",
+   "label": "Base Net Amount",
+   "fieldtype": "Currency",
+   "options": "company_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "resolved_cost_company",
+   "label": "Resolved Cost (Company)",
+   "fieldtype": "Currency",
+   "options": "company_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "allocation_pct",
+   "label": "Allocation %",
+   "fieldtype": "Percent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_snapshot_hash",
+   "label": "Source Snapshot Hash",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "cost_evidence_hash",
+   "label": "Cost Evidence Hash",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "reason_code",
+   "label": "Reason Code",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "evidence_json",
+   "label": "Evidence JSON",
+   "fieldtype": "Code",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_ref_hidden",
+   "label": "Source Ref Hidden",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_audit",
+   "label": "Audit",
+   "fieldtype": "Section Break",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "supersedes_event",
+   "label": "Supersedes Event",
+   "fieldtype": "Link",
+   "options": "Performance Target Progress Event",
+   "read_only": 1,
+   "description": "Prior event revision replaced by this record when evidence changed."
+  },
+  {
+   "fieldname": "reverses_event",
+   "label": "Reverses Event",
+   "fieldtype": "Link",
+   "options": "Performance Target Progress Event",
+   "read_only": 1,
+   "description": "Original event being reversed by this reversal event."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Sales Performance Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Sales Performance User",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 0,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  }
+ ],
+ "links": [],
+ "sort_field": "posting_date",
+ "sort_order": "DESC",
+ "index_web_pages_for_search": 0,
+ "search_fields": "event_key,logical_key,event_type,posting_date,company,performance_target,calculation_status"
+}

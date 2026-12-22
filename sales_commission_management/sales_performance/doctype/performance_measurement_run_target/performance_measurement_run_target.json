@@ -1,0 +1,67 @@
+{
+ "doctype": "DocType",
+ "name": "Performance Measurement Run Target",
+ "module": "Sales Performance",
+ "istable": 1,
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "performance_target",
+  "outcome",
+  "events_created",
+  "events_reversed",
+  "unresolved_count",
+  "error_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "performance_target",
+   "label": "Performance Target",
+   "fieldtype": "Link",
+   "options": "Performance Target",
+   "in_list_view": 1,
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "outcome",
+   "label": "Outcome",
+   "fieldtype": "Select",
+   "options": "Pending\nComplete\nIncomplete\nError\nSkipped",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "events_created",
+   "label": "Events Created",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "events_reversed",
+   "label": "Events Reversed",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "unresolved_count",
+   "label": "Unresolved Count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "error_message",
+   "label": "Error Message",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  }
+ ],
+ "permissions": [],
+ "index_web_pages_for_search": 0
+}

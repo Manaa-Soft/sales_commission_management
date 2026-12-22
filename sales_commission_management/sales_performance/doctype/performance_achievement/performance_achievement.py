@@ -377,6 +377,10 @@ def review_achievement(name: str, approval_status: str, notes: str | None = None
     if notes is not None:
         doc.review_notes = notes
     if approval_status == "Approved":
+        if (doc.measurement_status or "No Evidence") != "Complete":
+            frappe.throw(
+                _("Cannot approve an achievement unless measurement status is Complete.")
+            )
         if not doc.measurement_evidence_hash:
             frappe.throw(
                 _("Cannot approve an achievement without measurement evidence.")

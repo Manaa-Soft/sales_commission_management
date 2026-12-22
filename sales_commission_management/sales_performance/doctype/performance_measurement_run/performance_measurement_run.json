@@ -1,0 +1,247 @@
+{
+ "doctype": "DocType",
+ "name": "Performance Measurement Run",
+ "module": "Sales Performance",
+ "engine": "InnoDB",
+ "autoname": "naming_series:",
+ "allow_rename": 0,
+ "track_changes": 0,
+ "field_order": [
+  "naming_series",
+  "idempotency_key",
+  "status",
+  "measurement_outcome",
+  "trigger",
+  "source_doctype",
+  "source_name",
+  "source_docstatus",
+  "source_modified",
+  "company",
+  "cutoff",
+  "section_counts",
+  "targets_selected",
+  "events_created",
+  "events_reversed",
+  "unresolved_count",
+  "attempt_count",
+  "section_runtime",
+  "job_id",
+  "started_at",
+  "completed_at",
+  "error_message",
+  "error_traceback_reference",
+  "section_targets",
+  "targets"
+ ],
+ "fields": [
+  {
+   "default": "PMR-.YYYY.-.####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Naming Series",
+   "options": "PMR-.YYYY.-.####"
+  },
+  {
+   "fieldname": "idempotency_key",
+   "label": "Idempotency Key",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 1,
+   "search_index": 1,
+   "description": "Deterministic key for source+trigger+cutoff to prevent duplicate runs."
+  },
+  {
+   "fieldname": "status",
+   "label": "Execution Status",
+   "fieldtype": "Select",
+   "options": "Pending\nRunning\nCompleted\nFailed",
+   "default": "Pending",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "measurement_outcome",
+   "label": "Measurement Outcome",
+   "fieldtype": "Select",
+   "options": "\nComplete\nIncomplete",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Measurement completeness outcome; separate from execution status."
+  },
+  {
+   "fieldname": "trigger",
+   "label": "Trigger",
+   "fieldtype": "Select",
+   "options": "Submit\nCancel\nRebuild\nScheduler\nManual\nBackfill",
+   "reqd": 1,
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source_doctype",
+   "label": "Source DocType",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_name",
+   "label": "Source Name",
+   "fieldtype": "Dynamic Link",
+   "options": "source_doctype",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_docstatus",
+   "label": "Source Docstatus",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_modified",
+   "label": "Source Modified",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "cutoff",
+   "label": "Cutoff",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_counts",
+   "label": "Counts",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "targets_selected",
+   "label": "Targets Selected",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "events_created",
+   "label": "Events Created",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "events_reversed",
+   "label": "Events Reversed",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "unresolved_count",
+   "label": "Unresolved Count",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "attempt_count",
+   "label": "Attempt Count",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "section_runtime",
+   "label": "Runtime",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "job_id",
+   "label": "Job ID",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "label": "Started At",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "label": "Completed At",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_message",
+   "label": "Error Message",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_traceback_reference",
+   "label": "Error Traceback Reference",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_targets",
+   "label": "Target Outcomes",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "targets",
+   "label": "Targets",
+   "fieldtype": "Table",
+   "options": "Performance Measurement Run Target",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Sales Performance Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  }
+ ],
+ "links": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "index_web_pages_for_search": 0,
+ "search_fields": "idempotency_key,status,measurement_outcome,trigger,source_name,company"
+}
