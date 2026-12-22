@@ -274,7 +274,8 @@ def persist_credit_event(event, precision=None):
     if existing:
         _verify_identical(existing, event, precision)
         return existing.get("name")
-    savepoint = "sales_credit_" + event_key[:12]
+    safe_key = "".join(ch for ch in (event_key or "") if ch.isalnum())[:12]
+    savepoint = "sales_credit_" + (safe_key or "evt")
     frappe.db.savepoint(savepoint)
     try:
         payload = dict(event, doctype=DOCTYPE)

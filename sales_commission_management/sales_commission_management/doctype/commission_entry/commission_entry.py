@@ -4751,8 +4751,14 @@ def generate_commission_on_payment(payment_entry, method=None):
     for rdt, invoice_name in invoice_refs:
         try:
             inv = frappe.get_doc(rdt, invoice_name)
-        except Exception:
-            continue
+        except frappe.DoesNotExistError:
+            frappe.throw(
+                _(
+                    "Payment Entry {0} references missing {1} {2}. "
+                    "On Payment commission generation cannot continue."
+                ).format(getattr(payment_entry, "name", None), rdt, invoice_name),
+                frappe.ValidationError,
+            )
         # Item-level (v7) snapshots execute their frozen On Payment components.
         # The legacy loader rejects v7 unconditionally, so this must be checked
         # first; a corrupt v7 snapshot propagates and never falls back.

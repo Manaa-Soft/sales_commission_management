@@ -2253,8 +2253,12 @@ def repair_invoice_target_progress_events(
 
     # Lock invoice first (before recomputation/plan locks) and validate submitted status.
     try:
+        source_tables = {"Sales Invoice": "`tabSales Invoice`", "POS Invoice": "`tabPOS Invoice`"}
+        source_table = source_tables.get(source_doctype)
+        if not source_table:
+            frappe.throw(_("Unsupported source DocType {0}.").format(source_doctype))
         lock_rows = frappe.db.sql(
-            "SELECT name, docstatus FROM `tab{0}` WHERE name=%s FOR UPDATE".format(source_doctype),
+            "SELECT name, docstatus FROM {0} WHERE name=%s FOR UPDATE".format(source_table),
             (source_document,),
             as_dict=True,
         )
@@ -2365,8 +2369,12 @@ def repair_invoice_target_progress_events(
             # docstatus before inserting, so a cancellation that commits in between
             # prevents a credit for a cancelled invoice.
             try:
+                source_tables = {"Sales Invoice": "`tabSales Invoice`", "POS Invoice": "`tabPOS Invoice`"}
+                source_table = source_tables.get(source_doctype)
+                if not source_table:
+                    frappe.throw(_("Unsupported source DocType {0}.").format(source_doctype))
                 lock_rows = frappe.db.sql(
-                    "SELECT name, docstatus FROM `tab{0}` WHERE name=%s FOR UPDATE".format(source_doctype),
+                    "SELECT name, docstatus FROM {0} WHERE name=%s FOR UPDATE".format(source_table),
                     (source_document,),
                     as_dict=True,
                 )

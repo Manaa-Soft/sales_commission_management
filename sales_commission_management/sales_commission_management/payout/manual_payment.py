@@ -566,8 +566,40 @@ def _validate_payment_entry_evidence(ev, sett, amount, commission_currency, comp
         frappe.throw(_("Commission Payable account currency must match commission currency."))
 
 
-def record_manual_payout(settlement=None, **kwargs):
-    # Type validation at the whitelisted entry point.
+def _assert_manual_payout_permission(settlement=None, **kwargs):
+    """User-facing authorization for manual payout recording."""
+    if frappe.session.user == "Guest":
+        frappe.throw(_("Authentication required."), frappe.PermissionError)
+    if not _privileged():
+        frappe.throw(_("Insufficient permissions to record a manual payout."), frappe.PermissionError)
+
+    if settlement is None:
+        settlement = _first_kw(kwargs, "settlement", "settlement_name", "name", "commission_settlement")
+    _sett_name, sett = _resolve_settlement(settlement)
+
+    if not frappe.has_permission("Commission Settlement", ptype="write", doc=sett, user=frappe.session.user):
+        frappe.throw(
+            _("You do not have permission to record a payout for this settlement."),
+            frappe.PermissionError,
+        )
+    if sett.company and not frappe.has_permission("Company", ptype="read", doc=sett.company, user=frappe.session.user):
+        frappe.throw(
+            _("You do not have permission to record a payout for this settlement."),
+            frappe.PermissionError,
+        )
+
+    source_doctype = _first_kw(kwargs, "source_doctype", "evidence_doctype", "document_type", "doctype")
+    source_name = _first_kw(
+        kwargs, "source_name", "evidence_reference", "evidence", "reference", "voucher", "voucher_no"
+    )
+    if source_doctype in ("Payment Entry", "Journal Entry") and source_name and frappe.db.exists(source_doctype, source_name):
+        if not frappe.has_permission(source_doctype, ptype="read", doc=source_name, user=frappe.session.user):
+            frappe.throw(_("You do not have permission to use this payment evidence."), frappe.PermissionError)
+
+
+def _record_manual_payout_impl(settlement=None, **kwargs):
+    """Internal manual payout implementation (no user-facing role gate)."""
+    # Type validation at the entry point.
     if isinstance(settlement, (list, dict)):
         frappe.throw(_("Settlement must be a string name, not {0}.").format(type(settlement).__name__))
     for scalar in ("amount", "paid_amount", "payment_amount", "total_amount", "amount_paid", "payout_amount"):
@@ -580,11 +612,6 @@ def record_manual_payout(settlement=None, **kwargs):
         v = kwargs.get(scalar)
         if v is not None and not isinstance(v, str):
             frappe.throw(_("{0} must be a string value.").format(scalar))
-    """Record a manual (evidence-based) payout against a settlement."""
-    if frappe.session.user == "Guest":
-        frappe.throw(_("Authentication required."), frappe.PermissionError)
-    if not _privileged():
-        frappe.throw(_("Insufficient permissions to record a manual payout."), frappe.PermissionError)
 
     if settlement is None:
         settlement = _first_kw(kwargs, "settlement", "settlement_name", "name", "commission_settlement")
@@ -1305,6 +1332,12 @@ def _is_finite(value):
     return math.isfinite(f)
 
 
+def record_manual_payout(settlement=None, **kwargs):
+    """Record a manual (evidence-based) payout against a settlement."""
+    _assert_manual_payout_permission(settlement, **kwargs)
+    return _record_manual_payout_impl(settlement=settlement, **kwargs)
+
+
 # Aliases
 def record_manual_payout_event(*a, **k):
     return record_manual_payout(*a, **k)
@@ -1412,65 +1445,65 @@ def reverse_payment_entry_payouts(payment_entry=None, *args, **kwargs):
     _prev_ignore = getattr(frappe.flags, "ignore_permissions", False)
     frappe.flags.ignore_permissions = True
     try:
-        for ev_row in events:
-            event_name = ev_row.get("name") if isinstance(ev_row, dict) else ev_row[0]
-            orig = frappe.get_doc("Commission Payout Event", event_name)
-            reversal_key = generate_event_key(
-                "Payment Entry",
-                pe_name,
-                getattr(orig, "source_row", None),
-                getattr(orig, "settlement", None),
-                getattr(orig, "settlement_item", None),
-                getattr(orig, "commission_entry", None),
-                "Payout Reversal",
-                reversal_of=orig.name,
-            )
-            existing = frappe.db.get_value(
-                "Commission Payout Event", {"event_key": reversal_key}, "name"
-            )
-            if existing:
-                continue
+            for ev_row in events:
+                event_name = ev_row.get("name") if isinstance(ev_row, dict) else ev_row[0]
+                orig = frappe.get_doc("Commission Payout Event", event_name)
+                reversal_key = generate_event_key(
+                    "Payment Entry",
+                    pe_name,
+                    getattr(orig, "source_row", None),
+                    getattr(orig, "settlement", None),
+                    getattr(orig, "settlement_item", None),
+                    getattr(orig, "commission_entry", None),
+                    "Payout Reversal",
+                    reversal_of=orig.name,
+                )
+                existing = frappe.db.get_value(
+                    "Commission Payout Event", {"event_key": reversal_key}, "name"
+                )
+                if existing:
+                    continue
 
-            payload = {
-                "event_key": reversal_key,
-                "event_type": "Payout Reversal",
-                "posting_date": frappe.utils.nowdate(),
-                "evidence_level": getattr(orig, "evidence_level", "ERP Payment Voucher"),
-                "settlement": getattr(orig, "settlement", None),
-                "settlement_item": getattr(orig, "settlement_item", None),
-                "commission_entry": getattr(orig, "commission_entry", None),
-                "company": getattr(orig, "company", None),
-                "beneficiary_type": getattr(orig, "beneficiary_type", None),
-                "beneficiary": getattr(orig, "beneficiary", None),
-                "source_doctype": source_doctype,
-                "source_name": pe_name,
-                "source_row": getattr(orig, "source_row", None),
-                "source_currency": getattr(orig, "source_currency", None),
-                "source_amount": flt(getattr(orig, "source_amount", 0)),
-                "settlement_currency": getattr(orig, "settlement_currency", None),
-                "settlement_amount": flt(getattr(orig, "settlement_amount", 0)),
-                "commission_currency": getattr(orig, "commission_currency", None),
-                "commission_amount": flt(getattr(orig, "commission_amount", 0)),
-                "company_currency": getattr(orig, "company_currency", None),
-                "company_amount": flt(getattr(orig, "company_amount", 0)),
-                "excess_source_amount": flt(getattr(orig, "excess_source_amount", 0)),
-                "excess_settlement_amount": flt(getattr(orig, "excess_settlement_amount", 0)),
-                "excess_company_amount": flt(getattr(orig, "excess_company_amount", 0)),
-                "excess_reason": getattr(orig, "excess_reason", None),
-                "reversal_of": orig.name,
-            }
-            # Preserve the original event's FX snapshot on the reversal so the
-            # cancellation keeps its historical conversion evidence instead of
-            # losing it (or recalculating it with a later exchange rate).
-            for field in FX_SNAPSHOT_FIELDS:
-                payload[field] = getattr(orig, field, None)
-            # Reversal amounts remain positive; ledger projections subtract them.
-            get_or_create_payout_event(payload)
-            rev_name = frappe.db.get_value(
-                "Commission Payout Event", {"event_key": reversal_key}, "name"
-            )
-            if rev_name:
-                submit_payout_event(rev_name)
+                payload = {
+                    "event_key": reversal_key,
+                    "event_type": "Payout Reversal",
+                    "posting_date": frappe.utils.nowdate(),
+                    "evidence_level": getattr(orig, "evidence_level", "ERP Payment Voucher"),
+                    "settlement": getattr(orig, "settlement", None),
+                    "settlement_item": getattr(orig, "settlement_item", None),
+                    "commission_entry": getattr(orig, "commission_entry", None),
+                    "company": getattr(orig, "company", None),
+                    "beneficiary_type": getattr(orig, "beneficiary_type", None),
+                    "beneficiary": getattr(orig, "beneficiary", None),
+                    "source_doctype": source_doctype,
+                    "source_name": pe_name,
+                    "source_row": getattr(orig, "source_row", None),
+                    "source_currency": getattr(orig, "source_currency", None),
+                    "source_amount": flt(getattr(orig, "source_amount", 0)),
+                    "settlement_currency": getattr(orig, "settlement_currency", None),
+                    "settlement_amount": flt(getattr(orig, "settlement_amount", 0)),
+                    "commission_currency": getattr(orig, "commission_currency", None),
+                    "commission_amount": flt(getattr(orig, "commission_amount", 0)),
+                    "company_currency": getattr(orig, "company_currency", None),
+                    "company_amount": flt(getattr(orig, "company_amount", 0)),
+                    "excess_source_amount": flt(getattr(orig, "excess_source_amount", 0)),
+                    "excess_settlement_amount": flt(getattr(orig, "excess_settlement_amount", 0)),
+                    "excess_company_amount": flt(getattr(orig, "excess_company_amount", 0)),
+                    "excess_reason": getattr(orig, "excess_reason", None),
+                    "reversal_of": orig.name,
+                }
+                # Preserve the original event's FX snapshot on the reversal so the
+                # cancellation keeps its historical conversion evidence instead of
+                # losing it (or recalculating it with a later exchange rate).
+                for field in FX_SNAPSHOT_FIELDS:
+                    payload[field] = getattr(orig, field, None)
+                # Reversal amounts remain positive; ledger projections subtract them.
+                get_or_create_payout_event(payload)
+                rev_name = frappe.db.get_value(
+                    "Commission Payout Event", {"event_key": reversal_key}, "name"
+                )
+                if rev_name:
+                    submit_payout_event(rev_name)
     finally:
         frappe.flags.ignore_permissions = _prev_ignore
 
@@ -1534,9 +1567,8 @@ def process_payment_entry_for_commission(payment_entry=None, *args, **kwargs):
         frappe.throw(_("Payment Entry amount must be greater than zero."))
 
     try:
-
         payment_entry_name = getattr(pe, "name", None)
-        record_manual_payout(
+        _record_manual_payout_impl(
             settlement=settlement_name,
             payment_date=getattr(pe, "posting_date", None) or frappe.utils.nowdate(),
             amount=amount,
