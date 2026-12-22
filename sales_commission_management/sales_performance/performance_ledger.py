@@ -294,3 +294,41 @@ def reverse_source_events_for_target(*, target_name: str, source_doctype: str, s
         })
         created += 1
     return created
+
+
+def aggregate_target_from_events(target_name: str) -> dict:
+    """Aggregate achievement from immutable progress events.
+
+    Reversals negate prior credits. Incomplete/error events are excluded from
+    achieved totals but reported.
+    """
+    if not frappe.db.table_exists("Performance Target Progress Event"):
+        return {"achieved_amount": 0, "achieved_quantity": 0, "complete": 0, "incomplete": 0, "count": 0, "measurement_status": "No Evidence"}
+    rows = frappe.get_all(
+        "Performance Target Progress Event",
+        filters={"performance_target": target_name},
+        fields=["event_type", "calculation_status", "credited_amount", "credited_quantity", "metric_amount", "metric"],
+    )
+    achieved_amount = 0.0
+    achieved_quantity = 0.0
+    complete = 0
+    incomplete = 0
+    for row in rows:
+        if row.calculation_status != "Complete":
+            incomplete += 1
+            continue
+        complete += 1
+        if row.metric == "Quantity":
+            val = row.credited_quantity if row.credited_quantity is not None else row.metric_amount
+            achieved_quantity += flt(val)
+        else:
+            val = row.credited_amount if row.credited_amount is not None else row.metric_amount
+            achieved_amount += flt(val)
+    return {
+        "achieved_amount": achieved_amount,
+        "achieved_quantity": achieved_quantity,
+        "complete": complete,
+        "incomplete": incomplete,
+        "count": len(rows),
+        "measurement_status": "Complete" if incomplete == 0 else "Incomplete",
+    }
