@@ -424,3 +424,63 @@ class TestPerformanceTargetAccess(unittest.TestCase):
                 report.execute({"performance_target": "PT-1"})
         access.assert_called_once_with("PT-1", ptype="read")
         measure.assert_not_called()
+
+
+class TestMeasurementSourceRowAccess(unittest.TestCase):
+    def _target_row(self, **kwargs):
+        row = {
+            "name": "PT-1",
+            "company": "ACME",
+            "owner_type": "Sales Person",
+            "target_owner": "SP-OWNER",
+        }
+        row.update(kwargs)
+        return row
+
+    def test_measurement_hides_source_rows_for_own_sales_performance_user_without_invoice_access(self):
+        target = self._target_row(target_owner="SP-OWNER")
+        result = {
+            "measurement_rows": [{"source_document": "SINV-1", "source_row": "ROW-1"}],
+            "diagnostics": [],
+            "diagnostic_payload": {"diagnostics": []},
+        }
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance User"]), \
+             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None: False if dt == "Sales Invoice" else True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="user@example.com")), \
+             patch("sales_commission_management.sales_commission_management.permissions.get_user_sales_person", return_value="SP-OWNER"), \
+             patch.object(pm, "_measure_performance_target", return_value=result):
+            res = pm.measure_performance_target("PT-1")
+
+        self.assertNotIn("measurement_rows", res)
+        self.assertTrue(any(d.get("reason_code") == "source_rows_hidden" for d in res.get("diagnostics") or []))
+        self.assertTrue(any(d.get("reason_code") == "source_rows_hidden" for d in (res.get("diagnostic_payload") or {}).get("diagnostics") or []))
+
+    def test_measurement_keeps_source_rows_for_system_manager(self):
+        target = self._target_row(target_owner="SP-OTHER")
+        result = {"measurement_rows": [{"source_document": "SINV-1"}], "diagnostics": [], "diagnostic_payload": {"diagnostics": []}}
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(pm.frappe, "has_permission", return_value=True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="Administrator")), \
+             patch.object(pm, "_measure_performance_target", return_value=result):
+            res = pm.measure_performance_target("PT-1")
+
+        self.assertIn("measurement_rows", res)
+        self.assertEqual(res["measurement_rows"][0]["source_document"], "SINV-1")
+
+    def test_rebuild_sanitizes_source_rows_in_response(self):
+        result = {"measurement_rows": [{"source_document": "SINV-1"}], "diagnostics": [], "diagnostic_payload": {"diagnostics": []}}
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm, "_assert_performance_target_access", return_value={"name": "PT-1"}), \
+             patch.object(pm, "_rebuild_performance_achievement", return_value={"achievement": "PA-1", "result": result}), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance Manager"]), \
+             patch.object(pm.frappe, "has_permission", side_effect=lambda dt, ptype="read", user=None: False if dt == "Sales Invoice" else True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="manager@example.com")):
+            res = pm.rebuild_performance_achievement("PT-1")
+
+        self.assertEqual(res["achievement"], "PA-1")
+        self.assertNotIn("measurement_rows", res["result"])
+        self.assertTrue(any(d.get("reason_code") == "source_rows_hidden" for d in res["result"].get("diagnostics") or []))

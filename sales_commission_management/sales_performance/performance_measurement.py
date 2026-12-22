@@ -128,7 +128,7 @@ def _assert_performance_target_access(target_name: str, *, ptype: str = "read"):
         frappe.throw(_("Not permitted to access this Performance Target.").format(target_name), frappe.PermissionError)
 
     # Portfolio roles keep DocType-level access (consistent with Commission Entry policy).
-    portfolio_roles = {"Commission Manager", "Accounts Manager", "Accounts User", "Sales Manager"}
+    portfolio_roles = {"Commission Manager", "Accounts Manager"}
     if roles & portfolio_roles:
         return target
 
@@ -136,7 +136,7 @@ def _assert_performance_target_access(target_name: str, *, ptype: str = "read"):
         _assert_target_in_manager_scope(target, user=user)
         return target
 
-    if roles & {"Sales Performance User", "Sales Person"}:
+    if "Sales Performance User" in roles:
         _assert_target_is_own(target, user=user)
         return target
 
@@ -168,6 +168,41 @@ def _assert_target_in_manager_scope(target, *, user=None):
         return
 
     frappe.throw(_("Not permitted to access this Performance Target."), frappe.PermissionError)
+
+
+def _can_access_measurement_source_rows(user=None):
+    """Source rows are Sales Invoice evidence; require independent source-read access."""
+    user = user or frappe.session.user
+    roles = set(frappe.get_roles(user))
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    return bool(frappe.has_permission("Sales Invoice", ptype="read", user=user))
+
+
+def _sanitize_measurement_result_for_user(result, user=None):
+    """Hide invoice-level evidence when the caller lacks Sales Invoice read access."""
+    if not isinstance(result, dict) or "measurement_rows" not in result:
+        return result
+    if _can_access_measurement_source_rows(user=user):
+        return result
+
+    sanitized = dict(result)
+    hidden_rows = sanitized.pop("measurement_rows", None) or []
+    diagnostics = list(sanitized.get("diagnostics") or [])
+    if hidden_rows:
+        diagnostics.append(
+            _diag(
+                "source_rows_hidden",
+                source_doctype="Sales Invoice",
+                resolution_status="Resolved",
+                message="Invoice-level measurement rows were omitted because the caller lacks independent Sales Invoice read access.",
+            )
+        )
+        sanitized["diagnostics"] = diagnostics
+        payload = dict(sanitized.get("diagnostic_payload") or {})
+        payload["diagnostics"] = diagnostics
+        sanitized["diagnostic_payload"] = payload
+    return sanitized
 
 
 def _load_target(target_name):
@@ -688,7 +723,8 @@ def measure_performance_target(target_name: str, as_of_cutoff: str | None = None
     """Read-only diagnostic/measurement view (Phase 3)."""
     frappe.only_for(("System Manager", "Sales Performance Manager", "Sales Performance User", "Commission Manager", "Accounts Manager"))
     _assert_performance_target_access(target_name, ptype="read")
-    return _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
+    result = _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
+    return _sanitize_measurement_result_for_user(result)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -696,4 +732,8 @@ def rebuild_performance_achievement(target_name: str, as_of_cutoff: str | None =
     """Rebuild (upsert) Performance Achievement for one target."""
     frappe.only_for(("System Manager", "Sales Performance Manager"))
     _assert_performance_target_access(target_name, ptype="read")
-    return _rebuild_performance_achievement(target_name, as_of_cutoff=as_of_cutoff)
+    response = _rebuild_performance_achievement(target_name, as_of_cutoff=as_of_cutoff)
+    if isinstance(response, dict) and "result" in response:
+        response = dict(response)
+        response["result"] = _sanitize_measurement_result_for_user(response.get("result"))
+    return response

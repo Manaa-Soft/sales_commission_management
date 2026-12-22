@@ -21,6 +21,16 @@ def execute(filters=None):
     ]
     if not filters.get("performance_target"):
         return columns, []
+
+    frappe.only_for(
+        (
+            "System Manager",
+            "Sales Performance Manager",
+            "Sales Performance User",
+            "Commission Manager",
+            "Accounts Manager",
+        )
+    )
     _assert_performance_target_access(filters.performance_target, ptype="read")
     result = _measure_performance_target(filters.performance_target, filters.get("as_of_cutoff"))
     data = []
