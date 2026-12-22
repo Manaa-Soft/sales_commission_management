@@ -314,15 +314,20 @@ def aggregate_target_from_events(target_name: str) -> dict:
     complete = 0
     incomplete = 0
     for row in rows:
-        if row.calculation_status != "Complete":
+        status = row.get("calculation_status") if isinstance(row, dict) else getattr(row, "calculation_status", None)
+        metric = row.get("metric") if isinstance(row, dict) else getattr(row, "metric", None)
+        credited_amount = row.get("credited_amount") if isinstance(row, dict) else getattr(row, "credited_amount", None)
+        credited_quantity = row.get("credited_quantity") if isinstance(row, dict) else getattr(row, "credited_quantity", None)
+        metric_amount = row.get("metric_amount") if isinstance(row, dict) else getattr(row, "metric_amount", None)
+        if status != "Complete":
             incomplete += 1
             continue
         complete += 1
-        if row.metric == "Quantity":
-            val = row.credited_quantity if row.credited_quantity is not None else row.metric_amount
+        if metric == "Quantity":
+            val = credited_quantity if credited_quantity is not None else metric_amount
             achieved_quantity += flt(val)
         else:
-            val = row.credited_amount if row.credited_amount is not None else row.metric_amount
+            val = credited_amount if credited_amount is not None else metric_amount
             achieved_amount += flt(val)
     return {
         "achieved_amount": achieved_amount,
