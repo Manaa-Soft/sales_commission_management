@@ -314,16 +314,113 @@ class TestGrossProfitFacts(unittest.TestCase):
 class TestRebuildEndpointSecurity(unittest.TestCase):
     def test_rebuild_requires_manager_role_and_target(self):
         with patch.object(pm.frappe, "only_for") as only_for, \
+             patch.object(pm, "_assert_performance_target_access", return_value={"name": "PT-1"}) as access, \
              patch.object(pm, "_rebuild_performance_achievement", return_value={"ok": True}) as rebuild:
             res = pm.rebuild_performance_achievement("PT-1", as_of_cutoff="2026-12-22 01:58:04")
 
         only_for.assert_called_once_with(("System Manager", "Sales Performance Manager"))
+        access.assert_called_once_with("PT-1", ptype="read")
         rebuild.assert_called_once_with("PT-1", as_of_cutoff="2026-12-22 01:58:04")
         self.assertEqual(res, {"ok": True})
 
     def test_rebuild_rejects_missing_target(self):
         with patch.object(pm.frappe, "only_for"), \
-             patch.object(pm.frappe, "throw", side_effect=Exception("target_name is required.")) as throw:
+             patch.object(pm, "_assert_performance_target_access", side_effect=Exception("target_name is required.")) as access:
             with self.assertRaises(Exception):
                 pm.rebuild_performance_achievement(None)
+        access.assert_called_once_with(None, ptype="read")
+
+
+class TestPerformanceTargetAccess(unittest.TestCase):
+    def _target_row(self, **kwargs):
+        row = {
+            "name": "PT-1",
+            "company": "ACME",
+            "owner_type": "Sales Person",
+            "target_owner": "SP-OWNER",
+        }
+        row.update(kwargs)
+        return row
+
+    def _perm_error(self):
+        return getattr(pm.frappe, "PermissionError", Exception)
+
+    def test_measurement_denies_sales_performance_user_for_other_salesperson(self):
+        target = self._target_row(target_owner="SP-OTHER")
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance User"]), \
+             patch.object(pm.frappe, "has_permission", return_value=True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="user@example.com")), \
+             patch.object(pm, "_measure_performance_target") as measure, \
+             patch("sales_commission_management.sales_commission_management.permissions.get_user_sales_person", return_value="SP-OWNER"), \
+             patch.object(pm.frappe, "throw", side_effect=self._perm_error()("denied")) as throw:
+            with self.assertRaises(self._perm_error()):
+                pm.measure_performance_target("PT-1")
+        measure.assert_not_called()
         throw.assert_called_once()
+
+    def test_measurement_allows_sales_performance_user_for_own_target(self):
+        target = self._target_row(target_owner="SP-OWNER")
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance User"]), \
+             patch.object(pm.frappe, "has_permission", return_value=True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="user@example.com")), \
+             patch("sales_commission_management.sales_commission_management.permissions.get_user_sales_person", return_value="SP-OWNER"), \
+             patch.object(pm, "_measure_performance_target", return_value={"ok": True}) as measure:
+            res = pm.measure_performance_target("PT-1", as_of_cutoff="2026-12-31")
+        measure.assert_called_once_with("PT-1", as_of_cutoff="2026-12-31")
+        self.assertEqual(res, {"ok": True})
+
+    def test_measurement_allows_manager_for_team_member_same_company(self):
+        target = self._target_row(company="ACME", target_owner="SP-TEAM")
+        scope = {"own": "SP-MGR", "team": {("ACME", "SP-TEAM")}}
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance Manager"]), \
+             patch.object(pm.frappe, "has_permission", return_value=True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="manager@example.com")), \
+             patch("sales_commission_management.sales_commission_management.permissions.get_visible_scope", return_value=scope), \
+             patch.object(pm, "_measure_performance_target", return_value={"ok": True}) as measure:
+            res = pm.measure_performance_target("PT-1")
+        measure.assert_called_once_with("PT-1", as_of_cutoff=None)
+        self.assertEqual(res, {"ok": True})
+
+    def test_measurement_denies_manager_for_other_company(self):
+        target = self._target_row(company="BETA", target_owner="SP-TEAM")
+        scope = {"own": "SP-MGR", "team": {("ACME", "SP-TEAM")}}
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["Sales Performance Manager"]), \
+             patch.object(pm.frappe, "has_permission", return_value=True), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="manager@example.com")), \
+             patch("sales_commission_management.sales_commission_management.permissions.get_visible_scope", return_value=scope), \
+             patch.object(pm, "_measure_performance_target") as measure, \
+             patch.object(pm.frappe, "throw", side_effect=self._perm_error()("denied")):
+            with self.assertRaises(self._perm_error()):
+                pm.measure_performance_target("PT-1")
+        measure.assert_not_called()
+
+    def test_system_manager_bypasses_record_scope(self):
+        target = self._target_row(target_owner="SP-OTHER")
+        with patch.object(pm.frappe, "only_for"), \
+             patch.object(pm.frappe.db, "get_value", return_value=target), \
+             patch.object(pm.frappe, "get_roles", return_value=["System Manager"]), \
+             patch.object(pm.frappe, "session", SimpleNamespace(user="admin@example.com")), \
+             patch.object(pm, "_measure_performance_target", return_value={"ok": True}) as measure:
+            res = pm.measure_performance_target("PT-1")
+        measure.assert_called_once_with("PT-1", as_of_cutoff=None)
+        self.assertEqual(res, {"ok": True})
+
+    def test_report_enforces_target_access(self):
+        from sales_commission_management.sales_performance.report.performance_measurement_diagnostic import (
+            performance_measurement_diagnostic as report,
+        )
+
+        with patch.object(report, "_assert_performance_target_access", side_effect=self._perm_error()("denied")) as access, \
+             patch.object(report, "_measure_performance_target") as measure:
+            with self.assertRaises(self._perm_error()):
+                report.execute({"performance_target": "PT-1"})
+        access.assert_called_once_with("PT-1", ptype="read")
+        measure.assert_not_called()

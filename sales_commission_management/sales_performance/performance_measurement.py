@@ -105,6 +105,71 @@ def _target_scope(target):
     return scope
 
 
+def _assert_performance_target_access(target_name: str, *, ptype: str = "read"):
+    """Enforce record-level access for a Performance Target diagnostic."""
+    if not target_name:
+        frappe.throw(_("target_name is required."), frappe.ValidationError)
+
+    target = frappe.db.get_value(
+        "Performance Target",
+        target_name,
+        ["name", "company", "owner_type", "target_owner"],
+        as_dict=True,
+    )
+    if not target:
+        frappe.throw(_("Performance Target {0} not found.").format(target_name), frappe.DoesNotExistError)
+
+    user = frappe.session.user
+    roles = set(frappe.get_roles(user))
+    if user == "Administrator" or "System Manager" in roles:
+        return target
+
+    if not frappe.has_permission("Performance Target", ptype, target.get("name")):
+        frappe.throw(_("Not permitted to access this Performance Target.").format(target_name), frappe.PermissionError)
+
+    # Portfolio roles keep DocType-level access (consistent with Commission Entry policy).
+    portfolio_roles = {"Commission Manager", "Accounts Manager", "Accounts User", "Sales Manager"}
+    if roles & portfolio_roles:
+        return target
+
+    if "Sales Performance Manager" in roles:
+        _assert_target_in_manager_scope(target, user=user)
+        return target
+
+    if roles & {"Sales Performance User", "Sales Person"}:
+        _assert_target_is_own(target, user=user)
+        return target
+
+    frappe.throw(_("Not permitted to access this Performance Target.").format(target_name), frappe.PermissionError)
+
+
+def _assert_target_is_own(target, *, user=None):
+    from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
+
+    own = get_user_sales_person(user)
+    if not own:
+        frappe.throw(_("Not permitted to access this Performance Target."), frappe.PermissionError)
+    if (target.get("owner_type") or "") != "Sales Person" or (target.get("target_owner") or "") != own:
+        frappe.throw(_("Not permitted to access this Performance Target."), frappe.PermissionError)
+
+
+def _assert_target_in_manager_scope(target, *, user=None):
+    from sales_commission_management.sales_commission_management.permissions import get_visible_scope
+
+    scope = get_visible_scope(user)
+    own = scope.get("own")
+    owner_type = target.get("owner_type") or ""
+    owner = target.get("target_owner") or ""
+    company = target.get("company") or ""
+
+    if owner_type == "Sales Person" and own and owner == own:
+        return
+    if owner_type == "Sales Person" and (company, owner) in (scope.get("team") or set()):
+        return
+
+    frappe.throw(_("Not permitted to access this Performance Target."), frappe.PermissionError)
+
+
 def _load_target(target_name):
     target = frappe.get_doc("Performance Target", target_name)
     if int(target.docstatus) != 1:
@@ -622,6 +687,7 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, **kwargs):
 def measure_performance_target(target_name: str, as_of_cutoff: str | None = None):
     """Read-only diagnostic/measurement view (Phase 3)."""
     frappe.only_for(("System Manager", "Sales Performance Manager", "Sales Performance User", "Commission Manager", "Accounts Manager"))
+    _assert_performance_target_access(target_name, ptype="read")
     return _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
 
 
@@ -629,6 +695,5 @@ def measure_performance_target(target_name: str, as_of_cutoff: str | None = None
 def rebuild_performance_achievement(target_name: str, as_of_cutoff: str | None = None):
     """Rebuild (upsert) Performance Achievement for one target."""
     frappe.only_for(("System Manager", "Sales Performance Manager"))
-    if not target_name:
-        frappe.throw(_("target_name is required."))
+    _assert_performance_target_access(target_name, ptype="read")
     return _rebuild_performance_achievement(target_name, as_of_cutoff=as_of_cutoff)

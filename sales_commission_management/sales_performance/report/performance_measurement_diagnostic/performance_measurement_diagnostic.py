@@ -8,6 +8,7 @@ import frappe
 from frappe import _
 
 from sales_commission_management.sales_performance.performance_measurement import (
+    _assert_performance_target_access,
     _measure_performance_target,
 )
 
@@ -20,6 +21,7 @@ def execute(filters=None):
     ]
     if not filters.get("performance_target"):
         return columns, []
+    _assert_performance_target_access(filters.performance_target, ptype="read")
     result = _measure_performance_target(filters.performance_target, filters.get("as_of_cutoff"))
     data = []
     for key in [
