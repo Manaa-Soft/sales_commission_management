@@ -636,14 +636,35 @@ def _gross_profit_facts(target, as_of_cutoff=None):
         # Cost resolver expects/returns company currency amounts.
         cost = resolve_posted_cost_result(item_obj, target.company, company_currency, doc=doc_ctx)
         if not isinstance(cost, dict) or cost.get("resolution_status") != "Resolved":
+            reason = (cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved") or "cost_unresolved"
             diagnostics.append(_diag(
-                (cost.get("reason_code") if isinstance(cost, dict) else "cost_unresolved") or "cost_unresolved",
+                reason,
                 source_doctype="Sales Invoice",
                 source_document=row.source_document,
                 source_row=row.source_row,
                 resolution_status=(cost.get("resolution_status") if isinstance(cost, dict) else "Unresolved"),
                 message="Gross Profit cost evidence unresolved for in-scope row."
             ))
+            facts.append({
+                "metric": "Gross Profit",
+                "amount": None,
+                "quantity": flt(row.qty) * flt(pct) / 100.0,
+                "currency": fact_currency,
+                "uom": row.uom,
+                "company": row.company,
+                "item_code": row.item_code,
+                "item_group": row.item_group,
+                "customer": row.customer,
+                "source_doctype": "Sales Invoice",
+                "source_document": row.source_document,
+                "source_row": row.source_row,
+                "posting_date": row.posting_date,
+                "base_net_amount": flt(row.base_net_amount),
+                "resolved_cost_company": (flt(cost.get("amount_company")) if isinstance(cost, dict) and cost.get("amount_company") is not None else None),
+                "allocation_percentage": flt(pct),
+                "resolution_status": (cost.get("resolution_status") if isinstance(cost, dict) else "Unresolved"),
+                "reason_code": reason,
+            })
             continue
 
         gp = (flt(row.base_net_amount) - flt(cost.get("amount_company"))) * flt(applied_pct) / 100.0

@@ -32,14 +32,34 @@ def make_logical_key(*, target_name, plan_version, config_hash, owner_type, targ
     })
 
 
-def make_event_key(*, logical_key, event_type, reverses_event=None, supersedes_event=None, run_id=None):
+def make_event_key(*, logical_key, event_type, evidence_hash=None, reverses_event=None, supersedes_event=None, run_id=None):
     return _hash({
         "logical_key": logical_key,
         "event_type": event_type,
+        "evidence_hash": evidence_hash or "",
         "reverses_event": reverses_event or "",
         "supersedes_event": supersedes_event or "",
         "run_id": run_id or "",
     })
+
+
+def _evidence_hash(payload: dict) -> str:
+    keep = {
+        "calculation_status": payload.get("calculation_status"),
+        "reason_code": payload.get("reason_code"),
+        "metric_amount": payload.get("metric_amount"),
+        "credited_amount": payload.get("credited_amount"),
+        "credited_quantity": payload.get("credited_quantity"),
+        "qty": payload.get("qty"),
+        "base_net_amount": payload.get("base_net_amount"),
+        "resolved_cost_company": payload.get("resolved_cost_company"),
+        "currency": payload.get("currency"),
+        "uom": payload.get("uom"),
+        "allocation_pct": payload.get("allocation_pct"),
+        "source_modified": payload.get("source_modified"),
+        "posting_date": payload.get("posting_date"),
+    }
+    return _hash(keep)
 
 
 def _event_exists(event_key: str) -> bool:
@@ -121,6 +141,21 @@ def _signed_value(target, row_or_result):
     return flt(v)
 
 
+def _find_latest_credit(logical_key: str):
+    rows = frappe.get_all(
+        "Performance Target Progress Event",
+        filters={"logical_key": logical_key, "event_type": "Credit"},
+        fields=["name", "event_key", "logical_key", "calculation_status", "credited_amount", "credited_quantity", "metric_amount", "qty", "base_net_amount", "resolved_cost_company", "currency", "uom", "allocation_pct", "posting_date", "reason_code", "evidence_json"],
+        order_by="creation desc",
+        limit_page_length=1,
+    )
+    return rows[0] if rows else None
+
+
+def _is_reversed(event_name: str) -> bool:
+    return bool(frappe.db.exists("Performance Target Progress Event", {"reverses_event": event_name, "event_type": "Reversal"}))
+
+
 def _record_credit_for_row(target, result, row, *, measurement_run=None, source_doctype=None, source_name=None):
     source_doctype_row = row.get("source_doctype") or source_doctype or "Sales Invoice"
     source_document_row = row.get("source_document") or source_name or ""
@@ -137,12 +172,9 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         metric=target.metric,
         measurement_basis=target.measurement_basis,
     )
-    event_key = make_event_key(logical_key=logical_key, event_type="Credit")
     amount = row.get("amount")
     qty = row.get("quantity")
     payload = {
-        "name": event_key,
-        "event_key": event_key,
         "logical_key": logical_key,
         "event_type": "Credit",
         "company": target.company,
@@ -163,7 +195,6 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "reason_code": row.get("reason_code") or "",
         "base_net_amount": row.get("base_net_amount"),
         "resolved_cost_company": row.get("resolved_cost_company"),
-        
         "metric_amount": amount,
         "credited_amount": amount if target.metric != "Quantity" else None,
         "credited_quantity": qty if target.metric == "Quantity" else None,
@@ -171,13 +202,23 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "currency": row.get("currency") or result.get("currency"),
         "uom": row.get("uom") or result.get("uom"),
         "allocation_pct": row.get("allocation_percentage"),
-        
         "item_code": row.get("item_code"),
         "item_group": row.get("item_group"),
         "customer": row.get("customer"),
+        "source_modified": row.get("source_modified"),
         "measurement_run": measurement_run,
         "evidence_json": json.dumps(row, sort_keys=True, default=str),
     }
+    ev_hash = _evidence_hash(payload)
+    event_key = make_event_key(logical_key=logical_key, event_type="Credit", evidence_hash=ev_hash)
+    payload["name"] = event_key
+    payload["event_key"] = event_key
+
+    latest = _find_latest_credit(logical_key)
+    if latest and latest.name != event_key and not _is_reversed(latest.name):
+        # Evidence changed: reverse old credit, then insert new credit revision.
+        reverse_source_events_for_target(target_name=target.name, source_doctype=source_doctype_row, source_name=source_document_row, measurement_run=measurement_run)
+        # refresh latest state after reversal
     create_progress_event(payload)
     return event_key
 
