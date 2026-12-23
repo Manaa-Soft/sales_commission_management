@@ -521,6 +521,13 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 				result.setdefault("diagnostic_payload", {})
 				result["diagnostic_payload"]["event_aggregate"] = agg
 
+		rebuild = _rebuild_performance_achievement(
+			target_name,
+			as_of_cutoff=cutoff,
+			refresh_draft_name=(draft.get("name") if draft else None),
+		)
+		return rebuild
+
 		# Upsert achievement directly (single measurement pass).
 		target = frappe.get_doc("Performance Target", target_name)
 		existing = (draft.get("name") if draft else None) or frappe.db.get_value(
