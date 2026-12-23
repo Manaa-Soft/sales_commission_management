@@ -811,8 +811,18 @@ def recover_stalled_measurement_runs():
 
 def _redispatch_measurement_run(run) -> str:
 	"""Re-enqueue the work behind an abandoned run, when it is reconstructible."""
+	from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
+
 	source_doctype = run.get("source_doctype")
 	source_name = run.get("source_name")
+	if source_doctype in (SourceDoctype.SALES_INVOICE, SourceDoctype.PERFORMANCE_TARGET) and source_name:
+		if not frappe.db.exists(source_doctype, source_name):
+			finish_measurement_run(
+				run.get("name"),
+				status=RunStatus.FAILED,
+				error_message=f"Source {source_doctype} {source_name} no longer exists; cannot retry measurement.",
+			)
+			return "failed_missing_source"
 	if source_doctype == SourceDoctype.SALES_INVOICE and source_name:
 		frappe.enqueue(
 			"sales_commission_management.sales_performance.performance_refresh.refresh_for_invoice",
