@@ -36,6 +36,25 @@ class TestSourceSnapshotHash(unittest.TestCase):
 			ledger.make_source_snapshot_hash(dict(ROW, allocation_percentage=50)),
 		)
 
+	def test_every_preserved_raw_source_field_changes_hash(self):
+		base = ledger.make_source_snapshot_hash(dict(ROW))
+		for field, value in (
+			("qty", 5),
+			("stock_qty", 5),
+			("stock_uom", "Kg"),
+			("net_amount", 180),
+			("exchange_rate", 1.2),
+			("customer_group", "Retail"),
+			("currency", "EUR"),
+			("uom", "Kg"),
+			("source_revision", "rev-2"),
+		):
+			self.assertNotEqual(
+				base,
+				ledger.make_source_snapshot_hash(dict(ROW, **{field: value})),
+				field,
+			)
+
 
 class TestCostEvidenceHash(unittest.TestCase):
 	def test_resolved_cost_change_changes_hash(self):
