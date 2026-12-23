@@ -8,6 +8,13 @@ from sales_commission_management.sales_performance import performance_refresh as
 
 
 class TestPerformanceRefresh(unittest.TestCase):
+	def setUp(self):
+		# Unit tests below exercise the legacy direct-enqueue fallback; the
+		# outbox path has its own tests in test_source_events_unit.
+		capture = patch.object(pr, "_capture_and_dispatch", return_value=False)
+		capture.start()
+		self.addCleanup(capture.stop)
+
 	def test_enqueue_only_for_submitted_or_cancelled_sales_invoice(self):
 		doc = SimpleNamespace(doctype="Sales Invoice", docstatus=1, name="SINV-1")
 		with patch.object(pr.frappe.db, "table_exists", return_value=True), patch.object(
@@ -212,13 +219,13 @@ class TestPerformanceRefresh(unittest.TestCase):
 		enqueue.assert_called_once()
 		self.assertIn("refresh_for_pos_invoice", enqueue.call_args.args[0])
 
-	def test_pos_refresh_marks_incomplete_when_adapter_not_implemented(self):
+	def test_pos_refresh_marks_unsupported_when_adapter_not_implemented(self):
 		with patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch("sales_commission_management.sales_performance.performance_ledger.start_measurement_run", return_value="PMR-1") as start_run, 			patch("sales_commission_management.sales_performance.performance_ledger.finish_measurement_run") as finish_run:
 			pr.refresh_for_pos_invoice("POS Invoice", "POS-1", source_docstatus=1, source_modified="2026-12-15 09:00:00", company="ACME", trigger="Submit")
 		start_run.assert_called_once()
 		finish_run.assert_called_once()
 		self.assertEqual(finish_run.call_args.kwargs["status"], "Completed")
-		self.assertEqual(finish_run.call_args.kwargs["measurement_outcome"], "Incomplete")
+		self.assertEqual(finish_run.call_args.kwargs["measurement_outcome"], "Unsupported")
 
 	def test_superseded_target_excluded_after_watermark(self):
 		invoice = {

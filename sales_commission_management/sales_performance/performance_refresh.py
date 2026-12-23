@@ -13,6 +13,7 @@ from sales_commission_management.sales_performance.performance_constants import 
 	MeasurementOutcome,
 	RunStatus,
 	SourceDoctype,
+	SourceEventType,
 	Trigger,
 	trigger_for_docstatus,
 )
@@ -52,8 +53,26 @@ def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docst
 		return None
 
 
+def _capture_and_dispatch(doc, event_type: str) -> bool:
+	"""Record the source event durably, then dispatch it after commit.
+
+	Returns False when the outbox DocType is not installed yet, so callers can
+	fall back to direct enqueueing during rollout.
+	"""
+	from sales_commission_management.sales_performance.source_events import (
+		capture_source_event,
+		dispatch_source_event,
+	)
+
+	event_name = capture_source_event(doc, event_type=event_type)
+	if not event_name:
+		return False
+	dispatch_source_event(event_name)
+	return True
+
+
 def enqueue_invoice_refresh(doc, method=None):
-	"""Enqueue Performance Achievement refresh after SI submit/cancel commit."""
+	"""Capture and enqueue Performance refresh after SI submit/cancel commit."""
 	if not _is_sales_invoice(doc):
 		return
 	# Only react to submitted/cancelled invoices (source facts are submitted rows).
@@ -71,6 +90,9 @@ def enqueue_invoice_refresh(doc, method=None):
 		company=getattr(doc, "company", None),
 		trigger=trigger,
 	)
+	event_type = SourceEventType.CANCEL if int(getattr(doc, "docstatus", 0) or 0) == 2 else SourceEventType.SUBMIT
+	if _capture_and_dispatch(doc, event_type):
+		return
 	frappe.enqueue(
 		"sales_commission_management.sales_performance.performance_refresh.refresh_for_invoice",
 		queue="long",
@@ -149,6 +171,7 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 		frappe.log_error(failure, f"Performance refresh failed for Sales Invoice {source_name}")
 	finally:
 		_finish_source_run(run_name, outcomes=outcomes, totals=totals, error_message=failure)
+	return run_name
 
 
 def _claim_source_run(invoice, *, trigger: str):
@@ -240,6 +263,9 @@ def enqueue_pos_invoice_refresh(doc, method=None):
 		company=getattr(doc, "company", None),
 		trigger=trigger,
 	)
+	event_type = SourceEventType.CANCEL if int(getattr(doc, "docstatus", 0) or 0) == 2 else SourceEventType.SUBMIT
+	if _capture_and_dispatch(doc, event_type):
+		return
 	frappe.enqueue(
 		"sales_commission_management.sales_performance.performance_refresh.refresh_for_pos_invoice",
 		queue="long",
@@ -282,7 +308,7 @@ def refresh_for_pos_invoice(source_doctype: str, source_name: str, source_docsta
 			finish_measurement_run(
 				run_name,
 				status=RunStatus.COMPLETED,
-				measurement_outcome="Incomplete",
+				measurement_outcome="Unsupported",
 				error_message="POS Invoice fact adapter not implemented; Sales Invoice-only measurement adapter cannot measure POS source facts.",
 				totals={"targets_selected": 0, "targets_measured": 0, "events_created": 0, "events_reversed": 0, "unresolved_count": 0},
 			)
@@ -309,6 +335,8 @@ def enqueue_delivery_note_refresh(doc, method=None):
 	if int(getattr(doc, "docstatus", 0) or 0) not in (1, 2):
 		return
 	if not frappe.db.table_exists("Performance Target"):
+		return
+	if _capture_and_dispatch(doc, SourceEventType.UPDATE):
 		return
 	frappe.enqueue(
 		"sales_commission_management.sales_performance.performance_refresh.refresh_for_delivery_note",

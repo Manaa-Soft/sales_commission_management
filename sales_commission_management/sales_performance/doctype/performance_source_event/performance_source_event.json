@@ -1,0 +1,171 @@
+{
+ "doctype": "DocType",
+ "name": "Performance Source Event",
+ "module": "Sales Performance",
+ "engine": "InnoDB",
+ "autoname": "field:event_key",
+ "allow_rename": 0,
+ "track_changes": 0,
+ "field_order": [
+  "event_key",
+  "source_doctype",
+  "source_name",
+  "source_docstatus",
+  "event_type",
+  "source_modified",
+  "source_hash",
+  "company",
+  "section_delivery",
+  "status",
+  "retry_count",
+  "measurement_run",
+  "last_error",
+  "processed_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "event_key",
+   "label": "Event Key",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "bold": 1,
+   "description": "Idempotency key: source identity + event type + source revision."
+  },
+  {
+   "fieldname": "source_doctype",
+   "label": "Source DocType",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source_name",
+   "label": "Source Name",
+   "fieldtype": "Dynamic Link",
+   "options": "source_doctype",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "source_docstatus",
+   "label": "Source Docstatus",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_type",
+   "label": "Event Type",
+   "fieldtype": "Select",
+   "options": "Submit\nCancel\nUpdate",
+   "reqd": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source_modified",
+   "label": "Source Modified",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_hash",
+   "label": "Source Hash",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "section_delivery",
+   "label": "Delivery",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "options": "Pending\nProcessing\nProcessed\nRetry\nFailed\nUnsupported",
+   "default": "Pending",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Integration delivery state; Unsupported means the source type has no implemented adapter."
+  },
+  {
+   "fieldname": "retry_count",
+   "label": "Retry Count",
+   "fieldtype": "Int",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "measurement_run",
+   "label": "Measurement Run",
+   "fieldtype": "Link",
+   "options": "Performance Measurement Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "label": "Last Error",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "processed_on",
+   "label": "Processed On",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Sales Performance Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "create": 0,
+   "write": 0,
+   "delete": 0,
+   "export": 1,
+   "report": 1
+  }
+ ],
+ "links": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "index_web_pages_for_search": 0,
+ "search_fields": "event_key,source_doctype,source_name,status,event_type"
+}
