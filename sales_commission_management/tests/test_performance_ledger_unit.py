@@ -83,6 +83,19 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
         self.assertEqual(same_day["achieved_amount"], 100)
         self.assertEqual(day_before["achieved_amount"], 0)
 
+    def test_effective_and_knowledge_cutoffs_are_independent(self):
+        rows = [
+            {"name": "NOV_POST", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 100, "credited_quantity": None, "metric_amount": 100, "metric": "Gross Profit", "posting_date": "2026-11-01", "effective_at": "2026-11-01 00:00:00", "recorded_at": "2026-12-15 09:00:00"},
+        ]
+        with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
+             patch.object(ledger.frappe, "get_all", return_value=rows):
+            by_effective = ledger.aggregate_target_from_events("PT-1", effective_cutoff="2026-10-15")
+            by_knowledge = ledger.aggregate_target_from_events("PT-1", knowledge_cutoff="2026-12-20")
+        # Business time excludes the November posting; knowledge time does not
+        # care about the posting date, only about when evidence was recorded.
+        self.assertEqual(by_effective["achieved_amount"], 0)
+        self.assertEqual(by_knowledge["achieved_amount"], 100)
+
     def test_make_event_key_stable(self):
         a = ledger.make_event_key(logical_key="x", event_type="Credit")
         b = ledger.make_event_key(logical_key="x", event_type="Credit")

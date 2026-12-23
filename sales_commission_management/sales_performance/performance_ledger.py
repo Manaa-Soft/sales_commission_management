@@ -839,6 +839,12 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
     summed again. Incomplete active evidence is reported as unresolved but never
     treated as a monetary contribution. Results can be bounded to one plan
     version and configuration hash so different target revisions never mix.
+
+    The two cutoffs are independent: `effective_cutoff` is business time (when
+    the transaction belongs), `knowledge_cutoff` is what the engine had recorded
+    by then. Live projection policy: the refresh caller passes the same
+    evaluation moment as both; historical reconstruction may pass different
+    values to replay what was known about what had already happened.
     """
     empty = {
         "achieved_amount": 0,
