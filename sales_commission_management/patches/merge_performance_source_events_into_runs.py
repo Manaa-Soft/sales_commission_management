@@ -36,9 +36,26 @@ def execute():
 		order_by="creation asc",
 	)
 	for event in events:
-		run_name = event.get("measurement_run") or _find_run(event) or _create_run(event)
-		if run_name:
-			_merge(event, run_name)
+		frappe.db.savepoint("merge_source_event")
+		try:
+			run_name = event.get("measurement_run") or _find_run(event) or _create_run(event)
+			if run_name:
+				_merge(event, run_name)
+		except Exception:
+			# Legacy operational rows may reference deleted records (for example
+			# test residue). Never let one stale row abort the whole migration;
+			# record it and continue. The patch stays rerunnable.
+			frappe.log_error(
+				frappe.get_traceback(),
+				f"Performance source event migration failed for {event.get('name')}",
+			)
+			frappe.db.rollback(save_point="merge_source_event")
+
+
+def _safe_company(company):
+	if company and frappe.db.exists("Company", company):
+		return company
+	return None
 
 
 def _find_run(event):
@@ -61,6 +78,12 @@ def _find_run(event):
 
 
 def _create_run(event):
+	source_doctype = event.get("source_doctype")
+	source_name = event.get("source_name")
+	if source_doctype and source_name and not frappe.db.exists(source_doctype, source_name):
+		# Legacy residue pointing at a deleted document: the read-only source
+		# event remains the audit record; do not fabricate a run for it.
+		return None
 	trigger = TRIGGER_FOR_EVENT.get(event.get("event_type") or "Submit", "Submit")
 	idempotency_key = make_run_idempotency_key(
 		source_doctype=event.get("source_doctype"),
@@ -86,7 +109,7 @@ def _create_run(event):
 			"source_modified": event.get("source_modified"),
 			"source_event_type": event.get("event_type"),
 			"source_hash": event.get("source_hash"),
-			"company": event.get("company"),
+			"company": _safe_company(event.get("company")),
 			"cutoff": event.get("source_modified") or now_datetime(),
 		}
 	)
