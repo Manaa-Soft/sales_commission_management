@@ -837,7 +837,7 @@ def _rebuild_target_snapshot(
 			identity = frappe.db.get_value(
 				"Performance Target",
 				target_name,
-				["plan_version", "config_hash"],
+				["plan_version", "config_hash", "period_from", "period_to"],
 				as_dict=True,
 			) or {}
 			agg = aggregate_target_from_events(
@@ -845,6 +845,9 @@ def _rebuild_target_snapshot(
 				plan_version=identity.get("plan_version"),
 				config_hash=identity.get("config_hash"),
 				knowledge_cutoff=cutoff,
+				effective_cutoff=cutoff,
+				period_from=identity.get("period_from"),
+				period_to=identity.get("period_to"),
 			)
 			unresolved_count = int(agg.get("unresolved_count") or 0)
 			if agg.get("count"):

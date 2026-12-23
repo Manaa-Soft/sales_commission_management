@@ -128,12 +128,24 @@ def make_event_key_v2(*, logical_key, event_type, evidence_hash, reverses_event=
     })
 
 
-def make_event_set_hash(*, aggregation_version, target, plan_version, config_hash, period_from, period_to, effective_cutoff, knowledge_cutoff, active_event_keys):
+def make_event_set_hash(*, aggregation_version, target, plan_version, config_hash, period_from, period_to, effective_cutoff, knowledge_cutoff, active_event_keys=None, active_events=None):
     """Identity of the exact active event population behind one aggregation.
 
-    Includes active Complete and Incomplete evidence. Coverage proof is a
-    separate concept and never part of this hash.
+    The population includes event type and calculation status when available,
+    so active Incomplete evidence is provably part of the identity. Coverage
+    proof is a separate concept and never part of this hash.
     """
+    if active_events is not None:
+        population = sorted(
+            [
+                str(event.get("event_key") or ""),
+                str(event.get("event_type") or ""),
+                str(event.get("calculation_status") or ""),
+            ]
+            for event in active_events
+        )
+    else:
+        population = sorted(str(key) for key in (active_event_keys or []))
     return _hash({
         "aggregation_version": aggregation_version or AGGREGATION_VERSION,
         "performance_target": target,
@@ -143,7 +155,7 @@ def make_event_set_hash(*, aggregation_version, target, plan_version, config_has
         "period_to": str(period_to or ""),
         "effective_cutoff": str(effective_cutoff or ""),
         "knowledge_cutoff": str(knowledge_cutoff or ""),
-        "active_event_keys": sorted(str(key) for key in (active_event_keys or [])),
+        "active_population": population,
     })
 
 
@@ -181,35 +193,51 @@ def _event_exists(event_key: str) -> bool:
     return bool(frappe.db.exists("Performance Target Progress Event", event_key))
 
 
+def _existing_event_identity(event_key):
+    return frappe.db.get_value(
+        "Performance Target Progress Event",
+        event_key,
+        ["name", "logical_key", "event_type", "evidence_hash", "reverses_event", "supersedes_event"],
+        as_dict=True,
+    )
+
+
+def _same_operation(existing, values) -> bool:
+    """True only when an existing event represents the same immutable operation."""
+    if not existing:
+        return False
+    for field in ("logical_key", "event_type", "reverses_event", "supersedes_event"):
+        if (existing.get(field) or "") != (values.get(field) or ""):
+            return False
+    stored_evidence = existing.get("evidence_hash") or ""
+    expected_evidence = values.get("evidence_hash") or ""
+    if stored_evidence and expected_evidence and stored_evidence != expected_evidence:
+        return False
+    return True
+
+
 def create_progress_event(values: dict, *, ignore_permissions: bool = True):
     """Insert one immutable event. Idempotent by event_key.
 
     Returns the created event name, or None when an identical event already
-    exists. A unique-key race is treated as success only after the existing
-    record is verified to represent the same logical operation; otherwise the
-    integrity error is surfaced.
+    exists. A key collision is treated as success only when the existing record
+    represents the same immutable operation; otherwise an integrity error is
+    raised instead of silently accepting conflicting evidence.
     """
     event_key = values.get("event_key")
     if not event_key:
         raise ValueError("event_key is required")
     if _event_exists(event_key):
+        if not _same_operation(_existing_event_identity(event_key), values):
+            raise frappe.ValidationError(
+                f"Event {event_key} already exists with different immutable evidence."
+            )
         return None
     doc = frappe.get_doc({"doctype": "Performance Target Progress Event", **values})
     try:
         doc.insert(ignore_permissions=ignore_permissions)
     except frappe.DuplicateEntryError:
-        existing = frappe.db.get_value(
-            "Performance Target Progress Event",
-            event_key,
-            ["name", "logical_key", "event_type"],
-            as_dict=True,
-        )
-        same_operation = (
-            existing
-            and existing.get("logical_key") == values.get("logical_key")
-            and existing.get("event_type") == values.get("event_type")
-        )
-        if not same_operation:
+        if not _same_operation(_existing_event_identity(event_key), values):
             raise
         return None
     return doc.name
@@ -490,7 +518,8 @@ def _find_latest_credit(logical_key: str):
             "currency", "uom", "allocation_pct", "posting_date", "reason_code", "evidence_json",
             "company", "performance_target", "plan_version", "config_hash", "owner_type",
             "target_owner", "source_doctype", "source_document", "source_row", "measurement_basis",
-            "period_from", "period_to", "metric", "source_modified",
+            "period_from", "period_to", "metric", "source_modified", "source_snapshot_hash",
+            "cost_evidence_hash", "attribution_reference", "effective_at",
         ],
         order_by="creation desc",
         limit_page_length=1,
@@ -552,31 +581,46 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "item_group": row.get("item_group"),
         "customer": row.get("customer"),
         "source_modified": row.get("source_modified"),
+        "source_revision": row.get("source_revision") or str(row.get("source_modified") or ""),
+        "attribution_reference": row.get("attribution_reference") or "",
+        "source_snapshot_hash": make_source_snapshot_hash(row),
+        "cost_evidence_hash": make_cost_evidence_hash(row),
+        "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
         "measurement_run": measurement_run,
         "effective_at": row.get("effective_at") or row.get("posting_date") or result.get("as_of_cutoff") or now_datetime(),
         "recorded_at": now_datetime(),
         "evidence_json": json.dumps(row, sort_keys=True, default=str),
     }
-    ev_hash = _evidence_hash(payload)
-    event_key = make_event_key(logical_key=logical_key, event_type="Credit", evidence_hash=ev_hash)
-    payload["name"] = event_key
-    payload["event_key"] = event_key
-
+    # Lineage is part of identity: decide supersession before hashing.
     latest = _find_latest_credit(logical_key)
-    if latest and latest.name != event_key and not _is_reversed(latest.name):
+    supersedes = None
+    if latest and not _is_reversed(latest.get("name")):
         latest_modified = str(latest.get("source_modified") or "")
         incoming_modified = str(row.get("source_modified") or "")
         if latest_modified and incoming_modified and incoming_modified < latest_modified:
             # Out-of-order worker: a newer source revision is already
             # authoritative. Never let an older revision overwrite it.
             return None, logical_key
+        supersedes = latest.get("name")
+        payload["supersedes_event"] = supersedes
+
+    ev_hash = make_evidence_hash(payload)
+    event_key = make_event_key_v2(
+        logical_key=logical_key,
+        event_type=EventType.CREDIT,
+        evidence_hash=ev_hash,
+        supersedes_event=supersedes,
+    )
+    payload["name"] = event_key
+    payload["event_key"] = event_key
+    payload["evidence_hash"] = ev_hash
+    if supersedes:
         # Evidence changed: reverse only this logical contribution, then insert new revision.
         _reverse_event_row(
             latest,
             reason_code="evidence_changed",
             measurement_run=measurement_run,
         )
-        payload["supersedes_event"] = latest.name
     return create_progress_event(payload), logical_key
 
 def record_target_measurement(target, result, *, measurement_run=None, source_doctype=None, source_name=None):
@@ -622,9 +666,6 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
     logical_key = row.get("logical_key") if isinstance(row, dict) else getattr(row, "logical_key", None)
     if not row_name or not logical_key:
         raise ValueError("credit event row must include name and logical_key")
-    reversal_key = make_event_key(logical_key=logical_key, event_type="Reversal", reverses_event=row_name)
-    if _event_exists(reversal_key):
-        return None
 
     def _get(field):
         return row.get(field) if isinstance(row, dict) else getattr(row, field, None)
@@ -634,6 +675,23 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
     if signed is None:
         signed = _get("metric_amount")
     signed = -abs(flt(signed))
+
+    reversal_evidence = make_evidence_hash({
+        "logical_key": logical_key,
+        "event_type": EventType.REVERSAL,
+        "reverses_event": row_name,
+        "metric": metric,
+        "metric_amount": signed,
+        "reason_code": reason_code,
+    })
+    reversal_key = make_event_key_v2(
+        logical_key=logical_key,
+        event_type=EventType.REVERSAL,
+        evidence_hash=reversal_evidence,
+        reverses_event=row_name,
+    )
+    if _event_exists(reversal_key):
+        return None
 
     create_progress_event({
         "name": reversal_key,
@@ -662,6 +720,11 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
         "metric_amount": signed,
         "currency": _get("currency"),
         "uom": _get("uom"),
+        "evidence_hash": reversal_evidence,
+        "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
+        "source_snapshot_hash": _get("source_snapshot_hash"),
+        "cost_evidence_hash": _get("cost_evidence_hash"),
+        "attribution_reference": _get("attribution_reference"),
         "measurement_run": measurement_run,
         "effective_at": _get("effective_at") or _get("posting_date") or now_datetime(),
         "recorded_at": now_datetime(),
@@ -730,7 +793,7 @@ def reverse_stale_source_events_for_target(*, target_name: str, source_doctype: 
     return created
 
 
-def aggregate_target_from_events(target_name: str, *, plan_version: str | None = None, config_hash: str | None = None, knowledge_cutoff=None) -> dict:
+def aggregate_target_from_events(target_name: str, *, plan_version: str | None = None, config_hash: str | None = None, knowledge_cutoff=None, effective_cutoff=None, period_from=None, period_to=None) -> dict:
     """Aggregate achievement from immutable progress events.
 
     Only *active* contributions count. A Credit/Adjustment becomes inactive once
@@ -753,6 +816,17 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
         "measurement_status": MeasurementStatus.NO_EVIDENCE,
     }
     if not frappe.db.table_exists("Performance Target Progress Event"):
+        empty["event_set_hash"] = make_event_set_hash(
+            aggregation_version=AGGREGATION_VERSION,
+            target=target_name,
+            plan_version=plan_version,
+            config_hash=config_hash,
+            period_from=period_from,
+            period_to=period_to,
+            effective_cutoff=effective_cutoff,
+            knowledge_cutoff=knowledge_cutoff,
+            active_events=[],
+        )
         return empty
 
     filters = {"performance_target": target_name}
@@ -767,7 +841,7 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
         fields=[
             "name", "event_type", "reverses_event", "calculation_status",
             "credited_amount", "credited_quantity", "metric_amount", "metric",
-            "recorded_at", "creation",
+            "recorded_at", "creation", "effective_at",
         ],
     )
     if knowledge_cutoff:
@@ -777,6 +851,14 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
         rows = [
             row for row in rows
             if str(row.get("recorded_at") or row.get("creation") or "") <= cutoff
+        ]
+    if effective_cutoff:
+        # Business-effective time: a transaction posted after the cutoff is not
+        # part of that measurement, whatever time the engine learned about it.
+        cutoff = str(effective_cutoff)
+        rows = [
+            row for row in rows
+            if not row.get("effective_at") or str(row.get("effective_at")) <= cutoff
         ]
     reversed_names = {
         row.get("reverses_event")
@@ -793,8 +875,13 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
     achieved_quantity = 0.0
     complete = 0
     incomplete = 0
+    error_count = 0
     for row in active:
-        if row.get("calculation_status") != CalculationStatus.COMPLETE:
+        status = row.get("calculation_status")
+        if status == CalculationStatus.ERROR:
+            error_count += 1
+            continue
+        if status != CalculationStatus.COMPLETE:
             incomplete += 1
             continue
         complete += 1
@@ -810,23 +897,48 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
             achieved_amount += flt(value)
 
     active_count = len(active)
+    unresolved = incomplete + error_count
     if active_count == 0:
         measurement_status = MeasurementStatus.NO_EVIDENCE
-    elif incomplete == 0:
+    elif unresolved == 0:
         measurement_status = MeasurementStatus.COMPLETE
     else:
         measurement_status = MeasurementStatus.INCOMPLETE
+
+    event_set_hash = make_event_set_hash(
+        aggregation_version=AGGREGATION_VERSION,
+        target=target_name,
+        plan_version=plan_version,
+        config_hash=config_hash,
+        period_from=period_from,
+        period_to=period_to,
+        effective_cutoff=effective_cutoff,
+        knowledge_cutoff=knowledge_cutoff,
+        active_events=[
+            {
+                "event_key": row.get("name"),
+                "event_type": row.get("event_type"),
+                "calculation_status": row.get("calculation_status"),
+            }
+            for row in active
+        ],
+    )
 
     return {
         "achieved_amount": achieved_amount,
         "achieved_quantity": achieved_quantity,
         "complete": complete,
         "incomplete": incomplete,
+        "error_count": error_count,
         "count": active_count,
         "event_count": len(rows),
         "active_count": active_count,
         "complete_count": complete,
-        "unresolved_count": incomplete,
+        "unresolved_count": unresolved,
         "reversed_count": len(reversed_names),
         "measurement_status": measurement_status,
+        "event_set_hash": event_set_hash,
+        "aggregation_version": AGGREGATION_VERSION,
+        "effective_cutoff": str(effective_cutoff or ""),
+        "knowledge_cutoff": str(knowledge_cutoff or ""),
     }

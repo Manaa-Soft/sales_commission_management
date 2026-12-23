@@ -68,6 +68,9 @@
   "section_audit",
   "supersedes_event",
   "reverses_event",
+  "evidence_schema_version",
+  "evidence_hash",
+  "adjustment_reference",
   "effective_at",
   "recorded_at"
  ],
@@ -515,6 +518,28 @@
    "options": "Performance Target Progress Event",
    "read_only": 1,
    "description": "Original event being reversed by this reversal event."
+  },
+  {
+   "fieldname": "evidence_schema_version",
+   "label": "Evidence Schema Version",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "Hashing contract version. Legacy events have no value and are never rewritten."
+  },
+  {
+   "fieldname": "evidence_hash",
+   "label": "Evidence Hash",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "length": 64,
+   "description": "Hash of the complete semantic immutable contribution payload."
+  },
+  {
+   "fieldname": "adjustment_reference",
+   "label": "Adjustment Reference",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "description": "Stable caller-supplied identity for an adjustment, so equal-valued adjustments stay distinct and retries stay idempotent."
   },
   {
    "fieldname": "effective_at",
