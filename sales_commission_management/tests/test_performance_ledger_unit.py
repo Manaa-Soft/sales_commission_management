@@ -61,6 +61,28 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
         self.assertEqual(current["achieved_amount"], 0)
         self.assertEqual(current["reversed_count"], 1)
 
+    def test_period_filter_excludes_cross_period_events(self):
+        rows = [
+            {"name": "IN", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 100, "credited_quantity": None, "metric_amount": 100, "metric": "Gross Profit", "posting_date": "2026-12-05"},
+            {"name": "OUT", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 40, "credited_quantity": None, "metric_amount": 40, "metric": "Gross Profit", "posting_date": "2026-11-20"},
+        ]
+        with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
+             patch.object(ledger.frappe, "get_all", return_value=rows):
+            agg = ledger.aggregate_target_from_events("PT-1", period_from="2026-12-01", period_to="2026-12-31")
+        self.assertEqual(agg["achieved_amount"], 100)
+        self.assertEqual(agg["count"], 1)
+
+    def test_date_only_knowledge_cutoff_includes_the_final_day(self):
+        rows = [
+            {"name": "A", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 100, "credited_quantity": None, "metric_amount": 100, "metric": "Gross Profit", "recorded_at": "2026-12-15 10:00:00", "posting_date": "2026-12-10"},
+        ]
+        with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
+             patch.object(ledger.frappe, "get_all", return_value=rows):
+            same_day = ledger.aggregate_target_from_events("PT-1", knowledge_cutoff="2026-12-15")
+            day_before = ledger.aggregate_target_from_events("PT-1", knowledge_cutoff="2026-12-14")
+        self.assertEqual(same_day["achieved_amount"], 100)
+        self.assertEqual(day_before["achieved_amount"], 0)
+
     def test_make_event_key_stable(self):
         a = ledger.make_event_key(logical_key="x", event_type="Credit")
         b = ledger.make_event_key(logical_key="x", event_type="Credit")

@@ -810,6 +810,27 @@ def reverse_stale_source_events_for_target(*, target_name: str, source_doctype: 
     return created
 
 
+def _normalize_inclusive_cutoff(value) -> str:
+    """Date-only cutoffs include the whole day; timestamps are used as given."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) <= 10:
+        return text + " 23:59:59.999999"
+    return text
+
+
+def _row_in_period(row, period_from, period_to) -> bool:
+    date = str(row.get("posting_date") or row.get("effective_at") or "")[:10]
+    if not date:
+        return True
+    if period_from and date < str(period_from)[:10]:
+        return False
+    if period_to and date > str(period_to)[:10]:
+        return False
+    return True
+
+
 def aggregate_target_from_events(target_name: str, *, plan_version: str | None = None, config_hash: str | None = None, knowledge_cutoff=None, effective_cutoff=None, period_from=None, period_to=None) -> dict:
     """Aggregate achievement from immutable progress events.
 
@@ -858,13 +879,13 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
         fields=[
             "name", "event_type", "reverses_event", "calculation_status",
             "credited_amount", "credited_quantity", "metric_amount", "metric",
-            "recorded_at", "creation", "effective_at",
+            "recorded_at", "creation", "effective_at", "posting_date",
         ],
     )
     if knowledge_cutoff:
         # Reconstruct what the engine knew at the cutoff: evidence recorded
         # later (for example a reversal) must not change an earlier result.
-        cutoff = str(knowledge_cutoff)
+        cutoff = _normalize_inclusive_cutoff(knowledge_cutoff)
         rows = [
             row for row in rows
             if str(row.get("recorded_at") or row.get("creation") or "") <= cutoff
@@ -872,11 +893,15 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
     if effective_cutoff:
         # Business-effective time: a transaction posted after the cutoff is not
         # part of that measurement, whatever time the engine learned about it.
-        cutoff = str(effective_cutoff)
+        cutoff = _normalize_inclusive_cutoff(effective_cutoff)
         rows = [
             row for row in rows
             if not row.get("effective_at") or str(row.get("effective_at")) <= cutoff
         ]
+    if period_from or period_to:
+        # The requested business period is part of the aggregation contract,
+        # not only of the event-set hash.
+        rows = [row for row in rows if _row_in_period(row, period_from, period_to)]
     reversed_names = {
         row.get("reverses_event")
         for row in rows
