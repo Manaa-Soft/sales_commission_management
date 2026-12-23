@@ -117,26 +117,57 @@ def create_progress_event(values: dict, *, ignore_permissions: bool = True):
     return doc.name
 
 
-def _measurement_idempotency_key(*, source_doctype, source_name, trigger, cutoff):
+def make_run_idempotency_key(*, source_doctype=None, source_name=None, source_event_type=None, source_revision=None, target=None, trigger=None, cutoff=None):
+    """Canonical measurement-run identity.
+
+    Source-triggered runs are identified by source identity + event type +
+    revision. Manual, rebuild and backfill runs have no source event and are
+    identified by target/scope + trigger + cutoff.
+    """
+    if source_doctype and source_name and source_event_type:
+        payload = {
+            "kind": "source",
+            "source_doctype": source_doctype,
+            "source_name": source_name,
+            "source_event_type": source_event_type,
+            "source_revision": str(source_revision or ""),
+        }
+    else:
+        payload = {
+            "kind": "manual",
+            "target": target or source_name or "",
+            "trigger": trigger or "",
+            "cutoff": str(cutoff or ""),
+        }
+    return _hash(payload)
+
+
+def make_source_hash(*, source_doctype, source_name, source_event_type, source_revision, facts=None):
+    """Hash of canonical source identity, revision and selected business facts."""
     return _hash({
         "source_doctype": source_doctype,
         "source_name": source_name,
-        "trigger": trigger,
-        "cutoff": str(cutoff or ""),
+        "source_event_type": source_event_type,
+        "source_revision": str(source_revision or ""),
+        "facts": facts or {},
     })
 
 
-def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, cutoff=None, trigger: str = Trigger.MANUAL, idempotency_key=None, status: str = RunStatus.RUNNING, job_id=None, worker_id=None, lease_seconds: int = DEFAULT_LEASE_SECONDS):
+def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, source_event_type=None, source_hash=None, company=None, cutoff=None, trigger: str = Trigger.MANUAL, idempotency_key=None, status: str = RunStatus.RUNNING, job_id=None, worker_id=None, lease_seconds: int = DEFAULT_LEASE_SECONDS, target=None):
     """Create or claim a measurement run.
 
     Durable visibility: callers may create a Pending run before enqueueing work,
-    then claim it as Running when the worker starts. Idempotent by idempotency_key.
-    A claim records worker identity and a lease so an abandoned claim is recoverable.
+    then claim it as Running when the worker starts. Idempotent by the canonical
+    identity (see make_run_idempotency_key). A claim records worker identity and
+    a lease so an abandoned claim is recoverable.
     """
     if not idempotency_key:
-        idempotency_key = _measurement_idempotency_key(
+        idempotency_key = make_run_idempotency_key(
             source_doctype=source_doctype,
             source_name=source_name,
+            source_event_type=source_event_type,
+            source_revision=source_modified,
+            target=target,
             trigger=trigger,
             cutoff=cutoff,
         )
@@ -184,6 +215,8 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
         "source_name": source_name,
         "source_docstatus": source_docstatus,
         "source_modified": source_modified,
+        "source_event_type": source_event_type,
+        "source_hash": source_hash,
         "company": company,
         "cutoff": cutoff,
     }
@@ -237,6 +270,31 @@ def _claim_run_doc(run_name: str, *, job_id=None, worker_id=None, lease_seconds:
     doc.flags.ignore_permissions = True
     doc.save(ignore_permissions=True)
     return doc.name
+
+
+def claim_measurement_run(run_name: str, *, job_id=None, worker_id=None, lease_seconds: int = DEFAULT_LEASE_SECONDS) -> str | None:
+    """Claim a run by name for this worker.
+
+    Returns None when the run is terminal or still leased by another worker.
+    """
+    if not run_name or not frappe.db.exists("Performance Measurement Run", run_name):
+        return None
+    row = frappe.db.get_value(
+        "Performance Measurement Run",
+        run_name,
+        ["name", "status", "lease_expires_on"],
+        as_dict=True,
+    )
+    if not row:
+        return None
+    status = row.get("status")
+    if status in RunStatus.TERMINAL:
+        return None
+    if status == RunStatus.RUNNING:
+        lease = row.get("lease_expires_on")
+        if lease and str(lease) > str(now_datetime()):
+            return None
+    return _claim_run_doc(run_name, job_id=job_id, worker_id=worker_id, lease_seconds=lease_seconds)
 
 
 def release_measurement_run(run_name: str, *, reason: str = "") -> str | None:

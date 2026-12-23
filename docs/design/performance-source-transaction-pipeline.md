@@ -6,32 +6,31 @@ Status: implemented at the time of writing; see commit history for the exact SHA
 
 | Record | Responsibility | Nature |
 |--------|----------------|--------|
-| `Performance Source Event` | A source transaction changed and needs processing | Integration outbox; operational delivery state |
-| `Performance Measurement Run` | One processing attempt: trigger, scope, counters, lease, errors | Audit of an attempt |
+| `Performance Measurement Run` | One measurement request and its execution: source identity/revision, event type, trigger, status, lease, counters, target outcomes | Unified operational record (outbox + execution) |
 | `Performance Target Progress Event` | Credit, Reversal or Incomplete evidence for one target/source row | Immutable measurement ledger |
 | `Performance Achievement` | Target-level result, attainment, measurement status, coverage | Rebuildable projection |
+| `Performance Achievement Snapshot` | Frozen reviewed/approved result | Historical governance (Milestone B) |
 
-Never merge these: the outbox is not the ledger, the ledger is not the projection,
-and the run is not any of them.
+`Performance Source Event` is retired as a runtime record: its delivery state
+was folded into the run, and the legacy DocType stays read-only for one release.
+Never merge the ledger into the run or the projection into the ledger.
 
 ## Source transaction flow
 
 1. The document hook (`sales_commission_management/sales_commission_management/hooks.py`)
    runs inside the source document transaction.
-2. `source_events.capture_source_event` inserts a `Performance Source Event`
-   keyed by source identity + event type + source revision. The insert commits
-   or rolls back with the source document.
-3. After commit, `source_events.dispatch_source_event` pushes the event name to
-   the long queue. The queue is a courier; losing it loses nothing.
-4. `source_events.process_source_event` claims the event with a conditional
-   update (only one worker wins), routes it to the source adapter, and records
-   `Processed`, `Retry`, `Failed` or `Unsupported`.
-5. `performance_refresh.refresh_for_invoice` claims exactly one measurement run
-   per source event, measures only the changed invoice, and always finishes the
-   run (`Completed`, `Partial` or `Failed`).
-6. The scheduler (`recover_pending_source_events`,
-   `recover_stalled_measurement_runs`) recovers lost dispatches, abandoned
-   claims and expired worker leases.
+2. `performance_refresh._ensure_pending_measurement_run` inserts one
+   `Performance Measurement Run` keyed by the canonical identity
+   (source identity + event type + revision). The insert commits or rolls back
+   with the source document.
+3. After commit, `dispatch_measurement_run` pushes the run name to the long
+   queue. The queue is a courier; losing it loses nothing.
+4. `process_measurement_run` claims the run atomically (conditional lease),
+   routes it to the source adapter, and records the outcome. One Delivery Note
+   run is shared by every linked invoice it fans out to.
+5. `recover_stalled_measurement_runs` (scheduler, every 4 minutes) re-dispatches
+   Pending runs, releases expired Running leases, and fails runs whose source
+   no longer exists or that exhausted their attempts.
 
 ## Ledger semantics
 

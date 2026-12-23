@@ -10,10 +10,10 @@ from sales_commission_management.sales_performance import performance_refresh as
 class TestPerformanceRefresh(unittest.TestCase):
 	def setUp(self):
 		# Unit tests below exercise the legacy direct-enqueue fallback; the
-		# outbox path has its own tests in test_source_events_unit.
-		capture = patch.object(pr, "_capture_and_dispatch", return_value=False)
-		capture.start()
-		self.addCleanup(capture.stop)
+		# durable run path is covered by test_measurement_processing_unit.
+		dispatch = patch.object(pr, "dispatch_measurement_run", return_value=False)
+		dispatch.start()
+		self.addCleanup(dispatch.stop)
 
 	def test_enqueue_only_for_submitted_or_cancelled_sales_invoice(self):
 		doc = SimpleNamespace(doctype="Sales Invoice", docstatus=1, name="SINV-1")
@@ -207,6 +207,7 @@ class TestPerformanceRefresh(unittest.TestCase):
 			source_modified="2026-12-15 08:00:00",
 			company="ACME",
 			trigger="Submit",
+			source_event_type="Submit",
 		)
 		enqueue.assert_called_once()
 

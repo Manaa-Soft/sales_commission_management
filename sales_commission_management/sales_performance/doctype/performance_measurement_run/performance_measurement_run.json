@@ -16,6 +16,8 @@
   "source_name",
   "source_docstatus",
   "source_modified",
+  "source_event_type",
+  "source_hash",
   "company",
   "cutoff",
   "section_counts",
@@ -111,6 +113,22 @@
    "label": "Source Modified",
    "fieldtype": "Datetime",
    "read_only": 1
+  },
+  {
+   "fieldname": "source_event_type",
+   "label": "Source Event Type",
+   "fieldtype": "Select",
+   "options": "\nSubmit\nCancel\nUpdate",
+   "read_only": 1,
+   "description": "What happened to the ERPNext source document. Distinct from Trigger (why the engine executed)."
+  },
+  {
+   "fieldname": "source_hash",
+   "label": "Source Hash",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "length": 64,
+   "description": "Hash of the canonical source identity and revision facts."
   },
   {
    "fieldname": "company",

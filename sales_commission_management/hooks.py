@@ -117,7 +117,6 @@ doc_events = {
 scheduler_events = {
     "all": [
         "sales_commission_management.sales_performance.performance_refresh.recover_stalled_measurement_runs",
-        "sales_commission_management.sales_performance.source_events.recover_pending_source_events",
     ],
     "daily": [
         "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.recompute_period_slabs",
