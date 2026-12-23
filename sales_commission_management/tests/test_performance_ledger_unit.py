@@ -93,6 +93,36 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
             payload = create.call_args.args[0]
             self.assertEqual(payload.get("calculation_status"), expected, resolution_status)
 
+    def test_reversal_evidence_hash_covers_complete_payload(self):
+        row = _Row(
+            name="EV-1", logical_key="LK-1", metric="Gross Profit", credited_amount=100,
+            posting_date="2026-12-10", company="ACME", performance_target="PT-1",
+            plan_version="PPV-1", config_hash="H-1", owner_type="Sales Person",
+            target_owner="SP-1", source_doctype="Sales Invoice", source_document="SINV-1",
+            source_row="ROW-1", measurement_basis="Gross Profit", period_from="2026-12-01",
+            period_to="2026-12-31", currency="USD", uom="Nos", effective_at="2026-12-10 00:00:00",
+        )
+        with patch.object(ledger, "_event_exists", return_value=False), \
+             patch.object(ledger, "create_progress_event") as create:
+            key = ledger._reverse_event_row(row)
+        payload = create.call_args.args[0]
+        self.assertEqual(payload["name"], key)
+        semantic = {
+            field: value
+            for field, value in payload.items()
+            if field not in ledger.OPERATIONAL_EVENT_FIELDS and field != "evidence_hash"
+        }
+        self.assertEqual(payload["evidence_hash"], ledger.make_evidence_hash(semantic))
+        self.assertEqual(
+            payload["name"],
+            ledger.make_event_key_v2(
+                logical_key="LK-1",
+                event_type="Reversal",
+                evidence_hash=payload["evidence_hash"],
+                reverses_event="EV-1",
+            ),
+        )
+
     def test_stale_source_revision_never_overwrites_newer_credit(self):
         latest = _Row(name="EV-NEW", logical_key="LK-1", source_modified="2026-12-15 10:00:00")
         row = {

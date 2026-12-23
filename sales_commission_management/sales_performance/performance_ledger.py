@@ -701,26 +701,7 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
         signed = _get("metric_amount")
     signed = -abs(flt(signed))
 
-    reversal_evidence = make_evidence_hash({
-        "logical_key": logical_key,
-        "event_type": EventType.REVERSAL,
-        "reverses_event": row_name,
-        "metric": metric,
-        "metric_amount": signed,
-        "reason_code": reason_code,
-    })
-    reversal_key = make_event_key_v2(
-        logical_key=logical_key,
-        event_type=EventType.REVERSAL,
-        evidence_hash=reversal_evidence,
-        reverses_event=row_name,
-    )
-    if _event_exists(reversal_key):
-        return None
-
-    create_progress_event({
-        "name": reversal_key,
-        "event_key": reversal_key,
+    payload = {
         "logical_key": logical_key,
         "event_type": "Reversal",
         "reverses_event": row_name,
@@ -745,7 +726,6 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
         "metric_amount": signed,
         "currency": _get("currency"),
         "uom": _get("uom"),
-        "evidence_hash": reversal_evidence,
         "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
         "source_snapshot_hash": _get("source_snapshot_hash"),
         "cost_evidence_hash": _get("cost_evidence_hash"),
@@ -754,7 +734,20 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
         "effective_at": _get("effective_at") or _get("posting_date") or now_datetime(),
         "recorded_at": now_datetime(),
         "evidence_json": json.dumps({"reverses_event": row_name, "reason": reason_code}, sort_keys=True),
-    })
+    }
+    reversal_evidence = make_evidence_hash(payload)
+    payload["evidence_hash"] = reversal_evidence
+    reversal_key = make_event_key_v2(
+        logical_key=logical_key,
+        event_type=EventType.REVERSAL,
+        evidence_hash=reversal_evidence,
+        reverses_event=row_name,
+    )
+    if _event_exists(reversal_key):
+        return None
+    payload["name"] = reversal_key
+    payload["event_key"] = reversal_key
+    create_progress_event(payload)
     return reversal_key
 
 
