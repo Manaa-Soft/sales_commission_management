@@ -743,12 +743,9 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
         evidence_hash=reversal_evidence,
         reverses_event=row_name,
     )
-    if _event_exists(reversal_key):
-        return None
     payload["name"] = reversal_key
     payload["event_key"] = reversal_key
-    create_progress_event(payload)
-    return reversal_key
+    return reversal_key if create_progress_event(payload) else None
 
 
 def reverse_source_events_for_target(*, target_name: str, source_doctype: str, source_name: str, measurement_run: str | None = None):

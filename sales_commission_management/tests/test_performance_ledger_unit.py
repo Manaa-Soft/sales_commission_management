@@ -185,6 +185,8 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
             return filters in created
 
         def fake_create(values, **kwargs):
+            if values["event_key"] in created:
+                return None
             created.add(values["event_key"])
             return values["event_key"]
 
