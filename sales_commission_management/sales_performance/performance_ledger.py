@@ -545,6 +545,16 @@ def _is_reversed(event_name: str) -> bool:
     return bool(frappe.db.exists("Performance Target Progress Event", {"reverses_event": event_name, "event_type": "Reversal"}))
 
 
+def _calculation_status_for(resolution_status) -> str:
+    """Map source resolution to ledger calculation status without collapsing Error."""
+    status = (resolution_status or "Resolved").strip()
+    if status == "Resolved":
+        return CalculationStatus.COMPLETE
+    if status == "Error":
+        return CalculationStatus.ERROR
+    return CalculationStatus.INCOMPLETE
+
+
 def _record_credit_for_row(target, result, row, *, measurement_run=None, source_doctype=None, source_name=None):
     source_doctype_row = row.get("source_doctype") or source_doctype or "Sales Invoice"
     source_document_row = row.get("source_document") or source_name or ""
@@ -581,7 +591,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "measurement_basis": target.measurement_basis,
         "period_from": target.period_from,
         "period_to": target.period_to,
-        "calculation_status": "Complete" if row.get("resolution_status", "Resolved") == "Resolved" else "Incomplete",
+        "calculation_status": _calculation_status_for(row.get("resolution_status")),
         "reason_code": row.get("reason_code") or "",
         "base_net_amount": row.get("base_net_amount"),
         "resolved_cost_company": row.get("resolved_cost_company"),

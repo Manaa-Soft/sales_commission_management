@@ -68,6 +68,31 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertNotEqual(a, c)
 
+    def test_three_state_calculation_status_is_preserved(self):
+        for resolution_status, expected in (
+            ("Resolved", "Complete"),
+            ("Unresolved", "Incomplete"),
+            ("Error", "Error"),
+        ):
+            row = {
+                "source_doctype": "Sales Invoice",
+                "source_document": "SINV-1",
+                "source_row": "ROW-1",
+                "resolution_status": resolution_status,
+                "amount": 10 if resolution_status == "Resolved" else None,
+                "quantity": 1,
+            }
+            target = SimpleNamespace(
+                name="PT-1", plan_version="PPV-1", config_hash="H-1", owner_type="Sales Person",
+                target_owner="SP-1", metric="Gross Profit", measurement_basis="Gross Profit",
+                company="ACME", period_from="2026-12-01", period_to="2026-12-31",
+            )
+            with patch.object(ledger, "_find_latest_credit", return_value=None), \
+                 patch.object(ledger, "create_progress_event") as create:
+                ledger._record_credit_for_row(target, {}, row)
+            payload = create.call_args.args[0]
+            self.assertEqual(payload.get("calculation_status"), expected, resolution_status)
+
     def test_stale_source_revision_never_overwrites_newer_credit(self):
         latest = _Row(name="EV-NEW", logical_key="LK-1", source_modified="2026-12-15 10:00:00")
         row = {
