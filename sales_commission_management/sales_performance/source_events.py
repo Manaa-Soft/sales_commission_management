@@ -78,14 +78,17 @@ def capture_source_event(doc, *, event_type: str) -> str | None:
 	return event.name
 
 
-def dispatch_source_event(event_name: str) -> None:
-	"""Push a captured event to the worker; safe to call repeatedly."""
+def dispatch_source_event(event_name: str, *, after_commit: bool = True) -> None:
+	"""Push a captured event to the worker; safe to call repeatedly.
+
+	Recovery runs outside a source transaction, so it dispatches immediately.
+	"""
 	if not event_name:
 		return
 	frappe.enqueue(
 		"sales_commission_management.sales_performance.source_events.process_source_event",
 		queue="long",
-		enqueue_after_commit=True,
+		enqueue_after_commit=after_commit,
 		source_event=event_name,
 	)
 
@@ -226,6 +229,6 @@ def recover_pending_source_events() -> list[str]:
 		limit_page_length=100,
 	)
 	for name in dispatchable:
-		dispatch_source_event(name)
+		dispatch_source_event(name, after_commit=False)
 		recovered.append(name)
 	return recovered
