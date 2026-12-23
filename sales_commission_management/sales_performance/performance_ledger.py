@@ -34,8 +34,8 @@ def _hash(payload: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def make_logical_key(*, target_name, plan_version, config_hash, owner_type, target_owner, source_doctype, source_document, source_row, metric, measurement_basis):
-    return _hash({
+def make_logical_key(*, target_name, plan_version, config_hash, owner_type, target_owner, source_doctype, source_document, source_row, metric, measurement_basis, attribution_reference=""):
+    payload = {
         "performance_target": target_name,
         "plan_version": plan_version,
         "config_hash": config_hash,
@@ -46,6 +46,104 @@ def make_logical_key(*, target_name, plan_version, config_hash, owner_type, targ
         "source_row": source_row or "",
         "metric": metric,
         "measurement_basis": measurement_basis,
+    }
+    # Stable attribution component only. Mutable evidence (for example the
+    # allocation percentage) must never fork the logical contribution.
+    if attribution_reference:
+        payload["attribution_reference"] = attribution_reference
+    return _hash(payload)
+
+
+EVIDENCE_SCHEMA_VERSION = "v2"
+AGGREGATION_VERSION = "agg-v1"
+
+# Canonical source-row business facts frozen into source_snapshot_hash.
+SOURCE_SNAPSHOT_FIELDS = (
+    "source_doctype", "source_document", "source_row", "source_modified", "source_revision",
+    "posting_date", "item_code", "item_group", "customer", "customer_group", "region", "channel",
+    "qty", "stock_qty", "uom", "stock_uom", "base_net_amount", "net_amount",
+    "currency", "exchange_rate", "allocation_percentage",
+)
+
+# Fields that describe how or when an event was processed, never what it means.
+OPERATIONAL_EVENT_FIELDS = frozenset({
+    "name", "event_key", "measurement_run", "recorded_at", "creation", "modified",
+    "owner", "modified_by", "worker_id", "job_id",
+})
+
+
+def make_source_snapshot_hash(row: dict) -> str:
+    """Frozen business facts of one source row.
+
+    Distinct from the Run `source_hash` (document-level request evidence), from
+    the logical key (stable contribution identity) and from the event evidence
+    hash (complete contribution payload).
+    """
+    row = row or {}
+    return _hash({key: row.get(key) for key in SOURCE_SNAPSHOT_FIELDS if row.get(key) not in (None, "")})
+
+
+def make_cost_evidence_hash(cost: dict) -> str:
+    """Frozen cost-resolution evidence.
+
+    An unresolved cost hashes its unresolved evidence (status and reason); it is
+    never represented as a resolved zero-cost result.
+    """
+    cost = cost or {}
+    return _hash({
+        "resolver_version": cost.get("resolver_version") or "",
+        "resolution_status": cost.get("resolution_status") or "Unresolved",
+        "reason_code": cost.get("reason_code") or "",
+        "amount_company": cost.get("amount_company"),
+        "currency": cost.get("currency") or cost.get("company_currency") or "",
+        "valuation_evidence": cost.get("valuation_evidence") or cost.get("evidence") or {},
+    })
+
+
+def make_evidence_hash(payload: dict) -> str:
+    """Hash of the complete semantic contribution payload.
+
+    Operational fields (run, recorded time, Frappe bookkeeping, worker) never
+    participate, so a retry through another run cannot mint a new contribution.
+    """
+    payload = payload or {}
+    return _hash({key: value for key, value in payload.items() if key not in OPERATIONAL_EVENT_FIELDS})
+
+
+def make_event_key_v2(*, logical_key, event_type, evidence_hash, reverses_event=None, supersedes_event=None, adjustment_reference=None, evidence_schema_version=EVIDENCE_SCHEMA_VERSION):
+    """Deterministic immutable event revision identity.
+
+    Independent of Run ID and recorded timestamp. `adjustment_reference` is a
+    stable caller-supplied identity so equal-valued legitimate adjustments stay
+    distinct while retries of the same adjustment stay idempotent.
+    """
+    return _hash({
+        "evidence_schema_version": evidence_schema_version,
+        "logical_key": logical_key,
+        "event_type": event_type,
+        "evidence_hash": evidence_hash or "",
+        "reverses_event": reverses_event or "",
+        "supersedes_event": supersedes_event or "",
+        "adjustment_reference": adjustment_reference or "",
+    })
+
+
+def make_event_set_hash(*, aggregation_version, target, plan_version, config_hash, period_from, period_to, effective_cutoff, knowledge_cutoff, active_event_keys):
+    """Identity of the exact active event population behind one aggregation.
+
+    Includes active Complete and Incomplete evidence. Coverage proof is a
+    separate concept and never part of this hash.
+    """
+    return _hash({
+        "aggregation_version": aggregation_version or AGGREGATION_VERSION,
+        "performance_target": target,
+        "plan_version": plan_version or "",
+        "config_hash": config_hash or "",
+        "period_from": str(period_from or ""),
+        "period_to": str(period_to or ""),
+        "effective_cutoff": str(effective_cutoff or ""),
+        "knowledge_cutoff": str(knowledge_cutoff or ""),
+        "active_event_keys": sorted(str(key) for key in (active_event_keys or [])),
     })
 
 
