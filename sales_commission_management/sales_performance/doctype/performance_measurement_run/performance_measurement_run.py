@@ -8,7 +8,8 @@ from frappe.model.document import Document
 ALLOWED_TRANSITIONS = {
 	None: {"Pending", "Running", "Completed", "Partial", "Failed"},
 	"": {"Pending", "Running", "Completed", "Partial", "Failed"},
-	"Pending": {"Running", "Completed", "Partial", "Failed"},
+	# No-op saves are always valid: a run may be updated without a status change.
+	"Pending": {"Pending", "Running", "Completed", "Partial", "Failed"},
 	# A lease-expired claim may be released back to Pending for recovery.
 	"Running": {"Running", "Pending", "Completed", "Partial", "Failed"},
 	"Completed": {"Completed"},
