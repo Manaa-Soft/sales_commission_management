@@ -55,11 +55,11 @@ class TestPerformanceRefresh(unittest.TestCase):
 		sql.assert_called_once()
 		args = sql.call_args[0]
 		self.assertIn("for update", args[0].lower())
-		rebuild.assert_called_once_with(
-			"PT-1",
-			as_of_cutoff="2026-12-15 08:00:00",
-			refresh_draft_name="PA-OLD",
-		)
+		rebuild.assert_called_once()
+		self.assertEqual(rebuild.call_args.args[0], "PT-1")
+		self.assertEqual(rebuild.call_args.kwargs["as_of_cutoff"], "2026-12-15 08:00:00")
+		self.assertEqual(rebuild.call_args.kwargs["refresh_draft_name"], "PA-OLD")
+		self.assertIn("result", rebuild.call_args.kwargs)
 
 	def test_refresh_uses_fresh_cutoff_when_no_draft_exists(self):
 		with patch.object(pr, "_current_draft_snapshot", return_value=None), patch.object(
@@ -79,11 +79,11 @@ class TestPerformanceRefresh(unittest.TestCase):
 		) as rebuild:
 			pr._rebuild_target_snapshot("PT-1")
 
-		rebuild.assert_called_once_with(
-			"PT-1",
-			as_of_cutoff="2026-12-15 08:00:00",
-			refresh_draft_name=None,
-		)
+		rebuild.assert_called_once()
+		self.assertEqual(rebuild.call_args.args[0], "PT-1")
+		self.assertEqual(rebuild.call_args.kwargs["as_of_cutoff"], "2026-12-15 08:00:00")
+		self.assertIsNone(rebuild.call_args.kwargs["refresh_draft_name"])
+		self.assertIn("result", rebuild.call_args.kwargs)
 
 	def test_target_matching_is_conservative(self):
 		invoice = {

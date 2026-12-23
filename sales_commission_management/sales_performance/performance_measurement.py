@@ -883,9 +883,13 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
     )
 
 
-def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_draft_name=None, **kwargs):
-    """Rebuild (upsert) Performance Achievement for one target."""
-    result = _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
+def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_draft_name=None, result=None, **kwargs):
+    """Rebuild (upsert) Performance Achievement for one target.
+
+    Pass `result` when the caller already measured (and possibly overrode it
+    from the event ledger) to avoid a second, divergent measurement.
+    """
+    result = result or _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
     target = frappe.get_doc("Performance Target", target_name)
     cutoff = result["as_of_cutoff"]
 
@@ -959,13 +963,13 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_
     doc.measurement_diagnostic = json.dumps(stored_result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
 
     agg_payload = (result.get("diagnostic_payload") or {}).get("event_aggregate") or {}
-    if hasattr(doc, "event_count"):
+    if doc.meta.has_field("event_count"):
         doc.event_count = int(agg_payload.get("event_count") or 0)
-    if hasattr(doc, "complete_event_count"):
+    if doc.meta.has_field("complete_event_count"):
         doc.complete_event_count = int(agg_payload.get("complete_count") or 0)
-    if hasattr(doc, "unresolved_event_count"):
+    if doc.meta.has_field("unresolved_event_count"):
         doc.unresolved_event_count = int(agg_payload.get("unresolved_count") or 0)
-    if hasattr(doc, "coverage_status"):
+    if doc.meta.has_field("coverage_status"):
         # Only a full-period operation can establish or withdraw coverage proof;
         # incremental processing keeps the last established proof.
         if result.get("scope_mode") == ScopeMode.FULL:

@@ -735,6 +735,7 @@ def _rebuild_target_snapshot(
 			target_name,
 			as_of_cutoff=cutoff,
 			refresh_draft_name=(draft.get("name") if draft else None),
+			result=result,
 		)
 		measurement_status = ((rebuild or {}).get("result") or {}).get("measurement_status")
 		outcome = "Complete" if measurement_status == "Complete" and not unresolved_count else "Incomplete"
