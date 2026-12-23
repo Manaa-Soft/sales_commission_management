@@ -567,7 +567,9 @@ def _measurement_request(target_name, *, trigger, source_doctype=None, source_na
 	Incremental only when a concrete Sales Invoice source is being processed;
 	manual rebuilds, backfills and reconciliation stay full-period.
 	"""
-	from sales_commission_management.sales_performance.performance_contract import MeasurementRequest
+	from sales_commission_management.sales_performance.performance_contract import (
+		MeasurementRequest,
+	)
 
 	incremental = bool(source_doctype == SourceDoctype.SALES_INVOICE and source_name)
 	return MeasurementRequest(
@@ -654,17 +656,15 @@ def _rebuild_target_snapshot(
 					measurement_run=run_name,
 				) or 0
 
-		result = _measure_performance_target(
+		measurement_request = _measurement_request(
 			target_name,
-			as_of_cutoff=cutoff,
-			request=_measurement_request(
-				target_name,
-				trigger=trigger,
-				source_doctype=source_doctype,
-				source_name=source_name,
-				knowledge_cutoff=cutoff,
-			),
+			trigger=trigger,
+			source_doctype=source_doctype,
+			source_name=source_name,
+			knowledge_cutoff=cutoff,
 		)
+		result = _measure_performance_target(target_name, as_of_cutoff=cutoff, request=measurement_request)
+		result["scope_mode"] = measurement_request.scope_mode
 
 		# Immutable ledger record.
 		try:
@@ -701,6 +701,7 @@ def _rebuild_target_snapshot(
 				target_name,
 				plan_version=identity.get("plan_version"),
 				config_hash=identity.get("config_hash"),
+				knowledge_cutoff=cutoff,
 			)
 			unresolved_count = int(agg.get("unresolved_count") or 0)
 			if agg.get("count"):

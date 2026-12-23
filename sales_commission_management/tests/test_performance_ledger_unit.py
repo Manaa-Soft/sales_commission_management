@@ -1,4 +1,7 @@
-import os, sys, unittest
+import os
+import sys
+import unittest
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from types import SimpleNamespace
@@ -43,6 +46,20 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
             agg = ledger.aggregate_target_from_events("PT-1")
         self.assertEqual(agg["measurement_status"], "Complete")
         self.assertEqual(agg["unresolved_count"], 0)
+
+    def test_aggregate_respects_knowledge_cutoff(self):
+        rows = [
+            {"name": "A", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 100, "credited_quantity": None, "metric_amount": 100, "metric": "Gross Profit", "recorded_at": "2026-12-10 10:00:00"},
+            {"name": "R-A", "event_type": "Reversal", "reverses_event": "A", "calculation_status": "Complete", "credited_amount": -100, "credited_quantity": None, "metric_amount": -100, "metric": "Gross Profit", "recorded_at": "2026-12-20 10:00:00"},
+        ]
+        with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
+             patch.object(ledger.frappe, "get_all", return_value=rows):
+            at_cutoff = ledger.aggregate_target_from_events("PT-1", knowledge_cutoff="2026-12-15 00:00:00")
+            current = ledger.aggregate_target_from_events("PT-1")
+        self.assertEqual(at_cutoff["achieved_amount"], 100)
+        self.assertEqual(at_cutoff["reversed_count"], 0)
+        self.assertEqual(current["achieved_amount"], 0)
+        self.assertEqual(current["reversed_count"], 1)
 
     def test_make_event_key_stable(self):
         a = ledger.make_event_key(logical_key="x", event_type="Credit")

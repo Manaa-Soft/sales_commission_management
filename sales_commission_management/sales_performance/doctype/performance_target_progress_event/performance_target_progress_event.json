@@ -67,7 +67,9 @@
   "source_ref_hidden",
   "section_audit",
   "supersedes_event",
-  "reverses_event"
+  "reverses_event",
+  "effective_at",
+  "recorded_at"
  ],
  "fields": [
   {
@@ -513,6 +515,22 @@
    "options": "Performance Target Progress Event",
    "read_only": 1,
    "description": "Original event being reversed by this reversal event."
+  },
+  {
+   "fieldname": "effective_at",
+   "label": "Effective At",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "search_index": 1,
+   "description": "When the source transaction belongs in business measurement time."
+  },
+  {
+   "fieldname": "recorded_at",
+   "label": "Recorded At",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "search_index": 1,
+   "description": "When the Performance Engine recorded this evidence; used for knowledge-cutoff reconstruction."
   }
  ],
  "permissions": [

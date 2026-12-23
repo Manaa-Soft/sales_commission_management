@@ -397,6 +397,8 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "customer": row.get("customer"),
         "source_modified": row.get("source_modified"),
         "measurement_run": measurement_run,
+        "effective_at": row.get("effective_at") or row.get("posting_date") or result.get("as_of_cutoff") or now_datetime(),
+        "recorded_at": now_datetime(),
         "evidence_json": json.dumps(row, sort_keys=True, default=str),
     }
     ev_hash = _evidence_hash(payload)
@@ -505,6 +507,8 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
         "currency": _get("currency"),
         "uom": _get("uom"),
         "measurement_run": measurement_run,
+        "effective_at": _get("effective_at") or _get("posting_date") or now_datetime(),
+        "recorded_at": now_datetime(),
         "evidence_json": json.dumps({"reverses_event": row_name, "reason": reason_code}, sort_keys=True),
     })
     return reversal_key
@@ -570,7 +574,7 @@ def reverse_stale_source_events_for_target(*, target_name: str, source_doctype: 
     return created
 
 
-def aggregate_target_from_events(target_name: str, *, plan_version: str | None = None, config_hash: str | None = None) -> dict:
+def aggregate_target_from_events(target_name: str, *, plan_version: str | None = None, config_hash: str | None = None, knowledge_cutoff=None) -> dict:
     """Aggregate achievement from immutable progress events.
 
     Only *active* contributions count. A Credit/Adjustment becomes inactive once
@@ -607,8 +611,17 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
         fields=[
             "name", "event_type", "reverses_event", "calculation_status",
             "credited_amount", "credited_quantity", "metric_amount", "metric",
+            "recorded_at", "creation",
         ],
     )
+    if knowledge_cutoff:
+        # Reconstruct what the engine knew at the cutoff: evidence recorded
+        # later (for example a reversal) must not change an earlier result.
+        cutoff = str(knowledge_cutoff)
+        rows = [
+            row for row in rows
+            if str(row.get("recorded_at") or row.get("creation") or "") <= cutoff
+        ]
     reversed_names = {
         row.get("reverses_event")
         for row in rows

@@ -21,17 +21,21 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, now_datetime
 
-from sales_commission_management.sales_commission_management import performance_engine as pe
+from sales_commission_management.sales_commission_management import (
+    performance_engine as pe,
+)
 from sales_commission_management.sales_commission_management.cost_evidence import (
     resolve_posted_cost_result,
-)
-from sales_commission_management.sales_performance.doctype.performance_achievement.performance_achievement import (
-    compute_measurement_evidence_hash,
 )
 from sales_commission_management.sales_performance.doctype.performance_plan_version.performance_plan_version import (
     version_contract,
 )
-from sales_commission_management.sales_performance.performance_contract import MeasurementRequest
+from sales_commission_management.sales_performance.performance_constants import (
+    ScopeMode,
+)
+from sales_commission_management.sales_performance.performance_contract import (
+    MeasurementRequest,
+)
 
 MEASUREMENT_STATUSES = ("Complete", "Incomplete", "No Evidence")
 COVERAGE_STATUSES = ("Covered", "Uncovered", "Unknown")
@@ -145,7 +149,9 @@ def _assert_performance_target_access(target_name: str, *, ptype: str = "read"):
 
 
 def _assert_target_is_own(target, *, user=None):
-    from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
+    from sales_commission_management.sales_commission_management.permissions import (
+        get_user_sales_person,
+    )
 
     own = get_user_sales_person(user)
     if not own:
@@ -155,7 +161,9 @@ def _assert_target_is_own(target, *, user=None):
 
 
 def _assert_target_in_manager_scope(target, *, user=None):
-    from sales_commission_management.sales_commission_management.permissions import get_visible_scope
+    from sales_commission_management.sales_commission_management.permissions import (
+        get_visible_scope,
+    )
 
     scope = get_visible_scope(user)
     own = scope.get("own")
@@ -949,6 +957,31 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_
     doc.uom = result.get("uom") or target.uom
     doc.measurement_status = result.get("measurement_status") or "No Evidence"
     doc.measurement_diagnostic = json.dumps(stored_result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
+
+    agg_payload = (result.get("diagnostic_payload") or {}).get("event_aggregate") or {}
+    if hasattr(doc, "event_count"):
+        doc.event_count = int(agg_payload.get("event_count") or 0)
+    if hasattr(doc, "complete_event_count"):
+        doc.complete_event_count = int(agg_payload.get("complete_count") or 0)
+    if hasattr(doc, "unresolved_event_count"):
+        doc.unresolved_event_count = int(agg_payload.get("unresolved_count") or 0)
+    if hasattr(doc, "coverage_status"):
+        # Only a full-period operation can establish or withdraw coverage proof;
+        # incremental processing keeps the last established proof.
+        if result.get("scope_mode") == ScopeMode.FULL:
+            coverage = result.get("coverage_status") or "Unknown"
+            doc.coverage_status = coverage
+            doc.coverage_established_on = cutoff if coverage == "Covered" else None
+        effective_coverage = doc.coverage_status or "Unknown"
+        if doc.measurement_status == "Complete" and effective_coverage != "Covered":
+            doc.measurement_status = "Incomplete"
+            diagnostic = json.loads(doc.measurement_diagnostic or "{}")
+            diagnostic.setdefault("diagnostics", []).append({
+                "reason_code": "coverage_not_established",
+                "resolution_status": "Unresolved",
+                "message": "Incremental evidence cannot prove whole-period coverage; run backfill or reconciliation.",
+            })
+            doc.measurement_diagnostic = json.dumps(diagnostic, sort_keys=True, separators=(",", ":"), default=str)
 
     doc.flags.from_measurement_rebuild = True
     doc.save(ignore_permissions=True)

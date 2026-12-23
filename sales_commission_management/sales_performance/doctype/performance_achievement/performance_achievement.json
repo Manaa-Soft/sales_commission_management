@@ -28,6 +28,8 @@
   "attainment_pct",
   "status",
   "measurement_status",
+  "coverage_status",
+  "coverage_established_on",
   "measurement_diagnostic",
   "last_measurement_run",
   "section_evidence",
@@ -282,6 +284,20 @@
    "options": "No Evidence\nComplete\nIncomplete",
    "read_only": 1,
    "description": "Complete = all eligible evidence resolved. Incomplete = unresolved evidence exists. No Evidence = no completed measurement/coverage proof."
+  },
+  {
+   "fieldname": "coverage_status",
+   "fieldtype": "Select",
+   "label": "Coverage Status",
+   "options": "\nCovered\nUncovered\nUnknown",
+   "read_only": 1,
+   "description": "Last established proof that the whole target population was examined. Incremental runs never overwrite it."
+  },
+  {
+   "fieldname": "coverage_established_on",
+   "fieldtype": "Datetime",
+   "label": "Coverage Established On",
+   "read_only": 1
   },
   {
    "fieldname": "measurement_diagnostic",
