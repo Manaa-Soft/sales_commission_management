@@ -31,6 +31,7 @@ from sales_commission_management.sales_performance.doctype.performance_achieveme
 from sales_commission_management.sales_performance.doctype.performance_plan_version.performance_plan_version import (
     version_contract,
 )
+from sales_commission_management.sales_performance.performance_contract import MeasurementRequest
 
 MEASUREMENT_STATUSES = ("Complete", "Incomplete", "No Evidence")
 COVERAGE_STATUSES = ("Covered", "Uncovered", "Unknown")
@@ -368,7 +369,7 @@ def _load_version(target):
     return version
 
 
-def _credit_events_for_target(target):
+def _credit_events_for_target(target, *, request=None):
     """Load sales credit events for credit-basis measurement.
 
     Reads Sales Credit Event ledger (Stage 4) - not commission entries and not
@@ -392,6 +393,9 @@ def _credit_events_for_target(target):
     # Period filter by source posting date when possible.
     out = []
     for row in rows:
+        if request is not None and request.is_incremental:
+            if row.get("source_doctype") != request.source_doctype or row.get("source_document") != request.source_name:
+                continue
         posting_date = None
         if row.get("source_doctype") and row.get("source_document"):
             try:
@@ -409,8 +413,13 @@ def _credit_events_for_target(target):
     return out, []
 
 
-def _invoice_rows_for_scope(target, as_of_cutoff=None):
-	"""Source invoice rows in period/scope (facts only, no commission ledgers)."""
+def _invoice_rows_for_scope(target, as_of_cutoff=None, *, request=None):
+	"""Source invoice rows in period/scope (facts only, no commission ledgers).
+
+	Incremental requests narrow the scan to the one changed Sales Invoice; a
+	request that is incremental but lacks a source filter is rejected upstream
+	by MeasurementRequest.validate, never silently widened here.
+	"""
 	si = frappe.qb.DocType("Sales Invoice")
 	sii = frappe.qb.DocType("Sales Invoice Item")
 	query = (
@@ -449,6 +458,13 @@ def _invoice_rows_for_scope(target, as_of_cutoff=None):
 		.where(si.docstatus == 1)
 		.where(si.posting_date[target.period_from:target.period_to])
 	)
+
+	if request is not None and request.is_incremental:
+		if request.source_doctype != "Sales Invoice":
+			raise ValueError(
+				f"Incremental measurement of Sales Invoice facts cannot use source {request.source_doctype!r}."
+			)
+		query = query.where(si.name == request.source_name)
 
 	if as_of_cutoff:
 		# Historical cutoff is a full posting datetime boundary, not date-only.
@@ -515,7 +531,7 @@ def _owners_for_invoice(source_document, owner_type, owner):
     return None
 
 
-def _gross_profit_facts(target, as_of_cutoff=None):
+def _gross_profit_facts(target, as_of_cutoff=None, *, request=None):
     diagnostics = []
     # Unsupported owner attribution for fact basis.
     if target.owner_type != "Sales Person":
@@ -552,7 +568,7 @@ def _gross_profit_facts(target, as_of_cutoff=None):
     target_currency_differs = bool(target.currency and target.currency != company_currency)
 
     try:
-        rows = _invoice_rows_for_scope(target, as_of_cutoff=as_of_cutoff)
+        rows = _invoice_rows_for_scope(target, as_of_cutoff=as_of_cutoff, request=request)
     except Exception as e:
         diagnostics.append(_diag("source_query_error", resolution_status="Error", message=str(e)))
         return [], diagnostics, "Unknown"
@@ -717,8 +733,11 @@ def _gross_profit_facts(target, as_of_cutoff=None):
     return facts, diagnostics, covered
 
 
-def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=None, facts=None, coverage_status=None):
+def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=None, facts=None, coverage_status=None, request=None):
     """Authoritative measurement for one approved Performance Target."""
+    request = (request or MeasurementRequest(target=target_name)).validate()
+    if request.knowledge_cutoff:
+        as_of_cutoff = request.knowledge_cutoff
     target = _load_target(target_name)
     version = _load_version(target)
     contract = version_contract(version)
@@ -739,7 +758,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
         row_diags = []
         cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
         if rows is None:
-            rows, row_diags = _credit_events_for_target(target)
+            rows, row_diags = _credit_events_for_target(target, request=request)
         diagnostics.extend(row_diags)
         if coverage_status is None and row_diags:
             cov = "Unknown"
@@ -788,7 +807,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
         cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
         if rows is None:
             if basis == "Gross Profit":
-                rows, row_diags, cov = _gross_profit_facts(target, as_of_cutoff=as_of_cutoff)
+                rows, row_diags, cov = _gross_profit_facts(target, as_of_cutoff=as_of_cutoff, request=request)
                 diagnostics.extend(row_diags)
             else:
                 diagnostics.append(_diag(

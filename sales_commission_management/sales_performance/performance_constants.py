@@ -158,6 +158,15 @@ class SourceEventStatus:
 	REPROCESSABLE = (PENDING, RETRY, PROCESSING)
 
 
+class ScopeMode:
+	"""Measurement scope: one changed source document vs the whole target period."""
+
+	INCREMENTAL = "Incremental"
+	FULL = "Full"
+
+	ALL = (INCREMENTAL, FULL)
+
+
 def trigger_for_docstatus(docstatus) -> str:
 	"""Map a source document docstatus to the measurement-run trigger."""
 	try:

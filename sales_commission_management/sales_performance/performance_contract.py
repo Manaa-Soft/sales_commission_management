@@ -10,6 +10,46 @@ basis vocabulary, the metric/basis compatibility table, the scope dimensions
 and the owner types.
 """
 
+from dataclasses import dataclass
+
+from sales_commission_management.sales_performance.performance_constants import (
+	ScopeMode,
+	Trigger,
+)
+
+
+@dataclass(frozen=True)
+class MeasurementRequest:
+	"""Explicit scope for one target measurement.
+
+	Incremental requests must name the changed source document; full rebuilds
+	(backfill, reconciliation, manual rebuild) leave the source unset. Validating
+	this object before execution prevents an incremental call from silently
+	falling back to a whole-period scan.
+	"""
+
+	target: str
+	trigger: str = Trigger.MANUAL
+	plan_version: str | None = None
+	config_hash: str | None = None
+	source_doctype: str | None = None
+	source_name: str | None = None
+	knowledge_cutoff: str | None = None
+	scope_mode: str = ScopeMode.FULL
+
+	def validate(self) -> "MeasurementRequest":
+		if self.scope_mode not in ScopeMode.ALL:
+			raise ValueError(f"Unknown scope mode {self.scope_mode!r}.")
+		if not self.target:
+			raise ValueError("MeasurementRequest.target is required.")
+		if self.scope_mode == ScopeMode.INCREMENTAL and not (self.source_doctype and self.source_name):
+			raise ValueError("Incremental measurement requires source_doctype and source_name.")
+		return self
+
+	@property
+	def is_incremental(self) -> bool:
+		return self.scope_mode == ScopeMode.INCREMENTAL
+
 QUANTITY_METRIC = "Quantity"
 
 METRICS = (

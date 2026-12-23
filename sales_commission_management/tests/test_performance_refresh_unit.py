@@ -252,3 +252,25 @@ class TestPerformanceRefresh(unittest.TestCase):
 			get_all.side_effect = side_effect
 			names = pr._affected_targets(invoice)
 		self.assertEqual(names, ["PT-ACTIVE", "PT-FUTURE-SUPERSEDED"])
+
+	def test_measurement_request_is_incremental_for_sales_invoice_source(self):
+		request = pr._measurement_request(
+			"PT-1",
+			trigger="Submit",
+			source_doctype="Sales Invoice",
+			source_name="SINV-1",
+			knowledge_cutoff="2026-12-15 08:00:00",
+		)
+		self.assertEqual(request.scope_mode, "Incremental")
+		self.assertEqual(request.source_name, "SINV-1")
+		self.assertEqual(request.knowledge_cutoff, "2026-12-15 08:00:00")
+
+	def test_measurement_request_is_full_for_target_rebuild(self):
+		request = pr._measurement_request(
+			"PT-1",
+			trigger="Rebuild",
+			source_doctype="Performance Target",
+			source_name="PT-1",
+		)
+		self.assertEqual(request.scope_mode, "Full")
+		self.assertIsNone(request.source_name)

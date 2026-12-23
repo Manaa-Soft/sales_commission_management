@@ -12,6 +12,7 @@ from frappe.utils import now_datetime
 from sales_commission_management.sales_performance.performance_constants import (
 	MeasurementOutcome,
 	RunStatus,
+	ScopeMode,
 	SourceDoctype,
 	SourceEventType,
 	Trigger,
@@ -560,6 +561,25 @@ def refresh_for_target(target_name: str):
 	_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
 
 
+def _measurement_request(target_name, *, trigger, source_doctype=None, source_name=None, knowledge_cutoff=None):
+	"""Build the explicit measurement scope for one target.
+
+	Incremental only when a concrete Sales Invoice source is being processed;
+	manual rebuilds, backfills and reconciliation stay full-period.
+	"""
+	from sales_commission_management.sales_performance.performance_contract import MeasurementRequest
+
+	incremental = bool(source_doctype == SourceDoctype.SALES_INVOICE and source_name)
+	return MeasurementRequest(
+		target=target_name,
+		trigger=trigger,
+		source_doctype=source_doctype if incremental else None,
+		source_name=source_name if incremental else None,
+		knowledge_cutoff=str(knowledge_cutoff) if knowledge_cutoff else None,
+		scope_mode=ScopeMode.INCREMENTAL if incremental else ScopeMode.FULL,
+	)
+
+
 def _rebuild_target_snapshot(
 	target_name: str,
 	*,
@@ -634,7 +654,17 @@ def _rebuild_target_snapshot(
 					measurement_run=run_name,
 				) or 0
 
-		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
+		result = _measure_performance_target(
+			target_name,
+			as_of_cutoff=cutoff,
+			request=_measurement_request(
+				target_name,
+				trigger=trigger,
+				source_doctype=source_doctype,
+				source_name=source_name,
+				knowledge_cutoff=cutoff,
+			),
+		)
 
 		# Immutable ledger record.
 		try:
