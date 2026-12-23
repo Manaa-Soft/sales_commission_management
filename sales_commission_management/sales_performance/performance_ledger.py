@@ -148,12 +148,12 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
     )
     if existing:
         # Claim a pending run when worker starts.
-        if status == RunStatus.RUNNING and existing.status == RunStatus.PENDING:
+        if status == RunStatus.RUNNING and existing.get("status") == RunStatus.PENDING:
             return _claim_run_doc(
-                existing.name, job_id=job_id, worker_id=worker_id, lease_seconds=lease_seconds
+                existing.get("name"), job_id=job_id, worker_id=worker_id, lease_seconds=lease_seconds
             )
         # If caller asked for Pending but run already exists (any state), keep it.
-        return existing.name
+        return existing.get("name")
 
     if status == RunStatus.RUNNING:
         # Cutoff can differ between the dispatcher and the worker (e.g. missing
@@ -207,7 +207,7 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
             as_dict=True,
         )
         if existing:
-            if status == RunStatus.RUNNING and existing.status == RunStatus.PENDING:
+            if status == RunStatus.RUNNING and existing.get("status") == RunStatus.PENDING:
                 return start_measurement_run(
                     source_doctype=source_doctype,
                     source_name=source_name,

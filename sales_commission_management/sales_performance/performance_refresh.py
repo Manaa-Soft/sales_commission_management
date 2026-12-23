@@ -127,19 +127,10 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 	if not invoice or int(invoice.get("docstatus") or 0) not in (1, 2):
 		return
 
-	try:
-		targets = _affected_targets(invoice)
-	except Exception:
-		frappe.log_error(
-			frappe.get_traceback(),
-			f"Performance target selection failed for Sales Invoice {source_name}",
-		)
-		return
-
 	trigger = trigger_for_docstatus(invoice.get("docstatus"))
 	run_name = _claim_source_run(invoice, trigger=trigger)
 	totals = {
-		"targets_selected": len(targets),
+		"targets_selected": 0,
 		"targets_measured": 0,
 		"events_created": 0,
 		"events_reversed": 0,
@@ -148,6 +139,8 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 	outcomes = []
 	failure = None
 	try:
+		targets = _affected_targets(invoice)
+		totals["targets_selected"] = len(targets)
 		for target_name in targets:
 			outcome = _rebuild_target_snapshot(
 				target_name,

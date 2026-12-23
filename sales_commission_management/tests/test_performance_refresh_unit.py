@@ -160,8 +160,10 @@ class TestPerformanceRefresh(unittest.TestCase):
 		}
 		with patch.object(pr.frappe.db, "exists", return_value=True), 			patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch.object(pr.frappe.db, "get_value", return_value=invoice), 			patch.object(pr, "_affected_targets", side_effect=Exception("boom")), 			patch.object(pr.frappe, "log_error") as log_error, 			patch.object(pr, "_rebuild_target_snapshot") as rebuild:
 			pr.refresh_for_invoice("Sales Invoice", "SINV-1")
-		log_error.assert_called_once()
-		self.assertIn("SINV-1", log_error.call_args.args[1])
+		log_error.assert_called()
+		self.assertTrue(
+			any("SINV-1" in (call.args[1] if len(call.args) > 1 else "") for call in log_error.call_args_list)
+		)
 		rebuild.assert_not_called()
 
 	def test_delivery_note_refresh_maps_linked_sales_invoices(self):
