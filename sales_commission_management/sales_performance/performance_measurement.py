@@ -438,6 +438,7 @@ def _invoice_rows_for_scope(target, as_of_cutoff=None, *, request=None):
 			si.name.as_("source_document"),
 			si.posting_date,
 			si.posting_time,
+			si.modified.as_("source_modified"),
 			si.company,
 			si.customer,
 			si.customer_group,
@@ -683,11 +684,14 @@ def _gross_profit_facts(target, as_of_cutoff=None, *, request=None):
                 "source_document": row.source_document,
                 "source_row": row.source_row,
                 "posting_date": row.posting_date,
+                "source_modified": row.get("source_modified"),
+                "source_revision": str(row.get("source_modified") or ""),
                 "base_net_amount": flt(row.base_net_amount),
                 "resolved_cost_company": (flt(cost.get("amount_company")) if isinstance(cost, dict) and cost.get("amount_company") is not None else None),
                 "allocation_percentage": flt(applied_pct),
                 "resolution_status": (cost.get("resolution_status") if isinstance(cost, dict) else "Unresolved"),
                 "reason_code": reason,
+                "cost_evidence": cost if isinstance(cost, dict) else {},
             })
             continue
 
@@ -733,9 +737,14 @@ def _gross_profit_facts(target, as_of_cutoff=None, *, request=None):
             "source_doctype": "Sales Invoice",
             "source_document": row.source_document,
             "source_row": row.source_row,
+            "posting_date": row.posting_date,
+            "source_modified": row.get("source_modified"),
+            "source_revision": str(row.get("source_modified") or ""),
+            "base_net_amount": flt(row.base_net_amount),
             "allocation_percentage": flt(applied_pct),
             "team_allocation_percentage": team_allocation_evidence,
             "target_credit_method": credit_method,
+            "cost_evidence": cost if isinstance(cost, dict) else {},
         })
 
     return facts, diagnostics, covered

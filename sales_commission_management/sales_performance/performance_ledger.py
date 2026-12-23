@@ -96,6 +96,8 @@ def make_cost_evidence_hash(cost: dict) -> str:
         "reason_code": cost.get("reason_code") or "",
         "amount_company": cost.get("amount_company"),
         "currency": cost.get("currency") or cost.get("company_currency") or "",
+        "source": cost.get("source") or "",
+        "inputs": cost.get("inputs") or {},
         "valuation_evidence": cost.get("valuation_evidence") or cost.get("evidence") or {},
     })
 
@@ -197,23 +199,35 @@ def _existing_event_identity(event_key):
     return frappe.db.get_value(
         "Performance Target Progress Event",
         event_key,
-        ["name", "logical_key", "event_type", "evidence_hash", "reverses_event", "supersedes_event"],
+        ["name", "logical_key", "event_type", "evidence_hash", "evidence_schema_version", "reverses_event", "supersedes_event", "adjustment_reference"],
         as_dict=True,
     )
 
 
 def _same_operation(existing, values) -> bool:
-    """True only when an existing event represents the same immutable operation."""
+    """True only when an existing event represents the same immutable operation.
+
+    A V2 incoming event requires an existing V2 record with matching evidence.
+    Legacy compatibility is a distinct, explicit path: both sides must be
+    legacy (no schema version, no evidence hash) with matching lineage.
+    """
     if not existing:
         return False
-    for field in ("logical_key", "event_type", "reverses_event", "supersedes_event"):
+    for field in ("logical_key", "event_type", "reverses_event", "supersedes_event", "adjustment_reference"):
         if (existing.get(field) or "") != (values.get(field) or ""):
             return False
     stored_evidence = existing.get("evidence_hash") or ""
     expected_evidence = values.get("evidence_hash") or ""
-    if stored_evidence and expected_evidence and stored_evidence != expected_evidence:
-        return False
-    return True
+    stored_version = existing.get("evidence_schema_version") or ""
+    expected_version = values.get("evidence_schema_version") or ""
+    if expected_version:
+        return (
+            stored_version == expected_version
+            and bool(expected_evidence)
+            and stored_evidence == expected_evidence
+        )
+    # Legacy incoming event: only a legacy existing record can be identical.
+    return not stored_version and not stored_evidence
 
 
 def create_progress_event(values: dict, *, ignore_permissions: bool = True):
@@ -546,6 +560,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         source_row=source_row_name,
         metric=target.metric,
         measurement_basis=target.measurement_basis,
+        attribution_reference=row.get("attribution_reference") or "",
     )
     amount = row.get("amount")
     qty = row.get("quantity")
@@ -584,7 +599,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "source_revision": row.get("source_revision") or str(row.get("source_modified") or ""),
         "attribution_reference": row.get("attribution_reference") or "",
         "source_snapshot_hash": make_source_snapshot_hash(row),
-        "cost_evidence_hash": make_cost_evidence_hash(row),
+        "cost_evidence_hash": make_cost_evidence_hash(row.get("cost_evidence") or row),
         "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
         "measurement_run": measurement_run,
         "effective_at": row.get("effective_at") or row.get("posting_date") or result.get("as_of_cutoff") or now_datetime(),
@@ -750,6 +765,7 @@ def reverse_source_events_for_target(*, target_name: str, source_doctype: str, s
             "metric_amount", "metric", "company", "plan_version", "config_hash", "owner_type",
             "target_owner", "source_doctype", "source_document", "source_row", "posting_date",
             "measurement_basis", "period_from", "period_to", "currency", "uom",
+            "source_snapshot_hash", "cost_evidence_hash", "attribution_reference", "effective_at",
         ],
     )
     created = 0
@@ -779,6 +795,7 @@ def reverse_stale_source_events_for_target(*, target_name: str, source_doctype: 
             "metric_amount", "metric", "company", "plan_version", "config_hash", "owner_type",
             "target_owner", "source_doctype", "source_document", "source_row", "posting_date",
             "measurement_basis", "period_from", "period_to", "currency", "uom",
+            "source_snapshot_hash", "cost_evidence_hash", "attribution_reference", "effective_at",
         ],
     )
     created = 0

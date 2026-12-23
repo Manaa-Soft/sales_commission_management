@@ -208,6 +208,14 @@ class TestPerformanceRefresh(unittest.TestCase):
 			company="ACME",
 			trigger="Submit",
 			source_event_type="Submit",
+			source_facts={
+				"company": "ACME",
+				"posting_date": "",
+				"customer": None,
+				"currency": None,
+				"grand_total": None,
+				"docstatus": 1,
+			},
 		)
 		enqueue.assert_called_once()
 

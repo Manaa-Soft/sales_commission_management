@@ -29,7 +29,7 @@ def _stable_measurement_cutoff(source_modified=None):
 	return source_modified or now_datetime()
 
 
-def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docstatus=None, source_modified=None, company=None, trigger, source_event_type=None):
+def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docstatus=None, source_modified=None, company=None, trigger, source_event_type=None, source_facts=None):
 	"""Create the durable Pending run inside the source transaction.
 
 	The run is the outbox record: its canonical identity is the source event
@@ -55,6 +55,7 @@ def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docst
 			source_name=source_name,
 			source_event_type=source_event_type,
 			source_revision=source_modified,
+			facts=source_facts,
 		)
 		cutoff = _stable_measurement_cutoff(source_modified)
 		return start_measurement_run(
@@ -111,6 +112,14 @@ def enqueue_invoice_refresh(doc, method=None):
 		company=getattr(doc, "company", None),
 		trigger=trigger,
 		source_event_type=event_type,
+		source_facts={
+			"company": getattr(doc, "company", None),
+			"posting_date": str(getattr(doc, "posting_date", None) or ""),
+			"customer": getattr(doc, "customer", None),
+			"currency": getattr(doc, "currency", None),
+			"grand_total": getattr(doc, "grand_total", None),
+			"docstatus": getattr(doc, "docstatus", None),
+		},
 	)
 	if dispatch_measurement_run(run_name):
 		return
