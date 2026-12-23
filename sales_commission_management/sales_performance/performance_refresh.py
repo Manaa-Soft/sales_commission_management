@@ -139,8 +139,14 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 	outcomes = []
 	failure = None
 	try:
-		targets = _affected_targets(invoice)
+		targets, skipped = select_affected_targets(invoice)
 		totals["targets_selected"] = len(targets)
+		for entry in skipped:
+			outcomes.append({
+				"performance_target": entry.get("performance_target"),
+				"outcome": "Skipped",
+				"error_message": entry.get("reason"),
+			})
 		for target_name in targets:
 			outcome = _rebuild_target_snapshot(
 				target_name,
@@ -413,10 +419,21 @@ def backfill_performance_progress_events(company: str | None = None) -> list[str
 
 def _affected_targets(invoice: dict) -> list[str]:
 	"""Conservatively select approved Performance Targets affected by an invoice."""
+	affected, _skipped = select_affected_targets(invoice)
+	return affected
+
+
+def select_affected_targets(invoice: dict) -> tuple[list[str], list[dict]]:
+	"""Select affected targets and report every candidate that was skipped.
+
+	Returns (affected_names, skipped) where each skipped entry carries the
+	target and an explicit reason, so unsupported scope or owner attribution is
+	visible in the measurement run instead of disappearing silently.
+	"""
 	posting_date = invoice.get("posting_date")
 	company = invoice.get("company")
 	if not posting_date or not company:
-		return []
+		return [], [{"performance_target": "", "reason": "missing_invoice_period_or_company"}]
 
 	item_rows = frappe.get_all(
 		"Sales Invoice Item",
@@ -438,7 +455,7 @@ def _affected_targets(invoice: dict) -> list[str]:
 
 	# No independent owner attribution proof possible for current Gross Profit adapter.
 	if not sales_people:
-		return []
+		return [], [{"performance_target": "", "reason": "no_sales_team_attribution"}]
 
 	candidates = frappe.get_all(
 		"Performance Target",
@@ -467,24 +484,33 @@ def _affected_targets(invoice: dict) -> list[str]:
 	)
 
 	affected: list[str] = []
+	skipped: list[dict] = []
 	for target in candidates:
 		# Successor/watermark revisioning: superseded targets are historical snapshots.
 		# Do not attribute source facts on/after supersession watermark to the old target.
 		if target.get("superseded_by_target"):
 			superseded_on = target.get("superseded_on") or target.get("effective_to")
 			if not superseded_on or str(posting_date) >= str(superseded_on):
+				skipped.append({"performance_target": target["name"], "reason": "superseded"})
 				continue
 		# Respect target effective window when present (effective_to handled by supersession).
 		effective_from = target.get("effective_from")
 		if effective_from and str(posting_date) < str(effective_from):
+			skipped.append({"performance_target": target["name"], "reason": "not_yet_effective"})
 			continue
 		effective_to = target.get("effective_to")
 		if effective_to and str(posting_date) > str(effective_to):
+			skipped.append({"performance_target": target["name"], "reason": "no_longer_effective"})
+			continue
+		if target.get("region") or target.get("channel"):
+			skipped.append({"performance_target": target["name"], "reason": "unsupported_scope_dimension"})
 			continue
 		if _target_matches_invoice(target, invoice, item_codes=item_codes, item_groups=item_groups):
 			affected.append(target["name"])
+		else:
+			skipped.append({"performance_target": target["name"], "reason": "scope_not_matched"})
 	# Stable order, dedup.
-	return list(dict.fromkeys(affected))
+	return list(dict.fromkeys(affected)), skipped
 
 
 def _target_matches_invoice(

@@ -276,3 +276,28 @@ class TestPerformanceRefresh(unittest.TestCase):
 		)
 		self.assertEqual(request.scope_mode, "Full")
 		self.assertIsNone(request.source_name)
+
+	def test_unsupported_scope_target_is_reported_not_silently_skipped(self):
+		invoice = {
+			"name": "SINV-1",
+			"company": "ACME",
+			"posting_date": "2026-12-10",
+			"customer": "CUST-1",
+			"customer_group": "Retail",
+		}
+		targets = [
+			{"name": "PT-REGION", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": "Riyadh", "channel": None, "superseded_by_target": None, "superseded_on": None, "effective_from": None, "effective_to": None},
+		]
+		with patch.object(pr.frappe, "get_all") as get_all:
+			def side_effect(doctype, *args, **kwargs):
+				if doctype == "Sales Invoice Item":
+					return [{"item_code": "ITEM-1", "item_group": "G1"}]
+				if doctype == "Sales Team":
+					return [{"sales_person": "SP-1"}]
+				if doctype == "Performance Target":
+					return targets
+				return []
+			get_all.side_effect = side_effect
+			affected, skipped = pr.select_affected_targets(invoice)
+		self.assertEqual(affected, [])
+		self.assertEqual(skipped, [{"performance_target": "PT-REGION", "reason": "unsupported_scope_dimension"}])
