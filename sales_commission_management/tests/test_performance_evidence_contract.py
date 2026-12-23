@@ -73,6 +73,23 @@ class TestCostEvidenceHash(unittest.TestCase):
 			ledger.make_cost_evidence_hash({"resolution_status": "Unresolved", "reason_code": "no_sle"}),
 		)
 
+	def test_resolver_version_change_changes_cost_hash(self):
+		self.assertNotEqual(
+			ledger.make_cost_evidence_hash({"resolution_status": "Resolved", "amount_company": 100, "resolver_version": "v1"}),
+			ledger.make_cost_evidence_hash({"resolution_status": "Resolved", "amount_company": 100, "resolver_version": "v2"}),
+		)
+
+	def test_cost_resolver_result_carries_contract_version(self):
+		from sales_commission_management.sales_commission_management.cost_evidence import (
+			COST_RESOLVER_CONTRACT_VERSION,
+			_cost_result,
+		)
+
+		self.assertEqual(
+			_cost_result("Unresolved").get("resolver_version"),
+			COST_RESOLVER_CONTRACT_VERSION,
+		)
+
 
 class TestEvidenceHash(unittest.TestCase):
 	PAYLOAD = {

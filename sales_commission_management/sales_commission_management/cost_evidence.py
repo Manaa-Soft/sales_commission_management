@@ -545,6 +545,9 @@ def _resolve_non_stock_cost(item, item_code, company, company_currency, voucher_
     return {"resolution_status": "Resolved", "amount_company": flt(qty * flt(rate), 6), "reason_code": None, "inputs": {"rate": flt(rate), "qty": flt(qty), "to_date": str(to_date)}}
 
 
+COST_RESOLVER_CONTRACT_VERSION = "cost-resolver-v1"
+
+
 def _cost_result(status, amount=None, source="ERPNext-compatible resolver", reason=None, inputs=None, currency=None):
     return {
         "resolution_status": status,
@@ -553,6 +556,7 @@ def _cost_result(status, amount=None, source="ERPNext-compatible resolver", reas
         "reason_code": reason,
         "inputs": inputs or {},
         "currency": currency,
+        "resolver_version": COST_RESOLVER_CONTRACT_VERSION,
     }
 
 
