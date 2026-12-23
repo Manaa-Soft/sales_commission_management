@@ -7,9 +7,26 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import socket
 
 import frappe
-from frappe.utils import flt, now_datetime
+from frappe.utils import add_to_date, flt, now_datetime
+
+from sales_commission_management.sales_performance.performance_constants import (
+	CalculationStatus,
+	EventType,
+	MeasurementStatus,
+	Metric,
+	RunStatus,
+	Trigger,
+)
+
+DEFAULT_LEASE_SECONDS = 1800
+
+
+def _current_worker_id() -> str:
+	return f"{socket.gethostname()}:{os.getpid()}"
 
 
 def _hash(payload: dict) -> str:
@@ -67,14 +84,36 @@ def _event_exists(event_key: str) -> bool:
 
 
 def create_progress_event(values: dict, *, ignore_permissions: bool = True):
-    """Insert immutable event. Idempotent by event_key."""
+    """Insert one immutable event. Idempotent by event_key.
+
+    Returns the created event name, or None when an identical event already
+    exists. A unique-key race is treated as success only after the existing
+    record is verified to represent the same logical operation; otherwise the
+    integrity error is surfaced.
+    """
     event_key = values.get("event_key")
     if not event_key:
         raise ValueError("event_key is required")
     if _event_exists(event_key):
-        return event_key
+        return None
     doc = frappe.get_doc({"doctype": "Performance Target Progress Event", **values})
-    doc.insert(ignore_permissions=ignore_permissions)
+    try:
+        doc.insert(ignore_permissions=ignore_permissions)
+    except frappe.DuplicateEntryError:
+        existing = frappe.db.get_value(
+            "Performance Target Progress Event",
+            event_key,
+            ["name", "logical_key", "event_type"],
+            as_dict=True,
+        )
+        same_operation = (
+            existing
+            and existing.get("logical_key") == values.get("logical_key")
+            and existing.get("event_type") == values.get("event_type")
+        )
+        if not same_operation:
+            raise
+        return None
     return doc.name
 
 
@@ -87,11 +126,12 @@ def _measurement_idempotency_key(*, source_doctype, source_name, trigger, cutoff
     })
 
 
-def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, cutoff=None, trigger="Invoice Submit", idempotency_key=None, status="Running", job_id=None):
+def start_measurement_run(*, source_doctype: str, source_name: str, source_docstatus=None, source_modified=None, company=None, cutoff=None, trigger: str = Trigger.MANUAL, idempotency_key=None, status: str = RunStatus.RUNNING, job_id=None, worker_id=None, lease_seconds: int = DEFAULT_LEASE_SECONDS):
     """Create or claim a measurement run.
 
     Durable visibility: callers may create a Pending run before enqueueing work,
     then claim it as Running when the worker starts. Idempotent by idempotency_key.
+    A claim records worker identity and a lease so an abandoned claim is recoverable.
     """
     if not idempotency_key:
         idempotency_key = _measurement_idempotency_key(
@@ -108,17 +148,32 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
     )
     if existing:
         # Claim a pending run when worker starts.
-        if status == "Running" and existing.status == "Pending":
-            doc = frappe.get_doc("Performance Measurement Run", existing.name)
-            doc.status = "Running"
-            doc.started_at = doc.started_at or now_datetime()
-            doc.attempt_count = int(doc.attempt_count or 0) + 1
-            if job_id:
-                doc.job_id = job_id
-            doc.save(ignore_permissions=True)
-            return doc.name
+        if status == RunStatus.RUNNING and existing.status == RunStatus.PENDING:
+            return _claim_run_doc(
+                existing.name, job_id=job_id, worker_id=worker_id, lease_seconds=lease_seconds
+            )
         # If caller asked for Pending but run already exists (any state), keep it.
         return existing.name
+
+    if status == RunStatus.RUNNING:
+        # Cutoff can differ between the dispatcher and the worker (e.g. missing
+        # source_modified). Claim the source's pending run instead of creating a
+        # second run for the same logical event.
+        pending = frappe.db.get_value(
+            "Performance Measurement Run",
+            {
+                "source_doctype": source_doctype,
+                "source_name": source_name,
+                "trigger": trigger,
+                "status": RunStatus.PENDING,
+            },
+            "name",
+            order_by="creation desc",
+        )
+        if pending:
+            return _claim_run_doc(
+                pending, job_id=job_id, worker_id=worker_id, lease_seconds=lease_seconds
+            )
 
     values = {
         "doctype": "Performance Measurement Run",
@@ -132,9 +187,11 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
         "company": company,
         "cutoff": cutoff,
     }
-    if status == "Running":
+    if status == RunStatus.RUNNING:
         values["started_at"] = now_datetime()
         values["attempt_count"] = 1
+        values["worker_id"] = worker_id or _current_worker_id()
+        values["lease_expires_on"] = add_to_date(now_datetime(), seconds=lease_seconds)
         if job_id:
             values["job_id"] = job_id
     doc = frappe.get_doc(values)
@@ -150,7 +207,7 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
             as_dict=True,
         )
         if existing:
-            if status == "Running" and existing.status == "Pending":
+            if status == RunStatus.RUNNING and existing.status == RunStatus.PENDING:
                 return start_measurement_run(
                     source_doctype=source_doctype,
                     source_name=source_name,
@@ -160,21 +217,82 @@ def start_measurement_run(*, source_doctype: str, source_name: str, source_docst
                     cutoff=cutoff,
                     trigger=trigger,
                     idempotency_key=idempotency_key,
-                    status="Running",
+                    status=RunStatus.RUNNING,
                     job_id=job_id,
                 )
             return existing.name
         raise
 
 
+def _claim_run_doc(run_name: str, *, job_id=None, worker_id=None, lease_seconds: int = DEFAULT_LEASE_SECONDS) -> str:
+    """Atomically claim a Pending run for this worker with a renewable lease."""
+    doc = frappe.get_doc("Performance Measurement Run", run_name)
+    doc.status = RunStatus.RUNNING
+    doc.started_at = doc.started_at or now_datetime()
+    doc.attempt_count = int(doc.attempt_count or 0) + 1
+    doc.worker_id = worker_id or _current_worker_id()
+    doc.lease_expires_on = add_to_date(now_datetime(), seconds=lease_seconds)
+    if job_id:
+        doc.job_id = job_id
+    doc.flags.ignore_permissions = True
+    doc.save(ignore_permissions=True)
+    return doc.name
+
+
+def release_measurement_run(run_name: str, *, reason: str = "") -> str | None:
+    """Release an abandoned claim back to Pending so recovery can re-dispatch it."""
+    if not run_name or not frappe.db.exists("Performance Measurement Run", run_name):
+        return None
+    doc = frappe.get_doc("Performance Measurement Run", run_name)
+    if doc.status != RunStatus.RUNNING:
+        return None
+    doc.status = RunStatus.PENDING
+    doc.worker_id = None
+    doc.lease_expires_on = None
+    if reason:
+        doc.last_error = str(reason)[:1000]
+    doc.save(ignore_permissions=True)
+    return doc.name
+
+
+def stalled_measurement_runs(*, limit: int = 50) -> list[dict]:
+    """Runs that recovery must look at: expired Running leases and stale Pending runs."""
+    now = now_datetime()
+    fields = [
+        "name", "source_doctype", "source_name", "trigger", "attempt_count",
+        "worker_id", "lease_expires_on", "company", "cutoff", "status",
+    ]
+    running = frappe.get_all(
+        "Performance Measurement Run",
+        filters={
+            "status": RunStatus.RUNNING,
+            "lease_expires_on": ["<", now],
+        },
+        fields=fields,
+        order_by="lease_expires_on asc",
+        limit_page_length=limit,
+    )
+    pending = frappe.get_all(
+        "Performance Measurement Run",
+        filters={
+            "status": RunStatus.PENDING,
+            "modified": ["<", add_to_date(now, minutes=-30)],
+        },
+        fields=fields,
+        order_by="modified asc",
+        limit_page_length=limit,
+    )
+    return list(running) + list(pending)
+
+
 def finish_measurement_run(run_name: str, *, status: str, measurement_outcome: str | None = None, error_message: str | None = None, totals: dict | None = None):
     if not run_name or not frappe.db.exists("Performance Measurement Run", run_name):
         return
     doc = frappe.get_doc("Performance Measurement Run", run_name)
-    if doc.status in {"Completed", "Failed"}:
+    if doc.status in RunStatus.TERMINAL:
         return
     doc.status = status
-    if status == "Completed":
+    if status in (RunStatus.COMPLETED, RunStatus.PARTIAL):
         doc.measurement_outcome = measurement_outcome or "Incomplete"
     if error_message:
         doc.error_message = str(error_message)[:1000]
@@ -184,6 +302,7 @@ def finish_measurement_run(run_name: str, *, status: str, measurement_outcome: s
             doc.set(k, totals[k])
     # Schema field is completed_at (not ended_at).
     doc.completed_at = now_datetime()
+    doc.lease_expires_on = None
     if not doc.started_at:
         doc.started_at = doc.completed_at
     doc.save(ignore_permissions=True)
@@ -215,7 +334,7 @@ def _find_latest_credit(logical_key: str):
             "currency", "uom", "allocation_pct", "posting_date", "reason_code", "evidence_json",
             "company", "performance_target", "plan_version", "config_hash", "owner_type",
             "target_owner", "source_doctype", "source_document", "source_row", "measurement_basis",
-            "period_from", "period_to", "metric",
+            "period_from", "period_to", "metric", "source_modified",
         ],
         order_by="creation desc",
         limit_page_length=1,
@@ -287,6 +406,12 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
 
     latest = _find_latest_credit(logical_key)
     if latest and latest.name != event_key and not _is_reversed(latest.name):
+        latest_modified = str(latest.get("source_modified") or "")
+        incoming_modified = str(row.get("source_modified") or "")
+        if latest_modified and incoming_modified and incoming_modified < latest_modified:
+            # Out-of-order worker: a newer source revision is already
+            # authoritative. Never let an older revision overwrite it.
+            return None, logical_key
         # Evidence changed: reverse only this logical contribution, then insert new revision.
         _reverse_event_row(
             latest,
@@ -294,8 +419,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
             measurement_run=measurement_run,
         )
         payload["supersedes_event"] = latest.name
-    create_progress_event(payload)
-    return event_key, logical_key
+    return create_progress_event(payload), logical_key
 
 def record_target_measurement(target, result, *, measurement_run=None, source_doctype=None, source_name=None):
     """Record measurement facts as immutable progress events. Idempotent.
@@ -309,14 +433,15 @@ def record_target_measurement(target, result, *, measurement_run=None, source_do
     created = 0
 
     for row in rows:
-        _event_key, logical_key = _record_credit_for_row(
+        event_key, logical_key = _record_credit_for_row(
             target, result, row,
             measurement_run=measurement_run,
             source_doctype=source_doctype,
             source_name=source_name,
         )
         seen_logical_keys.add(logical_key)
-        created += 1
+        if event_key:
+            created += 1
 
     # Reverse stale credits for this same source document/target that are no
     # longer present in the measured row set (row removed, scope changed, etc.).
@@ -445,60 +570,94 @@ def reverse_stale_source_events_for_target(*, target_name: str, source_doctype: 
     return created
 
 
-def aggregate_target_from_events(target_name: str) -> dict:
+def aggregate_target_from_events(target_name: str, *, plan_version: str | None = None, config_hash: str | None = None) -> dict:
     """Aggregate achievement from immutable progress events.
 
-    Reversals negate prior credits. Incomplete/error events are excluded from
-    achieved totals but reported as unresolved evidence.
+    Only *active* contributions count. A Credit/Adjustment becomes inactive once
+    a Reversal references it; the Reversal itself is audit history and is never
+    summed again. Incomplete active evidence is reported as unresolved but never
+    treated as a monetary contribution. Results can be bounded to one plan
+    version and configuration hash so different target revisions never mix.
     """
+    empty = {
+        "achieved_amount": 0,
+        "achieved_quantity": 0,
+        "complete": 0,
+        "incomplete": 0,
+        "count": 0,
+        "event_count": 0,
+        "active_count": 0,
+        "complete_count": 0,
+        "unresolved_count": 0,
+        "reversed_count": 0,
+        "measurement_status": MeasurementStatus.NO_EVIDENCE,
+    }
     if not frappe.db.table_exists("Performance Target Progress Event"):
-        return {
-            "achieved_amount": 0,
-            "achieved_quantity": 0,
-            "complete": 0,
-            "incomplete": 0,
-            "count": 0,
-            "event_count": 0,
-            "complete_count": 0,
-            "unresolved_count": 0,
-            "measurement_status": "No Evidence",
-        }
+        return empty
+
+    filters = {"performance_target": target_name}
+    if plan_version:
+        filters["plan_version"] = plan_version
+    if config_hash:
+        filters["config_hash"] = config_hash
+
     rows = frappe.get_all(
         "Performance Target Progress Event",
-        filters={"performance_target": target_name},
-        fields=["event_type", "calculation_status", "credited_amount", "credited_quantity", "metric_amount", "metric"],
+        filters=filters,
+        fields=[
+            "name", "event_type", "reverses_event", "calculation_status",
+            "credited_amount", "credited_quantity", "metric_amount", "metric",
+        ],
     )
+    reversed_names = {
+        row.get("reverses_event")
+        for row in rows
+        if row.get("event_type") == EventType.REVERSAL and row.get("reverses_event")
+    }
+    active = [
+        row
+        for row in rows
+        if row.get("event_type") != EventType.REVERSAL and row.get("name") not in reversed_names
+    ]
+
     achieved_amount = 0.0
     achieved_quantity = 0.0
     complete = 0
     incomplete = 0
-    for row in rows:
-        status = row.get("calculation_status") if isinstance(row, dict) else getattr(row, "calculation_status", None)
-        metric = row.get("metric") if isinstance(row, dict) else getattr(row, "metric", None)
-        credited_amount = row.get("credited_amount") if isinstance(row, dict) else getattr(row, "credited_amount", None)
-        credited_quantity = row.get("credited_quantity") if isinstance(row, dict) else getattr(row, "credited_quantity", None)
-        metric_amount = row.get("metric_amount") if isinstance(row, dict) else getattr(row, "metric_amount", None)
-        if status != "Complete":
+    for row in active:
+        if row.get("calculation_status") != CalculationStatus.COMPLETE:
             incomplete += 1
             continue
         complete += 1
-        if metric == "Quantity":
-            val = credited_quantity if credited_quantity is not None else metric_amount
-            achieved_quantity += flt(val)
+        if row.get("metric") == Metric.QUANTITY:
+            value = row.get("credited_quantity")
+            if value is None:
+                value = row.get("metric_amount")
+            achieved_quantity += flt(value)
         else:
-            val = credited_amount if credited_amount is not None else metric_amount
-            achieved_amount += flt(val)
+            value = row.get("credited_amount")
+            if value is None:
+                value = row.get("metric_amount")
+            achieved_amount += flt(value)
 
-    count = len(rows)
-    measurement_status = "No Evidence" if count == 0 else ("Complete" if incomplete == 0 else "Incomplete")
+    active_count = len(active)
+    if active_count == 0:
+        measurement_status = MeasurementStatus.NO_EVIDENCE
+    elif incomplete == 0:
+        measurement_status = MeasurementStatus.COMPLETE
+    else:
+        measurement_status = MeasurementStatus.INCOMPLETE
+
     return {
         "achieved_amount": achieved_amount,
         "achieved_quantity": achieved_quantity,
         "complete": complete,
         "incomplete": incomplete,
-        "count": count,
-        "event_count": count,
+        "count": active_count,
+        "event_count": len(rows),
+        "active_count": active_count,
         "complete_count": complete,
         "unresolved_count": incomplete,
+        "reversed_count": len(reversed_names),
         "measurement_status": measurement_status,
     }

@@ -5,13 +5,14 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-
 ALLOWED_TRANSITIONS = {
-	None: {"Pending", "Running", "Completed", "Failed"},
-	"": {"Pending", "Running", "Completed", "Failed"},
-	"Pending": {"Running", "Completed", "Failed"},
-	"Running": {"Completed", "Failed"},
+	None: {"Pending", "Running", "Completed", "Partial", "Failed"},
+	"": {"Pending", "Running", "Completed", "Partial", "Failed"},
+	"Pending": {"Running", "Completed", "Partial", "Failed"},
+	# A lease-expired claim may be released back to Pending for recovery.
+	"Running": {"Running", "Pending", "Completed", "Partial", "Failed"},
 	"Completed": {"Completed"},
+	"Partial": {"Partial"},
 	"Failed": {"Failed"},
 }
 
@@ -28,7 +29,7 @@ class PerformanceMeasurementRun(Document):
 		before = self.get_doc_before_save()
 		if not before:
 			return
-		if before.status in {"Completed", "Failed"} and self.status != before.status:
+		if before.status in {"Completed", "Partial", "Failed"} and self.status != before.status:
 			frappe.throw(_("Terminal measurement runs cannot change execution status."))
 		# Allow only status/outcome/count/runtime/error/targets updates through controlled code paths.
 		immutable = ("idempotency_key", "trigger", "source_doctype", "source_name", "source_docstatus", "source_modified", "company", "cutoff")
@@ -44,8 +45,8 @@ class PerformanceMeasurementRun(Document):
 			frappe.throw(_("Invalid measurement run status transition: {0} -> {1}.").format(old or "New", self.status))
 
 	def _validate_outcome(self):
-		if self.status == "Completed":
-			if self.measurement_outcome not in {"Complete", "Incomplete"}:
+		if self.status in {"Completed", "Partial"}:
+			if self.measurement_outcome not in {"Complete", "Incomplete", "Unsupported"}:
 				frappe.throw(_("Completed measurement runs must record a measurement outcome."))
 		elif self.measurement_outcome:
 			# Running/Failed/Pending should not claim final measurement outcome.

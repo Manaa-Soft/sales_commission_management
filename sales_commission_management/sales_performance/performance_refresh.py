@@ -6,18 +6,20 @@ Achievements. This module never reads Commission Plan/Entry/Target Progress.
 
 from __future__ import annotations
 
-import json
-
 import frappe
-from frappe.utils import flt, now_datetime
+from frappe.utils import now_datetime
+
+from sales_commission_management.sales_performance.performance_constants import (
+	MeasurementOutcome,
+	RunStatus,
+	SourceDoctype,
+	Trigger,
+	trigger_for_docstatus,
+)
 
 
 def _is_sales_invoice(doc) -> bool:
 	return getattr(doc, "doctype", None) == "Sales Invoice"
-
-
-def _measurement_trigger_for_docstatus(docstatus) -> str:
-	return "Invoice Cancel" if int(docstatus or 0) == 2 else "Invoice Submit"
 
 
 def _stable_measurement_cutoff(source_modified=None):
@@ -30,7 +32,9 @@ def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docst
 	if not frappe.db.table_exists("Performance Measurement Run"):
 		return None
 	try:
-		from sales_commission_management.sales_performance.performance_ledger import start_measurement_run
+		from sales_commission_management.sales_performance.performance_ledger import (
+			start_measurement_run,
+		)
 
 		cutoff = _stable_measurement_cutoff(source_modified)
 		return start_measurement_run(
@@ -41,7 +45,7 @@ def _ensure_pending_measurement_run(*, source_doctype, source_name, source_docst
 			company=company,
 			cutoff=cutoff,
 			trigger=trigger,
-			status="Pending",
+			status=RunStatus.PENDING,
 		)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), f"Performance pending run creation failed for {source_doctype} {source_name}")
@@ -58,7 +62,7 @@ def enqueue_invoice_refresh(doc, method=None):
 	if not frappe.db.table_exists("Performance Target"):
 		return
 
-	trigger = _measurement_trigger_for_docstatus(getattr(doc, "docstatus", 0))
+	trigger = trigger_for_docstatus(getattr(doc, "docstatus", 0))
 	_ensure_pending_measurement_run(
 		source_doctype=doc.doctype,
 		source_name=doc.name,
@@ -81,8 +85,10 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 
 	Runs in a background worker after commit. Reads only Sales Invoice facts and
 	Performance Target/Achievement records; never reads Commission ledgers.
+	One source event owns exactly one measurement run: it is claimed here,
+	shared by every affected target, and always finished.
 	"""
-	if source_doctype != "Sales Invoice" or not source_name:
+	if source_doctype != SourceDoctype.SALES_INVOICE or not source_name:
 		return
 	if not frappe.db.exists("Sales Invoice", source_name):
 		return
@@ -106,16 +112,111 @@ def refresh_for_invoice(source_doctype: str, source_name: str):
 			f"Performance target selection failed for Sales Invoice {source_name}",
 		)
 		return
-	for target_name in targets:
-		_rebuild_target_snapshot(
-			target_name,
-			source_doctype=source_doctype,
-			source_name=source_name,
+
+	trigger = trigger_for_docstatus(invoice.get("docstatus"))
+	run_name = _claim_source_run(invoice, trigger=trigger)
+	totals = {
+		"targets_selected": len(targets),
+		"targets_measured": 0,
+		"events_created": 0,
+		"events_reversed": 0,
+		"unresolved_count": 0,
+	}
+	outcomes = []
+	failure = None
+	try:
+		for target_name in targets:
+			outcome = _rebuild_target_snapshot(
+				target_name,
+				source_doctype=source_doctype,
+				source_name=source_name,
+				source_docstatus=invoice.get("docstatus"),
+				source_modified=invoice.get("modified"),
+				company=invoice.get("company"),
+				trigger=trigger,
+				measurement_run=run_name,
+			)
+			row = {"performance_target": target_name, "outcome": "Error"}
+			if outcome:
+				row["outcome"] = outcome.get("outcome") or "Incomplete"
+				for key in ("events_created", "events_reversed", "unresolved_count"):
+					row[key] = int(outcome.get(key) or 0)
+					totals[key] += row[key]
+				totals["targets_measured"] += 1
+			outcomes.append(row)
+	except Exception:
+		failure = frappe.get_traceback()
+		frappe.log_error(failure, f"Performance refresh failed for Sales Invoice {source_name}")
+	finally:
+		_finish_source_run(run_name, outcomes=outcomes, totals=totals, error_message=failure)
+
+
+def _claim_source_run(invoice, *, trigger: str):
+	"""Claim (or create) the single measurement run for a source event."""
+	if not frappe.db.table_exists("Performance Measurement Run"):
+		return None
+	try:
+		from sales_commission_management.sales_performance.performance_ledger import (
+			start_measurement_run,
+		)
+
+		return start_measurement_run(
+			source_doctype=SourceDoctype.SALES_INVOICE,
+			source_name=invoice.get("name"),
 			source_docstatus=invoice.get("docstatus"),
 			source_modified=invoice.get("modified"),
 			company=invoice.get("company"),
-			trigger="Invoice Cancel" if int(invoice.get("docstatus") or 0) == 2 else "Invoice Submit",
+			cutoff=_stable_measurement_cutoff(invoice.get("modified")),
+			trigger=trigger,
+			status=RunStatus.RUNNING,
+			job_id=getattr(frappe.local, "job_id", None),
 		)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), f"Performance run claim failed for Sales Invoice {invoice.get('name')}")
+		return None
+
+
+def _finish_source_run(run_name, *, outcomes, totals, error_message=None):
+	"""Finish a measurement run exactly once and persist per-target outcomes."""
+	if not run_name or not frappe.db.table_exists("Performance Measurement Run"):
+		return
+	from sales_commission_management.sales_performance.performance_ledger import (
+		finish_measurement_run,
+	)
+
+	try:
+		if error_message:
+			finish_measurement_run(
+				run_name,
+				status=RunStatus.FAILED,
+				error_message=error_message,
+				totals=totals,
+			)
+			return
+		failed = any(o.get("outcome") == "Error" for o in outcomes)
+		partial = failed or int(totals.get("unresolved_count") or 0) > 0
+		status = RunStatus.PARTIAL if partial else RunStatus.COMPLETED
+		measurement_outcome = MeasurementOutcome.INCOMPLETE if partial else MeasurementOutcome.COMPLETE
+		finish_measurement_run(
+			run_name,
+			status=status,
+			measurement_outcome=measurement_outcome,
+			totals=totals,
+		)
+		if outcomes:
+			run_doc = frappe.get_doc("Performance Measurement Run", run_name)
+			for row in outcomes:
+				run_doc.append("targets", {
+					"performance_target": row.get("performance_target"),
+					"outcome": row.get("outcome"),
+					"events_created": int(row.get("events_created") or 0),
+					"events_reversed": int(row.get("events_reversed") or 0),
+					"unresolved_count": int(row.get("unresolved_count") or 0),
+					"error_message": row.get("error_message"),
+				})
+			run_doc.save(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), f"Performance run finalization failed for {run_name}")
 
 
 def enqueue_pos_invoice_refresh(doc, method=None):
@@ -130,7 +231,7 @@ def enqueue_pos_invoice_refresh(doc, method=None):
 		return
 	if not frappe.db.table_exists("Performance Target"):
 		return
-	trigger = _measurement_trigger_for_docstatus(getattr(doc, "docstatus", 0))
+	trigger = trigger_for_docstatus(getattr(doc, "docstatus", 0))
 	_ensure_pending_measurement_run(
 		source_doctype=doc.doctype,
 		source_name=doc.name,
@@ -160,11 +261,14 @@ def refresh_for_pos_invoice(source_doctype: str, source_name: str, source_docsta
 	"""
 	if source_doctype != "POS Invoice" or not source_name:
 		return
-	trigger = trigger or _measurement_trigger_for_docstatus(source_docstatus)
+	trigger = trigger or trigger_for_docstatus(source_docstatus)
 	run_name = None
 	try:
 		if frappe.db.table_exists("Performance Measurement Run"):
-			from sales_commission_management.sales_performance.performance_ledger import start_measurement_run, finish_measurement_run
+			from sales_commission_management.sales_performance.performance_ledger import (
+				finish_measurement_run,
+				start_measurement_run,
+			)
 			run_name = start_measurement_run(
 				source_doctype=source_doctype,
 				source_name=source_name,
@@ -173,11 +277,11 @@ def refresh_for_pos_invoice(source_doctype: str, source_name: str, source_docsta
 				company=company,
 				cutoff=_stable_measurement_cutoff(source_modified),
 				trigger=trigger,
-				status="Running",
+				status=RunStatus.RUNNING,
 			)
 			finish_measurement_run(
 				run_name,
-				status="Completed",
+				status=RunStatus.COMPLETED,
 				measurement_outcome="Incomplete",
 				error_message="POS Invoice fact adapter not implemented; Sales Invoice-only measurement adapter cannot measure POS source facts.",
 				totals={"targets_selected": 0, "targets_measured": 0, "events_created": 0, "events_reversed": 0, "unresolved_count": 0},
@@ -185,8 +289,10 @@ def refresh_for_pos_invoice(source_doctype: str, source_name: str, source_docsta
 	except Exception:
 		try:
 			if run_name and frappe.db.table_exists("Performance Measurement Run"):
-				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
-				finish_measurement_run(run_name, status="Failed", error_message=frappe.get_traceback())
+				from sales_commission_management.sales_performance.performance_ledger import (
+					finish_measurement_run,
+				)
+				finish_measurement_run(run_name, status=RunStatus.FAILED, error_message=frappe.get_traceback())
 		except Exception:
 			pass
 		frappe.log_error(frappe.get_traceback(), f"Performance POS refresh failed for {source_name}")
@@ -263,7 +369,7 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 		filters["company"] = company
 	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
 	for name in targets:
-		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger="Manual Rebuild")
+		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.REBUILD)
 	return targets
 
 
@@ -279,7 +385,7 @@ def backfill_performance_progress_events(company: str | None = None) -> list[str
 		filters["company"] = company
 	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
 	for name in targets:
-		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger="Manual Rebuild")
+		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.BACKFILL)
 	return targets
 
 
@@ -426,14 +532,34 @@ def refresh_for_target(target_name: str):
 	_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
 
 
-def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = None, source_name: str | None = None, source_docstatus: int | None = None, source_modified=None, company: str | None = None, trigger: str = "Invoice Submit"):
-	"""Refresh the current draft Performance Achievement without touching approved ones."""
+def _rebuild_target_snapshot(
+	target_name: str,
+	*,
+	source_doctype: str | None = None,
+	source_name: str | None = None,
+	source_docstatus: int | None = None,
+	source_modified=None,
+	company: str | None = None,
+	trigger: str = Trigger.SUBMIT,
+	measurement_run: str | None = None,
+):
+	"""Refresh the current draft Performance Achievement without touching approved ones.
+
+	When `measurement_run` is supplied the caller owns the run lifecycle
+	(claim/finish). Otherwise this call creates, claims and finishes its own run
+	so manual/backfill callers stay auditable and recoverable.
+	"""
 	from sales_commission_management.sales_performance.performance_measurement import (
 		_measure_performance_target,
 		_rebuild_performance_achievement,
 	)
 
-	run_name = None
+	owns_run = not measurement_run
+	run_name = measurement_run
+	events_created = 0
+	events_reversed = 0
+	unresolved_count = 0
+	outcome = "Incomplete"
 	try:
 		# Serialize per target to avoid duplicate/stale draft snapshots.
 		if frappe.db.table_exists("Performance Target"):
@@ -445,31 +571,27 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 		# Watermark/cutoff: keep source-modified watermark for durable run identity,
 		# but use an actual evaluation cutoff for measurement.
 		evaluation_cutoff = now_datetime()
-		run_cutoff = _stable_measurement_cutoff(source_modified) if source_doctype and source_name else evaluation_cutoff
 		cutoff = evaluation_cutoff
-		# Measurement run record (best effort)
-		try:
-			if frappe.db.table_exists("Performance Measurement Run"):
+
+		if owns_run and frappe.db.table_exists("Performance Measurement Run"):
+			run_cutoff = _stable_measurement_cutoff(source_modified) if source_doctype and source_name else evaluation_cutoff
+			try:
 				from sales_commission_management.sales_performance.performance_ledger import (
 					start_measurement_run,
-					finish_measurement_run,
 				)
 				run_name = start_measurement_run(
-					source_doctype=source_doctype or "Manual",
+					source_doctype=source_doctype or SourceDoctype.MANUAL,
 					source_name=source_name or target_name,
 					source_docstatus=source_docstatus,
 					source_modified=source_modified,
 					company=company,
 					cutoff=run_cutoff,
 					trigger=trigger,
-					status="Running",
-					job_id=getattr(frappe.local, "job_id", None) or frappe.get_request_header("X-Frappe-Job-Id") if getattr(frappe, "get_request_header", None) else None,
+					status=RunStatus.RUNNING,
+					job_id=getattr(frappe.local, "job_id", None),
 				)
-		except Exception:
-			run_name = None
-
-		events_created = 0
-		events_reversed = 0
+			except Exception:
+				run_name = None
 
 		# On cancellation, append reversals for existing source credit events.
 		if int(source_docstatus or 0) == 2 and source_doctype and source_name:
@@ -486,7 +608,7 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 
 		result = _measure_performance_target(target_name, as_of_cutoff=cutoff)
 
-		# Immutable ledger record (Phase 2).
+		# Immutable ledger record.
 		try:
 			if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
 				target = frappe.get_doc("Performance Target", target_name)
@@ -502,92 +624,129 @@ def _rebuild_target_snapshot(target_name: str, *, source_doctype: str | None = N
 					events_reversed += int(ledger_result.get("events_reversed_stale") or 0)
 				else:
 					events_created = int(ledger_result or 0)
-		except Exception as e:
-			ledger_error = e
+		except Exception:
 			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
 
-		# Event-sourced aggregate overrides measured totals when ledger has events.
+		# Event-sourced aggregate overrides measured totals when the ledger has
+		# active events. Bounded to this target's version and configuration.
 		if frappe.db.table_exists("Performance Target Progress Event"):
-			from sales_commission_management.sales_performance.performance_ledger import aggregate_target_from_events
-			agg = aggregate_target_from_events(target_name)
+			from sales_commission_management.sales_performance.performance_ledger import (
+				aggregate_target_from_events,
+			)
+			identity = frappe.db.get_value(
+				"Performance Target",
+				target_name,
+				["plan_version", "config_hash"],
+				as_dict=True,
+			) or {}
+			agg = aggregate_target_from_events(
+				target_name,
+				plan_version=identity.get("plan_version"),
+				config_hash=identity.get("config_hash"),
+			)
+			unresolved_count = int(agg.get("unresolved_count") or 0)
 			if agg.get("count"):
 				result["achieved_amount"] = agg["achieved_amount"]
 				result["achieved_quantity"] = agg["achieved_quantity"]
 				result["measurement_status"] = agg["measurement_status"]
-				result.setdefault("diagnostic_payload", {})
-				result["diagnostic_payload"]["event_aggregate"] = agg
-			else:
-				# No transaction events recorded: keep measured status (No Evidence/Complete/Incomplete).
-				result.setdefault("diagnostic_payload", {})
-				result["diagnostic_payload"]["event_aggregate"] = agg
+			# No active events: keep measured status (No Evidence/Complete/Incomplete).
+			result.setdefault("diagnostic_payload", {})
+			result["diagnostic_payload"]["event_aggregate"] = agg
 
 		rebuild = _rebuild_performance_achievement(
 			target_name,
 			as_of_cutoff=cutoff,
 			refresh_draft_name=(draft.get("name") if draft else None),
 		)
-		return rebuild
-
-		# Upsert achievement directly (single measurement pass).
-		target = frappe.get_doc("Performance Target", target_name)
-		existing = (draft.get("name") if draft else None) or frappe.db.get_value(
-			"Performance Achievement",
-			{"performance_target": target_name, "as_of_cutoff": str(cutoff)},
-			"name",
-		)
-		if existing:
-			doc = frappe.get_doc("Performance Achievement", existing)
-		else:
-			doc = frappe.new_doc("Performance Achievement")
-			doc.performance_target = target_name
-			doc.as_of_cutoff = cutoff
-		doc.target_version = target.plan_version
-		doc.company = target.company
-		doc.owner_type = target.owner_type
-		doc.target_owner = target.target_owner
-		doc.metric = target.metric
-		doc.measurement_basis = target.measurement_basis
-		doc.period_from = target.period_from
-		doc.period_to = target.period_to
-		doc.target_amount = target.target_value
-		doc.achieved_amount = flt(result.get("achieved_amount"))
-		doc.achieved_quantity = flt(result.get("achieved_quantity"))
-		doc.currency = result.get("currency") or target.currency
-		doc.uom = result.get("uom") or target.uom
-		doc.measurement_status = result.get("measurement_status") or "No Evidence"
-		doc.measurement_diagnostic = json.dumps(result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
-		agg_payload = (result.get("diagnostic_payload") or {}).get("event_aggregate") or {}
-		if hasattr(doc, "event_count"):
-			doc.event_count = int(agg_payload.get("event_count") or agg_payload.get("count") or 0)
-			doc.complete_event_count = int(agg_payload.get("complete_count") or agg_payload.get("complete") or 0)
-			doc.unresolved_event_count = int(agg_payload.get("unresolved_count") or agg_payload.get("incomplete") or 0)
-		if hasattr(doc, "last_measurement_run") and run_name:
-			doc.last_measurement_run = run_name
-		doc.flags.from_measurement_rebuild = True
-		doc.save(ignore_permissions=True)
-		rebuild = {"achievement": doc.name, "result": result}
-		try:
-			if run_name and frappe.db.table_exists("Performance Measurement Run"):
-				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
-				finish_measurement_run(
-					run_name,
-					status="Completed",
-					measurement_outcome=result.get("measurement_status"),
-					totals={
-						"targets_selected": 1,
-						"targets_measured": 1,
-						"events_created": events_created,
-						"events_reversed": events_reversed,
-					},
-				)
-		except Exception:
-			pass
+		measurement_status = ((rebuild or {}).get("result") or {}).get("measurement_status")
+		outcome = "Complete" if measurement_status == "Complete" and not unresolved_count else "Incomplete"
+		if isinstance(rebuild, dict):
+			rebuild = dict(rebuild)
+			rebuild.update({
+				"events_created": events_created,
+				"events_reversed": events_reversed,
+				"unresolved_count": unresolved_count,
+				"outcome": outcome,
+			})
 		return rebuild
 	except Exception:
-		try:
-			if run_name and frappe.db.table_exists("Performance Measurement Run"):
-				from sales_commission_management.sales_performance.performance_ledger import finish_measurement_run
-				finish_measurement_run(run_name, status="Failed", error_message=frappe.get_traceback())
-		except Exception:
-			pass
+		outcome = "Error"
 		frappe.log_error(frappe.get_traceback(), f"Performance refresh failed for {target_name}")
+		return None
+	finally:
+		if owns_run and run_name:
+			_finish_source_run(
+				run_name,
+				outcomes=[{
+					"performance_target": target_name,
+					"outcome": outcome,
+					"events_created": events_created,
+					"events_reversed": events_reversed,
+					"unresolved_count": unresolved_count,
+				}],
+				totals={
+					"targets_selected": 1,
+					"targets_measured": 0 if outcome == "Error" else 1,
+					"events_created": events_created,
+					"events_reversed": events_reversed,
+					"unresolved_count": unresolved_count,
+				},
+			)
+
+
+MAX_RUN_ATTEMPTS = 3
+
+
+def recover_stalled_measurement_runs():
+	"""Scheduler: recover runs abandoned by a crashed worker or lost queue job.
+
+	Expired Running leases are released back to Pending and re-dispatched;
+	Pending runs that nobody dispatched are re-dispatched too. After
+	MAX_RUN_ATTEMPTS the run is failed instead of being retried forever.
+	"""
+	if not frappe.db.table_exists("Performance Measurement Run"):
+		return []
+	from sales_commission_management.sales_performance.performance_ledger import (
+		finish_measurement_run,
+		release_measurement_run,
+		stalled_measurement_runs,
+	)
+
+	recovered = []
+	for run in stalled_measurement_runs():
+		name = run.get("name")
+		attempts = int(run.get("attempt_count") or 0)
+		if attempts >= MAX_RUN_ATTEMPTS:
+			finish_measurement_run(
+				name,
+				status=RunStatus.FAILED,
+				error_message="Measurement run abandoned after repeated worker lease expiry.",
+			)
+			recovered.append({"run": name, "action": "failed"})
+			continue
+		release_measurement_run(name, reason="Worker lease expired; released for retry.")
+		action = _redispatch_measurement_run(run)
+		recovered.append({"run": name, "action": action})
+	return recovered
+
+
+def _redispatch_measurement_run(run) -> str:
+	"""Re-enqueue the work behind an abandoned run, when it is reconstructible."""
+	source_doctype = run.get("source_doctype")
+	source_name = run.get("source_name")
+	if source_doctype == SourceDoctype.SALES_INVOICE and source_name:
+		frappe.enqueue(
+			"sales_commission_management.sales_performance.performance_refresh.refresh_for_invoice",
+			queue="long",
+			source_doctype=source_doctype,
+			source_name=source_name,
+		)
+		return "redispatched_source"
+	if source_doctype == SourceDoctype.PERFORMANCE_TARGET and source_name:
+		frappe.enqueue(
+			"sales_commission_management.sales_performance.performance_refresh.refresh_for_target",
+			queue="long",
+			target_name=source_name,
+		)
+		return "redispatched_target"
+	return "released_only"

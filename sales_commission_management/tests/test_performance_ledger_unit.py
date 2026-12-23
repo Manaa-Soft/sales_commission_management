@@ -7,19 +7,42 @@ from unittest.mock import patch
 from sales_commission_management.sales_performance import performance_ledger as ledger
 
 
+class _Row(dict):
+    """dict with attribute access, like frappe._dict rows returned by get_all."""
+
+    __getattr__ = dict.get
+
+
 class TestPerformanceLedgerUnit(unittest.TestCase):
-    def test_aggregate_target_from_events_sums_and_tracks_incomplete(self):
+    def test_aggregate_counts_only_active_contributions(self):
         rows = [
-            {"event_type": "Credit", "calculation_status": "Complete", "credited_amount": 100, "credited_quantity": None, "metric_amount": 100, "metric": "Gross Profit"},
-            {"event_type": "Reversal", "calculation_status": "Complete", "credited_amount": -20, "credited_quantity": None, "metric_amount": -20, "metric": "Gross Profit"},
-            {"event_type": "Credit", "calculation_status": "Incomplete", "credited_amount": 50, "credited_quantity": None, "metric_amount": 50, "metric": "Gross Profit"},
+            {"name": "A", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 100, "credited_quantity": None, "metric_amount": 100, "metric": "Gross Profit"},
+            {"name": "R-A", "event_type": "Reversal", "reverses_event": "A", "calculation_status": "Complete", "credited_amount": -100, "credited_quantity": None, "metric_amount": -100, "metric": "Gross Profit"},
+            {"name": "B", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 80, "credited_quantity": None, "metric_amount": 80, "metric": "Gross Profit"},
+            {"name": "C", "event_type": "Credit", "reverses_event": None, "calculation_status": "Incomplete", "credited_amount": None, "credited_quantity": None, "metric_amount": None, "metric": "Gross Profit"},
+        ]
+        with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
+             patch.object(ledger.frappe, "get_all", return_value=rows) as get_all:
+            agg = ledger.aggregate_target_from_events("PT-1", plan_version="PPV-1", config_hash="H-1")
+        filters = get_all.call_args.kwargs.get("filters") or get_all.call_args[1].get("filters")
+        self.assertEqual(filters.get("plan_version"), "PPV-1")
+        self.assertEqual(filters.get("config_hash"), "H-1")
+        self.assertEqual(agg["achieved_amount"], 80)
+        self.assertEqual(agg["complete"], 1)
+        self.assertEqual(agg["incomplete"], 1)
+        self.assertEqual(agg["count"], 2)
+        self.assertEqual(agg["reversed_count"], 1)
+        self.assertEqual(agg["measurement_status"], "Incomplete")
+
+    def test_aggregate_is_complete_without_unresolved_evidence(self):
+        rows = [
+            {"name": "A", "event_type": "Credit", "reverses_event": None, "calculation_status": "Complete", "credited_amount": 50, "credited_quantity": None, "metric_amount": 50, "metric": "Gross Profit"},
         ]
         with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
              patch.object(ledger.frappe, "get_all", return_value=rows):
             agg = ledger.aggregate_target_from_events("PT-1")
-        self.assertEqual(agg["achieved_amount"], 80)
-        self.assertEqual(agg["incomplete"], 1)
-        self.assertEqual(agg["complete"], 2)
+        self.assertEqual(agg["measurement_status"], "Complete")
+        self.assertEqual(agg["unresolved_count"], 0)
 
     def test_make_event_key_stable(self):
         a = ledger.make_event_key(logical_key="x", event_type="Credit")
@@ -27,3 +50,82 @@ class TestPerformanceLedgerUnit(unittest.TestCase):
         c = ledger.make_event_key(logical_key="x", event_type="Reversal", reverses_event="y")
         self.assertEqual(a, b)
         self.assertNotEqual(a, c)
+
+    def test_stale_source_revision_never_overwrites_newer_credit(self):
+        latest = _Row(name="EV-NEW", logical_key="LK-1", source_modified="2026-12-15 10:00:00")
+        row = {
+            "source_doctype": "Sales Invoice",
+            "source_document": "SINV-1",
+            "source_row": "ROW-1",
+            "source_modified": "2026-12-14 09:00:00",
+            "amount": 100,
+            "quantity": 1,
+        }
+        target = SimpleNamespace(
+            name="PT-1", plan_version="PPV-1", config_hash="H-1", owner_type="Sales Person",
+            target_owner="SP-1", metric="Gross Profit", measurement_basis="Gross Profit",
+            company="ACME", period_from="2026-12-01", period_to="2026-12-31",
+        )
+        with patch.object(ledger, "_find_latest_credit", return_value=latest), \
+             patch.object(ledger, "_reverse_event_row") as reverse, \
+             patch.object(ledger, "create_progress_event") as create:
+            event_key, logical_key = ledger._record_credit_for_row(target, {}, row)
+        self.assertIsNone(event_key)
+        self.assertTrue(logical_key)
+        reverse.assert_not_called()
+        create.assert_not_called()
+
+    def test_newer_revision_reverses_and_supersedes_prior_credit(self):
+        latest = _Row(name="EV-OLD", logical_key="LK-1", source_modified="2026-12-14 09:00:00")
+        row = {
+            "source_doctype": "Sales Invoice",
+            "source_document": "SINV-1",
+            "source_row": "ROW-1",
+            "source_modified": "2026-12-15 10:00:00",
+            "amount": 120,
+            "quantity": 1,
+        }
+        target = SimpleNamespace(
+            name="PT-1", plan_version="PPV-1", config_hash="H-1", owner_type="Sales Person",
+            target_owner="SP-1", metric="Gross Profit", measurement_basis="Gross Profit",
+            company="ACME", period_from="2026-12-01", period_to="2026-12-31",
+        )
+        with patch.object(ledger, "_find_latest_credit", return_value=latest), \
+             patch.object(ledger, "_reverse_event_row") as reverse, \
+             patch.object(ledger, "create_progress_event", return_value="EV-NEW") as create:
+            event_key, _logical_key = ledger._record_credit_for_row(target, {}, row)
+        self.assertEqual(event_key, "EV-NEW")
+        reverse.assert_called_once()
+        self.assertEqual(reverse.call_args.args[0]["name"], "EV-OLD")
+        payload = create.call_args.args[0]
+        self.assertEqual(payload.get("supersedes_event"), "EV-OLD")
+
+    def test_cancellation_reverses_each_credit_exactly_once(self):
+        rows = [
+            {"name": "A", "logical_key": "LK-A", "metric": "Gross Profit", "credited_amount": 100, "posting_date": "2026-12-10"},
+            {"name": "B", "logical_key": "LK-B", "metric": "Gross Profit", "credited_amount": 50, "posting_date": "2026-12-11"},
+        ]
+        created = set()
+
+        def fake_exists(doctype, filters=None, *args, **kwargs):
+            if isinstance(filters, dict):
+                return filters.get("reverses_event") in created
+            return filters in created
+
+        def fake_create(values, **kwargs):
+            created.add(values["event_key"])
+            return values["event_key"]
+
+        with patch.object(ledger.frappe.db, "table_exists", return_value=True), \
+             patch.object(ledger.frappe, "get_all", return_value=rows), \
+             patch.object(ledger.frappe.db, "exists", side_effect=fake_exists), \
+             patch.object(ledger, "create_progress_event", side_effect=fake_create):
+            first = ledger.reverse_source_events_for_target(
+                target_name="PT-1", source_doctype="Sales Invoice", source_name="SINV-1"
+            )
+            second = ledger.reverse_source_events_for_target(
+                target_name="PT-1", source_doctype="Sales Invoice", source_name="SINV-1"
+            )
+        self.assertEqual(first, 2)
+        self.assertEqual(second, 0)
+        self.assertEqual(len(created), 2)

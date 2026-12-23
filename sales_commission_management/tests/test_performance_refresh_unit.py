@@ -28,11 +28,21 @@ class TestPerformanceRefresh(unittest.TestCase):
 
 	def test_refresh_advances_existing_draft_cutoff(self):
 		draft = {"name": "PA-OLD", "as_of_cutoff": "2026-12-10 00:00:00", "approval_status": "Draft"}
-		with patch.object(pr, "_current_draft_snapshot", return_value=draft), \
-			patch.object(pr, "now_datetime", return_value="2026-12-15 08:00:00"), \
-			patch.object(pr.frappe.db, "sql") as sql, \
-			patch.object(pr.frappe.db, "table_exists", return_value=True), \
-			patch("sales_commission_management.sales_performance.performance_measurement._rebuild_performance_achievement") as rebuild:
+		with patch.object(pr, "_current_draft_snapshot", return_value=draft), patch.object(
+			pr, "now_datetime", return_value="2026-12-15 08:00:00"
+		), patch.object(pr.frappe.db, "sql") as sql, patch.object(
+			pr.frappe.db,
+			"table_exists",
+			side_effect=lambda dt, *a, **k: dt != "Performance Target Progress Event",
+		), patch.object(pr, "_finish_source_run"), patch(
+			"sales_commission_management.sales_performance.performance_ledger.start_measurement_run",
+			return_value="PMR-1",
+		), patch(
+			"sales_commission_management.sales_performance.performance_measurement._measure_performance_target",
+			return_value={"measurement_status": "Complete"},
+		), patch(
+			"sales_commission_management.sales_performance.performance_measurement._rebuild_performance_achievement"
+		) as rebuild:
 			pr._rebuild_target_snapshot("PT-1")
 
 		sql.assert_called_once()
@@ -45,11 +55,21 @@ class TestPerformanceRefresh(unittest.TestCase):
 		)
 
 	def test_refresh_uses_fresh_cutoff_when_no_draft_exists(self):
-		with patch.object(pr, "_current_draft_snapshot", return_value=None), \
-			patch.object(pr, "now_datetime", return_value="2026-12-15 08:00:00"), \
-			patch.object(pr.frappe.db, "sql"), \
-			patch.object(pr.frappe.db, "table_exists", return_value=True), \
-			patch("sales_commission_management.sales_performance.performance_measurement._rebuild_performance_achievement") as rebuild:
+		with patch.object(pr, "_current_draft_snapshot", return_value=None), patch.object(
+			pr, "now_datetime", return_value="2026-12-15 08:00:00"
+		), patch.object(pr.frappe.db, "sql"), patch.object(
+			pr.frappe.db,
+			"table_exists",
+			side_effect=lambda dt, *a, **k: dt != "Performance Target Progress Event",
+		), patch.object(pr, "_finish_source_run"), patch(
+			"sales_commission_management.sales_performance.performance_ledger.start_measurement_run",
+			return_value="PMR-1",
+		), patch(
+			"sales_commission_management.sales_performance.performance_measurement._measure_performance_target",
+			return_value={"measurement_status": "Complete"},
+		), patch(
+			"sales_commission_management.sales_performance.performance_measurement._rebuild_performance_achievement"
+		) as rebuild:
 			pr._rebuild_target_snapshot("PT-1")
 
 		rebuild.assert_called_once_with(
@@ -177,7 +197,7 @@ class TestPerformanceRefresh(unittest.TestCase):
 			source_docstatus=1,
 			source_modified="2026-12-15 08:00:00",
 			company="ACME",
-			trigger="Invoice Submit",
+			trigger="Submit",
 		)
 		enqueue.assert_called_once()
 
@@ -188,13 +208,13 @@ class TestPerformanceRefresh(unittest.TestCase):
 		ensure_pending.assert_called_once()
 		kwargs = ensure_pending.call_args.kwargs
 		self.assertEqual(kwargs["source_doctype"], "POS Invoice")
-		self.assertEqual(kwargs["trigger"], "Invoice Cancel")
+		self.assertEqual(kwargs["trigger"], "Cancel")
 		enqueue.assert_called_once()
 		self.assertIn("refresh_for_pos_invoice", enqueue.call_args.args[0])
 
 	def test_pos_refresh_marks_incomplete_when_adapter_not_implemented(self):
 		with patch.object(pr.frappe.db, "table_exists", return_value=True), 			patch("sales_commission_management.sales_performance.performance_ledger.start_measurement_run", return_value="PMR-1") as start_run, 			patch("sales_commission_management.sales_performance.performance_ledger.finish_measurement_run") as finish_run:
-			pr.refresh_for_pos_invoice("POS Invoice", "POS-1", source_docstatus=1, source_modified="2026-12-15 09:00:00", company="ACME", trigger="Invoice Submit")
+			pr.refresh_for_pos_invoice("POS Invoice", "POS-1", source_docstatus=1, source_modified="2026-12-15 09:00:00", company="ACME", trigger="Submit")
 		start_run.assert_called_once()
 		finish_run.assert_called_once()
 		self.assertEqual(finish_run.call_args.kwargs["status"], "Completed")
