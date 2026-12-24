@@ -216,18 +216,28 @@ def _claim_source_run(invoice, *, trigger: str):
 		)
 
 		event_type = SourceEventType.CANCEL if int(invoice.get("docstatus") or 0) == 2 else SourceEventType.SUBMIT
-		return start_measurement_run(
+		from sales_commission_management.sales_performance.performance_ledger import (
+			make_source_hash,
+		)
+		source_hash = make_source_hash(
 			source_doctype=SourceDoctype.SALES_INVOICE,
 			source_name=invoice.get("name"),
-			source_docstatus=invoice.get("docstatus"),
-			source_modified=invoice.get("modified"),
 			source_event_type=event_type,
-			company=invoice.get("company"),
-			cutoff=_stable_measurement_cutoff(invoice.get("modified")),
-			trigger=trigger,
-			status=RunStatus.RUNNING,
-			job_id=getattr(frappe.local, "job_id", None),
+			source_revision=invoice.get("modified"),
 		)
+		return start_measurement_run(
+		source_doctype=SourceDoctype.SALES_INVOICE,
+		source_name=invoice.get("name"),
+		source_docstatus=invoice.get("docstatus"),
+		source_modified=invoice.get("modified"),
+		source_event_type=event_type,
+		source_hash=source_hash,
+		company=invoice.get("company"),
+		cutoff=_stable_measurement_cutoff(invoice.get("modified")),
+		trigger=trigger,
+		status=RunStatus.RUNNING,
+		job_id=getattr(frappe.local, "job_id", None),
+	)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), f"Performance run claim failed for Sales Invoice {invoice.get('name')}")
 		return None
@@ -609,31 +619,51 @@ def select_affected_targets(invoice: dict) -> tuple[list[str], list[dict]]:
 			"customer_group",
 			"region",
 			"channel",
-			"superseded_by_target",
-			"superseded_on",
 			"effective_from",
 			"effective_to",
 		],
 	)
 
+	# Succession is modeled from the successor side: a newer approved target
+	# links to its predecessor via `supersedes`. Derive each predecessor's
+	# supersession boundary from the successor's effective_from instead of
+	# reading non-existent fields on the predecessor.
+	successor_boundary: dict[str, str] = {}
+	candidate_names = [t.get("name") for t in candidates if t.get("name")]
+	if candidate_names:
+		successors = frappe.get_all(
+			"Performance Target",
+			filters={"docstatus": 1, "supersedes": ["in", candidate_names]},
+			fields=["name", "supersedes", "effective_from"],
+		)
+		for successor in successors:
+			predecessor = successor.get("supersedes")
+			boundary = successor.get("effective_from")
+			if not predecessor or not boundary:
+				continue
+			if predecessor not in successor_boundary or str(boundary) < str(successor_boundary[predecessor]):
+				successor_boundary[predecessor] = boundary
+
 	affected: list[str] = []
 	skipped: list[dict] = []
 	for target in candidates:
-		# Successor/watermark revisioning: superseded targets are historical snapshots.
-		# Do not attribute source facts on/after supersession watermark to the old target.
-		if target.get("superseded_by_target"):
-			superseded_on = target.get("superseded_on") or target.get("effective_to")
-			if not superseded_on or str(posting_date) >= str(superseded_on):
-				skipped.append({"performance_target": target["name"], "reason": "superseded"})
+		name = target.get("name")
+		# Successor/watermark revisioning: superseded targets are historical
+		# snapshots. Do not attribute source facts on/after the successor's
+		# effective date to the old target.
+		boundary = successor_boundary.get(name)
+		if boundary is not None:
+			if str(posting_date) >= str(boundary):
+				skipped.append({"performance_target": name, "reason": "superseded"})
 				continue
-		# Respect target effective window when present (effective_to handled by supersession).
+		# Respect target effective window when present.
 		effective_from = target.get("effective_from")
 		if effective_from and str(posting_date) < str(effective_from):
-			skipped.append({"performance_target": target["name"], "reason": "not_yet_effective"})
+			skipped.append({"performance_target": name, "reason": "not_yet_effective"})
 			continue
 		effective_to = target.get("effective_to")
 		if effective_to and str(posting_date) > str(effective_to):
-			skipped.append({"performance_target": target["name"], "reason": "no_longer_effective"})
+			skipped.append({"performance_target": name, "reason": "no_longer_effective"})
 			continue
 		if target.get("region") or target.get("channel"):
 			skipped.append({"performance_target": target["name"], "reason": "unsupported_scope_dimension"})

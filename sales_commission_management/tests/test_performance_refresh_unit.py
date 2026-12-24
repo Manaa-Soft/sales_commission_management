@@ -247,9 +247,13 @@ class TestPerformanceRefresh(unittest.TestCase):
 			"customer_group": "Retail",
 		}
 		targets = [
-			{"name": "PT-OLD", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "superseded_by_target": "PT-NEW", "superseded_on": "2026-12-01", "effective_from": None, "effective_to": None},
-			{"name": "PT-ACTIVE", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "superseded_by_target": None, "superseded_on": None, "effective_from": None, "effective_to": None},
-			{"name": "PT-FUTURE-SUPERSEDED", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "superseded_by_target": "PT-NEW2", "superseded_on": "2026-12-31", "effective_from": None, "effective_to": None},
+			{"name": "PT-OLD", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "effective_from": None, "effective_to": None},
+			{"name": "PT-ACTIVE", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "effective_from": None, "effective_to": None},
+			{"name": "PT-FUTURE-SUPERSEDED", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": None, "channel": None, "effective_from": None, "effective_to": None},
+		]
+		successors = [
+			{"name": "PT-NEW", "supersedes": "PT-OLD", "effective_from": "2026-12-01"},
+			{"name": "PT-NEW2", "supersedes": "PT-FUTURE-SUPERSEDED", "effective_from": "2026-12-31"},
 		]
 		with patch.object(pr.frappe, "get_all") as get_all:
 			def side_effect(doctype, *args, **kwargs):
@@ -258,6 +262,9 @@ class TestPerformanceRefresh(unittest.TestCase):
 				if doctype == "Sales Team":
 					return [{"sales_person": "SP-1"}]
 				if doctype == "Performance Target":
+					filters = kwargs.get("filters", {}) or {}
+					if filters.get("supersedes"):
+						return [s for s in successors if s["supersedes"] in (filters.get("supersedes") or [])]
 					return targets
 				return []
 			get_all.side_effect = side_effect
@@ -295,7 +302,7 @@ class TestPerformanceRefresh(unittest.TestCase):
 			"customer_group": "Retail",
 		}
 		targets = [
-			{"name": "PT-REGION", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": "Riyadh", "channel": None, "superseded_by_target": None, "superseded_on": None, "effective_from": None, "effective_to": None},
+			{"name": "PT-REGION", "item_code": None, "item_group": None, "customer": None, "customer_group": None, "region": "Riyadh", "channel": None, "effective_from": None, "effective_to": None},
 		]
 		with patch.object(pr.frappe, "get_all") as get_all:
 			def side_effect(doctype, *args, **kwargs):
