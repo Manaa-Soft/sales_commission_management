@@ -209,8 +209,8 @@ class TestEventEvidencePersistence(FrappeTestCase):
 		if not frappe.db.exists("Performance Target", "PT-2026-0001"):
 			self.skipTest("PT-2026-0001 not available on this site")
 
-		fact = self._persisted_fact()
-		result = {"measurement_rows": [fact], "currency": "YER", "uom": "500 ????", "as_of_cutoff": "2026-12-24 18:54:22.255434"}
+		fact = self._persisted_fact(uom="Nos", stock_uom="Nos")
+		result = {"measurement_rows": [fact], "currency": "YER", "uom": "Nos", "as_of_cutoff": "2026-12-24 18:54:22.255434"}
 		target = frappe.get_doc("Performance Target", "PT-2026-0001")
 		key = "test-persist-" + frappe.generate_hash(length=12)
 		with patch.object(ledger, "_find_latest_credit", return_value=None), \
@@ -223,8 +223,8 @@ class TestEventEvidencePersistence(FrappeTestCase):
 		self.assertEqual(event.base_net_amount, 100000)
 		self.assertEqual(event.resolved_cost_company, 74340)
 		self.assertEqual(event.exchange_rate, 1.0)
-		self.assertEqual(event.stock_uom, "seed")
-		self.assertEqual(event.uom, "500 ????")
+		self.assertEqual(event.stock_uom, "Nos")
+		self.assertEqual(event.uom, "Nos")
 		self.assertEqual(event.company_currency, "YER")
 		self.assertEqual(event.source_currency, "YER")
 		self.assertEqual(event.currency, "YER")
