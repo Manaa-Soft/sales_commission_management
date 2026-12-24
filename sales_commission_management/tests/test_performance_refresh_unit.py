@@ -138,6 +138,9 @@ class TestPerformanceRefresh(unittest.TestCase):
 				if doctype == "Sales Team":
 					return [{"sales_person": "SP-1"}]
 				if doctype == "Performance Target":
+					filters = kwargs.get("filters", {}) or {}
+					if filters.get("supersedes"):
+						return []
 					# Ensure selector requests the schema fields used by matching.
 					self.assertIn("customer", kwargs.get("fields", []))
 					self.assertIn("customer_group", kwargs.get("fields", []))
@@ -263,8 +266,10 @@ class TestPerformanceRefresh(unittest.TestCase):
 					return [{"sales_person": "SP-1"}]
 				if doctype == "Performance Target":
 					filters = kwargs.get("filters", {}) or {}
-					if filters.get("supersedes"):
-						return [s for s in successors if s["supersedes"] in (filters.get("supersedes") or [])]
+					sup_filter = filters.get("supersedes")
+					if sup_filter:
+						names = sup_filter[1] if isinstance(sup_filter, (list, tuple)) and len(sup_filter) == 2 else sup_filter
+						return [s for s in successors if s["supersedes"] in names]
 					return targets
 				return []
 			get_all.side_effect = side_effect
