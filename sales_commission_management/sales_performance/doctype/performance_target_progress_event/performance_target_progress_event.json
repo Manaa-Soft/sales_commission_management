@@ -68,6 +68,7 @@
   "section_audit",
   "supersedes_event",
   "reverses_event",
+  "net_amount",
   "evidence_schema_version",
   "evidence_hash",
   "adjustment_reference",
@@ -444,11 +445,12 @@
    "read_only": 1
   },
   {
-   "fieldname": "base_net_amount",
-   "label": "Base Net Amount",
+   "fieldname": "net_amount",
+   "label": "Source Net Amount",
    "fieldtype": "Currency",
    "options": "company_currency",
-   "read_only": 1
+   "read_only": 1,
+   "description": "Source row net amount (before discount and tax), preserved for audit."
   },
   {
    "fieldname": "resolved_cost_company",
