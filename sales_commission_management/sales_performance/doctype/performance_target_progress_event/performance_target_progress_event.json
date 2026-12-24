@@ -445,12 +445,19 @@
    "read_only": 1
   },
   {
+   "fieldname": "base_net_amount",
+   "label": "Base Net Amount",
+   "fieldtype": "Currency",
+   "options": "company_currency",
+   "read_only": 1
+  },
+  {
    "fieldname": "net_amount",
    "label": "Source Net Amount",
    "fieldtype": "Currency",
-   "options": "company_currency",
+   "options": "source_currency",
    "read_only": 1,
-   "description": "Source row net amount (before discount and tax), preserved for audit."
+   "description": "Source row net amount in its original currency."
   },
   {
    "fieldname": "resolved_cost_company",

@@ -603,6 +603,10 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "uom": row.get("uom") or result.get("uom"),
         "stock_uom": row.get("stock_uom"),
         "net_amount": row.get("net_amount"),
+        "source_currency": row.get("source_currency") or row.get("currency"),
+        "company_currency": row.get("company_currency") or (
+            frappe.get_cached_value("Company", target.company, "default_currency") if target.company else None
+        ),
         "exchange_rate": row.get("exchange_rate"),
         "customer_group": row.get("customer_group"),
         "currency": row.get("currency") or result.get("currency"),

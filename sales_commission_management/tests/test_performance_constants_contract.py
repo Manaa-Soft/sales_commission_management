@@ -75,5 +75,37 @@ class TestPerformanceVocabularyContract(unittest.TestCase):
 				)
 
 
+class TestPerformanceTargetFieldContract(unittest.TestCase):
+	def _doctype_fields(self):
+		path = DOCTYPE_ROOT / "performance_target" / "performance_target.json"
+		data = json.loads(path.read_text(encoding="utf-8"))
+		return {f.get("fieldname") for f in (data.get("fields") or [])}
+
+	def test_select_affected_targets_requested_fields_exist(self):
+		# Every field requested by select_affected_targets() (candidate and
+		# successor queries) must exist in the Performance Target DocType.
+		requested = {
+			"target_owner",
+			"item_code",
+			"item_group",
+			"customer",
+			"customer_group",
+			"region",
+			"channel",
+			"effective_from",
+			"effective_to",
+			"supersedes",
+		}
+		fields = self._doctype_fields()
+		for field in requested:
+			self.assertIn(field, fields, f"{field} missing from Performance Target DocType")
+
+	def test_legacy_supersession_fields_are_not_requested(self):
+		# Guard against regression to the old, non-existent field names.
+		fields = self._doctype_fields()
+		self.assertNotIn("superseded_by_target", fields)
+		self.assertNotIn("superseded_on", fields)
+
+
 if __name__ == "__main__":
 	unittest.main()
