@@ -297,7 +297,3 @@ class TestPerformanceAchievementMigration(_BaseTestCase):
         self.assertIsNone(s1.legacy_achievement)
         self.assertIsNone(s2.legacy_achievement)
         self.assertNotEqual(s1.name, s2.name)
-
-    # --- Static dependency guard ---
-    def test_static_guard_placeholder(self):
-        pass

@@ -194,13 +194,16 @@ def _migrate_one(legacy_name, run_id=None):
     Preserves historical approval in separate legacy_* fields.
     Native approval fields remain unset. Snapshot stays Draft.
     """
-    legacy = frappe.get_doc("Performance Achievement", legacy_name)
-
-    # Lock the target row.
+    # Acquire the target-row lock FIRST, before any ordinary read, so that
+    # InnoDB's REPEATABLE READ snapshot does not serve a stale read view to
+    # a concurrent migration transaction.
+    # Resolve the target name without a consistent read first.
+    target_name = frappe.db.get_value("Performance Achievement", legacy_name, "performance_target")
     frappe.db.sql(
         "select name from `tabPerformance Target` where name=%s for update",
-        (legacy.performance_target,),
+        (target_name,),
     )
+    legacy = frappe.get_doc("Performance Achievement", legacy_name)
 
     # Idempotency check (race guard).
     existing = frappe.get_all(
