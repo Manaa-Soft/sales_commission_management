@@ -191,29 +191,39 @@ def migrate_legacy_achievements(dry_run=True):
 def _migrate_one(legacy_name, run_id=None):
     """Migrate one eligible legacy Achievement into a Draft Snapshot.
 
-    Preserves historical approval in separate legacy_* fields.
-    Native approval fields remain unset. Snapshot stays Draft.
+    All reads after the target-row lock use locking reads (SELECT ... FOR UPDATE)
+    so that InnoDB REPEATABLE READ does not serve a stale read view to a
+    concurrent migration transaction.
     """
-    # Resolve target name (ordinary read; target identity is immutable).
-    target_name = frappe.db.get_value("Performance Achievement", legacy_name, "performance_target")
+    # 1. Resolve target identity via a locking read (current version).
+    rows = frappe.db.sql(
+        "select performance_target from `tabPerformance Achievement` where name=%s for update",
+        (legacy_name,),
+        as_dict=True,
+    )
+    if not rows:
+        frappe.throw(_("Performance Achievement {0} not found.").format(legacy_name))
+    target_name = rows[0]["performance_target"]
 
-    # Acquire the target-row lock FIRST.  Use a locking read so that the
-    # subsequent reads below see the current committed state rather than the
-    # transaction's REPEATABLE READ snapshot.
+    # 2. Acquire the target-row lock (locking read; reads current version).
     frappe.db.sql(
         "select name from `tabPerformance Target` where name=%s for update",
         (target_name,),
     )
-    # Locking read of the legacy Achievement (current version).
-    frappe.db.sql(
-        "select name from `tabPerformance Achievement` where name=%s for update",
-        (legacy_name,),
-    )
-    legacy = frappe.get_doc("Performance Achievement", legacy_name)
 
-    # Idempotency check (race guard) using a locking read.
+    # 3. Re-read the legacy Achievement using a locking read (current version).
+    legacy_rows = frappe.db.sql(
+        "select * from `tabPerformance Achievement` where name=%s for update",
+        (legacy_name,),
+        as_dict=True,
+    )
+    if not legacy_rows:
+        frappe.throw(_("Performance Achievement {0} not found.").format(legacy_name))
+    legacy = frappe._dict(legacy_rows[0])
+
+    # 4. Idempotency check using a locking read.
     existing_rows = frappe.db.sql(
-        "select name from `tabPerformance Achievement Snapshot` "
+        "select name, legacy_achievement from `tabPerformance Achievement Snapshot` "
         "where legacy_achievement=%s for update",
         (legacy_name,),
     )
@@ -223,19 +233,20 @@ def _migrate_one(legacy_name, run_id=None):
             frappe.throw(_("Duplicate legacy_achievement conflict with mismatched source."))
         return existing_rows[0][0]
 
-    # Locking read for revision allocation (current view, not snapshot).
+    # 5. Revision allocation using a locking read (current view).
     rev_rows = frappe.db.sql(
         "select revision_no from `tabPerformance Achievement Snapshot` "
         "where performance_target=%s order by revision_no desc limit 1 for update",
         (legacy.performance_target,),
     )
     revision = (int(rev_rows[0][0]) + 1) if rev_rows else 1
+
+    # 6. Build the Snapshot from the locked row (no ordinary re-read).
     snap = frappe.new_doc("Performance Achievement Snapshot")
-    # Copy material fields verbatim.
     snap.performance_achievement = legacy.name
     snap.performance_target = legacy.performance_target
     snap.plan_version = legacy.target_version
-    snap.config_hash = getattr(legacy, "config_hash", None)
+    snap.config_hash = legacy.config_hash
     snap.company = legacy.company
     snap.owner_type = legacy.owner_type
     snap.target_owner = legacy.target_owner
@@ -250,61 +261,60 @@ def _migrate_one(legacy_name, run_id=None):
     snap.uom = legacy.uom
     snap.attainment_raw_pct = legacy.attainment_raw_pct
     snap.attainment_pct = legacy.attainment_pct
-    has_event_evidence = bool(getattr(legacy, "event_set_hash", None) and getattr(legacy, "knowledge_cutoff", None))
+    has_event_evidence = bool(legacy.event_set_hash and legacy.knowledge_cutoff)
     if has_event_evidence:
         snap.measurement_status = legacy.measurement_status or "No Evidence"
-        snap.coverage_status = getattr(legacy, "coverage_status", None)
+        snap.coverage_status = legacy.coverage_status
     else:
-        # Incomplete provenance: do not present as verified complete/covered.
         snap.measurement_status = "Incomplete" if (legacy.measurement_status or "") == "Complete" else (legacy.measurement_status or "No Evidence")
         snap.coverage_status = "Unknown"
-    snap.active_event_count = int(getattr(legacy, "event_count", 0) or 0)
-    snap.complete_event_count = int(getattr(legacy, "complete_event_count", 0) or 0)
-    snap.incomplete_event_count = int(getattr(legacy, "unresolved_event_count", 0) or 0)
+    snap.active_event_count = int(legacy.event_count or 0)
+    snap.complete_event_count = int(legacy.complete_event_count or 0)
+    snap.incomplete_event_count = int(legacy.unresolved_event_count or 0)
     snap.error_event_count = 0
     snap.measurement_diagnostic = legacy.measurement_diagnostic
     snap.effective_cutoff = legacy.as_of_cutoff
-    snap.knowledge_cutoff = getattr(legacy, "knowledge_cutoff", None)
-    snap.event_set_hash = getattr(legacy, "event_set_hash", None)
-    snap.measurement_evidence_hash = getattr(legacy, "measurement_evidence_hash", None)
-    snap.aggregation_version = getattr(legacy, "aggregation_version", None)
-    snap.migration_status = "Migrated"
-    snap.migration_run = run_id
-    snap.coverage_run = getattr(legacy, "last_measurement_run", None)
-    snap.coverage_established_on = getattr(legacy, "coverage_established_on", None)
+    snap.knowledge_cutoff = legacy.knowledge_cutoff
+    snap.event_set_hash = legacy.event_set_hash
+    snap.measurement_evidence_hash = legacy.measurement_evidence_hash
+    snap.aggregation_version = legacy.aggregation_version
+    snap.coverage_run = legacy.last_measurement_run
+    snap.coverage_established_on = legacy.coverage_established_on
     snap.revision_no = revision
     snap.revision_key = "%s:%s" % (legacy.performance_target, revision)
     snap.supersedes_snapshot = None
     snap.legacy_achievement = legacy.name
     # Historical approval provenance (SEPARATE from native approval).
-    snap.legacy_approval_status = getattr(legacy, "approval_status", None)
-    snap.legacy_approved_by = getattr(legacy, "approved_by", None)
-    snap.legacy_approved_on = getattr(legacy, "approved_on", None)
-    snap.legacy_approved_evidence_hash = getattr(legacy, "approved_evidence_hash", None)
+    snap.legacy_approval_status = legacy.approval_status
+    snap.legacy_approved_by = legacy.approved_by
+    snap.legacy_approved_on = legacy.approved_on
+    snap.legacy_approved_evidence_hash = legacy.approved_evidence_hash
     # Native approval fields remain UNSET (Draft).
     snap.reviewed_by = None
     snap.reviewed_on = None
     snap.approved_by = None
     snap.approved_on = None
     snap.approved_evidence_hash = None
-    snap.review_notes = getattr(legacy, "review_notes", None)
+    snap.review_notes = legacy.review_notes
+    snap.migration_status = "Migrated"
+    snap.migration_run = run_id
 
     try:
         snap.insert(ignore_permissions=True)
     except frappe.DuplicateEntryError:
-        existing = frappe.get_all(
-            "Performance Achievement Snapshot",
-            filters={"legacy_achievement": legacy.name},
-            fields=["name"],
-            limit_page_length=1,
+        existing = frappe.db.sql(
+            "select name, legacy_achievement from `tabPerformance Achievement Snapshot` "
+            "where legacy_achievement=%s for update",
+            (legacy.name,),
         )
         if existing:
-            existing_doc = frappe.get_doc("Performance Achievement Snapshot", existing[0]["name"])
+            existing_doc = frappe.get_doc("Performance Achievement Snapshot", existing[0][0])
             if existing_doc.legacy_achievement != legacy.name:
                 frappe.throw(_("Duplicate legacy_achievement conflict with mismatched source."))
-            return existing[0]["name"]
+            return existing[0][0]
         raise
     return snap.name
+
 
 
 def rollback_migration(run_id):
