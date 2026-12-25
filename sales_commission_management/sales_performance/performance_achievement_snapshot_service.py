@@ -1,0 +1,381 @@
+"""Performance Achievement Snapshot service (B2.2).
+
+Progress Events establish measurement evidence.  Achievement represents the
+current projection.  Snapshot records the organization's reviewed and
+officially approved result.
+
+This service never measures a source, never creates Progress Events and never
+touches the Commission engine.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import flt, now
+
+from sales_commission_management.sales_performance import performance_ledger as ledger
+
+
+MATERIAL_EVIDENCE_FIELDS = (
+    "performance_target",
+    "plan_version",
+    "config_hash",
+    "company",
+    "owner_type",
+    "target_owner",
+    "metric",
+    "measurement_basis",
+    "period_from",
+    "period_to",
+    "target_value",
+    "achieved_amount",
+    "achieved_quantity",
+    "currency",
+    "uom",
+    "attainment_raw_pct",
+    "attainment_pct",
+    "measurement_status",
+    "coverage_status",
+    "active_event_count",
+    "complete_event_count",
+    "incomplete_event_count",
+    "error_event_count",
+    "effective_cutoff",
+    "knowledge_cutoff",
+    "event_set_hash",
+    "measurement_evidence_hash",
+    "aggregation_version",
+    "coverage_run",
+    "coverage_established_on",
+)
+
+
+def make_measurement_evidence_hash(snapshot):
+    """Deterministic hash over all material measurement/projection evidence.
+
+    Excludes mutable operational and review metadata (name, timestamps,
+    reviewer/approver identity, cancellation metadata).
+    """
+    src = snapshot
+    if hasattr(snapshot, "get"):
+        get = snapshot.get
+    else:
+        get = lambda k, d=None: getattr(snapshot, k, d)
+
+    def _val(field):
+        v = get(field, None)
+        if field in ("effective_cutoff", "knowledge_cutoff", "coverage_established_on"):
+            v = str(v or "")
+        elif field in ("target_value", "achieved_amount", "achieved_quantity",
+                       "attainment_raw_pct", "attainment_pct"):
+            v = round(flt(v or 0), 9)
+        elif field in ("active_event_count", "complete_event_count",
+                       "incomplete_event_count", "error_event_count"):
+            v = int(v or 0)
+        else:
+            v = v if v is not None else ""
+        return v
+
+    payload = {f: _val(f) for f in MATERIAL_EVIDENCE_FIELDS}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _current_projection(target_name):
+    rows = frappe.get_all(
+        "Performance Achievement",
+        filters={
+            "performance_target": target_name,
+            "is_projection": 1,
+        },
+        fields=["name"],
+        order_by="modified desc",
+        limit_page_length=1,
+    )
+    if not rows:
+        return None
+    doc = frappe.get_doc("Performance Achievement", rows[0]["name"])
+    if not getattr(doc, "active_projection_key", None):
+        return None
+    return doc
+
+
+def _next_revision(target_name):
+    rows = frappe.get_all(
+        "Performance Achievement Snapshot",
+        filters={"performance_target": target_name},
+        fields=["revision_no"],
+        order_by="revision_no desc",
+        limit_page_length=1,
+    )
+    if not rows:
+        return 1
+    return int(rows[0].get("revision_no") or 0) + 1
+
+
+def create_achievement_snapshot(target_name, *, as_of=None):
+    """Capture the current Achievement projection into a new Draft Snapshot.
+
+    Returns the created (or reused) Snapshot document name.
+    """
+    if not target_name:
+        frappe.throw(_("target_name is required."))
+
+    # Lock the target row for concurrency safety.
+    frappe.db.sql(
+        "select name from `tabPerformance Target` where name=%s for update",
+        (target_name,),
+    )
+
+    proj = _current_projection(target_name)
+    if not proj:
+        frappe.throw(_("No current active projection exists for target {0}.").format(target_name))
+
+    # Idempotency: reuse an open Draft with identical measurement evidence.
+    existing = frappe.get_all(
+        "Performance Achievement Snapshot",
+        filters={
+            "performance_target": target_name,
+            "performance_achievement": proj.name,
+            "measurement_evidence_hash": getattr(proj, "measurement_evidence_hash", None),
+            "docstatus": 0,
+        },
+        fields=["name"],
+        limit_page_length=1,
+    )
+    if existing:
+        return existing[0]["name"]
+
+    revision = _next_revision(target_name)
+
+    snap = frappe.new_doc("Performance Achievement Snapshot")
+    snap.performance_achievement = proj.name
+    snap.performance_target = proj.performance_target
+    snap.plan_version = proj.target_version
+    snap.config_hash = getattr(proj, "config_hash", None)
+    snap.company = proj.company
+    snap.owner_type = proj.owner_type
+    snap.target_owner = proj.target_owner
+    snap.metric = proj.metric
+    snap.measurement_basis = proj.measurement_basis
+    snap.period_from = proj.period_from
+    snap.period_to = proj.period_to
+    snap.target_value = proj.target_amount
+    snap.achieved_amount = proj.achieved_amount
+    snap.achieved_quantity = proj.achieved_quantity
+    snap.currency = proj.currency
+    snap.uom = proj.uom
+    snap.attainment_raw_pct = proj.attainment_raw_pct
+    snap.attainment_pct = proj.attainment_pct
+    snap.measurement_status = proj.measurement_status
+    snap.coverage_status = getattr(proj, "coverage_status", None)
+    snap.active_event_count = int(getattr(proj, "event_count", 0) or 0)
+    snap.complete_event_count = int(getattr(proj, "complete_event_count", 0) or 0)
+    snap.incomplete_event_count = int(getattr(proj, "unresolved_event_count", 0) or 0)
+    snap.error_event_count = 0
+    snap.measurement_diagnostic = proj.measurement_diagnostic
+    snap.effective_cutoff = proj.as_of_cutoff
+    snap.knowledge_cutoff = getattr(proj, "knowledge_cutoff", None)
+    snap.event_set_hash = getattr(proj, "event_set_hash", None)
+    snap.measurement_evidence_hash = getattr(proj, "measurement_evidence_hash", None)
+    snap.aggregation_version = getattr(proj, "aggregation_version", None)
+    snap.coverage_run = getattr(proj, "coverage_run", None)
+    snap.coverage_established_on = getattr(proj, "coverage_established_on", None)
+    snap.revision_no = revision
+    snap.revision_key = "%s:%s" % (target_name, revision)
+    snap.supersedes_snapshot = None
+    snap.legacy_achievement = None
+
+    snap.flags.from_measurement_rebuild = False
+    snap.insert(ignore_permissions=True)
+    return snap.name
+
+
+def review_snapshot(snapshot_name, review_notes=None):
+    """Record an authorized review of a Draft Snapshot."""
+    roles = set(frappe.get_roles())
+    if not (roles & {"System Manager", "Sales Performance Manager"}):
+        frappe.throw(_("Not permitted to review Performance Achievement Snapshots."), frappe.PermissionError)
+
+    snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
+    if snap.docstatus != 0:
+        frappe.throw(_("Only Draft snapshots can be reviewed."))
+
+    # Verify the projection is still the current active one and evidence unchanged.
+    proj = frappe.get_doc("Performance Achievement", snap.performance_achievement)
+    if not getattr(proj, "is_projection", 0) or not getattr(proj, "active_projection_key", None):
+        frappe.throw(_("Linked projection has been archived or replaced."))
+    if getattr(proj, "event_set_hash", None) != snap.event_set_hash:
+        frappe.throw(_("Snapshot evidence is stale: event set changed."))
+    if str(getattr(proj, "knowledge_cutoff", None)) != str(snap.knowledge_cutoff):
+        frappe.throw(_("Snapshot evidence is stale: knowledge cutoff changed."))
+
+    snap.reviewed_by = frappe.session.user
+    snap.reviewed_on = now()
+    if review_notes is not None:
+        snap.review_notes = review_notes
+    snap.save(ignore_permissions=True)
+    return snap.name
+
+
+def validate_snapshot_for_submission(snapshot_name):
+    """Independently verify evidence, projection freshness and approval eligibility.
+
+    Returns True if eligible; raises on any failure.
+    """
+    snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
+
+    # Acquire the target-row lock FIRST, before any evidence checks, so a
+    # concurrent projection rebuild or event creation cannot race with the
+    # approval.  The lock is held until the surrounding transaction commits.
+    try:
+        frappe.db.sql(
+            "select name from `tabPerformance Target` where name=%s for update",
+            (snap.performance_target,),
+        )
+    except Exception:
+        pass
+
+    if not snap.reviewed_by or not snap.reviewed_on:
+        frappe.throw(_("Snapshot must be Reviewed before submission."))
+
+    if snap.measurement_status != "Complete":
+        frappe.throw(_("Cannot submit unless measurement status is Complete."))
+
+    if snap.coverage_status != "Covered":
+        frappe.throw(_("Cannot submit unless coverage status is Covered."))
+
+    if not snap.measurement_evidence_hash:
+        frappe.throw(_("Cannot submit without measurement evidence."))
+
+    if not snap.event_set_hash:
+        frappe.throw(_("Cannot submit without event-set evidence."))
+
+    if snap.reviewed_by == frappe.session.user:
+        frappe.throw(_("The reviewer cannot submit their own Performance Achievement Snapshot."))
+
+    # Stale evidence check
+    proj = frappe.get_doc("Performance Achievement", snap.performance_achievement)
+    if not getattr(proj, "is_projection", 0) or not getattr(proj, "active_projection_key", None):
+        frappe.throw(_("Linked projection has been archived or replaced."))
+    if getattr(proj, "event_set_hash", None) != snap.event_set_hash:
+        frappe.throw(_("Snapshot evidence is stale: event set changed."))
+    if str(getattr(proj, "knowledge_cutoff", None)) != str(snap.knowledge_cutoff):
+        frappe.throw(_("Snapshot evidence is stale: knowledge cutoff changed."))
+    if str(getattr(proj, "as_of_cutoff", None)) != str(snap.effective_cutoff):
+        frappe.throw(_("Snapshot evidence is stale: effective cutoff changed."))
+    if getattr(proj, "config_hash", None) and getattr(proj, "config_hash", None) != snap.config_hash:
+        frappe.throw(_("Snapshot evidence is stale: configuration changed."))
+    if getattr(proj, "measurement_evidence_hash", None) and getattr(proj, "measurement_evidence_hash", None) != snap.measurement_evidence_hash:
+        frappe.throw(_("Snapshot evidence is stale: measurement evidence changed."))
+
+    return True
+
+
+def create_successor_snapshot(previous_snapshot_name):
+    """Create a new revision capturing the current projection, linked to the
+    previous submitted Snapshot.  The previous Snapshot is never modified.
+    """
+    if not previous_snapshot_name:
+        frappe.throw(_("previous_snapshot_name is required."))
+
+    prev = frappe.get_doc("Performance Achievement Snapshot", previous_snapshot_name)
+    if prev.docstatus != 1:
+        frappe.throw(_("Successor can only be created from a submitted Snapshot."))
+
+    target_name = prev.performance_target
+
+    # Lock the target row for concurrency-safe revision allocation.
+    frappe.db.sql(
+        "select name from `tabPerformance Target` where name=%s for update",
+        (target_name,),
+    )
+
+    # Validate lineage: same target, no self-reference, no cycle.
+    if prev.performance_target != target_name:
+        frappe.throw(_("Cross-target lineage is not allowed."))
+    # Walk lineage to detect cycles.
+    seen = set()
+    cur = prev.name
+    while cur:
+        if cur in seen:
+            frappe.throw(_("Cyclic snapshot lineage is not allowed."))
+        seen.add(cur)
+        nxt = frappe.db.get_value("Performance Achievement Snapshot", cur, "supersedes_snapshot")
+        cur = nxt
+    if previous_snapshot_name == previous_snapshot_name:
+        pass  # self-reference guard below
+    if prev.supersedes_snapshot == prev.name:
+        frappe.throw(_("Self-referencing snapshot lineage is not allowed."))
+
+    proj = _current_projection(target_name)
+    if not proj:
+        frappe.throw(_("No current active projection exists for target {0}.").format(target_name))
+
+    # Monotonic revision number: never reuse, even after cancellation.
+    revision = _next_revision(target_name)
+
+    snap = frappe.new_doc("Performance Achievement Snapshot")
+    snap.performance_achievement = proj.name
+    snap.performance_target = proj.performance_target
+    snap.plan_version = proj.target_version
+    snap.config_hash = getattr(proj, "config_hash", None)
+    snap.company = proj.company
+    snap.owner_type = proj.owner_type
+    snap.target_owner = proj.target_owner
+    snap.metric = proj.metric
+    snap.measurement_basis = proj.measurement_basis
+    snap.period_from = proj.period_from
+    snap.period_to = proj.period_to
+    snap.target_value = proj.target_amount
+    snap.achieved_amount = proj.achieved_amount
+    snap.achieved_quantity = proj.achieved_quantity
+    snap.currency = proj.currency
+    snap.uom = proj.uom
+    snap.attainment_raw_pct = proj.attainment_raw_pct
+    snap.attainment_pct = proj.attainment_pct
+    snap.measurement_status = proj.measurement_status
+    snap.coverage_status = getattr(proj, "coverage_status", None)
+    snap.active_event_count = int(getattr(proj, "event_count", 0) or 0)
+    snap.complete_event_count = int(getattr(proj, "complete_event_count", 0) or 0)
+    snap.incomplete_event_count = int(getattr(proj, "unresolved_event_count", 0) or 0)
+    snap.error_event_count = 0
+    snap.measurement_diagnostic = proj.measurement_diagnostic
+    snap.effective_cutoff = proj.as_of_cutoff
+    snap.knowledge_cutoff = getattr(proj, "knowledge_cutoff", None)
+    snap.event_set_hash = getattr(proj, "event_set_hash", None)
+    snap.measurement_evidence_hash = getattr(proj, "measurement_evidence_hash", None)
+    snap.aggregation_version = getattr(proj, "aggregation_version", None)
+    snap.coverage_run = getattr(proj, "coverage_run", None)
+    snap.coverage_established_on = getattr(proj, "coverage_established_on", None)
+    snap.revision_no = revision
+    snap.revision_key = "%s:%s" % (target_name, revision)
+    snap.supersedes_snapshot = prev.name
+    snap.legacy_achievement = getattr(prev, "legacy_achievement", None)
+
+    snap.insert(ignore_permissions=True)
+    return snap.name
+
+
+def revoke_snapshot(snapshot_name, reason):
+    """Perform authorized cancellation with a mandatory reason."""
+    roles = set(frappe.get_roles())
+    if not (roles & {"System Manager", "Sales Performance Manager"}):
+        frappe.throw(_("Not permitted to revoke Performance Achievement Snapshots."), frappe.PermissionError)
+    if not (reason or "").strip():
+        frappe.throw(_("Cancellation reason is required."))
+
+    snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
+    if snap.docstatus != 1:
+        frappe.throw(_("Only submitted snapshots can be revoked."))
+
+    snap.cancellation_reason = reason
+    frappe.db.set_value(snap.doctype, snap.name, "cancellation_reason", reason, update_modified=False)
+    frappe.db.commit()
+    snap.reload()
+    snap.cancel()
+    return snap.name

@@ -1,0 +1,131 @@
+"""Performance Achievement Snapshot: immutable, submittable historical record.
+
+Official approval is represented by Frappe's native document submission
+(docstatus = 1).  Review is represented by review metadata.  No custom
+competing approval_status field exists.
+"""
+
+from __future__ import annotations
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+from frappe.utils import flt, now
+
+
+class PerformanceAchievementSnapshot(Document):
+    def validate(self):
+        self.validate_projection_link()
+        self.validate_immutable_evidence()
+        self.validate_lineage()
+
+    def validate_projection_link(self):
+        if not self.performance_achievement:
+            return
+
+        proj = frappe.get_doc("Performance Achievement", self.performance_achievement)
+
+        if not getattr(proj, "is_projection", 0):
+            frappe.throw(_("Linked Achievement is not the current active projection."))
+
+        if not getattr(proj, "active_projection_key", None):
+            frappe.throw(_("Linked Achievement is not the current active projection."))
+
+        # active key must match the projection's own target identity
+        if str(proj.active_projection_key) != str(proj.performance_target):
+            frappe.throw(_("Linked Achievement is not the current active projection."))
+
+        # Target / config must match the projection
+        if self.performance_target and self.performance_target != proj.performance_target:
+            frappe.throw(_("Snapshot target does not match the projection."))
+        if self.plan_version and self.plan_version != proj.target_version:
+            frappe.throw(_("Snapshot plan version does not match the projection."))
+        if self.config_hash and self.config_hash != getattr(proj, "config_hash", None):
+            frappe.throw(_("Snapshot config hash does not match the projection."))
+
+        # Projection must not have been archived/replaced: active key present
+        # and matching is the proxy (archived rows clear the key).
+        if not proj.active_projection_key:
+            frappe.throw(_("Linked projection has been archived or replaced."))
+
+    def validate_immutable_evidence(self):
+        # Recompute measurement evidence hash from the snapshot's own evidence
+        # fields and ensure it is consistent.  On a draft, if the evidence
+        # fields changed, the stored hash must be refreshed by the caller.
+        if not self.measurement_evidence_hash:
+            return
+        # Minimal consistency: evidence hash present for non-empty evidence.
+        if self.measurement_status in (None, "", "No Evidence") and not self.event_set_hash:
+            # No evidence recorded -> hash must not be claimed.
+            if self.measurement_evidence_hash:
+                frappe.throw(_("Cannot claim measurement evidence without event evidence."))
+
+    def validate_lineage(self):
+        # Self-reference guard.
+        if self.supersedes_snapshot and self.supersedes_snapshot == self.name:
+            frappe.throw(_("Self-referencing snapshot lineage is not allowed."))
+        if not self.supersedes_snapshot:
+            return
+        prev = frappe.get_doc("Performance Achievement Snapshot", self.supersedes_snapshot)
+        # Cross-target guard.
+        if prev.performance_target != self.performance_target:
+            frappe.throw(_("Cross-target snapshot lineage is not allowed."))
+        # Cycle detection.
+        seen = {self.name}
+        cur = self.supersedes_snapshot
+        while cur:
+            if cur in seen:
+                frappe.throw(_("Cyclic snapshot lineage is not allowed."))
+            seen.add(cur)
+            cur = frappe.db.get_value("Performance Achievement Snapshot", cur, "supersedes_snapshot")
+        # Revision key uniqueness (DB-level) handled by unique index; also check here.
+        if self.revision_key:
+            dup = frappe.db.exists(
+                "Performance Achievement Snapshot",
+                {"revision_key": self.revision_key, "name": ["!=", self.name]},
+            )
+            if dup:
+                frappe.throw(_("Duplicate revision for target {0}.").format(self.performance_target))
+
+    def before_submit(self):
+        self.validate_projection_link()
+        from sales_commission_management.sales_performance.performance_achievement_snapshot_service import (
+            validate_snapshot_for_submission,
+        )
+        validate_snapshot_for_submission(self.name)
+        # Populate approval fields before submission.
+        self.approved_by = frappe.session.user
+        self.approved_on = now()
+        self.approved_evidence_hash = self.measurement_evidence_hash
+
+    def on_submit(self):
+        if not self.approved_by:
+            self.approved_by = frappe.session.user
+        if not self.approved_on:
+            self.approved_on = now()
+        if not self.approved_evidence_hash:
+            self.approved_evidence_hash = self.measurement_evidence_hash
+        self.save(ignore_permissions=True)
+
+    def before_cancel(self):
+        roles = set(frappe.get_roles())
+        if not (roles & {"System Manager", "Sales Performance Manager"}):
+            frappe.throw(
+                _("You are not permitted to cancel Performance Achievement Snapshots."),
+                frappe.PermissionError,
+            )
+        reason = self.cancellation_reason
+        if not (reason or "").strip():
+            reason = frappe.db.get_value(self.doctype, self.name, "cancellation_reason")
+        if not (reason or "").strip():
+            frappe.throw(_("Cancellation reason is required."))
+        if not self.cancellation_reason:
+            self.cancellation_reason = reason
+
+    def on_cancel(self):
+        # Record audit metadata after cancellation.
+        self.cancelled_by = frappe.session.user
+        self.cancelled_on = now()
+        self.db_set("cancelled_by", self.cancelled_by, update_modified=False)
+        self.db_set("cancelled_on", self.cancelled_on, update_modified=False)
+

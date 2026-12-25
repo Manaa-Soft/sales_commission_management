@@ -905,112 +905,28 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
 
 
 def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_draft_name=None, result=None, **kwargs):
-    """Rebuild (upsert) Performance Achievement for one target.
-
-    Pass `result` when the caller already measured (and possibly overrode it
-    from the event ledger) to avoid a second, divergent measurement.
+    """Backwards-compatible wrapper (B2.1): delegates to the event-only
+    projection service.  Measured ``result`` is no longer the source of the
+    displayed amounts; the projection derives them from Progress Events.
     """
-    result = result or _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff, **kwargs)
-    target = frappe.get_doc("Performance Target", target_name)
-    cutoff = result["as_of_cutoff"]
+    from sales_commission_management.sales_performance.performance_achievement_service import (
+        rebuild_current_achievement,
+    )
 
-    existing = None
-    if refresh_draft_name:
-        existing_row = frappe.db.get_value(
-            "Performance Achievement",
-            refresh_draft_name,
-            ["name", "approval_status", "performance_target"],
-            as_dict=True,
-        )
-        # Only refresh the intended non-approved snapshot for this target.
-        if (
-            existing_row
-            and existing_row.get("performance_target") == target_name
-            and existing_row.get("approval_status") != "Approved"
-        ):
-            existing = existing_row["name"]
-        if not existing:
-            # Stale name: keep a deterministic current non-approved draft.
-            rows = frappe.get_all(
-                "Performance Achievement",
-                filters={"performance_target": target_name, "approval_status": ["!=", "Approved"]},
-                fields=["name"],
-                order_by="modified desc",
-                limit_page_length=1,
-            )
-            existing = rows[0]["name"] if rows else None
-
-    if not existing and not refresh_draft_name:
-        existing = frappe.db.get_value(
-            "Performance Achievement",
-            {"performance_target": target_name, "as_of_cutoff": cutoff},
-            "name",
-        )
-
-    if existing:
-        doc = frappe.get_doc("Performance Achievement", existing)
-        # Never mutate an approved snapshot through refresh/rebuild.
-        if doc.approval_status == "Approved" and refresh_draft_name:
-            frappe.throw(
-                frappe._("Cannot refresh an approved Performance Achievement: {0}").format(doc.name)
-            )
-    else:
-        doc = frappe.new_doc("Performance Achievement")
-        doc.performance_target = target_name
-
-    # Always persist the measurement cutoff (refresh advances draft cutoff).
-    if doc.approval_status != "Approved":
-        doc.as_of_cutoff = cutoff
-
-    # Persist a redacted diagnostic snapshot; the DocType is readable by roles that
-    # may not have Sales Invoice access. Live API/report responses apply per-user
-    # source-document authorization.
-    stored_result = _sanitize_measurement_result_for_storage(result)
-
-    doc.target_version = target.plan_version
-    doc.company = target.company
-    doc.owner_type = target.owner_type
-    doc.target_owner = target.target_owner
-    doc.metric = target.metric
-    doc.measurement_basis = target.measurement_basis
-    doc.period_from = target.period_from
-    doc.period_to = target.period_to
-    doc.target_amount = target.target_value
-    doc.achieved_amount = flt(result.get("achieved_amount"))
-    doc.achieved_quantity = flt(result.get("achieved_quantity"))
-    doc.currency = result.get("currency") or target.currency
-    doc.uom = result.get("uom") or target.uom
-    doc.measurement_status = result.get("measurement_status") or "No Evidence"
-    doc.measurement_diagnostic = json.dumps(stored_result.get("diagnostic_payload") or {}, sort_keys=True, separators=(",", ":"), default=str)
-
-    agg_payload = (result.get("diagnostic_payload") or {}).get("event_aggregate") or {}
-    if doc.meta.has_field("event_count"):
-        doc.event_count = int(agg_payload.get("event_count") or 0)
-    if doc.meta.has_field("complete_event_count"):
-        doc.complete_event_count = int(agg_payload.get("complete_count") or 0)
-    if doc.meta.has_field("unresolved_event_count"):
-        doc.unresolved_event_count = int(agg_payload.get("unresolved_count") or 0)
-    if doc.meta.has_field("coverage_status"):
-        # Only a full-period operation can establish or withdraw coverage proof;
-        # incremental processing keeps the last established proof.
-        if result.get("scope_mode") == ScopeMode.FULL:
-            coverage = result.get("coverage_status") or "Unknown"
-            doc.coverage_status = coverage
-            doc.coverage_established_on = cutoff if coverage == "Covered" else None
-        effective_coverage = doc.coverage_status or "Unknown"
-        if doc.measurement_status == "Complete" and effective_coverage != "Covered":
-            doc.measurement_status = "Incomplete"
-            diagnostic = json.loads(doc.measurement_diagnostic or "{}")
-            diagnostic.setdefault("diagnostics", []).append({
-                "reason_code": "coverage_not_established",
-                "resolution_status": "Unresolved",
-                "message": "Incremental evidence cannot prove whole-period coverage; run backfill or reconciliation.",
-            })
-            doc.measurement_diagnostic = json.dumps(diagnostic, sort_keys=True, separators=(",", ":"), default=str)
-
-    doc.flags.from_measurement_rebuild = True
-    doc.save(ignore_permissions=True)
-    return {"achievement": doc.name, "result": result}
+    coverage_status = None
+    coverage_run = None
+    if isinstance(result, dict):
+        coverage_status = result.get("coverage_status")
+    coverage_run = kwargs.get("coverage_run") or coverage_run
+    request = kwargs.get("request")
+    return rebuild_current_achievement(
+        target_name,
+        effective_cutoff=as_of_cutoff,
+        knowledge_cutoff=as_of_cutoff,
+        request=request,
+        coverage_status=coverage_status,
+        coverage_run=coverage_run,
+    )
 
 
 @frappe.whitelist()

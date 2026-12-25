@@ -31,6 +31,11 @@ EVIDENCE_FIELDS = (
     "period_to",
     "measurement_status",
     "measurement_diagnostic",
+    "config_hash",
+    "coverage_status",
+    "coverage_run",
+    "event_set_hash",
+    "knowledge_cutoff",
 )
 
 # Changing one of these changes what the projection claims, so an approved
@@ -171,7 +176,7 @@ class PerformanceAchievement(Document):
         self.compute_attainment()
         self.normalize_measurement_status()
         self.compute_evidence()
-        self.validate_unique_snapshot()
+        self.validate_one_projection_per_target()
         self.validate_approval_change()
         self.validate_approved_immutability()
 
@@ -314,21 +319,39 @@ class PerformanceAchievement(Document):
             self.rebuild_id = "RB-" + new_hash[:12]
             self.last_rebuilt_on = now()
 
-    def validate_unique_snapshot(self):
-        duplicate = frappe.db.exists(
-            "Performance Achievement",
-            {
-                "performance_target": self.performance_target,
-                "as_of_cutoff": self.as_of_cutoff,
-                "name": ["!=", self.name],
-            },
-        )
-        if duplicate:
-            frappe.throw(
-                _(
-                    "An achievement for target {0} at {1} already exists: {2}."
-                ).format(self.performance_target, self.as_of_cutoff, duplicate)
+    def validate_one_projection_per_target(self):
+        # DB-level unique on active_projection_key is the real guard; this
+        # is the controller-level check for a clearer error message.
+        if self.active_projection_key:
+            duplicate = frappe.db.exists(
+                "Performance Achievement",
+                {
+                    "active_projection_key": self.active_projection_key,
+                    "name": ["!=", self.name],
+                },
             )
+            if duplicate:
+                frappe.throw(
+                    _(
+                        "An active projection for target {0} already exists: {1}."
+                    ).format(self.performance_target, duplicate)
+                )
+        # Never allow two active (is_projection=1) projections for one target.
+        if self.is_projection and self.performance_target:
+            duplicate = frappe.db.exists(
+                "Performance Achievement",
+                {
+                    "performance_target": self.performance_target,
+                    "is_projection": 1,
+                    "name": ["!=", self.name],
+                },
+            )
+            if duplicate:
+                frappe.throw(
+                    _(
+                        "An active projection for target {0} already exists: {1}."
+                    ).format(self.performance_target, duplicate)
+                )
 
     def validate_approved_immutability(self):
         if self.is_new() or self.approval_status != "Approved":

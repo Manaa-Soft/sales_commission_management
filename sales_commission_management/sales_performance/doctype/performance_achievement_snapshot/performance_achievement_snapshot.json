@@ -1,0 +1,515 @@
+{
+ "actions": [],
+ "autoname": "PAS-.YYYY.-.####",
+ "creation": "2026-12-25 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "performance_achievement",
+  "performance_target",
+  "plan_version",
+  "config_hash",
+  "company",
+  "owner_type",
+  "target_owner",
+  "metric",
+  "measurement_basis",
+  "column_break_identity",
+  "period_from",
+  "period_to",
+  "section_scope",
+  "target_value",
+  "achieved_amount",
+  "achieved_quantity",
+  "currency",
+  "uom",
+  "attainment_raw_pct",
+  "attainment_pct",
+  "section_result",
+  "measurement_status",
+  "coverage_status",
+  "active_event_count",
+  "complete_event_count",
+  "incomplete_event_count",
+  "error_event_count",
+  "measurement_diagnostic",
+  "section_quality",
+  "effective_cutoff",
+  "knowledge_cutoff",
+  "event_set_hash",
+  "measurement_evidence_hash",
+  "aggregation_version",
+  "coverage_run",
+  "coverage_established_on",
+  "section_evidence",
+  "reviewed_by",
+  "reviewed_on",
+  "review_notes",
+  "section_review",
+  "approved_by",
+  "approved_on",
+  "approved_evidence_hash",
+  "section_approval",
+  "revision_no",
+  "supersedes_snapshot",
+  "legacy_achievement",
+  "section_history"
+ ],
+ "fields": [
+  {
+   "fieldname": "performance_achievement",
+   "fieldtype": "Link",
+   "label": "Source Projection",
+   "options": "Performance Achievement",
+   "read_only": 1
+  },
+  {
+   "fieldname": "performance_target",
+   "fieldtype": "Link",
+   "label": "Performance Target",
+   "options": "Performance Target",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_version",
+   "fieldtype": "Link",
+   "label": "Plan Version",
+   "options": "Performance Plan Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "config_hash",
+   "fieldtype": "Data",
+   "label": "Config Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "owner_type",
+   "fieldtype": "Data",
+   "label": "Owner Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "target_owner",
+   "fieldtype": "Dynamic Link",
+   "label": "Target Owner",
+   "options": "owner_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "metric",
+   "fieldtype": "Data",
+   "label": "Metric",
+   "read_only": 1
+  },
+  {
+   "fieldname": "measurement_basis",
+   "fieldtype": "Data",
+   "label": "Measurement Basis",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_identity",
+   "fieldtype": "Column Break",
+   "label": null
+  },
+  {
+   "fieldname": "period_from",
+   "fieldtype": "Date",
+   "label": "Period From",
+   "read_only": 1
+  },
+  {
+   "fieldname": "period_to",
+   "fieldtype": "Date",
+   "label": "Period To",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_scope",
+   "fieldtype": "Section Break",
+   "label": "Scope"
+  },
+  {
+   "fieldname": "target_value",
+   "fieldtype": "Float",
+   "label": "Target Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "achieved_amount",
+   "fieldtype": "Float",
+   "label": "Achieved Amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "achieved_quantity",
+   "fieldtype": "Float",
+   "label": "Achieved Quantity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "options": "UOM",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attainment_raw_pct",
+   "fieldtype": "Float",
+   "label": "Attainment (unrounded)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attainment_pct",
+   "fieldtype": "Percent",
+   "label": "Attainment %",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "measurement_status",
+   "fieldtype": "Select",
+   "label": "Measurement Status",
+   "options": "No Evidence\nComplete\nIncomplete",
+   "read_only": 1
+  },
+  {
+   "fieldname": "coverage_status",
+   "fieldtype": "Select",
+   "label": "Coverage Status",
+   "options": "Covered\nUncovered\nUnknown",
+   "read_only": 1
+  },
+  {
+   "fieldname": "active_event_count",
+   "fieldtype": "Int",
+   "label": "Active Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "complete_event_count",
+   "fieldtype": "Int",
+   "label": "Complete Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "incomplete_event_count",
+   "fieldtype": "Int",
+   "label": "Incomplete Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_event_count",
+   "fieldtype": "Int",
+   "label": "Error Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "measurement_diagnostic",
+   "fieldtype": "Code",
+   "label": "Measurement Diagnostic",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_quality",
+   "fieldtype": "Section Break",
+   "label": "Measurement Quality"
+  },
+  {
+   "fieldname": "effective_cutoff",
+   "fieldtype": "Datetime",
+   "label": "Effective Cutoff",
+   "read_only": 1
+  },
+  {
+   "fieldname": "knowledge_cutoff",
+   "fieldtype": "Datetime",
+   "label": "Knowledge Cutoff",
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_set_hash",
+   "fieldtype": "Data",
+   "label": "Event Set Hash",
+   "length": 64,
+   "read_only": 1
+  },
+  {
+   "fieldname": "measurement_evidence_hash",
+   "fieldtype": "Data",
+   "label": "Measurement Evidence Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "aggregation_version",
+   "fieldtype": "Data",
+   "label": "Aggregation Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "coverage_run",
+   "fieldtype": "Link",
+   "label": "Coverage Run",
+   "options": "Performance Measurement Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "coverage_established_on",
+   "fieldtype": "Datetime",
+   "label": "Coverage Established On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_evidence",
+   "fieldtype": "Section Break",
+   "label": "Evidence"
+  },
+  {
+   "fieldname": "reviewed_by",
+   "fieldtype": "Link",
+   "label": "Reviewed By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reviewed_on",
+   "fieldtype": "Datetime",
+   "label": "Reviewed On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "review_notes",
+   "fieldtype": "Small Text",
+   "label": "Review Notes"
+  },
+  {
+   "fieldname": "section_review",
+   "fieldtype": "Section Break",
+   "label": "Review"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_evidence_hash",
+   "fieldtype": "Data",
+   "label": "Approved Evidence Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "fieldname": "revision_no",
+   "fieldtype": "Int",
+   "label": "Revision No",
+   "default": "1",
+   "read_only": 1
+  },
+  {
+   "fieldname": "supersedes_snapshot",
+   "fieldtype": "Link",
+   "label": "Supersedes Snapshot",
+   "options": "Performance Achievement Snapshot",
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_achievement",
+   "fieldtype": "Link",
+   "label": "Legacy Achievement",
+   "options": "Performance Achievement",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "section_history",
+   "fieldtype": "Section Break",
+   "label": "History"
+  },
+  {
+   "fieldname": "cancellation_reason",
+   "fieldtype": "Small Text",
+   "label": "Cancellation Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cancelled_by",
+   "fieldtype": "Link",
+   "label": "Cancelled By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cancelled_on",
+   "fieldtype": "Datetime",
+   "label": "Cancelled On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "revision_key",
+   "fieldtype": "Data",
+   "label": "Revision Key",
+   "hidden": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_approval_status",
+   "fieldtype": "Data",
+   "label": "Legacy Approval Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_approved_by",
+   "fieldtype": "Link",
+   "label": "Legacy Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_approved_on",
+   "fieldtype": "Datetime",
+   "label": "Legacy Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "legacy_approved_evidence_hash",
+   "fieldtype": "Data",
+   "label": "Legacy Approved Evidence Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "migration_status",
+   "fieldtype": "Select",
+   "label": "Migration Status",
+   "options": "Migrated\nReversed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_by",
+   "fieldtype": "Link",
+   "label": "Reversed By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversed_on",
+   "fieldtype": "Datetime",
+   "label": "Reversed On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversal_reason",
+   "fieldtype": "Small Text",
+   "label": "Reversal Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rollback_run",
+   "fieldtype": "Link",
+   "label": "Rollback Run",
+   "options": "Performance Achievement Migration Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "migration_run",
+   "fieldtype": "Link",
+   "label": "Migration Run",
+   "options": "Performance Achievement Migration Run",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-25 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Performance Achievement Snapshot",
+ "naming_rule": "By expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1,
+   "cancel": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Performance Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1,
+   "cancel": 1
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Performance User",
+   "share": 0,
+   "submit": 0,
+   "write": 0,
+   "cancel": 0
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

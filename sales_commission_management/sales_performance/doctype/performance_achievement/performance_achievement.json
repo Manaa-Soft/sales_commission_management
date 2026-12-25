@@ -347,6 +347,66 @@
    "label": "Revision No",
    "read_only": 1,
    "default": "1"
+  },
+  {
+   "fieldname": "active_projection_key",
+   "fieldtype": "Data",
+   "label": "Active Projection Key",
+   "hidden": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "projection_version",
+   "fieldtype": "Data",
+   "label": "Projection Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_set_hash",
+   "fieldtype": "Data",
+   "label": "Event Set Hash",
+   "length": 64,
+   "read_only": 1
+  },
+  {
+   "fieldname": "knowledge_cutoff",
+   "fieldtype": "Datetime",
+   "label": "Knowledge Cutoff",
+   "read_only": 1
+  },
+  {
+   "fieldname": "coverage_run",
+   "fieldtype": "Link",
+   "label": "Coverage Run",
+   "options": "Performance Measurement Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "aggregation_version",
+   "fieldtype": "Data",
+   "label": "Aggregation Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_projection",
+   "fieldtype": "Check",
+   "label": "Is Projection",
+   "default": "1",
+   "read_only": 1
+  },
+  {
+   "fieldname": "snapshot_count",
+   "fieldtype": "Int",
+   "label": "Snapshot Count",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "config_hash",
+   "fieldtype": "Data",
+   "label": "Config Hash",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,

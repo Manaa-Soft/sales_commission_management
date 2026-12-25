@@ -783,7 +783,9 @@ def _rebuild_target_snapshot(
 	"""
 	from sales_commission_management.sales_performance.performance_measurement import (
 		_measure_performance_target,
-		_rebuild_performance_achievement,
+	)
+	from sales_commission_management.sales_performance.performance_achievement_service import (
+		rebuild_current_achievement,
 	)
 
 	owns_run = not measurement_run
@@ -897,11 +899,13 @@ def _rebuild_target_snapshot(
 			result.setdefault("diagnostic_payload", {})
 			result["diagnostic_payload"]["event_aggregate"] = agg
 
-		rebuild = _rebuild_performance_achievement(
+		rebuild = rebuild_current_achievement(
 			target_name,
-			as_of_cutoff=cutoff,
-			refresh_draft_name=(draft.get("name") if draft else None),
-			result=result,
+			effective_cutoff=cutoff,
+			knowledge_cutoff=cutoff,
+			request=measurement_request,
+			coverage_status=result.get("coverage_status"),
+			coverage_run=run_name,
 		)
 		measurement_status = ((rebuild or {}).get("result") or {}).get("measurement_status")
 		outcome = "Complete" if measurement_status == "Complete" and not unresolved_count else "Incomplete"
