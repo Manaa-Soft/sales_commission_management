@@ -113,34 +113,36 @@ def migrate_legacy_achievements(dry_run=True):
 
     eligible_names = inventory["eligible"]
     for legacy_name in eligible_names:
-        # Idempotency: skip if already migrated.
-        existing = frappe.get_all(
-            "Performance Achievement Snapshot",
-            filters={"legacy_achievement": legacy_name},
-            fields=["name"],
-            limit_page_length=1,
-        )
-        if existing:
-            run.skipped += 1
-            details["records"].append({
-                "legacy": legacy_name,
-                "decision": "skipped",
-                "reason": "already_migrated",
-                "snapshot": existing[0]["name"],
-            })
-            continue
-
-        if dry_run:
-            run.skipped += 0
-            details["records"].append({
-                "legacy": legacy_name,
-                "decision": "would_migrate",
-                "reason": "eligible",
-            })
-            continue
-
-        # Execute migration for this record.
+        frappe.db.savepoint("mig_rec_%s" % legacy_name.replace("-", "_"))
         try:
+            # Idempotency: skip if already migrated.
+            existing = frappe.get_all(
+                "Performance Achievement Snapshot",
+                filters={"legacy_achievement": legacy_name},
+                fields=["name"],
+                limit_page_length=1,
+            )
+            if existing:
+                run.skipped += 1
+                details["records"].append({
+                    "legacy": legacy_name,
+                    "decision": "skipped",
+                    "reason": "already_migrated",
+                    "snapshot": existing[0]["name"],
+                })
+                frappe.db.release_savepoint("mig_rec_%s" % legacy_name.replace("-", "_"))
+                continue
+
+            if dry_run:
+                details["records"].append({
+                    "legacy": legacy_name,
+                    "decision": "would_migrate",
+                    "reason": "eligible",
+                })
+                frappe.db.release_savepoint("mig_rec_%s" % legacy_name.replace("-", "_"))
+                continue
+
+            # Execute migration for this record.
             snapshot_name = _migrate_one(legacy_name, run_id=run.name)
             run.migrated += 1
             details["records"].append({
@@ -148,7 +150,9 @@ def migrate_legacy_achievements(dry_run=True):
                 "decision": "migrated",
                 "snapshot": snapshot_name,
             })
+            frappe.db.release_savepoint("mig_rec_%s" % legacy_name.replace("-", "_"))
         except Exception as e:
+            frappe.db.rollback(save_point="mig_rec_%s" % legacy_name.replace("-", "_"))
             run.failed += 1
             frappe.log_error(frappe.get_traceback(), "B2.3 migration failed for %s" % legacy_name)
             details["records"].append({
@@ -240,8 +244,14 @@ def _migrate_one(legacy_name, run_id=None):
     snap.uom = legacy.uom
     snap.attainment_raw_pct = legacy.attainment_raw_pct
     snap.attainment_pct = legacy.attainment_pct
-    snap.measurement_status = legacy.measurement_status or "No Evidence"
-    snap.coverage_status = getattr(legacy, "coverage_status", None)
+    has_event_evidence = bool(getattr(legacy, "event_set_hash", None) and getattr(legacy, "knowledge_cutoff", None))
+    if has_event_evidence:
+        snap.measurement_status = legacy.measurement_status or "No Evidence"
+        snap.coverage_status = getattr(legacy, "coverage_status", None)
+    else:
+        # Incomplete provenance: do not present as verified complete/covered.
+        snap.measurement_status = "Incomplete" if (legacy.measurement_status or "") == "Complete" else (legacy.measurement_status or "No Evidence")
+        snap.coverage_status = "Unknown"
     snap.active_event_count = int(getattr(legacy, "event_count", 0) or 0)
     snap.complete_event_count = int(getattr(legacy, "complete_event_count", 0) or 0)
     snap.incomplete_event_count = int(getattr(legacy, "unresolved_event_count", 0) or 0)
@@ -251,7 +261,9 @@ def _migrate_one(legacy_name, run_id=None):
     snap.knowledge_cutoff = getattr(legacy, "knowledge_cutoff", None)
     snap.event_set_hash = getattr(legacy, "event_set_hash", None)
     snap.measurement_evidence_hash = getattr(legacy, "measurement_evidence_hash", None)
-    snap.aggregation_version = None
+    snap.aggregation_version = getattr(legacy, "aggregation_version", None)
+    snap.migration_status = "Migrated"
+    snap.migration_run = run_id
     snap.coverage_run = getattr(legacy, "last_measurement_run", None)
     snap.coverage_established_on = getattr(legacy, "coverage_established_on", None)
     snap.revision_no = revision
@@ -338,9 +350,25 @@ def rollback_migration(run_id):
         except Exception as e:
             errors.append({"snapshot": snap_name, "error": str(e)})
 
+    # Preserve original run details; create a separate rollback audit record.
+    rollback_run = frappe.new_doc("Performance Achievement Migration Run")
+    rollback_run.started_on = now()
+    rollback_run.finished_on = now()
+    rollback_run.operator = frappe.session.user
+    rollback_run.dry_run = 0
+    rollback_run.status = "Rolled Back"
+    rollback_run.rollback_of = run_id
+    rollback_run.total = 0
+    rollback_run.eligible = 0
+    rollback_run.migrated = 0
+    rollback_run.skipped = skipped_count
+    rollback_run.rejected = 0
+    rollback_run.failed = len(errors)
+    rollback_run.details = json.dumps({"reversed": reversed_count, "skipped": skipped_count, "errors": errors}, default=str)
+    rollback_run.insert(ignore_permissions=True)
+
     run.status = "Rolled Back"
-    run.details = json.dumps({"reversed": reversed_count, "skipped": skipped_count, "errors": errors}, default=str)
     run.save(ignore_permissions=True)
     frappe.db.commit()  # nosemgrep: frappe-manual-commit
-    return {"reversed": reversed_count, "skipped": skipped_count, "errors": errors}
+    return {"reversed": reversed_count, "skipped": skipped_count, "errors": errors, "rollback_run": rollback_run.name}
 
