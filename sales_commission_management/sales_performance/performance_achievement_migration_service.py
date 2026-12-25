@@ -193,25 +193,19 @@ def _migrate_one(legacy_name, run_id=None):
 
     All reads after the target-row lock use locking reads (SELECT ... FOR UPDATE)
     so that InnoDB REPEATABLE READ does not serve a stale read view to a
-    concurrent migration transaction.
+    concurrent migration transaction.  Lock order is target-first.
     """
-    # 1. Resolve target identity via a locking read (current version).
-    rows = frappe.db.sql(
-        "select performance_target from `tabPerformance Achievement` where name=%s for update",
-        (legacy_name,),
-        as_dict=True,
-    )
-    if not rows:
-        frappe.throw(_("Performance Achievement {0} not found.").format(legacy_name))
-    target_name = rows[0]["performance_target"]
+    # 1. Bootstrap: resolve target name via ordinary read (target identity is
+    #    immutable; this is used only to identify which target row to lock).
+    target_name = frappe.db.get_value("Performance Achievement", legacy_name, "performance_target")
 
-    # 2. Acquire the target-row lock (locking read; reads current version).
+    # 2. Acquire the target-row lock FIRST (locking read; reads current version).
     frappe.db.sql(
         "select name from `tabPerformance Target` where name=%s for update",
         (target_name,),
     )
 
-    # 3. Re-read the legacy Achievement using a locking read (current version).
+    # 3. Locking read of the complete legacy Achievement row (current version).
     legacy_rows = frappe.db.sql(
         "select * from `tabPerformance Achievement` where name=%s for update",
         (legacy_name,),
@@ -221,19 +215,32 @@ def _migrate_one(legacy_name, run_id=None):
         frappe.throw(_("Performance Achievement {0} not found.").format(legacy_name))
     legacy = frappe._dict(legacy_rows[0])
 
-    # 4. Idempotency check using a locking read.
+    # 4. Revalidate eligibility under the lock.
+    if (legacy.approval_status or "") != "Approved":
+        frappe.throw(_("Legacy record {0} is not approved.").format(legacy_name))
+    if not legacy.approved_by:
+        frappe.throw(_("Legacy record {0} missing approved_by.").format(legacy_name))
+    if not legacy.approved_on:
+        frappe.throw(_("Legacy record {0} missing approved_on.").format(legacy_name))
+    if not legacy.measurement_evidence_hash:
+        frappe.throw(_("Legacy record {0} missing measurement_evidence_hash.").format(legacy_name))
+    if not legacy.is_projection:
+        frappe.throw(_("Legacy record {0} is not a projection.").format(legacy_name))
+    if str(legacy.active_projection_key or "") != str(legacy.performance_target or ""):
+        frappe.throw(_("Legacy record {0} is not the current active projection.").format(legacy_name))
+
+    # 5. Idempotency check using a locking read (use returned values directly).
     existing_rows = frappe.db.sql(
         "select name, legacy_achievement from `tabPerformance Achievement Snapshot` "
         "where legacy_achievement=%s for update",
-        (legacy_name,),
+        (legacy.name,),
     )
     if existing_rows:
-        existing_doc = frappe.get_doc("Performance Achievement Snapshot", existing_rows[0][0])
-        if existing_doc.legacy_achievement != legacy.name:
+        if existing_rows[0][1] != legacy.name:
             frappe.throw(_("Duplicate legacy_achievement conflict with mismatched source."))
         return existing_rows[0][0]
 
-    # 5. Revision allocation using a locking read (current view).
+    # 6. Revision allocation using a locking read (current view).
     rev_rows = frappe.db.sql(
         "select revision_no from `tabPerformance Achievement Snapshot` "
         "where performance_target=%s order by revision_no desc limit 1 for update",
@@ -241,7 +248,7 @@ def _migrate_one(legacy_name, run_id=None):
     )
     revision = (int(rev_rows[0][0]) + 1) if rev_rows else 1
 
-    # 6. Build the Snapshot from the locked row (no ordinary re-read).
+    # 7. Build the Snapshot from the locked row.
     snap = frappe.new_doc("Performance Achievement Snapshot")
     snap.performance_achievement = legacy.name
     snap.performance_target = legacy.performance_target
@@ -308,8 +315,7 @@ def _migrate_one(legacy_name, run_id=None):
             (legacy.name,),
         )
         if existing:
-            existing_doc = frappe.get_doc("Performance Achievement Snapshot", existing[0][0])
-            if existing_doc.legacy_achievement != legacy.name:
+            if existing[0][1] != legacy.name:
                 frappe.throw(_("Duplicate legacy_achievement conflict with mismatched source."))
             return existing[0][0]
         raise

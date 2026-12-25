@@ -17,7 +17,7 @@ class TestMigrationConcurrency(_BaseTestCase):
         self.plan = frappe.get_doc(
             {
                 "doctype": "Performance Plan",
-                "plan_name": "MigConc2 " + frappe.generate_hash(length=6),
+                "plan_name": "MigConc3 " + frappe.generate_hash(length=6),
                 "company": company,
             }
         ).insert(ignore_permissions=True)
@@ -34,7 +34,7 @@ class TestMigrationConcurrency(_BaseTestCase):
         self.version.submit()
         sp = frappe.get_all("Sales Person", pluck="name", limit=1)
         if not sp:
-            sp = [frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "MigConc2 SP"}).insert(ignore_permissions=True).name]
+            sp = [frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "MigConc3 SP"}).insert(ignore_permissions=True).name]
         self.sales_person = sp[0]
         self.target = frappe.get_doc(
             {
@@ -61,15 +61,15 @@ class TestMigrationConcurrency(_BaseTestCase):
                 "measurement_status": "Complete",
                 "coverage_status": "Covered",
                 "coverage_established_on": "2026-06-30 23:59:59",
-                "event_set_hash": "EVT-MCONC",
-                "measurement_evidence_hash": "EVID-MCONC",
+                "event_set_hash": "EVT-MCONC3",
+                "measurement_evidence_hash": "EVID-MCONC3",
                 "aggregation_version": "agg-v1",
                 "knowledge_cutoff": "2026-06-30 23:59:59",
                 "config_hash": "CFG-1",
                 "approval_status": "Approved",
                 "approved_by": "Guest",
                 "approved_on": "2026-07-01 10:00:00",
-                "approved_evidence_hash": "EVID-MCONC",
+                "approved_evidence_hash": "EVID-MCONC3",
                 "active_projection_key": self.target.name,
                 "is_projection": 1,
             }
@@ -123,14 +123,17 @@ class TestMigrationConcurrency(_BaseTestCase):
         from sales_commission_management.sales_performance import performance_achievement_migration_service as mig
         mig.migrate_legacy_achievements(dry_run=False)
         frappe.db.commit()
-        # Try to create a duplicate via the service (should reuse, not duplicate)
         snap_name = mig._migrate_one(self.legacy.name)
         snaps = frappe.get_all("Performance Achievement Snapshot", filters={"legacy_achievement": self.legacy.name})
         self.assertEqual(len(snaps), 1)
         self.assertEqual(snaps[0]["name"], snap_name)
+        snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
+        self.assertEqual(snap.legacy_achievement, self.legacy.name)
+        self.assertEqual(snap.migration_status, "Migrated")
+        self.assertTrue(snap.migration_run)
+        self.assertEqual(snap.aggregation_version, "agg-v1")
 
     def test_blank_legacy_achievement_multiple_insert(self):
-        # Verify DB allows multiple NULL legacy_achievement
         s1 = frappe.new_doc("Performance Achievement Snapshot")
         s1.performance_target = self.target.name
         s1.period_from = "2026-01-01"
@@ -139,7 +142,7 @@ class TestMigrationConcurrency(_BaseTestCase):
         s1.achieved_amount = 0
         s1.currency = "USD"
         s1.measurement_status = "No Evidence"
-        s1.revision_no = 50
+        s1.revision_no = 80
         s1.insert(ignore_permissions=True)
         s2 = frappe.new_doc("Performance Achievement Snapshot")
         s2.performance_target = self.target.name
@@ -149,7 +152,7 @@ class TestMigrationConcurrency(_BaseTestCase):
         s2.achieved_amount = 0
         s2.currency = "USD"
         s2.measurement_status = "No Evidence"
-        s2.revision_no = 51
+        s2.revision_no = 81
         s2.insert(ignore_permissions=True)
         frappe.db.commit()
         self.assertIsNone(s1.legacy_achievement)
