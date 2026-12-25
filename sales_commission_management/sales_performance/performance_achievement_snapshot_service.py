@@ -258,8 +258,15 @@ def validate_snapshot_for_submission(snapshot_name):
     if snap.reviewed_by == frappe.session.user:
         frappe.throw(_("The reviewer cannot submit their own Performance Achievement Snapshot."))
 
-    # Stale evidence check
-    proj = frappe.get_doc("Performance Achievement", snap.performance_achievement)
+    # Stale evidence check using a locking read (current version).
+    proj_rows = frappe.db.sql(
+        "select * from `tabPerformance Achievement` where name=%s for update",
+        (snap.performance_achievement,),
+        as_dict=True,
+    )
+    if not proj_rows:
+        frappe.throw(_("Linked projection not found."))
+    proj = frappe._dict(proj_rows[0])
     if not getattr(proj, "is_projection", 0) or not getattr(proj, "active_projection_key", None):
         frappe.throw(_("Linked projection has been archived or replaced."))
     if getattr(proj, "event_set_hash", None) != snap.event_set_hash:

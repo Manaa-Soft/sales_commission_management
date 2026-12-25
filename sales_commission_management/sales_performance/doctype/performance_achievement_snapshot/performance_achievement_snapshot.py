@@ -23,7 +23,26 @@ class PerformanceAchievementSnapshot(Document):
         if not self.performance_achievement:
             return
 
-        proj = frappe.get_doc("Performance Achievement", self.performance_achievement)
+        # Bootstrap: resolve target name (ordinary read; target identity is immutable).
+        target_name = frappe.db.get_value(
+            "Performance Achievement", self.performance_achievement, "performance_target"
+        )
+
+        # Acquire the target-row lock FIRST (locking read).
+        frappe.db.sql(
+            "select name from `tabPerformance Target` where name=%s for update",
+            (target_name,),
+        )
+
+        # Locking read of the complete Achievement row (current version).
+        rows = frappe.db.sql(
+            "select * from `tabPerformance Achievement` where name=%s for update",
+            (self.performance_achievement,),
+            as_dict=True,
+        )
+        if not rows:
+            frappe.throw(_("Linked Achievement not found."))
+        proj = frappe._dict(rows[0])
 
         if not getattr(proj, "is_projection", 0):
             frappe.throw(_("Linked Achievement is not the current active projection."))
@@ -43,8 +62,7 @@ class PerformanceAchievementSnapshot(Document):
         if self.config_hash and self.config_hash != getattr(proj, "config_hash", None):
             frappe.throw(_("Snapshot config hash does not match the projection."))
 
-        # Projection must not have been archived/replaced: active key present
-        # and matching is the proxy (archived rows clear the key).
+        # Projection must not have been archived/replaced.
         if not proj.active_projection_key:
             frappe.throw(_("Linked projection has been archived or replaced."))
 
