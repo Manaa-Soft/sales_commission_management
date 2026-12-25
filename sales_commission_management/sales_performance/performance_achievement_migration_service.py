@@ -194,39 +194,42 @@ def _migrate_one(legacy_name, run_id=None):
     Preserves historical approval in separate legacy_* fields.
     Native approval fields remain unset. Snapshot stays Draft.
     """
-    # Acquire the target-row lock FIRST, before any ordinary read, so that
-    # InnoDB's REPEATABLE READ snapshot does not serve a stale read view to
-    # a concurrent migration transaction.
-    # Resolve the target name without a consistent read first.
+    # Resolve target name (ordinary read; target identity is immutable).
     target_name = frappe.db.get_value("Performance Achievement", legacy_name, "performance_target")
+
+    # Acquire the target-row lock FIRST.  Use a locking read so that the
+    # subsequent reads below see the current committed state rather than the
+    # transaction's REPEATABLE READ snapshot.
     frappe.db.sql(
         "select name from `tabPerformance Target` where name=%s for update",
         (target_name,),
     )
+    # Locking read of the legacy Achievement (current version).
+    frappe.db.sql(
+        "select name from `tabPerformance Achievement` where name=%s for update",
+        (legacy_name,),
+    )
     legacy = frappe.get_doc("Performance Achievement", legacy_name)
 
-    # Idempotency check (race guard).
-    existing = frappe.get_all(
-        "Performance Achievement Snapshot",
-        filters={"legacy_achievement": legacy_name},
-        fields=["name"],
-        limit_page_length=1,
+    # Idempotency check (race guard) using a locking read.
+    existing_rows = frappe.db.sql(
+        "select name from `tabPerformance Achievement Snapshot` "
+        "where legacy_achievement=%s for update",
+        (legacy_name,),
     )
-    if existing:
-        return existing[0]["name"]
+    if existing_rows:
+        existing_doc = frappe.get_doc("Performance Achievement Snapshot", existing_rows[0][0])
+        if existing_doc.legacy_achievement != legacy.name:
+            frappe.throw(_("Duplicate legacy_achievement conflict with mismatched source."))
+        return existing_rows[0][0]
 
-    revision = snap_svc._next_revision(legacy.performance_target) if hasattr(snap_svc, "_next_revision") else None
-    if revision is None:
-        # fallback: compute from existing snapshots
-        rows = frappe.get_all(
-            "Performance Achievement Snapshot",
-            filters={"performance_target": legacy.performance_target},
-            fields=["revision_no"],
-            order_by="revision_no desc",
-            limit_page_length=1,
-        )
-        revision = int(rows[0]["revision_no"]) + 1 if rows else 1
-
+    # Locking read for revision allocation (current view, not snapshot).
+    rev_rows = frappe.db.sql(
+        "select revision_no from `tabPerformance Achievement Snapshot` "
+        "where performance_target=%s order by revision_no desc limit 1 for update",
+        (legacy.performance_target,),
+    )
+    revision = (int(rev_rows[0][0]) + 1) if rev_rows else 1
     snap = frappe.new_doc("Performance Achievement Snapshot")
     # Copy material fields verbatim.
     snap.performance_achievement = legacy.name
