@@ -382,11 +382,16 @@ _APPROVAL_STATUSES = ("Draft", "Reviewed", "Approved")
 
 @frappe.whitelist(methods=["POST"])
 def review_achievement(name: str, approval_status: str, notes: str | None = None):
+    """DEPRECATED: Legacy Achievement approval. Use Snapshot review/submit lifecycle.
+    This method remains for backwards compatibility only and does not create
+    a native Snapshot approval.
+    """
     """The only path that changes an achievement's approval.
 
     Records who approved which evidence hash: a later rebuild with different
     evidence cannot keep that approval.
     """
+    frappe.log("review_achievement is deprecated; use Snapshot review/submit lifecycle.", "warning")
     if not set(frappe.get_roles()) & set(APPROVAL_ROLES):
         frappe.throw(
             _("You are not permitted to review performance achievements."),

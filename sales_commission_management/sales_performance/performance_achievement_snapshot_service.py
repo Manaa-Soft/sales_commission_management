@@ -122,6 +122,9 @@ def create_achievement_snapshot(target_name, *, as_of=None):
 
     Returns the created (or reused) Snapshot document name.
     """
+    from sales_commission_management.sales_performance.performance_authorization import assert_create_snapshot, assert_target_access
+    assert_create_snapshot()
+    assert_target_access(frappe.session.user, target_name, "create")
     if not target_name:
         frappe.throw(_("target_name is required."))
 
@@ -197,9 +200,11 @@ def create_achievement_snapshot(target_name, *, as_of=None):
 
 def review_snapshot(snapshot_name, review_notes=None):
     """Record an authorized review of a Draft Snapshot."""
-    roles = set(frappe.get_roles())
-    if not (roles & {"System Manager", "Sales Performance Manager"}):
-        frappe.throw(_("Not permitted to review Performance Achievement Snapshots."), frappe.PermissionError)
+    from sales_commission_management.sales_performance.performance_authorization import assert_review_snapshot
+    assert_review_snapshot()
+    snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
+    if not snap.has_permission("write"):
+        frappe.throw(_("Not permitted."), frappe.PermissionError)
 
     snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
     if snap.docstatus != 0:
@@ -234,15 +239,25 @@ def validate_snapshot_for_submission(snapshot):
 
     Returns True if eligible; raises on any failure.
     """
-    # Bootstrap: resolve snapshot name and target.
+    from sales_commission_management.sales_performance.performance_authorization import assert_submit_snapshot
+
     if isinstance(snapshot, str):
         snap_name = snapshot
-        # ordinary read to get target (bootstrap only)
-        bootstrap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
-        target_name = bootstrap.performance_target
+        # Locking read of the Snapshot (current version) to obtain target.
+        snap_rows = frappe.db.sql(
+            "select * from `tabPerformance Achievement Snapshot` where name=%s for update",
+            (snap_name,),
+            as_dict=True,
+        )
+        if not snap_rows:
+            frappe.throw(_("Snapshot {0} not found.").format(snap_name))
+        snap_doc = frappe._dict(snap_rows[0])
+        target_name = snap_doc.performance_target
+        assert_submit_snapshot(frappe.session.user, snap_doc)
     else:
         snap_name = snapshot.name
         target_name = snapshot.performance_target
+        assert_submit_snapshot(frappe.session.user, snapshot)
 
     # Acquire the target-row lock FIRST (locking read).
     frappe.db.sql(
@@ -307,6 +322,8 @@ def create_successor_snapshot(previous_snapshot_name):
     """Create a new revision capturing the current projection, linked to the
     previous submitted Snapshot.  The previous Snapshot is never modified.
     """
+    from sales_commission_management.sales_performance.performance_authorization import assert_create_snapshot
+    assert_create_snapshot()
     if not previous_snapshot_name:
         frappe.throw(_("previous_snapshot_name is required."))
 
@@ -390,9 +407,8 @@ def create_successor_snapshot(previous_snapshot_name):
 
 def revoke_snapshot(snapshot_name, reason):
     """Perform authorized cancellation with a mandatory reason."""
-    roles = set(frappe.get_roles())
-    if not (roles & {"System Manager", "Sales Performance Manager"}):
-        frappe.throw(_("Not permitted to revoke Performance Achievement Snapshots."), frappe.PermissionError)
+    from sales_commission_management.sales_performance.performance_authorization import assert_revoke_snapshot
+    assert_revoke_snapshot()
     if not (reason or "").strip():
         frappe.throw(_("Cancellation reason is required."))
 

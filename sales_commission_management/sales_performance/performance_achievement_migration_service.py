@@ -27,6 +27,8 @@ from sales_commission_management.sales_performance import performance_achievemen
 
 def discover_legacy_achievements():
     """Inventory all legacy Performance Achievements. Read-only."""
+    from sales_commission_management.sales_performance.performance_authorization import assert_migrate
+    assert_migrate()
     total = frappe.db.count("Performance Achievement")
     by_status = frappe.db.sql(
         "select approval_status, count(*) c from `tabPerformance Achievement` group by approval_status",
@@ -90,6 +92,8 @@ def migrate_legacy_achievements(dry_run=True):
 
     Returns a report dict.
     """
+    from sales_commission_management.sales_performance.performance_authorization import assert_migrate
+    assert_migrate()
     run = frappe.new_doc("Performance Achievement Migration Run")
     run.started_on = now()
     run.operator = frappe.session.user
@@ -329,6 +333,8 @@ def rollback_migration(run_id):
     Submitted Snapshots are never modified. Already-reversed Snapshots are
     reported as skipped. Revision numbers are preserved (monotonic).
     """
+    from sales_commission_management.sales_performance.performance_authorization import assert_migrate
+    assert_migrate()
     run = frappe.get_doc("Performance Achievement Migration Run", run_id)
     details = json.loads(run.details or "{}")
     records = details.get("records", [])

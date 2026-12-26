@@ -932,7 +932,9 @@ def _rebuild_performance_achievement(target_name, as_of_cutoff=None, *, refresh_
 @frappe.whitelist()
 def measure_performance_target(target_name: str, as_of_cutoff: str | None = None):
     """Read-only diagnostic/measurement view (Phase 3)."""
-    frappe.only_for(("System Manager", "Sales Performance Manager", "Sales Performance User", "Commission Manager", "Accounts Manager"))
+    from sales_commission_management.sales_performance.performance_authorization import assert_measure, assert_target_access
+    assert_measure()
+    assert_target_access(frappe.session.user, target_name, "read")
     _assert_performance_target_access(target_name, ptype="read")
     result = _measure_performance_target(target_name, as_of_cutoff=as_of_cutoff)
     return _sanitize_measurement_result_for_user(result)
@@ -941,7 +943,9 @@ def measure_performance_target(target_name: str, as_of_cutoff: str | None = None
 @frappe.whitelist(methods=["POST"])
 def rebuild_performance_achievement(target_name: str, as_of_cutoff: str | None = None):
     """Rebuild (upsert) Performance Achievement for one target."""
-    frappe.only_for(("System Manager", "Sales Performance Manager"))
+    from sales_commission_management.sales_performance.performance_authorization import assert_rebuild, assert_target_access
+    assert_rebuild()
+    assert_target_access(frappe.session.user, target_name, "write")
     _assert_performance_target_access(target_name, ptype="read")
     response = _rebuild_performance_achievement(target_name, as_of_cutoff=as_of_cutoff)
     if isinstance(response, dict) and "result" in response:
