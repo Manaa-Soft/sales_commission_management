@@ -190,13 +190,21 @@ def authorized_targets(user=None, company=None):
                 if sc == "__any__" or sc == tcompany:
                     if so == towner:
                         allowed.add(t.get("name") if isinstance(t, dict) else getattr(t, "name", None))
-        if company and company not in {s[0] for s in scope if s[0] != "__any__"} and "__any__" not in {s[0] for s in scope}:
+        # Company filter: deny if the requested company is not authorized.
+        authorized_companies = {s[0] for s in scope if s[0] != "__any__"}
+        has_any = "__any__" in {s[0] for s in scope}
+        if company and not has_any and company not in authorized_companies:
             return []
-        result = list(allowed)
+        # Filter allowed targets by company if requested.
         if company:
-            # further filter by company
-            result = [n for n in result if n in allowed]
-        return result
+            company_allowed = set()
+            for t in all_targets:
+                tname = t.get("name") if isinstance(t, dict) else getattr(t, "name", None)
+                tcompany = t.get("company") if isinstance(t, dict) else getattr(t, "company", None)
+                if tname in allowed and tcompany == company:
+                    company_allowed.add(tname)
+            return list(company_allowed)
+        return list(allowed)
 
     if "Sales Performance User" in roles:
         from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
