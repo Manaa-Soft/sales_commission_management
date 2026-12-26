@@ -110,6 +110,8 @@ def get_data(filters):
             continue
         if filters.get("fiscal_year") and legacy.fiscal_year != filters.fiscal_year:
             continue
+        if filters.get("owner_type") and legacy.beneficiary_type != filters.owner_type:
+            continue
         match = _match_legacy(legacy, by_key, fy_cache)
         performance = match["performance"]
         if performance:
@@ -307,7 +309,9 @@ def _target_in_fiscal_year(target, fiscal_year_bounds):
 
 def _legacy_targets(filters):
     if not frappe.has_permission("Commission Plan", "read"):
-        frappe.throw(_("Not permitted to read Commission Plan."), frappe.PermissionError)
+        # Sales Performance User and other read-only roles have no Commission
+        # Plan access; show only the performance side for them.
+        return []
     query_filters = {"parenttype": "Commission Plan"}
     if filters.get("fiscal_year"):
         query_filters["fiscal_year"] = filters.fiscal_year
@@ -454,7 +458,7 @@ def _snapshot_counts(target_names=None):
     placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
-        " where docstatus = 1 and performance_target in (%s)" % placeholders,
+        " where docstatus = 1 and performance_target in (%s) group by performance_target" % placeholders,
         tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
@@ -466,7 +470,7 @@ def _latest_submitted_revision(target_names=None):
     placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, max(revision_no) from `tabPerformance Achievement Snapshot`"
-        " where docstatus = 1 and performance_target in (%s)" % placeholders,
+        " where docstatus = 1 and performance_target in (%s) group by performance_target" % placeholders,
         tuple(target_names),
     )
     return {target: (int(rev) if rev is not None else None) for target, rev in rows}
