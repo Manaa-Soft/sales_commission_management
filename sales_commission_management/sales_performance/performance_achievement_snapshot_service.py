@@ -285,6 +285,29 @@ def validate_snapshot_for_submission(snapshot):
         frappe.throw(_("Snapshot not found."))
     snap = frappe._dict(snap_rows[0])
 
+    # Validate incoming object against persisted row (prevent evidence tampering).
+    if not isinstance(snapshot, str):
+        _immutable = [
+            "measurement_evidence_hash", "event_set_hash", "achieved_amount",
+            "measurement_status", "coverage_status", "target_value",
+        ]
+        for _f in _immutable:
+            _incoming = getattr(snapshot, _f, None)
+            _persisted = snap.get(_f)
+            # Normalize for comparison.
+            if isinstance(_incoming, str) and _incoming:
+                try:
+                    _incoming = frappe.utils.get_datetime(_incoming)
+                except Exception:
+                    pass
+            if isinstance(_persisted, str) and _persisted:
+                try:
+                    _persisted = frappe.utils.get_datetime(_persisted)
+                except Exception:
+                    pass
+            if _incoming is not None and _incoming != _persisted:
+                frappe.throw(_("Snapshot field {0} was modified after review.").format(_f))
+
     if not snap.reviewed_by or not snap.reviewed_on:
         frappe.throw(_("Snapshot must be Reviewed before submission."))
 
