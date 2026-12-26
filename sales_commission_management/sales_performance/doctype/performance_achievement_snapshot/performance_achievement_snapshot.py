@@ -39,9 +39,23 @@ class PerformanceAchievementSnapshot(Document):
             else:
                 db_reviewed = frappe.db.get_value(self.doctype, self.name, "reviewed_by")
                 db_reviewed_on = frappe.db.get_value(self.doctype, self.name, "reviewed_on")
-                if (self.reviewed_by or None) != (db_reviewed or None) and self.reviewed_by is not None:
+                # Symmetric comparison: reject any change (including clearing to NULL).
+                if (self.reviewed_by or None) != (db_reviewed or None):
                     frappe.throw(_("Review metadata can only be set through the review service."))
-                if (self.reviewed_on or None) != (db_reviewed_on or None) and self.reviewed_on is not None:
+                # Normalize datetime for comparison (string vs datetime).
+                self_on = self.reviewed_on
+                if isinstance(self_on, str) and self_on:
+                    try:
+                        self_on = frappe.utils.get_datetime(self_on)
+                    except Exception:
+                        pass
+                db_on = db_reviewed_on
+                if isinstance(db_on, str) and db_on:
+                    try:
+                        db_on = frappe.utils.get_datetime(db_on)
+                    except Exception:
+                        pass
+                if self_on != db_on:
                     frappe.throw(_("Review metadata can only be set through the review service."))
         # Submission authorization (role + segregation) when transitioning to submitted.
         before = self.get_doc_before_save()
