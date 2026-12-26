@@ -115,35 +115,50 @@ def assert_measure(user=None):
 
 
 def _portfolio_companies(user):
-    """Derive the set of companies a portfolio user may access.
+    """Derive companies a portfolio user may access from User Permission records.
 
-    Uses the user's own Sales Person mapping or User Permission records.
-    Returns None if the user is unrestricted (full roles).
+    Returns a set of company names.  Empty set means no access (fail-closed).
+    Never returns None.
     """
-    roles = user_roles(user)
-    if "System Manager" in roles:
-        return None  # unrestricted
-    if "Sales Performance Manager" in roles:
-        # Manager scope: resolve via get_visible_scope if available.
-        try:
-            from sales_commission_management.sales_commission_management.permissions import get_visible_scope
-            scope = get_visible_scope(user)
-            companies = {c for (c, _) in (scope.get("team") or set())}
-            if scope.get("own"):
-                own_company = None
-                # best-effort: include the manager's own company from targets
-            return companies if companies else None
-        except Exception:
-            return None
-    return None
+    user = user or frappe.session.user
+    rows = frappe.get_all(
+        "User Permission",
+        filters={"user": user, "allow": "Company"},
+        fields=["for_value", "apply_to_all_doctypes", "applicable_for"],
+    )
+    companies = set()
+    for r in rows:
+        applies = r.get("apply_to_all_doctypes") or (r.get("applicable_for") in (None, "", "Performance Target"))
+        if applies:
+            companies.add(r.get("for_value"))
+    return companies
+
+
+def _manager_scope(user):
+    """Resolve Sales Performance Manager's scope as set of (company, sales_person).
+
+    Returns a set of (company, sales_person) tuples.  Empty set means no access.
+    """
+    try:
+        from sales_commission_management.sales_commission_management.permissions import get_visible_scope
+        scope = get_visible_scope(user)
+    except Exception:
+        return set()
+    result = set()
+    own = scope.get("own")
+    if own:
+        # own is a sales person name; resolve company from targets
+        result.add(("__any__", own))
+    for (company, owner) in (scope.get("team") or set()):
+        result.add((company, owner))
+    return result
 
 
 def authorized_targets(user=None, company=None):
     """Return the list of Performance Target names the user may access.
 
-    Permission-aware: uses frappe.get_list (respects document permissions and
-    user permissions).  Portfolio roles are scoped; deny when no scope can be
-    established.
+    Uses frappe.get_list (permission-aware).  Portfolio roles are scoped.
+    Deny (empty list) when no authorized scope can be established.
     """
     user = user or frappe.session.user
     roles = user_roles(user)
@@ -155,26 +170,33 @@ def authorized_targets(user=None, company=None):
         return frappe.get_list("Performance Target", filters=filters, pluck="name")
 
     if "Sales Performance Manager" in roles:
-        # Resolve scope via permissions module
-        try:
-            from sales_commission_management.sales_commission_management.permissions import get_visible_scope
-            scope = get_visible_scope(user)
-            own = scope.get("own")
-            team = scope.get("team") or set()
-            # Collect target owners
-            owners = set()
-            if own:
-                owners.add(own)
-            for (_, owner) in team:
-                owners.add(owner)
-            if not owners:
-                return []
-            filters = {"target_owner": ["in", list(owners)]}
-            if company:
-                filters["company"] = company
-            return frappe.get_list("Performance Target", filters=filters, pluck="name")
-        except Exception:
+        scope = _manager_scope(user)
+        if not scope:
             return []
+        # Build target filters from scope.
+        # Scope contains (company, sales_person) pairs.  Filter targets whose
+        # (company, target_owner) matches one of the authorized pairs.
+        all_targets = frappe.get_list(
+            "Performance Target",
+            filters={"owner_type": "Sales Person"} if True else {},
+            fields=["name", "company", "target_owner"],
+            limit_page_length=0,
+        )
+        allowed = set()
+        for t in all_targets:
+            tcompany = t.get("company") if isinstance(t, dict) else getattr(t, "company", None)
+            towner = t.get("target_owner") if isinstance(t, dict) else getattr(t, "target_owner", None)
+            for (sc, so) in scope:
+                if sc == "__any__" or sc == tcompany:
+                    if so == towner:
+                        allowed.add(t.get("name") if isinstance(t, dict) else getattr(t, "name", None))
+        if company and company not in {s[0] for s in scope if s[0] != "__any__"} and "__any__" not in {s[0] for s in scope}:
+            return []
+        result = list(allowed)
+        if company:
+            # further filter by company
+            result = [n for n in result if n in allowed]
+        return result
 
     if "Sales Performance User" in roles:
         from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
@@ -187,19 +209,13 @@ def authorized_targets(user=None, company=None):
         return frappe.get_list("Performance Target", filters=filters, pluck="name")
 
     if roles & PORTFOLIO_ROLES:
-        # Portfolio read: derive permitted companies from User Permission records.
-        permitted_companies = frappe.get_all(
-            "User Permission",
-            filters={"user": user, "allow": "Company"},
-            pluck="for_value",
-        )
+        permitted_companies = _portfolio_companies(user)
         if not permitted_companies:
-            # No explicit company permission -> deny (do not fall back to all).
             return []
-        filters = {"company": ["in", permitted_companies]}
+        if company and company not in permitted_companies:
+            return []
+        filters = {"company": ["in", list(permitted_companies)]}
         if company:
-            if company not in permitted_companies:
-                return []
             filters = {"company": company}
         return frappe.get_list("Performance Target", filters=filters, pluck="name")
 
@@ -210,7 +226,6 @@ def assert_target_access(user, target_name, ptype="read"):
     """Enforce document-level access to a Performance Target."""
     if user == "Administrator" or "System Manager" in user_roles(user):
         return
-    # Check portfolio scope.
     allowed = authorized_targets(user)
     if target_name not in allowed:
         frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)

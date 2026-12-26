@@ -392,6 +392,10 @@ def review_achievement(name: str, approval_status: str, notes: str | None = None
     evidence cannot keep that approval.
     """
     frappe.log("review_achievement is deprecated; use Snapshot review/submit lifecycle.", "warning")
+    from sales_commission_management.sales_performance.performance_authorization import assert_target_access
+    _target = frappe.db.get_value("Performance Achievement", name, "performance_target")
+    if _target:
+        assert_target_access(frappe.session.user, _target, "write")
     if not set(frappe.get_roles()) & set(APPROVAL_ROLES):
         frappe.throw(
             _("You are not permitted to review performance achievements."),

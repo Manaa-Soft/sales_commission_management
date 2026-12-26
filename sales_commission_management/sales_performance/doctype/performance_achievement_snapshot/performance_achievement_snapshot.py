@@ -126,12 +126,8 @@ class PerformanceAchievementSnapshot(Document):
         self.save(ignore_permissions=True)
 
     def before_cancel(self):
-        roles = set(frappe.get_roles())
-        if not (roles & {"System Manager", "Sales Performance Manager"}):
-            frappe.throw(
-                _("You are not permitted to cancel Performance Achievement Snapshots."),
-                frappe.PermissionError,
-            )
+        from sales_commission_management.sales_performance.performance_authorization import assert_cancel_snapshot
+        assert_cancel_snapshot()
         reason = self.cancellation_reason
         if not (reason or "").strip():
             reason = frappe.db.get_value(self.doctype, self.name, "cancellation_reason")
