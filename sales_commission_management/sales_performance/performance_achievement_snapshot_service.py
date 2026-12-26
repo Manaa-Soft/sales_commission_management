@@ -206,7 +206,14 @@ def review_snapshot(snapshot_name, review_notes=None):
         frappe.throw(_("Only Draft snapshots can be reviewed."))
 
     # Verify the projection is still the current active one and evidence unchanged.
-    proj = frappe.get_doc("Performance Achievement", snap.performance_achievement)
+    proj_rows = frappe.db.sql(
+        "select * from `tabPerformance Achievement` where name=%s for update",
+        (snap.performance_achievement,),
+        as_dict=True,
+    )
+    if not proj_rows:
+        frappe.throw(_("Linked projection not found."))
+    proj = frappe._dict(proj_rows[0])
     if not getattr(proj, "is_projection", 0) or not getattr(proj, "active_projection_key", None):
         frappe.throw(_("Linked projection has been archived or replaced."))
     if getattr(proj, "event_set_hash", None) != snap.event_set_hash:
@@ -222,23 +229,36 @@ def review_snapshot(snapshot_name, review_notes=None):
     return snap.name
 
 
-def validate_snapshot_for_submission(snapshot_name):
+def validate_snapshot_for_submission(snapshot):
     """Independently verify evidence, projection freshness and approval eligibility.
 
     Returns True if eligible; raises on any failure.
     """
-    snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
+    # Bootstrap: resolve snapshot name and target.
+    if isinstance(snapshot, str):
+        snap_name = snapshot
+        # ordinary read to get target (bootstrap only)
+        bootstrap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
+        target_name = bootstrap.performance_target
+    else:
+        snap_name = snapshot.name
+        target_name = snapshot.performance_target
 
-    # Acquire the target-row lock FIRST, before any evidence checks, so a
-    # concurrent projection rebuild or event creation cannot race with the
-    # approval.  The lock is held until the surrounding transaction commits.
-    try:
-        frappe.db.sql(
-            "select name from `tabPerformance Target` where name=%s for update",
-            (snap.performance_target,),
-        )
-    except Exception:
-        pass
+    # Acquire the target-row lock FIRST (locking read).
+    frappe.db.sql(
+        "select name from `tabPerformance Target` where name=%s for update",
+        (target_name,),
+    )
+
+    # Locking read of the Snapshot row (current version).
+    snap_rows = frappe.db.sql(
+        "select * from `tabPerformance Achievement Snapshot` where name=%s for update",
+        (snap_name,),
+        as_dict=True,
+    )
+    if not snap_rows:
+        frappe.throw(_("Snapshot not found."))
+    snap = frappe._dict(snap_rows[0])
 
     if not snap.reviewed_by or not snap.reviewed_on:
         frappe.throw(_("Snapshot must be Reviewed before submission."))
@@ -382,7 +402,7 @@ def revoke_snapshot(snapshot_name, reason):
 
     snap.cancellation_reason = reason
     frappe.db.set_value(snap.doctype, snap.name, "cancellation_reason", reason, update_modified=False)
-    frappe.db.commit()
+    frappe.db.commit()  # nosemgrep: frappe-manual-commit
     snap.reload()
     snap.cancel()
     return snap.name

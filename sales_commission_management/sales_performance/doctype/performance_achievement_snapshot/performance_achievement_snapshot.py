@@ -23,12 +23,8 @@ class PerformanceAchievementSnapshot(Document):
         if not self.performance_achievement:
             return
 
-        # Bootstrap: resolve target name (ordinary read; target identity is immutable).
-        target_name = frappe.db.get_value(
-            "Performance Achievement", self.performance_achievement, "performance_target"
-        )
-
-        # Acquire the target-row lock FIRST (locking read).
+        # Use the Snapshot's own performance_target to acquire the target lock.
+        target_name = self.performance_target
         frappe.db.sql(
             "select name from `tabPerformance Target` where name=%s for update",
             (target_name,),
@@ -43,6 +39,10 @@ class PerformanceAchievementSnapshot(Document):
         if not rows:
             frappe.throw(_("Linked Achievement not found."))
         proj = frappe._dict(rows[0])
+
+        # Verify the locked Achievement's target matches the Snapshot's target.
+        if str(proj.performance_target or "") != str(target_name or ""):
+            frappe.throw(_("Snapshot target does not match the projection."))
 
         if not getattr(proj, "is_projection", 0):
             frappe.throw(_("Linked Achievement is not the current active projection."))
@@ -110,7 +110,7 @@ class PerformanceAchievementSnapshot(Document):
         from sales_commission_management.sales_performance.performance_achievement_snapshot_service import (
             validate_snapshot_for_submission,
         )
-        validate_snapshot_for_submission(self.name)
+        validate_snapshot_for_submission(self)
         # Populate approval fields before submission.
         self.approved_by = frappe.session.user
         self.approved_on = now()
