@@ -263,12 +263,13 @@ def review_snapshot(snapshot_name, review_notes=None):
         "target_owner": "target_owner",
         "metric": "metric",
         "aggregation_version": "aggregation_version",
+        "performance_target": "performance_target",
     }
     for _snap_f, _proj_f in _field_map.items():
         _snap_val = getattr(snap, _snap_f, None)
-        # Skip if projection doesn't have the field at all.
+        # Fail closed: required Projection field must exist.
         if _proj_f not in proj:
-            continue
+            frappe.throw(_("Projection field {0} is missing.").format(_proj_f))
         _proj_val = proj.get(_proj_f)
         # Normalize for comparison.
         if _snap_f in ("effective_cutoff", "knowledge_cutoff", "as_of_cutoff"):
