@@ -1,7 +1,7 @@
 # B2.4.2.0 — API and Lifecycle Contract
 
 **Status:** Implementation complete (B2.4.2.1.1–1.12). See b2_4_2_1_permission_enforcement.md for authorization details.
-**App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith, tip 4251063 + B2.4.1 changes)
+**App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 
 ## 1. Whitelisted methods
 
@@ -121,10 +121,10 @@ Stale-evidence validation, target locking, revision lineage, and immutable submi
 | Stage | Scope | Status |
 |---|---|---|
 | B2.4.1 | Target Reconciliation report | Closed |
-| B2.4.2 | API contracts, deprecation, lifecycle permissions | Authorized to begin |
+| B2.4.2 | API contracts, deprecation, lifecycle permissions | Implementation complete (B2.4.2.1.1–1.12) |
 | B2.4.3 | Progress Register event lineage + Snapshot history | Pending |
 | B2.4.4 | Workspace + navigation | Pending |
 | B2.4.5 | Permission + full consumer regression | Pending |
 
-**B2.4.2.0 discovery complete. No implementation changes. Awaiting review.**
+**B2.4.2.1 implementation complete. See b2_4_2_1_permission_enforcement.md for authorization details.**
 PYEOF
