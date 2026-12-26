@@ -84,10 +84,11 @@ def get_data(filters):
     cutover = _target_progress_cutover_date()
 
     legacy_events, performance_events, shared = _progress_event_counts(filters.get("company"))
-    achievement_counts = _achievement_counts()
-    projection_counts = _current_projection_counts()
-    projection_status = _current_projection_status()
-    projection_attainment = _current_projection_attainment()
+    _auth_targets = [t.name for t in performance_targets]
+    achievement_counts = _achievement_counts(_auth_targets)
+    projection_counts = _current_projection_counts(_auth_targets)
+    projection_status = _current_projection_status(_auth_targets)
+    projection_attainment = _current_projection_attainment(_auth_targets)
     _auth_targets = [t.name for t in performance_targets]
     snapshot_counts = _snapshot_counts(_auth_targets)
     latest_revision = _latest_submitted_revision(_auth_targets)
@@ -156,7 +157,7 @@ def get_data(filters):
                 "performance_events": performance_events_count,
                 "shared_events": shared_count,
                 "achievement_rows": achievements,
-                "current_projection_count": achievements,
+                "current_projection_count": projection_counts.get(performance.name, 0) if performance else 0,
                 "current_measurement_status": current_status,
                 "current_attainment": current_att,
                 "native_submitted_snapshots": native_snaps,
@@ -221,7 +222,7 @@ def get_data(filters):
                 "performance_events": events,
                 "shared_events": 0,
                 "achievement_rows": achievements,
-                "current_projection_count": achievements,
+                "current_projection_count": projection_counts.get(target.name, 0),
                 "current_measurement_status": current_status,
                 "current_attainment": current_att,
                 "native_submitted_snapshots": native_snaps,
@@ -390,45 +391,59 @@ def _progress_event_counts(company=None):
     return legacy, performance, shared
 
 
-def _achievement_counts():
+def _achievement_counts(target_names=None):
+    if not target_names:
+        return {}
+    placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement`"
-        " where performance_target is not null and performance_target != ''"
-        " group by performance_target"
+        " where performance_target in (%s)" % placeholders,
+        tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
 
 
-def _current_projection_counts():
+def _current_projection_counts(target_names=None):
+    if not target_names:
+        return {}
+    placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement`"
         " where is_projection = 1 and active_projection_key is not null"
         " and active_projection_key != ''"
         " and active_projection_key = performance_target"
-        " and performance_target is not null and performance_target != ''"
-        " group by performance_target"
+        " and performance_target in (%s) group by performance_target" % placeholders,
+        tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
 
 
-def _current_projection_status():
+def _current_projection_status(target_names=None):
+    if not target_names:
+        return {}
+    placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, measurement_status from `tabPerformance Achievement`"
         " where is_projection = 1 and active_projection_key is not null"
         " and active_projection_key != ''"
         " and active_projection_key = performance_target"
-        " group by performance_target"
+        " and performance_target in (%s) group by performance_target" % placeholders,
+        tuple(target_names),
     )
     return {target: status for target, status in rows}
 
 
-def _current_projection_attainment():
+def _current_projection_attainment(target_names=None):
+    if not target_names:
+        return {}
+    placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, attainment_pct from `tabPerformance Achievement`"
         " where is_projection = 1 and active_projection_key is not null"
         " and active_projection_key != ''"
         " and active_projection_key = performance_target"
-        " group by performance_target"
+        " and performance_target in (%s) group by performance_target" % placeholders,
+        tuple(target_names),
     )
     return {target: flt(att) for target, att in rows}
 
@@ -467,7 +482,7 @@ def _legacy_approved_provenance_counts(target_names=None):
         " and legacy_approval_status = 'Approved'"
         " and legacy_approved_by is not null and legacy_approved_by != ''"
         " and legacy_approved_on is not null"
-        " and performance_target in (%s)" % placeholders,
+        " and performance_target in (%s) group by performance_target" % placeholders,
         tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
@@ -480,7 +495,7 @@ def _migrated_snapshot_counts(target_names=None):
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
         " where migration_status = 'Migrated'"
-        " and performance_target in (%s)" % placeholders,
+        " and performance_target in (%s) group by performance_target" % placeholders,
         tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
@@ -493,7 +508,7 @@ def _reversed_migration_counts(target_names=None):
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
         " where migration_status = 'Reversed'"
-        " and performance_target in (%s)" % placeholders,
+        " and performance_target in (%s) group by performance_target" % placeholders,
         tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
