@@ -47,7 +47,10 @@
   "revision_no",
   "supersedes_achievement",
   "event_count",
+  "active_event_count",
   "complete_event_count",
+  "incomplete_event_count",
+  "error_event_count",
   "unresolved_event_count"
  ],
  "fields": [
@@ -315,9 +318,27 @@
    "description": "Total progress events included in the current measurement."
   },
   {
+   "fieldname": "active_event_count",
+   "fieldtype": "Int",
+   "label": "Active Event Count",
+   "read_only": 1
+  },
+  {
    "fieldname": "complete_event_count",
    "fieldtype": "Int",
    "label": "Complete Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "incomplete_event_count",
+   "fieldtype": "Int",
+   "label": "Incomplete Event Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_event_count",
+   "fieldtype": "Int",
+   "label": "Error Event Count",
    "read_only": 1
   },
   {

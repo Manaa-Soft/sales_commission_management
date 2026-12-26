@@ -177,10 +177,10 @@ def create_achievement_snapshot(target_name, *, as_of=None):
     snap.attainment_pct = proj.attainment_pct
     snap.measurement_status = proj.measurement_status
     snap.coverage_status = getattr(proj, "coverage_status", None)
-    snap.active_event_count = int(getattr(proj, "event_count", 0) or 0)
+    snap.active_event_count = int(getattr(proj, "active_event_count", 0) or 0)
     snap.complete_event_count = int(getattr(proj, "complete_event_count", 0) or 0)
-    snap.incomplete_event_count = int(getattr(proj, "unresolved_event_count", 0) or 0)
-    snap.error_event_count = 0
+    snap.incomplete_event_count = int(getattr(proj, "incomplete_event_count", 0) or 0)
+    snap.error_event_count = int(getattr(proj, "error_event_count", 0) or 0)
     snap.measurement_diagnostic = proj.measurement_diagnostic
     snap.effective_cutoff = proj.as_of_cutoff
     snap.knowledge_cutoff = getattr(proj, "knowledge_cutoff", None)
@@ -236,8 +236,9 @@ def review_snapshot(snapshot_name, review_notes=None):
         "plan_version": "target_version",
         "target_value": "target_amount",
         "effective_cutoff": "as_of_cutoff",
-        "active_event_count": "event_count",
-        "incomplete_event_count": "unresolved_event_count",
+        "active_event_count": "active_event_count",
+        "incomplete_event_count": "incomplete_event_count",
+        "error_event_count": "error_event_count",
         "period_from": "period_from",
         "period_to": "period_to",
         "measurement_diagnostic": "measurement_diagnostic",
@@ -250,7 +251,6 @@ def review_snapshot(snapshot_name, review_notes=None):
         "measurement_status": "measurement_status",
         "coverage_status": "coverage_status",
         "complete_event_count": "complete_event_count",
-        "error_event_count": "error_event_count",
         "event_set_hash": "event_set_hash",
         "measurement_evidence_hash": "measurement_evidence_hash",
         "knowledge_cutoff": "knowledge_cutoff",
@@ -495,10 +495,10 @@ def create_successor_snapshot(previous_snapshot_name):
     snap.attainment_pct = proj.attainment_pct
     snap.measurement_status = proj.measurement_status
     snap.coverage_status = getattr(proj, "coverage_status", None)
-    snap.active_event_count = int(getattr(proj, "event_count", 0) or 0)
+    snap.active_event_count = int(getattr(proj, "active_event_count", 0) or 0)
     snap.complete_event_count = int(getattr(proj, "complete_event_count", 0) or 0)
-    snap.incomplete_event_count = int(getattr(proj, "unresolved_event_count", 0) or 0)
-    snap.error_event_count = 0
+    snap.incomplete_event_count = int(getattr(proj, "incomplete_event_count", 0) or 0)
+    snap.error_event_count = int(getattr(proj, "error_event_count", 0) or 0)
     snap.measurement_diagnostic = proj.measurement_diagnostic
     snap.effective_cutoff = proj.as_of_cutoff
     snap.knowledge_cutoff = getattr(proj, "knowledge_cutoff", None)

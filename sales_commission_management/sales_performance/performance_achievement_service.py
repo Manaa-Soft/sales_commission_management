@@ -115,8 +115,11 @@ def rebuild_current_achievement(target_name, *, effective_cutoff=None, knowledge
     doc.achieved_amount = flt(agg.get("achieved_amount"))
     doc.achieved_quantity = flt(agg.get("achieved_quantity"))
     doc.measurement_status = agg.get("measurement_status") or "No Evidence"
-    doc.event_count = int(agg.get("event_count") or agg.get("active_count") or 0)
+    doc.event_count = int(agg.get("event_count") or 0)
+    doc.active_event_count = int(agg.get("active_count") or 0)
     doc.complete_event_count = int(agg.get("complete_count") or agg.get("complete") or 0)
+    doc.incomplete_event_count = int(agg.get("incomplete") or 0)
+    doc.error_event_count = int(agg.get("error_count") or 0)
     doc.unresolved_event_count = int(agg.get("unresolved_count") or 0)
 
     # Evidence identity.
