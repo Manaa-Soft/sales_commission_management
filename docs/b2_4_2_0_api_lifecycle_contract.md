@@ -1,6 +1,6 @@
 # B2.4.2.0 — API and Lifecycle Contract
 
-**Status:** Discovery only. No implementation changes.
+**Status:** Implementation complete (B2.4.2.1.1–1.12). See b2_4_2_1_permission_enforcement.md for authorization details.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith, tip 4251063 + B2.4.1 changes)
 
 ## 1. Whitelisted methods
@@ -19,8 +19,8 @@
 ### Performance Refresh (performance_refresh.py)
 | Method | HTTP | Purpose | Roles |
 |---|---|---|---|
-| `refresh_open_gross_profit_targets(company)` | POST | Reconcile Gross Profit targets | Any with Performance Target read |
-| `backfill_performance_progress_events(company)` | POST | Backfill progress events + achievements | Any with Performance Target write |
+| `refresh_open_gross_profit_targets(company)` | POST | Reconcile Gross Profit targets | System Manager, Sales Performance Manager (authorized targets only) |
+| `backfill_performance_progress_events(company)` | POST | Backfill progress events + achievements | System Manager (all), Sales Performance Manager (authorized targets only) |
 
 ### Performance Achievement Service (performance_achievement_service.py)
 | Function | Purpose | Authorization |
@@ -55,10 +55,10 @@
 ### PerformanceAchievementSnapshot (performance_achievement_snapshot.py)
 | Hook | Behavior |
 |---|---|
-| `validate` | validate_projection_link (locking read), validate_immutable_evidence, validate_lineage |
-| `before_submit` | validate_projection_link, validate_snapshot_for_submission, populate approval fields |
-| `on_submit` | Ensure approval fields populated |
-| `before_cancel` | Authorized role check + mandatory cancellation reason |
+| `validate` | Target scope (read + persisted write), creation auth, review metadata guard (symmetric), submission auth (role + SoD), projection link, immutable evidence, lineage |
+| `before_submit` | Projection link, validate_snapshot_for_submission (reviewed evidence hash + incoming fingerprint + stale checks), populate approval fields |
+| `on_submit` | Populate approved_by, approved_on, approved_evidence_hash (via db_set, no redundant save) |
+| `before_cancel` | Centralized assert_cancel_snapshot + assert_target_access (write) + mandatory cancellation reason |
 | `on_cancel` | Record cancelled_by, cancelled_on (via db_set) |
 
 ## 3. Lifecycle authorization matrix
