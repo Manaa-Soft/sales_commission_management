@@ -1034,6 +1034,19 @@ class TestNativeSubmissionAuthority(_BaseTestCase):
         self.assertFalse(snap.approved_on)
         self.assertFalse(snap.approved_evidence_hash)
 
+    def test_persisted_reviewer_identity_tampered_denied(self):
+        """Persisted reviewer identity changed to submitter -> Denied."""
+        proj = self._make_projection()
+        snap = self._make_reviewed_snapshot(proj)
+        # Tamper reviewed_by to match submitter
+        frappe.db.set_value("Performance Achievement Snapshot", snap.name, "reviewed_by", frappe.session.user, update_modified=False)
+        snap.reload()
+        with self.assertRaises(frappe.PermissionError):
+            snap.submit()
+        snap.reload()
+        self.assertEqual(snap.docstatus, 0)
+        self.assertFalse(snap.approved_by)
+
     def test_successful_submission_records_audit(self):
         """Successful native submit records correct audit metadata."""
         proj = self._make_projection()
@@ -1155,6 +1168,104 @@ class TestReviewIntegrity(_BaseTestCase):
         frappe.db.set_value("Performance Achievement Snapshot", snap_name, "achieved_amount", 9999, update_modified=False)
         with self.assertRaises(frappe.ValidationError):
             svc.review_snapshot(snap_name)
+        snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
+        self.assertFalse(snap.reviewed_by)
+        self.assertFalse(snap.reviewed_on)
+        self.assertFalse(snap.reviewed_snapshot_hash)
+
+
+class TestReviewMissingField(_BaseTestCase):
+    """B2.4.2.1.15 — Review rejects missing required Projection field."""
+
+    def setUp(self):
+        super().setUp()
+        company = frappe.get_all("Company", pluck="name", limit=1)[0]
+        self.plan = frappe.get_doc(
+            {
+                "doctype": "Performance Plan",
+                "plan_name": "Missing Field Plan " + frappe.generate_hash(length=6),
+                "company": company,
+            }
+        ).insert(ignore_permissions=True)
+        self.version = frappe.get_doc(
+            {
+                "doctype": "Performance Plan Version",
+                "plan": self.plan.name,
+                "effective_from": "2026-01-01",
+                "metrics_policy": '[{"metric": "Net Sales"}]',
+                "owner_types": '["Sales Person"]',
+                "scope_policy": "{}",
+            }
+        ).insert(ignore_permissions=True)
+        self.version.submit()
+        sales_person = frappe.get_all("Sales Person", pluck="name", limit=1)
+        if not sales_person:
+            sales_person = [
+                frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "MF Test SP"})
+                .insert(ignore_permissions=True)
+                .name
+            ]
+        self.sales_person = sales_person[0]
+        self.target = frappe.get_doc(
+            {
+                "doctype": "Performance Target",
+                "performance_plan": self.plan.name,
+                "plan_version": self.version.name,
+                "owner_type": "Sales Person",
+                "target_owner": self.sales_person,
+                "metric": "Net Sales",
+                "measurement_basis": "Direct Sales Credit",
+                "target_value": 1000,
+                "currency": "USD",
+                "period_from": "2026-01-01",
+                "period_to": "2026-12-31",
+            }
+        ).insert(ignore_permissions=True)
+
+    def test_review_rejects_missing_projection_field(self):
+        """Review rejects when a required Projection field is missing from DB row."""
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        proj = frappe.get_doc(
+            {
+                "doctype": "Performance Achievement",
+                "performance_target": self.target.name,
+                "target_version": self.version.name,
+                "achieved_amount": 1000,
+                "achieved_quantity": 10,
+                "as_of_cutoff": "2026-06-30 23:59:59",
+                "knowledge_cutoff": "2026-06-30 23:59:59",
+                "measurement_status": "Complete",
+                "coverage_status": "Covered",
+                "coverage_established_on": "2026-06-30 23:59:59",
+                "event_set_hash": "EVT-HASH-MF",
+                "measurement_evidence_hash": "EVID-HASH-MF",
+                "aggregation_version": "agg-v1",
+                "config_hash": "CFG-1",
+                "active_projection_key": self.target.name,
+                "is_projection": 1,
+            }
+        )
+        proj.flags.from_measurement_rebuild = True
+        proj.insert(ignore_permissions=True)
+        snap_name = svc.create_achievement_snapshot(self.target.name)
+        # Patch frappe.db.sql to return a row without achieved_amount
+        original_sql = frappe.db.sql
+        def patched_sql(query, *args, **kwargs):
+            if "tabPerformance Achievement" in str(query) and "for update" in str(query):
+                rows = original_sql(query, *args, **kwargs)
+                if rows and kwargs.get("as_dict"):
+                    # Remove achieved_amount from the row
+                    for r in rows:
+                        if hasattr(r, "achieved_amount"):
+                            del r["achieved_amount"]
+                return rows
+            return original_sql(query, *args, **kwargs)
+        frappe.db.sql = patched_sql
+        try:
+            with self.assertRaises(frappe.ValidationError):
+                svc.review_snapshot(snap_name)
+        finally:
+            frappe.db.sql = original_sql
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         self.assertFalse(snap.reviewed_by)
         self.assertFalse(snap.reviewed_on)
