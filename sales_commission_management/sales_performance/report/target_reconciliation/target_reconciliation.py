@@ -64,6 +64,14 @@ def get_columns():
         {"fieldname": "performance_events", "label": _("Performance-only Events"), "fieldtype": "Int", "width": 120},
         {"fieldname": "shared_events", "label": _("Shared Events"), "fieldtype": "Int", "width": 100},
         {"fieldname": "achievement_rows", "label": _("Achievements"), "fieldtype": "Int", "width": 100},
+        {"fieldname": "current_projection_count", "label": _("Current Projections"), "fieldtype": "Int", "width": 110},
+        {"fieldname": "current_measurement_status", "label": _("Current Measurement Status"), "fieldtype": "Data", "width": 130},
+        {"fieldname": "current_attainment", "label": _("Current Attainment %"), "fieldtype": "Percent", "width": 110},
+        {"fieldname": "native_submitted_snapshots", "label": _("Native Submitted Snapshots"), "fieldtype": "Int", "width": 130},
+        {"fieldname": "latest_submitted_revision", "label": _("Latest Submitted Revision"), "fieldtype": "Int", "width": 120},
+        {"fieldname": "legacy_approved_provenance", "label": _("Legacy-Approved Provenance"), "fieldtype": "Int", "width": 130},
+        {"fieldname": "migrated_snapshots", "label": _("Migrated Snapshots"), "fieldtype": "Int", "width": 110},
+        {"fieldname": "reversed_migrations", "label": _("Reversed Migrations"), "fieldtype": "Int", "width": 110},
         {"fieldname": "flags", "label": _("Flags"), "fieldtype": "Data", "width": 320},
     ]
 
@@ -76,7 +84,14 @@ def get_data(filters):
     cutover = _target_progress_cutover_date()
 
     legacy_events, performance_events, shared = _progress_event_counts(filters.get("company"))
-    achievement_counts = _achievement_counts()
+    projection_counts = _current_projection_counts()
+    projection_status = _current_projection_status()
+    projection_attainment = _current_projection_attainment()
+    snapshot_counts = _snapshot_counts()
+    latest_revision = _latest_submitted_revision()
+    legacy_approved_counts = _legacy_approved_provenance_counts()
+    migrated_counts = _migrated_snapshot_counts()
+    reversed_counts = _reversed_migration_counts()
 
     by_key = {}
     for target in performance_targets:
@@ -99,7 +114,14 @@ def get_data(filters):
         legacy_events_count = legacy_events.get(legacy.name, 0)
         performance_events_count = performance_events.get(performance.name, 0) if performance else 0
         shared_count = shared.get((legacy.name, performance.name), 0) if performance else 0
-        achievements = achievement_counts.get(performance.name, 0) if performance else 0
+        achievements = projection_counts.get(performance.name, 0) if performance else 0
+        current_status = projection_status.get(performance.name) if performance else None
+        current_att = projection_attainment.get(performance.name) if performance else None
+        native_snaps = snapshot_counts.get(performance.name, 0) if performance else 0
+        latest_rev = latest_revision.get(performance.name) if performance else None
+        legacy_prov = legacy_approved_counts.get(performance.name, 0) if performance else 0
+        migrated_snaps = migrated_counts.get(performance.name, 0) if performance else 0
+        reversed_snaps = reversed_counts.get(performance.name, 0) if performance else 0
         flags = []
         if performance and legacy_events_count and performance_events_count:
             flags.append(_("Duplicate measurement risk: both paths produced events"))
@@ -132,6 +154,14 @@ def get_data(filters):
                 "performance_events": performance_events_count,
                 "shared_events": shared_count,
                 "achievement_rows": achievements,
+                "current_projection_count": achievements,
+                "current_measurement_status": current_status,
+                "current_attainment": current_att,
+                "native_submitted_snapshots": native_snaps,
+                "latest_submitted_revision": latest_rev,
+                "legacy_approved_provenance": legacy_prov,
+                "migrated_snapshots": migrated_snaps,
+                "reversed_migrations": reversed_snaps,
                 "flags": "; ".join(flags),
             }
         )
@@ -153,7 +183,14 @@ def get_data(filters):
         if filters.get("fiscal_year") and not _target_in_fiscal_year(target, fy_cache.get(filters.fiscal_year)):
             continue
         events = performance_events.get(target.name, 0)
-        achievements = achievement_counts.get(target.name, 0)
+        achievements = projection_counts.get(target.name, 0)
+        current_status = projection_status.get(target.name)
+        current_att = projection_attainment.get(target.name)
+        native_snaps = snapshot_counts.get(target.name, 0)
+        latest_rev = latest_revision.get(target.name)
+        legacy_prov = legacy_approved_counts.get(target.name, 0)
+        migrated_snaps = migrated_counts.get(target.name, 0)
+        reversed_snaps = reversed_counts.get(target.name, 0)
         flags = []
         if not events and not achievements:
             flags.append(_("No authoritative measurement path wired (row 10 deferred)"))
@@ -182,6 +219,14 @@ def get_data(filters):
                 "performance_events": events,
                 "shared_events": 0,
                 "achievement_rows": achievements,
+                "current_projection_count": achievements,
+                "current_measurement_status": current_status,
+                "current_attainment": current_att,
+                "native_submitted_snapshots": native_snaps,
+                "latest_submitted_revision": latest_rev,
+                "legacy_approved_provenance": legacy_prov,
+                "migrated_snapshots": migrated_snaps,
+                "reversed_migrations": reversed_snaps,
                 "flags": "; ".join(flags),
             }
         )
@@ -343,10 +388,84 @@ def _progress_event_counts(company=None):
     return legacy, performance, shared
 
 
-def _achievement_counts():
+def _current_projection_counts():
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement`"
-        " where performance_target is not null and performance_target != ''"
+        " where is_projection = 1 and active_projection_key is not null"
+        " and active_projection_key != ''"
+        " and active_projection_key = performance_target"
+        " and performance_target is not null and performance_target != ''"
+        " group by performance_target"
+    )
+    return {target: cint(count) for target, count in rows}
+
+
+def _current_projection_status():
+    rows = frappe.db.sql(
+        "select performance_target, measurement_status from `tabPerformance Achievement`"
+        " where is_projection = 1 and active_projection_key is not null"
+        " and active_projection_key != ''"
+        " and active_projection_key = performance_target"
+        " group by performance_target"
+    )
+    return {target: status for target, status in rows}
+
+
+def _current_projection_attainment():
+    rows = frappe.db.sql(
+        "select performance_target, attainment_pct from `tabPerformance Achievement`"
+        " where is_projection = 1 and active_projection_key is not null"
+        " and active_projection_key != ''"
+        " and active_projection_key = performance_target"
+        " group by performance_target"
+    )
+    return {target: flt(att) for target, att in rows}
+
+
+def _snapshot_counts():
+    rows = frappe.db.sql(
+        "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
+        " where docstatus = 1 and performance_target is not null and performance_target != ''"
+        " group by performance_target"
+    )
+    return {target: cint(count) for target, count in rows}
+
+
+def _latest_submitted_revision():
+    rows = frappe.db.sql(
+        "select performance_target, max(revision_no) from `tabPerformance Achievement Snapshot`"
+        " where docstatus = 1 and performance_target is not null and performance_target != ''"
+        " group by performance_target"
+    )
+    return {target: (int(rev) if rev is not None else None) for target, rev in rows}
+
+
+def _legacy_approved_provenance_counts():
+    rows = frappe.db.sql(
+        "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
+        " where legacy_achievement is not null and legacy_achievement != ''"
+        " and legacy_approval_status = 'Approved'"
+        " and performance_target is not null and performance_target != ''"
+        " group by performance_target"
+    )
+    return {target: cint(count) for target, count in rows}
+
+
+def _migrated_snapshot_counts():
+    rows = frappe.db.sql(
+        "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
+        " where migration_status = 'Migrated'"
+        " and performance_target is not null and performance_target != ''"
+        " group by performance_target"
+    )
+    return {target: cint(count) for target, count in rows}
+
+
+def _reversed_migration_counts():
+    rows = frappe.db.sql(
+        "select performance_target, count(*) from `tabPerformance Achievement Snapshot`"
+        " where migration_status = 'Reversed'"
+        " and performance_target is not null and performance_target != ''"
         " group by performance_target"
     )
     return {target: cint(count) for target, count in rows}
