@@ -153,6 +153,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         proj = self._projection(measurement_status="Incomplete").insert(ignore_permissions=True)
         snap = self._snapshot(proj, measurement_status="Incomplete").insert(ignore_permissions=True)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         with self.assertRaises(frappe.ValidationError):
             snap.submit()
@@ -180,6 +181,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap = self._snapshot(proj).insert(ignore_permissions=True)
         # review action (B2.2.2) records reviewer; until implemented, set directly.
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -192,6 +194,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         proj = self._projection().insert(ignore_permissions=True)
         snap = self._snapshot(proj).insert(ignore_permissions=True)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -203,6 +206,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         proj = self._projection().insert(ignore_permissions=True)
         snap = self._snapshot(proj).insert(ignore_permissions=True)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -215,6 +219,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         proj = self._projection().insert(ignore_permissions=True)
         snap = self._snapshot(proj).insert(ignore_permissions=True)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -225,6 +230,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         proj = self._projection().insert(ignore_permissions=True)
         snap = self._snapshot(proj).insert(ignore_permissions=True)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -239,6 +245,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         proj = self._projection().insert(ignore_permissions=True)
         snap1 = self._snapshot(proj).insert(ignore_permissions=True)
         snap1.reviewed_by = "Guest"
+        snap1.flags.from_review_action = True
         snap1.reviewed_on = frappe.utils.now()
         snap1.save(ignore_permissions=True)
         snap1.submit()
@@ -310,6 +317,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -325,6 +333,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -337,6 +346,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -350,6 +360,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         # tamper evidence
         snap.event_set_hash = "TAMPERED"
@@ -392,6 +403,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = __import__("sales_commission_management.sales_performance.performance_achievement_snapshot_service", fromlist=["create_achievement_snapshot"]).create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         # mutate the projection's config hash
@@ -406,9 +418,11 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         # tamper the projection's event set hash in DB
@@ -422,6 +436,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.config_hash = "CHANGED-CFG"
         with self.assertRaises(frappe.ValidationError):
@@ -433,6 +448,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.measurement_evidence_hash = "TAMPERED-EVID"
         with self.assertRaises(frappe.ValidationError):
@@ -444,6 +460,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         # archive the projection
@@ -459,6 +476,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.measurement_status = "Incomplete"
         snap.save(ignore_permissions=True)
@@ -478,6 +496,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap_name = svc.create_achievement_snapshot(self.target.name)
         snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
         snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         snap.save(ignore_permissions=True)
         snap.submit()
@@ -513,6 +532,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap1_name = svc.create_achievement_snapshot(self.target.name)
         snap1 = frappe.get_doc("Performance Achievement Snapshot", snap1_name)
         snap1.reviewed_by = "Guest"
+        snap1.flags.from_review_action = True
         snap1.reviewed_on = frappe.utils.now()
         snap1.save(ignore_permissions=True)
         snap1.submit()
@@ -583,6 +603,7 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap1_name = svc.create_achievement_snapshot(self.target.name)
         snap1 = frappe.get_doc("Performance Achievement Snapshot", snap1_name)
         snap1.reviewed_by = "Guest"
+        snap1.flags.from_review_action = True
         snap1.reviewed_on = frappe.utils.now()
         snap1.save(ignore_permissions=True)
         snap1.submit()

@@ -16,19 +16,33 @@ from frappe.utils import flt, now
 class PerformanceAchievementSnapshot(Document):
     def validate(self):
         # Server-side authorization: target scope always enforced.
+        # Check persisted target first (prevents reassignment bypass).
+        if not self.is_new():
+            db_target = frappe.db.get_value(self.doctype, self.name, "performance_target")
+            if db_target:
+                from sales_commission_management.sales_performance.performance_authorization import assert_target_access
+                assert_target_access(frappe.session.user, db_target, "write")
+        # Check incoming target (for new docs or reassignment).
         if self.performance_target:
             from sales_commission_management.sales_performance.performance_authorization import assert_target_access
-            assert_target_access(frappe.session.user, self.performance_target, "read")
+            ptype = "create" if self.is_new() else "write"
+            assert_target_access(frappe.session.user, self.performance_target, ptype)
         # Creation authorization for new documents.
         if self.is_new():
             from sales_commission_management.sales_performance.performance_authorization import assert_create_snapshot
             assert_create_snapshot()
-        # Prevent direct manipulation of review metadata on existing documents
-        # that already have a reviewer set, outside the review service.
-        if not self.is_new() and not getattr(self.flags, "from_review_action", False):
-            db_reviewed = frappe.db.get_value(self.doctype, self.name, "reviewed_by")
-            if db_reviewed is not None and (self.reviewed_by or None) != (db_reviewed or None):
-                frappe.throw(_("Review metadata can only be set through the review service."))
+        # Prevent direct manipulation of review metadata outside the review service.
+        if not getattr(self.flags, "from_review_action", False):
+            if self.is_new():
+                if self.reviewed_by is not None or self.reviewed_on is not None:
+                    frappe.throw(_("Review metadata can only be set through the review service."))
+            else:
+                db_reviewed = frappe.db.get_value(self.doctype, self.name, "reviewed_by")
+                db_reviewed_on = frappe.db.get_value(self.doctype, self.name, "reviewed_on")
+                if (self.reviewed_by or None) != (db_reviewed or None) and self.reviewed_by is not None:
+                    frappe.throw(_("Review metadata can only be set through the review service."))
+                if (self.reviewed_on or None) != (db_reviewed_on or None) and self.reviewed_on is not None:
+                    frappe.throw(_("Review metadata can only be set through the review service."))
         # Submission authorization (role + segregation) when transitioning to submitted.
         before = self.get_doc_before_save()
         if self.docstatus == 1 and (before is None or (before.get("docstatus") or 0) != 1):

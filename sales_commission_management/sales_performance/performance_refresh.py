@@ -548,7 +548,7 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 		try:
 			assert_target_access(frappe.session.user, name, "write")
 			authorized.append(name)
-		except Exception:
+		except frappe.PermissionError:
 			continue
 	for name in authorized:
 		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.REBUILD)
@@ -574,7 +574,7 @@ def backfill_performance_progress_events(company: str | None = None) -> list[str
 		try:
 			assert_target_access(frappe.session.user, name, "write")
 			authorized.append(name)
-		except Exception:
+		except frappe.PermissionError:
 			continue
 	for name in authorized:
 		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.BACKFILL)
