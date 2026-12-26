@@ -397,7 +397,7 @@ def _achievement_counts(target_names=None):
     placeholders = ", ".join(["%s"] * len(target_names))
     rows = frappe.db.sql(
         "select performance_target, count(*) from `tabPerformance Achievement`"
-        " where performance_target in (%s)" % placeholders,
+        " where performance_target in (%s) group by performance_target" % placeholders,
         tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
