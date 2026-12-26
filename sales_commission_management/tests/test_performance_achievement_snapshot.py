@@ -1047,17 +1047,116 @@ class TestNativeSubmissionAuthority(_BaseTestCase):
         self.assertEqual(snap.approved_evidence_hash, snap.measurement_evidence_hash)
 
 
-    def test_native_cancellation_out_of_scope_denied(self):
-        """Native cancel by out-of-scope SPM is denied via controller hook."""
-        # This test verifies the controller before_cancel enforces target scope.
-        # We create a snapshot and attempt cancel; the scope check is in before_cancel.
+    def test_native_cancellation_succeeds_for_authorized_user(self):
+        """Native cancel by authorized user succeeds via controller hook."""
         proj = self._make_projection()
         snap = self._make_reviewed_snapshot(proj)
         snap.submit()
-        # Set cancellation reason
         frappe.db.set_value("Performance Achievement Snapshot", snap.name, "cancellation_reason", "Test", update_modified=False)
         snap.reload()
-        # Cancel should succeed for Administrator (full access) - verify hook runs
         snap.cancel()
         self.assertEqual(snap.docstatus, 2)
+        self.assertEqual(snap.cancelled_by, frappe.session.user)
+
+
+class TestReviewIntegrity(_BaseTestCase):
+    """B2.4.2.1 regression: review-time projection validation."""
+
+    def setUp(self):
+        super().setUp()
+        company = frappe.get_all("Company", pluck="name", limit=1)[0]
+        self.plan = frappe.get_doc(
+            {
+                "doctype": "Performance Plan",
+                "plan_name": "Review Int Plan " + frappe.generate_hash(length=6),
+                "company": company,
+            }
+        ).insert(ignore_permissions=True)
+        self.version = frappe.get_doc(
+            {
+                "doctype": "Performance Plan Version",
+                "plan": self.plan.name,
+                "effective_from": "2026-01-01",
+                "metrics_policy": '[{"metric": "Net Sales"}]',
+                "owner_types": '["Sales Person"]',
+                "scope_policy": "{}",
+            }
+        ).insert(ignore_permissions=True)
+        self.version.submit()
+        sales_person = frappe.get_all("Sales Person", pluck="name", limit=1)
+        if not sales_person:
+            sales_person = [
+                frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "Review Int SP"})
+                .insert(ignore_permissions=True)
+                .name
+            ]
+        self.sales_person = sales_person[0]
+        self.target = frappe.get_doc(
+            {
+                "doctype": "Performance Target",
+                "performance_plan": self.plan.name,
+                "plan_version": self.version.name,
+                "owner_type": "Sales Person",
+                "target_owner": self.sales_person,
+                "metric": "Net Sales",
+                "measurement_basis": "Direct Sales Credit",
+                "target_value": 1000,
+                "currency": "USD",
+                "period_from": "2026-01-01",
+                "period_to": "2026-12-31",
+            }
+        ).insert(ignore_permissions=True)
+
+    def _make_projection(self):
+        proj = frappe.get_doc(
+            {
+                "doctype": "Performance Achievement",
+                "performance_target": self.target.name,
+                "target_version": self.version.name,
+                "achieved_amount": 1000,
+                "achieved_quantity": 10,
+                "as_of_cutoff": "2026-06-30 23:59:59",
+                "knowledge_cutoff": "2026-06-30 23:59:59",
+                "measurement_status": "Complete",
+                "coverage_status": "Covered",
+                "coverage_established_on": "2026-06-30 23:59:59",
+                "event_set_hash": "EVT-HASH-RI",
+                "measurement_evidence_hash": "EVID-HASH-RI",
+                "aggregation_version": "agg-v1",
+                "config_hash": "CFG-1",
+                "active_projection_key": self.target.name,
+                "is_projection": 1,
+            }
+        )
+        proj.flags.from_measurement_rebuild = True
+        proj.insert(ignore_permissions=True)
+        return proj
+
+    def test_review_rejects_mismatched_target(self):
+        """Review rejects Snapshot whose performance_target differs from projection."""
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        proj = self._make_projection()
+        snap_name = svc.create_achievement_snapshot(self.target.name)
+        # Tamper performance_target on the snapshot
+        frappe.db.set_value("Performance Achievement Snapshot", snap_name, "performance_target", "PT-NONEXISTENT", update_modified=False)
+        with self.assertRaises(frappe.ValidationError):
+            svc.review_snapshot(snap_name)
+        # Verify no review metadata was left behind
+        snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
+        self.assertFalse(snap.reviewed_by)
+        self.assertFalse(snap.reviewed_on)
+        self.assertFalse(snap.reviewed_snapshot_hash)
+
+    def test_review_rejects_tampered_achieved_amount(self):
+        """Review rejects Snapshot with altered achieved_amount."""
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        proj = self._make_projection()
+        snap_name = svc.create_achievement_snapshot(self.target.name)
+        frappe.db.set_value("Performance Achievement Snapshot", snap_name, "achieved_amount", 9999, update_modified=False)
+        with self.assertRaises(frappe.ValidationError):
+            svc.review_snapshot(snap_name)
+        snap = frappe.get_doc("Performance Achievement Snapshot", snap_name)
+        self.assertFalse(snap.reviewed_by)
+        self.assertFalse(snap.reviewed_on)
+        self.assertFalse(snap.reviewed_snapshot_hash)
 
