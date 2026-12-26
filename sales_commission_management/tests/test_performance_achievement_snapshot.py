@@ -686,3 +686,163 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
             source = fh.read()
         for forbidden in ("commission_entry", "commission_target", "commission_plan", "Commission Entry", "Commission Target"):
             self.assertNotIn(forbidden, source)
+
+
+class TestSegregationOfDuties(_BaseTestCase):
+    """B2.4.2.2.1 — Segregation of duties and native submission tests."""
+
+    def setUp(self):
+        super().setUp()
+        company = frappe.get_all("Company", pluck="name", limit=1)[0]
+        self.plan = frappe.get_doc(
+            {
+                "doctype": "Performance Plan",
+                "plan_name": "SoD Plan " + frappe.generate_hash(length=6),
+                "company": company,
+            }
+        ).insert(ignore_permissions=True)
+        self.version = frappe.get_doc(
+            {
+                "doctype": "Performance Plan Version",
+                "plan": self.plan.name,
+                "effective_from": "2026-01-01",
+                "metrics_policy": '[{"metric": "Net Sales"}]',
+                "owner_types": '["Sales Person"]',
+                "scope_policy": "{}",
+            }
+        ).insert(ignore_permissions=True)
+        self.version.submit()
+        sales_person = frappe.get_all("Sales Person", pluck="name", limit=1)
+        if not sales_person:
+            sales_person = [
+                frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "SoD Test SP"})
+                .insert(ignore_permissions=True)
+                .name
+            ]
+        self.sales_person = sales_person[0]
+        self.target = frappe.get_doc(
+            {
+                "doctype": "Performance Target",
+                "performance_plan": self.plan.name,
+                "plan_version": self.version.name,
+                "owner_type": "Sales Person",
+                "target_owner": self.sales_person,
+                "metric": "Net Sales",
+                "measurement_basis": "Direct Sales Credit",
+                "target_value": 1000,
+                "currency": "USD",
+                "period_from": "2026-01-01",
+                "period_to": "2026-12-31",
+            }
+        ).insert(ignore_permissions=True)
+
+    def _make_projection(self):
+        proj = frappe.get_doc(
+            {
+                "doctype": "Performance Achievement",
+                "performance_target": self.target.name,
+                "target_version": self.version.name,
+                "achieved_amount": 1000,
+                "achieved_quantity": 10,
+                "as_of_cutoff": "2026-06-30 23:59:59",
+                "knowledge_cutoff": "2026-06-30 23:59:59",
+                "measurement_status": "Complete",
+                "coverage_status": "Covered",
+                "coverage_established_on": "2026-06-30 23:59:59",
+                "event_set_hash": "EVT-HASH-SOD",
+                "measurement_evidence_hash": "EVID-HASH-SOD",
+                "aggregation_version": "agg-v1",
+                "config_hash": "CFG-1",
+                "active_projection_key": self.target.name,
+                "is_projection": 1,
+            }
+        )
+        proj.flags.from_measurement_rebuild = True
+        proj.insert(ignore_permissions=True)
+        return proj
+
+    def _make_snapshot(self, proj):
+        snap = frappe.get_doc(
+            {
+                "doctype": "Performance Achievement Snapshot",
+                "performance_achievement": proj.name,
+                "performance_target": proj.performance_target,
+                "plan_version": proj.target_version,
+                "config_hash": proj.config_hash,
+                "company": None,
+                "owner_type": "Sales Person",
+                "target_owner": self.sales_person,
+                "metric": "Net Sales",
+                "measurement_basis": "Direct Sales Credit",
+                "period_from": "2026-01-01",
+                "period_to": "2026-12-31",
+                "target_value": 1000,
+                "achieved_amount": proj.achieved_amount,
+                "achieved_quantity": proj.achieved_quantity,
+                "currency": "USD",
+                "uom": "Nos",
+                "attainment_raw_pct": 100.0,
+                "attainment_pct": 100.0,
+                "measurement_status": proj.measurement_status,
+                "coverage_status": proj.coverage_status,
+                "active_event_count": 2,
+                "complete_event_count": 2,
+                "incomplete_event_count": 0,
+                "error_event_count": 0,
+                "effective_cutoff": "2026-06-30 23:59:59",
+                "knowledge_cutoff": "2026-06-30 23:59:59",
+                "event_set_hash": proj.event_set_hash,
+                "measurement_evidence_hash": proj.measurement_evidence_hash,
+                "aggregation_version": proj.aggregation_version,
+                "coverage_established_on": "2026-06-30 23:59:59",
+                "revision_no": 1,
+            }
+        )
+        snap.insert(ignore_permissions=True)
+        return snap
+
+    def test_reviewer_cannot_submit_own_snapshot(self):
+        """SoD: reviewer != submitter."""
+        proj = self._make_projection()
+        snap = self._make_snapshot(proj)
+        snap.reviewed_by = "Administrator"
+        snap.flags.from_review_action = True
+        snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
+        snap.save(ignore_permissions=True)
+        with self.assertRaises(frappe.PermissionError):
+            snap.submit()
+
+    def test_modification_after_submission_denied(self):
+        """Submitted Snapshot is immutable."""
+        proj = self._make_projection()
+        snap = self._make_snapshot(proj)
+        snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
+        snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
+        snap.save(ignore_permissions=True)
+        snap.submit()
+        self.assertEqual(snap.docstatus, 1)
+        snap.achieved_amount = 999
+        with self.assertRaises(frappe.ValidationError):
+            snap.save(ignore_permissions=True)
+
+    def test_successful_submission_records_audit_metadata(self):
+        """Native submit records approver, timestamp, evidence hash."""
+        proj = self._make_projection()
+        snap = self._make_snapshot(proj)
+        snap.reviewed_by = "Guest"
+        snap.flags.from_review_action = True
+        snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
+        snap.save(ignore_permissions=True)
+        snap.submit()
+        self.assertEqual(snap.docstatus, 1)
+        self.assertEqual(snap.approved_by, frappe.session.user)
+        self.assertTrue(snap.approved_on)
+        self.assertEqual(snap.approved_evidence_hash, snap.measurement_evidence_hash)
+
