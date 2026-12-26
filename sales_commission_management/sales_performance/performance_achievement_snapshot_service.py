@@ -233,6 +233,7 @@ def review_snapshot(snapshot_name, review_notes=None):
     snap.reviewed_on = now()
     if review_notes is not None:
         snap.review_notes = review_notes
+    snap.flags.from_review_action = True
     snap.save(ignore_permissions=True)
     return snap.name
 
@@ -433,7 +434,6 @@ def revoke_snapshot(snapshot_name, reason):
 
     snap.cancellation_reason = reason
     frappe.db.set_value(snap.doctype, snap.name, "cancellation_reason", reason, update_modified=False)
-    frappe.db.commit()  # nosemgrep: frappe-manual-commit
     snap.reload()
     snap.cancel()
     return snap.name

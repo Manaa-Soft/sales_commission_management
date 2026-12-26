@@ -539,12 +539,20 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 	if company:
 		filters["company"] = company
 	# Scope to authorized targets.
+	from sales_commission_management.sales_performance.performance_authorization import assert_target_access
 	allowed = set(authorized_targets(frappe.session.user, company))
 	targets = frappe.get_list("Performance Target", filters=filters, pluck="name")
 	targets = [t for t in targets if t in allowed]
+	authorized = []
 	for name in targets:
+		try:
+			assert_target_access(frappe.session.user, name, "write")
+			authorized.append(name)
+		except Exception:
+			continue
+	for name in authorized:
 		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.REBUILD)
-	return targets
+	return authorized
 
 
 @frappe.whitelist(methods=["POST"])
@@ -560,9 +568,17 @@ def backfill_performance_progress_events(company: str | None = None) -> list[str
 	allowed = set(authorized_targets(frappe.session.user, company))
 	targets = frappe.get_list("Performance Target", filters=filters, pluck="name")
 	targets = [t for t in targets if t in allowed]
+	from sales_commission_management.sales_performance.performance_authorization import assert_target_access
+	authorized = []
 	for name in targets:
+		try:
+			assert_target_access(frappe.session.user, name, "write")
+			authorized.append(name)
+		except Exception:
+			continue
+	for name in authorized:
 		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.BACKFILL)
-	return targets
+	return authorized
 
 
 def _affected_targets(invoice: dict) -> list[str]:

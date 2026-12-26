@@ -15,6 +15,25 @@ from frappe.utils import flt, now
 
 class PerformanceAchievementSnapshot(Document):
     def validate(self):
+        # Server-side authorization: target scope always enforced.
+        if self.performance_target:
+            from sales_commission_management.sales_performance.performance_authorization import assert_target_access
+            assert_target_access(frappe.session.user, self.performance_target, "read")
+        # Creation authorization for new documents.
+        if self.is_new():
+            from sales_commission_management.sales_performance.performance_authorization import assert_create_snapshot
+            assert_create_snapshot()
+        # Prevent direct manipulation of review metadata on existing documents
+        # that already have a reviewer set, outside the review service.
+        if not self.is_new() and not getattr(self.flags, "from_review_action", False):
+            db_reviewed = frappe.db.get_value(self.doctype, self.name, "reviewed_by")
+            if db_reviewed is not None and (self.reviewed_by or None) != (db_reviewed or None):
+                frappe.throw(_("Review metadata can only be set through the review service."))
+        # Submission authorization (role + segregation) when transitioning to submitted.
+        before = self.get_doc_before_save()
+        if self.docstatus == 1 and (before is None or (before.get("docstatus") or 0) != 1):
+            from sales_commission_management.sales_performance.performance_authorization import assert_submit_snapshot
+            assert_submit_snapshot(frappe.session.user, self)
         self.validate_projection_link()
         self.validate_immutable_evidence()
         self.validate_lineage()
@@ -119,11 +138,13 @@ class PerformanceAchievementSnapshot(Document):
     def on_submit(self):
         if not self.approved_by:
             self.approved_by = frappe.session.user
+            self.db_set("approved_by", self.approved_by, update_modified=False)
         if not self.approved_on:
             self.approved_on = now()
+            self.db_set("approved_on", self.approved_on, update_modified=False)
         if not self.approved_evidence_hash:
             self.approved_evidence_hash = self.measurement_evidence_hash
-        self.save(ignore_permissions=True)
+            self.db_set("approved_evidence_hash", self.approved_evidence_hash, update_modified=False)
 
     def before_cancel(self):
         from sales_commission_management.sales_performance.performance_authorization import assert_cancel_snapshot, assert_target_access
