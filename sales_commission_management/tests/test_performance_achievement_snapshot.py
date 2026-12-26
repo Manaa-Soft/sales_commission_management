@@ -155,6 +155,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         with self.assertRaises(frappe.ValidationError):
             snap.submit()
 
@@ -183,6 +185,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         self.assertEqual(snap.docstatus, 1)
@@ -196,6 +200,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         snap.achieved_amount = 999
@@ -208,6 +214,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         # Cancellation by a non-authorized user should be rejected.
@@ -221,6 +229,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         with self.assertRaises(frappe.ValidationError):
@@ -232,6 +242,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         frappe.db.set_value("Performance Achievement Snapshot", snap.name, "cancellation_reason", "Test revocation", update_modified=False)
@@ -247,6 +259,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap1.reviewed_by = "Guest"
         snap1.flags.from_review_action = True
         snap1.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap1.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap1)
         snap1.save(ignore_permissions=True)
         snap1.submit()
         # Create successor
@@ -319,6 +333,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         svc.revoke_snapshot(snap_name, "revoked for test")
@@ -335,6 +351,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         with self.assertRaises(frappe.ValidationError):
@@ -348,6 +366,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         with patch("frappe.get_roles", return_value=["Sales Performance User"]):
@@ -362,6 +382,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         # tamper evidence
         snap.event_set_hash = "TAMPERED"
         snap.save(ignore_permissions=True)
@@ -405,6 +427,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         # mutate the projection's config hash
         proj.config_hash = "CHANGED"
@@ -420,10 +444,14 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         # tamper the projection's event set hash in DB
         frappe.db.set_value("Performance Achievement", proj.name, "event_set_hash", "TAMPERED-EVT", update_modified=False)
@@ -438,6 +466,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.config_hash = "CHANGED-CFG"
         with self.assertRaises(frappe.ValidationError):
             snap.submit()
@@ -450,6 +480,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.measurement_evidence_hash = "TAMPERED-EVID"
         with self.assertRaises(frappe.ValidationError):
             snap.submit()
@@ -462,6 +494,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         # archive the projection
         proj.active_projection_key = None
@@ -478,6 +512,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.measurement_status = "Incomplete"
         snap.save(ignore_permissions=True)
         try:
@@ -498,6 +534,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap.reviewed_by = "Guest"
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap)
         snap.save(ignore_permissions=True)
         snap.submit()
         self.assertEqual(snap.docstatus, 1)
@@ -534,6 +572,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap1.reviewed_by = "Guest"
         snap1.flags.from_review_action = True
         snap1.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap1.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap1)
         snap1.save(ignore_permissions=True)
         snap1.submit()
         snap2_name = svc.create_successor_snapshot(snap1_name)
@@ -605,6 +645,8 @@ class TestPerformanceAchievementSnapshot(_BaseTestCase):
         snap1.reviewed_by = "Guest"
         snap1.flags.from_review_action = True
         snap1.reviewed_on = frappe.utils.now()
+        from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
+        snap1.reviewed_snapshot_hash = svc.make_measurement_evidence_hash(snap1)
         snap1.save(ignore_permissions=True)
         snap1.submit()
         svc.revoke_snapshot(snap1.name, "test")

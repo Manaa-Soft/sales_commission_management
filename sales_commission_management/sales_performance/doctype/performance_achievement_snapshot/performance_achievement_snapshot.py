@@ -36,9 +36,12 @@ class PerformanceAchievementSnapshot(Document):
             if self.is_new():
                 if self.reviewed_by is not None or self.reviewed_on is not None:
                     frappe.throw(_("Review metadata can only be set through the review service."))
+                if self.reviewed_snapshot_hash:
+                    frappe.throw(_("Reviewed evidence hash can only be set through the review service."))
             else:
                 db_reviewed = frappe.db.get_value(self.doctype, self.name, "reviewed_by")
                 db_reviewed_on = frappe.db.get_value(self.doctype, self.name, "reviewed_on")
+                db_hash = frappe.db.get_value(self.doctype, self.name, "reviewed_snapshot_hash")
                 # Symmetric comparison: reject any change (including clearing to NULL).
                 if (self.reviewed_by or None) != (db_reviewed or None):
                     frappe.throw(_("Review metadata can only be set through the review service."))
@@ -57,6 +60,8 @@ class PerformanceAchievementSnapshot(Document):
                         pass
                 if self_on != db_on:
                     frappe.throw(_("Review metadata can only be set through the review service."))
+                if self.reviewed_snapshot_hash != db_hash:
+                    frappe.throw(_("Reviewed evidence hash can only be changed through the review service."))
         # Submission authorization (role + segregation) when transitioning to submitted.
         before = self.get_doc_before_save()
         if self.docstatus == 1 and (before is None or (before.get("docstatus") or 0) != 1):

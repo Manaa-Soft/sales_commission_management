@@ -48,6 +48,7 @@ MATERIAL_EVIDENCE_FIELDS = (
     "knowledge_cutoff",
     "event_set_hash",
     "measurement_evidence_hash",
+    "measurement_diagnostic",
     "aggregation_version",
     "coverage_run",
     "coverage_established_on",
@@ -229,6 +230,33 @@ def review_snapshot(snapshot_name, review_notes=None):
     if str(getattr(proj, "knowledge_cutoff", None)) != str(snap.knowledge_cutoff):
         frappe.throw(_("Snapshot evidence is stale: knowledge cutoff changed."))
 
+    # Full material field comparison against projection.
+    _compare_fields = [
+        "achieved_amount", "achieved_quantity", "attainment_raw_pct", "attainment_pct",
+        "measurement_status", "coverage_status", "active_event_count", "complete_event_count",
+        "incomplete_event_count", "error_event_count", "event_set_hash",
+        "measurement_evidence_hash", "effective_cutoff", "knowledge_cutoff",
+        "config_hash", "measurement_basis", "currency", "uom", "company",
+        "owner_type", "target_owner", "metric", "aggregation_version",
+    ]
+    for _f in _compare_fields:
+        _snap_val = getattr(snap, _f, None)
+        # Skip fields not present on projection.
+        if _f not in proj:
+            continue
+        _proj_val = proj.get(_f)
+        if _f in ("effective_cutoff", "knowledge_cutoff"):
+            _snap_val = str(_snap_val or "")
+            _proj_val = str(_proj_val or "")
+        elif _f in ("achieved_amount", "achieved_quantity", "attainment_raw_pct", "attainment_pct"):
+            _snap_val = round(flt(_snap_val or 0), 9)
+            _proj_val = round(flt(_proj_val or 0), 9)
+        elif _f in ("active_event_count", "complete_event_count", "incomplete_event_count", "error_event_count"):
+            _snap_val = int(_snap_val or 0)
+            _proj_val = int(_proj_val or 0)
+        if _snap_val != _proj_val and _proj_val is not None:
+            frappe.throw(_("Snapshot field {0} does not match projection.").format(_f))
+
     snap.reviewed_by = frappe.session.user
     snap.reviewed_on = now()
     if review_notes is not None:
@@ -314,11 +342,17 @@ def validate_snapshot_for_submission(snapshot):
         frappe.throw(_("Snapshot must be Reviewed before submission."))
 
     # Verify reviewed evidence integrity: recompute fingerprint from locked DB row.
-    # Only enforce when reviewed_snapshot_hash is present (set by review_snapshot).
     _stored_hash = snap.get("reviewed_snapshot_hash")
-    if _stored_hash:
-        _recomputed = make_measurement_evidence_hash(snap)
-        if _recomputed != _stored_hash:
+    if not _stored_hash:
+        frappe.throw(_("Snapshot must be Reviewed before submission."))
+    _recomputed = make_measurement_evidence_hash(snap)
+    if _recomputed != _stored_hash:
+        frappe.throw(_("Snapshot evidence was modified after review."))
+
+    # Also verify incoming document's fingerprint (catches in-memory tampering).
+    if not isinstance(snapshot, str):
+        _incoming_hash = make_measurement_evidence_hash(snapshot)
+        if _incoming_hash != _stored_hash:
             frappe.throw(_("Snapshot evidence was modified after review."))
 
     if snap.measurement_status != "Complete":

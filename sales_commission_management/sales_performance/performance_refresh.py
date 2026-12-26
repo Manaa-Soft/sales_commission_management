@@ -557,7 +557,12 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 
 @frappe.whitelist(methods=["POST"])
 def backfill_performance_progress_events(company: str | None = None) -> list[str]:
-	"""Backfill progress events + achievements for approved targets (admin use)."""
+	"""Backfill progress events + achievements for approved targets.
+
+	Authorized for System Manager (all targets) and Sales Performance Manager
+	(only targets within their authorized scope). Targets are further filtered
+	by authorized_targets() and per-target write permission.
+	"""
 	from sales_commission_management.sales_performance.performance_authorization import assert_rebuild, authorized_targets
 	assert_rebuild()
 	if not frappe.db.table_exists("Performance Target"):
