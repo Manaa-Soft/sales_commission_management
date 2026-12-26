@@ -231,31 +231,62 @@ def review_snapshot(snapshot_name, review_notes=None):
         frappe.throw(_("Snapshot evidence is stale: knowledge cutoff changed."))
 
     # Full material field comparison against projection.
-    _compare_fields = [
-        "achieved_amount", "achieved_quantity", "attainment_raw_pct", "attainment_pct",
-        "measurement_status", "coverage_status", "active_event_count", "complete_event_count",
-        "incomplete_event_count", "error_event_count", "event_set_hash",
-        "measurement_evidence_hash", "effective_cutoff", "knowledge_cutoff",
-        "config_hash", "measurement_basis", "currency", "uom", "company",
-        "owner_type", "target_owner", "metric", "aggregation_version",
-    ]
-    for _f in _compare_fields:
-        _snap_val = getattr(snap, _f, None)
-        # Skip fields not present on projection.
-        if _f not in proj:
+    # Explicit Snapshot -> Projection field mapping (handles renamed fields).
+    _field_map = {
+        "plan_version": "target_version",
+        "target_value": "target_amount",
+        "effective_cutoff": "as_of_cutoff",
+        "active_event_count": "event_count",
+        "incomplete_event_count": "unresolved_event_count",
+        "period_from": "period_from",
+        "period_to": "period_to",
+        "measurement_diagnostic": "measurement_diagnostic",
+        "coverage_run": "coverage_run",
+        "coverage_established_on": "coverage_established_on",
+        "achieved_amount": "achieved_amount",
+        "achieved_quantity": "achieved_quantity",
+        "attainment_raw_pct": "attainment_raw_pct",
+        "attainment_pct": "attainment_pct",
+        "measurement_status": "measurement_status",
+        "coverage_status": "coverage_status",
+        "complete_event_count": "complete_event_count",
+        "error_event_count": "error_event_count",
+        "event_set_hash": "event_set_hash",
+        "measurement_evidence_hash": "measurement_evidence_hash",
+        "knowledge_cutoff": "knowledge_cutoff",
+        "config_hash": "config_hash",
+        "measurement_basis": "measurement_basis",
+        "currency": "currency",
+        "uom": "uom",
+        "company": "company",
+        "owner_type": "owner_type",
+        "target_owner": "target_owner",
+        "metric": "metric",
+        "aggregation_version": "aggregation_version",
+    }
+    for _snap_f, _proj_f in _field_map.items():
+        _snap_val = getattr(snap, _snap_f, None)
+        # Skip if projection doesn't have the field at all.
+        if _proj_f not in proj:
             continue
-        _proj_val = proj.get(_f)
-        if _f in ("effective_cutoff", "knowledge_cutoff"):
+        _proj_val = proj.get(_proj_f)
+        # Normalize for comparison.
+        if _snap_f in ("effective_cutoff", "knowledge_cutoff", "as_of_cutoff"):
             _snap_val = str(_snap_val or "")
             _proj_val = str(_proj_val or "")
-        elif _f in ("achieved_amount", "achieved_quantity", "attainment_raw_pct", "attainment_pct"):
+        elif _snap_f in ("achieved_amount", "achieved_quantity", "attainment_raw_pct", "attainment_pct", "target_value"):
             _snap_val = round(flt(_snap_val or 0), 9)
             _proj_val = round(flt(_proj_val or 0), 9)
-        elif _f in ("active_event_count", "complete_event_count", "incomplete_event_count", "error_event_count"):
+        elif _snap_f in ("active_event_count", "complete_event_count", "incomplete_event_count",
+                         "error_event_count", "event_count", "unresolved_event_count"):
             _snap_val = int(_snap_val or 0)
             _proj_val = int(_proj_val or 0)
-        if _snap_val != _proj_val and _proj_val is not None:
-            frappe.throw(_("Snapshot field {0} does not match projection.").format(_f))
+        elif _snap_f in ("period_from", "period_to", "coverage_established_on"):
+            _snap_val = str(_snap_val or "")
+            _proj_val = str(_proj_val or "")
+        # Compare: reject if different (no null bypass).
+        if _snap_val != _proj_val:
+            frappe.throw(_("Snapshot field {0} does not match projection.").format(_snap_f))
 
     snap.reviewed_by = frappe.session.user
     snap.reviewed_on = now()
