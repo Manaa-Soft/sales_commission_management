@@ -300,6 +300,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "reviewed_snapshot_hash",
+   "fieldtype": "Data",
+   "label": "Reviewed Snapshot Hash",
+   "length": 64,
+   "read_only": 1
+  },
+  {
    "fieldname": "review_notes",
    "fieldtype": "Small Text",
    "label": "Review Notes"

@@ -233,6 +233,8 @@ def review_snapshot(snapshot_name, review_notes=None):
     snap.reviewed_on = now()
     if review_notes is not None:
         snap.review_notes = review_notes
+    # Establish reviewed evidence fingerprint.
+    snap.reviewed_snapshot_hash = make_measurement_evidence_hash(snap)
     snap.flags.from_review_action = True
     snap.save(ignore_permissions=True)
     return snap.name
@@ -310,6 +312,14 @@ def validate_snapshot_for_submission(snapshot):
 
     if not snap.reviewed_by or not snap.reviewed_on:
         frappe.throw(_("Snapshot must be Reviewed before submission."))
+
+    # Verify reviewed evidence integrity: recompute fingerprint from locked DB row.
+    # Only enforce when reviewed_snapshot_hash is present (set by review_snapshot).
+    _stored_hash = snap.get("reviewed_snapshot_hash")
+    if _stored_hash:
+        _recomputed = make_measurement_evidence_hash(snap)
+        if _recomputed != _stored_hash:
+            frappe.throw(_("Snapshot evidence was modified after review."))
 
     if snap.measurement_status != "Complete":
         frappe.throw(_("Cannot submit unless measurement status is Complete."))
