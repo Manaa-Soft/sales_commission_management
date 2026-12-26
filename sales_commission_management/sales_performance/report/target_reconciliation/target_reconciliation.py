@@ -79,7 +79,7 @@ def get_columns():
 def get_data(filters):
     legacy_targets = _legacy_targets(filters)
     performance_targets = _performance_targets(filters)
-    plan_company = _plan_company()
+    plan_company = _plan_company(legacy_targets) if legacy_targets else {}
     fy_cache = _fiscal_year_cache(legacy_targets, filters)
     cutover = _target_progress_cutover_date()
 
@@ -351,10 +351,20 @@ def _performance_targets(filters):
     )
 
 
-def _plan_company():
+def _plan_company(legacy_targets=None):
+    if not legacy_targets:
+        return {}
+    plan_names = {row.parent for row in legacy_targets if getattr(row, "parent", None)}
+    if not plan_names:
+        return {}
     return {
         row.name: row.company
-        for row in frappe.get_list("Commission Plan", fields=["name", "company"], limit_page_length=0)
+        for row in frappe.get_list(
+            "Commission Plan",
+            filters={"name": ["in", list(plan_names)]},
+            fields=["name", "company"],
+            limit_page_length=0,
+        )
     }
 
 
