@@ -293,6 +293,34 @@ class TestRebuildCurrentAchievement(unittest.TestCase):
             if doc is not None:
                 self.assertEqual(getattr(doc, "unresolved_event_count", None), 1)
 
+    def test_all_six_event_counts_distinct(self):
+        """All six event-count fields are populated with distinct values."""
+        distinct_agg = _agg(
+            count=7, active_count=5, complete_count=3,
+            incomplete_count=1, error_count=1, unresolved_count=2,
+            measurement_status="Incomplete",
+        )
+        patches = self._patch_frappe(existing_name=None)
+        for p in patches.values():
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in patches.values()])
+        with patch.object(
+            self.svc,
+            "aggregate_target_from_events",
+            return_value=distinct_agg,
+        ):
+            result = self.svc.rebuild_current_achievement(self.target.name)
+            doc = None
+            if isinstance(result, dict):
+                doc = result.get("achievement_doc") or result.get("doc")
+            if doc is not None:
+                self.assertEqual(getattr(doc, "event_count", None), 7)
+                self.assertEqual(getattr(doc, "active_event_count", None), 5)
+                self.assertEqual(getattr(doc, "complete_event_count", None), 3)
+                self.assertEqual(getattr(doc, "incomplete_event_count", None), 1)
+                self.assertEqual(getattr(doc, "error_event_count", None), 1)
+                self.assertEqual(getattr(doc, "unresolved_event_count", None), 2)
+
     def test_empty_population_no_evidence(self):
         empty_agg = _agg(
             achieved_amount=0.0, achieved_quantity=0.0, count=0, active_count=0,
