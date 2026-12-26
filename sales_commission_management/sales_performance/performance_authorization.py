@@ -166,4 +166,3 @@ def assert_target_access(user, target_name, ptype="read"):
         return
     if not frappe.has_permission("Performance Target", ptype, target_name):
         frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)
-PYEOF
