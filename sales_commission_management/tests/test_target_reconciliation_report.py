@@ -35,6 +35,7 @@ class TestTargetReconciliationReportFocused(_BaseTestCase):
         if not sp:
             sp = [frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "Rep SP"}).insert(ignore_permissions=True).name]
         self.sales_person = sp[0]
+
         self.t1 = frappe.get_doc(
             {
                 "doctype": "Performance Target",
@@ -67,6 +68,17 @@ class TestTargetReconciliationReportFocused(_BaseTestCase):
                 "period_to": "2026-12-31",
             }
         ).insert(ignore_permissions=True)
+
+    def tearDown(self):
+        try:
+            frappe.db.delete("Performance Achievement Snapshot", {"performance_target": ["in", [self.t1.name, self.t2.name]]})
+            frappe.db.delete("Performance Achievement", {"performance_target": ["in", [self.t1.name, self.t2.name]]})
+            frappe.db.delete("Performance Target", {"name": ["in", [self.t1.name, self.t2.name]]})
+            frappe.db.delete("Performance Plan Version", self.version.name)
+            frappe.db.delete("Performance Plan", self.plan.name)
+        except Exception:
+            pass
+        super().tearDown()
 
     def tearDown(self):
         try:
@@ -200,6 +212,7 @@ class TestTargetReconciliationReportFocused(_BaseTestCase):
         for f in [{}, {"only_problems": 1}]:
             cols, data = execute(f)
             self.assertIsInstance(data, list)
+
 
     def test_performance_only_access(self):
         # Sales Performance User has no Commission Plan access -> performance-only
