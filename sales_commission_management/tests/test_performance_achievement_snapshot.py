@@ -805,7 +805,7 @@ class TestSegregationOfDuties(_BaseTestCase):
         """SoD: reviewer != submitter."""
         proj = self._make_projection()
         snap = self._make_snapshot(proj)
-        snap.reviewed_by = "Administrator"
+        snap.reviewed_by = frappe.session.user
         snap.flags.from_review_action = True
         snap.reviewed_on = frappe.utils.now()
         from sales_commission_management.sales_performance import performance_achievement_snapshot_service as svc
