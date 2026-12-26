@@ -203,11 +203,11 @@ def review_snapshot(snapshot_name, review_notes=None):
     from sales_commission_management.sales_performance.performance_authorization import assert_review_snapshot
     assert_review_snapshot()
     snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
+    if snap.performance_target:
+        from sales_commission_management.sales_performance.performance_authorization import assert_target_access
+        assert_target_access(frappe.session.user, snap.performance_target, "write")
     if not snap.has_permission("write"):
         frappe.throw(_("Not permitted."), frappe.PermissionError)
-    from sales_commission_management.sales_performance.performance_authorization import assert_target_access
-    if snap.performance_target:
-        assert_target_access(frappe.session.user, snap.performance_target, "write")
 
     snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
     if snap.docstatus != 0:
@@ -337,11 +337,11 @@ def create_successor_snapshot(previous_snapshot_name):
         frappe.throw(_("previous_snapshot_name is required."))
 
     prev = frappe.get_doc("Performance Achievement Snapshot", previous_snapshot_name)
-    if prev.docstatus != 1:
-        frappe.throw(_("Successor can only be created from a submitted Snapshot."))
     from sales_commission_management.sales_performance.performance_authorization import assert_target_access
     if prev.performance_target:
         assert_target_access(frappe.session.user, prev.performance_target, "create")
+    if prev.docstatus != 1:
+        frappe.throw(_("Successor can only be created from a submitted Snapshot."))
 
     target_name = prev.performance_target
 
@@ -425,11 +425,11 @@ def revoke_snapshot(snapshot_name, reason):
         frappe.throw(_("Cancellation reason is required."))
 
     snap = frappe.get_doc("Performance Achievement Snapshot", snapshot_name)
-    if snap.docstatus != 1:
-        frappe.throw(_("Only submitted snapshots can be revoked."))
     from sales_commission_management.sales_performance.performance_authorization import assert_target_access
     if snap.performance_target:
         assert_target_access(frappe.session.user, snap.performance_target, "write")
+    if snap.docstatus != 1:
+        frappe.throw(_("Only submitted snapshots can be revoked."))
 
     snap.cancellation_reason = reason
     frappe.db.set_value(snap.doctype, snap.name, "cancellation_reason", reason, update_modified=False)

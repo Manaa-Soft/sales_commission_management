@@ -126,8 +126,10 @@ class PerformanceAchievementSnapshot(Document):
         self.save(ignore_permissions=True)
 
     def before_cancel(self):
-        from sales_commission_management.sales_performance.performance_authorization import assert_cancel_snapshot
+        from sales_commission_management.sales_performance.performance_authorization import assert_cancel_snapshot, assert_target_access
         assert_cancel_snapshot()
+        if self.performance_target:
+            assert_target_access(frappe.session.user, self.performance_target, "write")
         reason = self.cancellation_reason
         if not (reason or "").strip():
             reason = frappe.db.get_value(self.doctype, self.name, "cancellation_reason")
