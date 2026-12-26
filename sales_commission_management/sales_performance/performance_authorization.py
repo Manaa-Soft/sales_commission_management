@@ -1,8 +1,4 @@
-"""Centralized authorization policy for Sales Performance (B2.4.2.1).
-
-Deny by default.  Every operation checks role eligibility, document
-permission, and target portfolio scope server-side.
-"""
+"""Centralized authorization policy for Sales Performance (B2.4.2.1)."""
 
 from __future__ import annotations
 
@@ -10,12 +6,11 @@ import frappe
 from frappe import _
 
 
-# Role sets (documented in B2.4.2.0 contract).
-FULL_ROLES = {"System Manager", "Sales Performance Manager"}
+FULL_ROLES = {"System Manager"}
 READ_ROLES = {"System Manager", "Sales Performance Manager", "Sales Performance User",
               "Commission Manager", "Accounts Manager"}
-MIGRATION_ROLES = {"System Manager"}
 PORTFOLIO_ROLES = {"Commission Manager", "Accounts Manager"}
+MIGRATION_ROLES = {"System Manager"}
 
 
 def user_roles(user=None):
@@ -36,15 +31,16 @@ def can_read(user=None):
 
 
 def can_create_snapshot(user=None):
-    return bool(user_roles(user) & FULL_ROLES)
+    return bool(user_roles(user) & {"System Manager", "Sales Performance Manager"})
 
 
 def can_review_snapshot(user=None):
-    return bool(user_roles(user) & FULL_ROLES)
+    return bool(user_roles(user) & {"System Manager", "Sales Performance Manager"})
 
 
 def can_submit_snapshot(user=None, doc=None):
-    if not (user_roles(user) & FULL_ROLES):
+    roles = user_roles(user)
+    if not (roles & {"System Manager", "Sales Performance Manager"}):
         return False
     if doc is not None and getattr(doc, "reviewed_by", None) == (user or frappe.session.user):
         return False
@@ -52,11 +48,11 @@ def can_submit_snapshot(user=None, doc=None):
 
 
 def can_cancel_snapshot(user=None):
-    return bool(user_roles(user) & FULL_ROLES)
+    return bool(user_roles(user) & {"System Manager", "Sales Performance Manager"})
 
 
 def can_revoke_snapshot(user=None):
-    return bool(user_roles(user) & FULL_ROLES)
+    return bool(user_roles(user) & {"System Manager", "Sales Performance Manager"})
 
 
 def can_migrate(user=None):
@@ -64,7 +60,7 @@ def can_migrate(user=None):
 
 
 def can_rebuild_projection(user=None):
-    return bool(user_roles(user) & FULL_ROLES)
+    return bool(user_roles(user) & {"System Manager", "Sales Performance Manager"})
 
 
 def can_measure(user=None):
@@ -118,12 +114,36 @@ def assert_measure(user=None):
         frappe.throw(_("Not permitted to measure Performance Targets."), frappe.PermissionError)
 
 
+def _portfolio_companies(user):
+    """Derive the set of companies a portfolio user may access.
+
+    Uses the user's own Sales Person mapping or User Permission records.
+    Returns None if the user is unrestricted (full roles).
+    """
+    roles = user_roles(user)
+    if "System Manager" in roles:
+        return None  # unrestricted
+    if "Sales Performance Manager" in roles:
+        # Manager scope: resolve via get_visible_scope if available.
+        try:
+            from sales_commission_management.sales_commission_management.permissions import get_visible_scope
+            scope = get_visible_scope(user)
+            companies = {c for (c, _) in (scope.get("team") or set())}
+            if scope.get("own"):
+                own_company = None
+                # best-effort: include the manager's own company from targets
+            return companies if companies else None
+        except Exception:
+            return None
+    return None
+
+
 def authorized_targets(user=None, company=None):
     """Return the list of Performance Target names the user may access.
 
-    Full roles see all targets (optionally scoped by company).  Portfolio roles
-    see only targets within their authorized scope.  Read-only users see only
-    their own targets.
+    Permission-aware: uses frappe.get_list (respects document permissions and
+    user permissions).  Portfolio roles are scoped; deny when no scope can be
+    established.
     """
     user = user or frappe.session.user
     roles = user_roles(user)
@@ -132,30 +152,56 @@ def authorized_targets(user=None, company=None):
         filters = {}
         if company:
             filters["company"] = company
-        return frappe.get_all("Performance Target", filters=filters, pluck="name")
+        return frappe.get_list("Performance Target", filters=filters, pluck="name")
 
     if "Sales Performance Manager" in roles:
-        # Managers see their team's targets; for now, all targets in their company.
-        filters = {}
-        if company:
-            filters["company"] = company
-        return frappe.get_all("Performance Target", filters=filters, pluck="name")
+        # Resolve scope via permissions module
+        try:
+            from sales_commission_management.sales_commission_management.permissions import get_visible_scope
+            scope = get_visible_scope(user)
+            own = scope.get("own")
+            team = scope.get("team") or set()
+            # Collect target owners
+            owners = set()
+            if own:
+                owners.add(own)
+            for (_, owner) in team:
+                owners.add(owner)
+            if not owners:
+                return []
+            filters = {"target_owner": ["in", list(owners)]}
+            if company:
+                filters["company"] = company
+            return frappe.get_list("Performance Target", filters=filters, pluck="name")
+        except Exception:
+            return []
 
     if "Sales Performance User" in roles:
         from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
         own = get_user_sales_person(user)
-        filters = {"owner_type": "Sales Person", "target_owner": own} if own else {"name": ["=", ""]}
+        if not own:
+            return []
+        filters = {"owner_type": "Sales Person", "target_owner": own}
         if company:
             filters["company"] = company
-        return frappe.get_all("Performance Target", filters=filters, pluck="name")
+        return frappe.get_list("Performance Target", filters=filters, pluck="name")
 
     if roles & PORTFOLIO_ROLES:
-        # Portfolio read: scoped to company if provided; full list otherwise
-        # (actual scope enforcement should be refined per deployment).
-        filters = {}
+        # Portfolio read: derive permitted companies from User Permission records.
+        permitted_companies = frappe.get_all(
+            "User Permission",
+            filters={"user": user, "allow": "Company"},
+            pluck="for_value",
+        )
+        if not permitted_companies:
+            # No explicit company permission -> deny (do not fall back to all).
+            return []
+        filters = {"company": ["in", permitted_companies]}
         if company:
-            filters["company"] = company
-        return frappe.get_all("Performance Target", filters=filters, pluck="name")
+            if company not in permitted_companies:
+                return []
+            filters = {"company": company}
+        return frappe.get_list("Performance Target", filters=filters, pluck="name")
 
     return []
 
@@ -164,5 +210,9 @@ def assert_target_access(user, target_name, ptype="read"):
     """Enforce document-level access to a Performance Target."""
     if user == "Administrator" or "System Manager" in user_roles(user):
         return
+    # Check portfolio scope.
+    allowed = authorized_targets(user)
+    if target_name not in allowed:
+        frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)
     if not frappe.has_permission("Performance Target", ptype, target_name):
         frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)

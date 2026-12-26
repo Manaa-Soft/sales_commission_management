@@ -531,14 +531,17 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 	changes. Delivery Notes are mapped directly; other cost-source events may use
 	this reconciliation to rebuild current draft Gross Profit achievements.
 	"""
-	if not frappe.has_permission("Performance Target", "read"):
-		frappe.throw(frappe._("Not permitted to reconcile performance targets."), frappe.PermissionError)
+	from sales_commission_management.sales_performance.performance_authorization import assert_rebuild, authorized_targets
+	assert_rebuild()
 	if not frappe.db.table_exists("Performance Target"):
 		return []
 	filters = {"docstatus": 1, "measurement_basis": "Gross Profit"}
 	if company:
 		filters["company"] = company
-	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
+	# Scope to authorized targets.
+	allowed = set(authorized_targets(frappe.session.user, company))
+	targets = frappe.get_list("Performance Target", filters=filters, pluck="name")
+	targets = [t for t in targets if t in allowed]
 	for name in targets:
 		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.REBUILD)
 	return targets
@@ -547,14 +550,16 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 @frappe.whitelist(methods=["POST"])
 def backfill_performance_progress_events(company: str | None = None) -> list[str]:
 	"""Backfill progress events + achievements for approved targets (admin use)."""
-	if not frappe.has_permission("Performance Target", "write"):
-		frappe.throw(frappe._("Not permitted to backfill performance targets."), frappe.PermissionError)
+	from sales_commission_management.sales_performance.performance_authorization import assert_rebuild, authorized_targets
+	assert_rebuild()
 	if not frappe.db.table_exists("Performance Target"):
 		return []
 	filters = {"docstatus": 1}
 	if company:
 		filters["company"] = company
-	targets = frappe.get_all("Performance Target", filters=filters, pluck="name")
+	allowed = set(authorized_targets(frappe.session.user, company))
+	targets = frappe.get_list("Performance Target", filters=filters, pluck="name")
+	targets = [t for t in targets if t in allowed]
 	for name in targets:
 		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.BACKFILL)
 	return targets
