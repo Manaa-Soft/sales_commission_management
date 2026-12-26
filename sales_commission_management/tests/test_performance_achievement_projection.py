@@ -296,30 +296,36 @@ class TestRebuildCurrentAchievement(unittest.TestCase):
     def test_all_six_event_counts_distinct(self):
         """All six event-count fields are populated with distinct values."""
         distinct_agg = _agg(
-            count=7, active_count=5, complete_count=3,
-            incomplete_count=1, error_count=1, unresolved_count=2,
+            event_count=10, active_count=8, complete_count=5,
+            incomplete=1, error_count=2, unresolved_count=3,
             measurement_status="Incomplete",
         )
         patches = self._patch_frappe(existing_name=None)
         for p in patches.values():
             p.start()
         self.addCleanup(lambda: [p.stop() for p in patches.values()])
+        # Capture the doc created by new_doc
+        captured = {}
+        original_new_doc = self.svc.frappe.new_doc
+        def capturing_new_doc(doctype):
+            doc = original_new_doc(doctype)
+            captured["doc"] = doc
+            return doc
+        self.svc.frappe.new_doc = capturing_new_doc
         with patch.object(
             self.svc,
             "aggregate_target_from_events",
             return_value=distinct_agg,
         ):
-            result = self.svc.rebuild_current_achievement(self.target.name)
-            doc = None
-            if isinstance(result, dict):
-                doc = result.get("achievement_doc") or result.get("doc")
-            if doc is not None:
-                self.assertEqual(getattr(doc, "event_count", None), 7)
-                self.assertEqual(getattr(doc, "active_event_count", None), 5)
-                self.assertEqual(getattr(doc, "complete_event_count", None), 3)
-                self.assertEqual(getattr(doc, "incomplete_event_count", None), 1)
-                self.assertEqual(getattr(doc, "error_event_count", None), 1)
-                self.assertEqual(getattr(doc, "unresolved_event_count", None), 2)
+            self.svc.rebuild_current_achievement(self.target.name)
+            doc = captured.get("doc")
+            self.assertIsNotNone(doc)
+            self.assertEqual(getattr(doc, "event_count", None), 10)
+            self.assertEqual(getattr(doc, "active_event_count", None), 8)
+            self.assertEqual(getattr(doc, "complete_event_count", None), 5)
+            self.assertEqual(getattr(doc, "incomplete_event_count", None), 1)
+            self.assertEqual(getattr(doc, "error_event_count", None), 2)
+            self.assertEqual(getattr(doc, "unresolved_event_count", None), 3)
 
     def test_empty_population_no_evidence(self):
         empty_agg = _agg(
