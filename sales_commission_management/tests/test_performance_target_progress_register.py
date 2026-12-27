@@ -112,15 +112,19 @@ class TestProgressRegisterReport(_BaseTestCase):
         from sales_commission_management.sales_performance import performance_authorization
         # Mock _manager_scope to return a controlled scope
         # Mock _manager_scope to return a set of (company, sales_person) tuples
-        mock_scope = {("Test Company", self.unique_targets[0])}
+        in_scope_target = self.unique_targets[0]
+        out_of_scope_target = "PT-OUT-OF-SCOPE"
+        mock_scope = {("Test Company", in_scope_target)}
         with patch("sales_commission_management.sales_performance.performance_authorization._manager_scope", return_value=mock_scope):
             with patch("frappe.get_roles", return_value=["Sales Performance Manager"]):
-                # Mock get_list to return targets
-                with patch("frappe.get_list", return_value=[{"name": self.unique_targets[0], "company": "Test Company", "target_owner": self.unique_targets[0]}]):
+                with patch("frappe.get_list", return_value=[
+                    {"name": in_scope_target, "company": "Test Company", "target_owner": in_scope_target},
+                    {"name": out_of_scope_target, "company": "Other Company", "target_owner": "OTHER-SP"},
+                ]):
                     allowed = performance_authorization.authorized_targets(user="test@test.com")
-                    self.assertIn(self.unique_targets[0], allowed)
-                    out_of_scope = "PT-OUT-OF-SCOPE"
-                    self.assertNotIn(out_of_scope, allowed)
+                    self.assertIn(in_scope_target, allowed)
+                    self.assertNotIn(out_of_scope_target, allowed)
+                    self.assertEqual(len(allowed), 1)
 
     def test_get_data_company_filter_outside_scope(self):
         """Company filter outside permitted scope returns no rows."""
@@ -146,9 +150,11 @@ class TestProgressRegisterReport(_BaseTestCase):
         with patch(rpt_mod + ".authorized_targets", return_value={"PT-1"}):
             with patch("frappe.db.sql", side_effect=mock_sql):
                 rows, truncated = get_data({"source_doctype": "POS Invoice"})
-                # Verify SQL contains source_doctype condition
-                self.assertIn("source_doctype", captured["query"])
+                # Verify SQL contains the exact source_doctype predicate
+                self.assertIn("source_doctype = %(source_doctype)s", captured["query"])
                 self.assertEqual(captured["values"].get("source_doctype"), "POS Invoice")
+                # Verify non-empty result
+                self.assertGreater(len(rows), 0)
                 # Verify non-empty result
                 self.assertGreater(len(rows), 0)
 
