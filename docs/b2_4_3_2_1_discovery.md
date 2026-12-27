@@ -238,7 +238,7 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | Accounts Manager | No | Yes | Yes | Portfolio (company) |
 | Unauthorized | No | No | No | None |
 
-### 2.4 Security Assessment
+### 2.5 Security Assessment
 
 **Current gaps (same as Progress Register):**
 1. Direct SQL requires explicit `authorized_targets()` scoping
@@ -277,6 +277,7 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | 15 | Historical cutoffs (effective_cutoff, knowledge_cutoff) preserved | Correct |
 | 16 | Legacy migration provenance visible (migration_status, reversed_by, rollback_run) | Correct |
 | 17 | Reversal provenance visible (reversed_on, reversal_reason) | Correct |
+| 18 | Legacy approval provenance visible (legacy_achievement, legacy_approval_status, legacy_approved_by, legacy_approved_on, legacy_approved_evidence_hash, migration_run) | Correct |
 
 ### 3.2 Integration Tests
 
