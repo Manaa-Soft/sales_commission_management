@@ -14,12 +14,16 @@ frappe.query_reports["Performance Achievement Snapshot History"] = {
     ],
 
     onload: function (report) {
-        // Reset pagination to first page when any non-pagination filter changes
         var pagination_fields = ["limit", "offset"];
+
+        // Reset offset when any non-pagination filter changes.
+        // Also reset offset when page size (limit) changes.
         report.filters.forEach(function (f) {
             var orig_onchange = f.df.onchange;
             f.df.onchange = function () {
-                if (pagination_fields.indexOf(f.df.fieldname) === -1) {
+                if (f.df.fieldname === "limit") {
+                    report.set_filter_value("offset", 0);
+                } else if (pagination_fields.indexOf(f.df.fieldname) === -1) {
                     report.set_filter_value("offset", 0);
                 }
                 if (orig_onchange) {
@@ -28,8 +32,8 @@ frappe.query_reports["Performance Achievement Snapshot History"] = {
             };
         });
 
-        // Add Previous / Next navigation buttons
-        report.page.add_inner_button(__("Previous"), function () {
+        // Retain handles returned by add_inner_button
+        var prev_btn = report.page.add_inner_button(__("Previous"), function () {
             var offset = report.get_filter_value("offset") || 0;
             var limit = report.get_filter_value("limit") || 1000;
             if (offset > 0) {
@@ -39,35 +43,56 @@ frappe.query_reports["Performance Achievement Snapshot History"] = {
             }
         }, __("Pagination"));
 
-        report.page.add_inner_button(__("Next"), function () {
+        var next_btn = report.page.add_inner_button(__("Next"), function () {
             var offset = report.get_filter_value("offset") || 0;
             var limit = report.get_filter_value("limit") || 1000;
-            // Check if there are more records (truncation indicator)
-            var new_offset = offset + limit;
-            report.set_filter_value("offset", new_offset);
-            report.refresh();
+            // Only advance if more records are available (truncation)
+            if (report._has_more) {
+                var new_offset = offset + limit;
+                report.set_filter_value("offset", new_offset);
+                report.refresh();
+            }
         }, __("Pagination"));
 
-        // Disable Previous on first page
-        report.page.fields_dict.offset && report.page.fields_dict.offset.$input.on("change", function () {
-            update_pagination_buttons(report);
-        });
-        update_pagination_buttons(report);
+        // Store handles for later state updates
+        report._prev_btn = prev_btn;
+        report._next_btn = next_btn;
+        report._has_more = false;
+
+        update_pagination_state(report);
     },
 
     after_refresh: function (report) {
-        update_pagination_buttons(report);
+        // Determine if there are more records from the truncation indicator
+        // The backend returns truncated in report_summary
+        var summary = report.report_summary || [];
+        var truncated = false;
+        summary.forEach(function (s) {
+            if (s.label === "Truncated" && s.value) {
+                truncated = true;
+            }
+        });
+        report._has_more = truncated;
+        update_pagination_state(report);
     }
 };
 
-function update_pagination_buttons(report) {
+function update_pagination_state(report) {
     var offset = report.get_filter_value("offset") || 0;
-    var prev_btn = report.page.inner_buttons && report.page.inner_buttons["Previous"];
-    if (prev_btn) {
+    // Previous disabled on first page
+    if (report._prev_btn) {
         if (offset <= 0) {
-            prev_btn.prop("disabled", true);
+            report._prev_btn.prop("disabled", true).addClass("disabled");
         } else {
-            prev_btn.prop("disabled", false);
+            report._prev_btn.prop("disabled", false).removeClass("disabled");
+        }
+    }
+    // Next disabled when no more records
+    if (report._next_btn) {
+        if (report._has_more) {
+            report._next_btn.prop("disabled", false).removeClass("disabled");
+        } else {
+            report._next_btn.prop("disabled", true).addClass("disabled");
         }
     }
 }
