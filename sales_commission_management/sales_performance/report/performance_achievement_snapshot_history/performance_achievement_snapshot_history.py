@@ -212,9 +212,10 @@ def get_data(filters):
         as_dict=True,
     )
 
-    # Ensure docstatus is integer (native authority).
+    # Map native docstatus (0/1/2) to display labels.
+    _docstatus_labels = {0: "Draft", 1: "Submitted", 2: "Cancelled"}
     for r in rows:
-        r["docstatus"] = int(r.get("docstatus") or 0)
+        r["docstatus"] = _docstatus_labels.get(int(r.get("docstatus") or 0), "Draft")
 
     truncated = len(rows) > limit
     if truncated:
