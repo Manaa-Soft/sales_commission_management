@@ -135,42 +135,78 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 
 ## 2. Proposed Snapshot History Report Specification
 
-### 2.1 Report Columns (29 total: 26 configured Snapshot fields + 3 standard Frappe metadata fields)
+### 2.1 Report Columns (59 total: 56 configured Snapshot fields + 3 standard Frappe metadata fields)
 
 *Standard Frappe metadata (not configured DocType fields): `name`, `docstatus`, `creation`.*
 
 | # | Column | Field | Type | Width | Notes |
 |---|--------|-------|------|-------|-------|
-| 1 | Snapshot ID | `name` | Link | 180 | |
+| # | Column | Field | Type | Width | Notes |
+|---|--------|-------|------|-------|-------|
+| 1 | Snapshot ID | `name` | Link | 180 | Standard Frappe metadata (primary key) |
 | 2 | Performance Target | `performance_target` | Link | 160 | |
-| 3 | Revision No | `revision_no` | Int | 80 | |
-| 4 | Revision Key | `revision_key` | Data | 180 | |
-| 5 | Supersedes | `supersedes_snapshot` | Link | 180 | |
-| 6 | Docstatus | `docstatus` | Select | 90 | Standard Frappe metadata. Draft(0)/Submitted(1)/Cancelled(2) |
-| 7 | Reviewer | `reviewed_by` | Link (User) | 140 | |
-| 8 | Reviewed On | `reviewed_on` | Datetime | 140 | |
-| 9 | Review Notes | `review_notes` | Small Text | 200 | |
-| 10 | Approved By | `approved_by` | Link (User) | 140 | |
-| 11 | Approved On | `approved_on` | Datetime | 140 | |
-| 12 | Cancelled By | `cancelled_by` | Link (User) | 140 | |
-| 13 | Cancelled On | `cancelled_on` | Datetime | 140 | |
-| 14 | Cancellation Reason | `cancellation_reason` | Small Text | 200 | |
-| 15 | Source Projection | `performance_achievement` | Link | 180 | |
-| 16 | Plan Version | `plan_version` | Link | 120 | |
-| 17 | Event Set Hash | `event_set_hash` | Data | 200 | |
-| 18 | Measurement Evidence Hash | `measurement_evidence_hash` | Data | 200 | |
-| 19 | Reviewed Snapshot Hash | `reviewed_snapshot_hash` | Data | 200 | |
-| 20 | Approved Evidence Hash | `approved_evidence_hash` | Data | 200 | |
-| 21 | Achieved Amount | `achieved_amount` | Float | 120 | |
-| 22 | Attainment % | `attainment_pct` | Percent | 100 | |
-| 23 | Measurement Status | `measurement_status` | Select | 110 | No Evidence / Complete / Incomplete |
-| 24 | Coverage Status | `coverage_status` | Select | 110 | Covered / Uncovered / Unknown |
-| 25 | Active Events | `active_event_count` | Int | 80 | |
-| 26 | Complete Events | `complete_event_count` | Int | 80 | |
-| 27 | Incomplete Events | `incomplete_event_count` | Int | 80 | |
-| 28 | Error Events | `error_event_count` | Int | 80 | |
-| 29 | Created | `creation` | Datetime | 140 | Standard Frappe metadata |
+| 3 | Company | `company` | Link | 120 | Company associated with the historical result |
+| 4 | Owner Type | `owner_type` | Data | 110 | Owner dimension |
+| 5 | Target Owner | `target_owner` | Dynamic Link | 140 | Actual target owner |
+| 6 | Metric | `metric` | Data | 100 | What was measured |
+| 7 | Measurement Basis | `measurement_basis` | Data | 120 | |
+| 8 | Period From | `period_from` | Date | 100 | Measured period start |
+| 9 | Period To | `period_to` | Date | 100 | Measured period end |
+| 10 | Revision No | `revision_no` | Int | 80 | |
+| 11 | Revision Key | `revision_key` | Data | 180 | |
+| 12 | Supersedes | `supersedes_snapshot` | Link | 180 | Previous revision |
+| 13 | Docstatus | `docstatus` | Select | 90 | Standard Frappe metadata. Draft(0)/Submitted(1)/Cancelled(2) |
+| 14 | Reviewer | `reviewed_by` | Link (User) | 140 | |
+| 15 | Reviewed On | `reviewed_on` | Datetime | 140 | |
+| 16 | Review Notes | `review_notes` | Small Text | 200 | |
+| 17 | Approved By | `approved_by` | Link (User) | 140 | |
+| 18 | Approved On | `approved_on` | Datetime | 140 | |
+| 19 | Cancelled By | `cancelled_by` | Link (User) | 140 | |
+| 20 | Cancelled On | `cancelled_on` | Datetime | 140 | |
+| 21 | Cancellation Reason | `cancellation_reason` | Small Text | 200 | |
+| 22 | Source Projection | `performance_achievement` | Link | 180 | |
+| 23 | Plan Version | `plan_version` | Link | 120 | |
+| 24 | Target Value | `target_value` | Float | 120 | Frozen target value |
+| 25 | Achieved Amount | `achieved_amount` | Float | 120 | |
+| 26 | Achieved Quantity | `achieved_quantity` | Float | 120 | Essential for quantity-based targets |
+| 27 | Currency | `currency` | Link | 100 | |
+| 28 | UOM | `uom` | Link | 80 | |
+| 29 | Attainment (unrounded) | `attainment_raw_pct` | Float | 100 | |
+| 30 | Attainment % | `attainment_pct` | Percent | 100 | |
+| 31 | Measurement Status | `measurement_status` | Select | 110 | No Evidence / Complete / Incomplete |
+| 32 | Coverage Status | `coverage_status` | Select | 110 | Covered / Uncovered / Unknown |
+| 33 | Active Events | `active_event_count` | Int | 80 | |
+| 34 | Complete Events | `complete_event_count` | Int | 80 | |
+| 35 | Incomplete Events | `incomplete_event_count` | Int | 80 | |
+| 36 | Error Events | `error_event_count` | Int | 80 | |
+| 37 | Measurement Diagnostic | `measurement_diagnostic` | Code | 120 | |
+| 38 | Effective Cutoff | `effective_cutoff` | Datetime | 140 | Frozen measurement cutoff |
+| 39 | Knowledge Cutoff | `knowledge_cutoff` | Datetime | 140 | Frozen knowledge cutoff |
+| 40 | Event Set Hash | `event_set_hash` | Data | 200 | |
+| 41 | Measurement Evidence Hash | `measurement_evidence_hash` | Data | 200 | |
+| 42 | Reviewed Snapshot Hash | `reviewed_snapshot_hash` | Data | 200 | |
+| 43 | Approved Evidence Hash | `approved_evidence_hash` | Data | 200 | |
+| 44 | Config Hash | `config_hash` | Data | 120 | Frozen configuration identity |
+| 45 | Aggregation Version | `aggregation_version` | Data | 120 | |
+| 46 | Coverage Run | `coverage_run` | Link | 140 | |
+| 47 | Coverage Established On | `coverage_established_on` | Datetime | 140 | |
+| 49 | Legacy Achievement | `legacy_achievement` | Link | 160 | Legacy migration provenance |
+| 50 | Legacy Approval Status | `legacy_approval_status` | Data | 120 | |
+| 51 | Legacy Approved By | `legacy_approved_by` | Link (User) | 140 | |
+| 52 | Legacy Approved On | `legacy_approved_on` | Datetime | 140 | |
+| 53 | Legacy Approved Evidence Hash | `legacy_approved_evidence_hash` | Data | 200 | |
+| 54 | Migration Status | `migration_status` | Select | 110 | Migrated / Reversed |
+| 55 | Reversed By | `reversed_by` | Link | 140 | |
+| 56 | Reversed On | `reversed_on` | Datetime | 140 | |
+| 57 | Reversal Reason | `reversal_reason` | Small Text | 200 | |
+| 58 | Rollback Run | `rollback_run` | Link | 140 | |
+| 59 | Migration Run | `migration_run` | Link | 140 | |
+| 60 | Created | `creation` | Datetime | 140 | Standard Frappe metadata |
 
+*Standard Frappe metadata (not configured DocType fields): `name`, `docstatus`, `creation`.*
+*All other 57 columns map to configured Snapshot DocType fields.*
+
+### 2.2 Report Filters
 ### 2.2 Report Filters
 
 | Filter | Type | Purpose |
@@ -240,6 +276,10 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | 11 | CM/Accounts Manager permissions don't grant ordinary read | Correct |
 | 12 | Cancelled Snapshots remain in history | Visible |
 | 13 | Successor relationships correctly linked | Correct |
+| 14 | Quantity-based target: achieved_quantity and uom preserved | Correct |
+| 15 | Historical cutoffs (effective_cutoff, knowledge_cutoff) preserved | Correct |
+| 16 | Legacy migration provenance visible (migration_status, reversed_by, rollback_run) | Correct |
+| 17 | Reversal provenance visible (reversed_on, reversal_reason) | Correct |
 
 ### 3.2 Integration Tests
 
