@@ -97,15 +97,31 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         from sales_commission_management.sales_performance import performance_authorization
         in_scope_target = "PT-COMPANY-A"
         out_of_scope_target = "PT-COMPANY-B"
+        captured = {}
+        original_get_list = frappe.get_list
+        def mock_get_list(doctype, filters=None, pluck=None, **kwargs):
+            captured["filters"] = filters
+            captured["pluck"] = pluck
+            return [in_scope_target]
         with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
             with patch("frappe.get_roles", return_value=["Commission Manager"]):
-                with patch("frappe.get_list", return_value=[in_scope_target]):
+                with patch("frappe.get_list", side_effect=mock_get_list):
                     allowed = performance_authorization.authorized_targets(user="test@test.com")
                     self.assertIn(in_scope_target, allowed)
                     self.assertNotIn(out_of_scope_target, allowed)
+                    # Verify company filter was applied
+                    self.assertIn("company", captured["filters"])
+                    self.assertEqual(captured["filters"]["company"], ["in", ["Company A"]])
+
+        # Accounts Manager
+        with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
+            with patch("frappe.get_roles", return_value=["Accounts Manager"]):
+                with patch("frappe.get_list", side_effect=mock_get_list):
+                    allowed = performance_authorization.authorized_targets(user="test@test.com")
+                    self.assertIn(in_scope_target, allowed)
 
     def test_cm_am_permission_regression(self):
-        """CM/AM have report=1, read=0 on Snapshot DocType."""
+        """CM/AM have report=1, read=0 on Snapshot DocType (config-level)."""
         for role in ["Commission Manager", "Accounts Manager"]:
             perms = frappe.get_all(
                 "DocPerm",
@@ -244,7 +260,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
                 self.assertIn(r["docstatus"], ("Draft", "Submitted", "Cancelled"))
 
     def test_provenance_values(self):
-        """Reviewer, approver, and legacy provenance values verified."""
+        """Reviewer, approver, and legacy provenance fields present in results."""
         if not self.unique_targets:
             self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
@@ -254,7 +270,6 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             rows, truncated = get_data({"performance_target": target})
             if rows:
                 r = rows[0]
-                # Verify field presence
                 for field in ["reviewed_by", "approved_by", "cancelled_by",
                               "legacy_achievement", "migration_status", "reversed_by",
                               "company", "target_owner", "metric", "period_from",
