@@ -52,12 +52,14 @@
 
 ### 1.2 Event Supersession vs Reversal
 
-| Concept | Field | Semantics | Example |
-|---------|-------|-----------|---------|
-| **Supersession** | `supersedes_event` | Replaces an earlier evidence revision with a newer one for the same logical contribution. The old event remains in history but is no longer active. | A measurement run produces a corrected credit for the same source line; the new event supersedes the old one. |
-| **Reversal** | `reverses_event` | Records an economic reversal (negative contribution) of an earlier event. The original event remains active; the reversal is a separate economic fact. | A sales invoice is cancelled; a Reversal event records the negative credit. |
+| Concept | Field | Direction | Semantics | Example |
+|---------|-------|-----------|-----------|---------|
+| **Supersession** | `supersedes_event` | New event -> previous event | References a previous event revision. Does NOT by itself deactivate the previous contribution; an associated Reversal performs the exclusion. | A measurement run produces a corrected credit; the new Credit references the previous Credit via `supersedes_event`, and a Reversal referencing the previous Credit excludes it from active aggregation. |
+| **Reversal** | `reverses_event` | New event -> original event | Records an economic reversal. The original event is excluded from active aggregation; the Reversal row itself is also excluded. | A sales invoice is cancelled; a Reversal event references the original Credit via `reverses_event`, excluding both from active sums. |
 
-**Key distinction:** Supersession replaces evidence (the old event is superseded). Reversal records an economic fact (the original event stays, a new negative event is added). These must not be conflated in audit trails or aggregations.
+**Key distinction:** Supersession replaces evidence (the old event is excluded via an associated Reversal). Reversal records an economic fact (the original is excluded, the reversal itself is also excluded from active sums). These must not be conflated in audit trails or aggregations.
+
+**Paired sequence:** When evidence changes, `_record_credit_for_row()` creates: (1) Reversal referencing the previous Credit, (2) new Credit with `supersedes_event` referencing the previous Credit. The `supersedes_event` reference alone does not deactivate the previous contribution; the associated Reversal performs the exclusion.
 
 ### 1.3 Aggregation Path
 
@@ -119,7 +121,7 @@ Current Progress Register Script Report:
 - Columns: Event ID, Target, Owner, Event Type, Posting Date, Source Document, Source Row, Item Code, Metric, Amount, Currency, Status, Measurement Run, Reason Code, Company, Owner Type
 - Filters: company, performance_target, owner_type, target_owner, source_document, item_code, event_type, calculation_status, from_date, to_date
 - SQL: direct query against `tabPerformance Target Progress Event` with `LIMIT 5000`
-- **Security gap:** No `authorized_targets()` call; relies on Frappe's built-in permission checks only
+- **Security gap (production-sensitive):** Direct SQL (`frappe.db.sql`) does NOT automatically apply row-level permission filtering. Role checks restrict who can open the report, but do not enforce each user's authorized Performance Target scope. This is an effective target-level data exposure risk. See section 3.3 for full assessment.
 - **Completeness gap:** Hard-coded 5000-row limit without truncation indication
 - **Source filter:** Configured for Sales Invoice but event model supports generic source DocType
 
@@ -131,12 +133,15 @@ Current Progress Register Script Report:
 
 | Layer | Field | Stability | Purpose |
 |-------|-------|-----------|---------|
-| Logical contribution | `logical_key` | Stable across revisions | Identifies what was measured (e.g., "SI-001 line 2") |
+| Logical contribution | `logical_key` | Stable only under same target, plan version, config hash, owner, source identity, metric, measurement basis, and attribution identity | Identifies what was measured (e.g., "SI-001 line 2"). Not stable across plan-version or configuration changes. |
 | Event revision | `event_key` | Immutable per revision | Identifies a specific measurement event |
 | Source evidence | `source_doctype`, `source_document`, `source_row` | Immutable | Traces to ERPNext source |
 | Policy identity | `plan_version`, `config_hash` | Frozen at measurement time | Ensures reproducibility |
 | Measurement run | `measurement_run` | Per operation | Groups events from one measurement pass |
-| Temporal | `posting_date`, `created` | Immutable | When the event was recorded |
+| Temporal | `posting_date` | Immutable | Business posting date; used in period filtering |
+| Temporal | `effective_at` | Immutable | Business-effective timestamp; used for effective cutoff |
+| Temporal | `recorded_at` | Immutable | Application-level event recording timestamp; used for knowledge-cutoff filter (falls back to `creation` if absent) |
+| Temporal | `creation` | Immutable (system) | Frappe system creation timestamp; fallback for `recorded_at` |
 
 ### 2.2 Supersession vs Reversal
 
@@ -150,8 +155,15 @@ When evidence changes, `_record_credit_for_row()` performs:
 3. Creates a Reversal event referencing the previous Credit (`reverses_event` = previous Credit).
 4. Creates the new Credit event.
 
-Resulting sequence:
-  Event A (Old Credit) -> Event C (Reversal of A) + Event B (New Superseding Credit)
+Resulting sequence (creation chronology):
+  Event A (Old Credit) exists first.
+  Event C (Reversal) is created: Event C.reverses_event -> Event A.
+  Event B (New Superseding Credit) is created: Event B.supersedes_event -> Event A.
+
+Reference direction (new -> existing):
+  Event C.reverses_event  --> Event A
+  Event B.supersedes_event --> Event A
+
   The Reversal (Event C) causes the aggregator to exclude Event A from the
   active population. Event B (new Credit) is the active contribution.
   The `supersedes_event` reference itself does NOT deactivate the previous
@@ -207,7 +219,7 @@ Source Evidence (Sales Invoice line)
 
 | Hash | Scope | Purpose |
 |------|-------|---------|
-| `event_set_hash` | Active event population | Deterministic hash over event identity, type, calculation status |
+| `event_set_hash` | Active event population + measurement scope | Deterministic hash over active event population (event identity, type, calculation status) AND aggregation version, target, plan version, config hash, period boundaries, effective cutoff, and knowledge cutoff |
 | `measurement_evidence_hash` | Projection evidence | Hash over all material measurement/projection fields |
 | `reviewed_snapshot_hash` | Reviewed Snapshot | Baseline fingerprint established at review time |
 | `approved_evidence_hash` | Approved Snapshot | Evidence hash at approval time |
@@ -236,7 +248,9 @@ Source Evidence (Sales Invoice line)
 | Event Type | `event_type` | 90 | Credit/Reversal/Adjustment |
 | Supersedes | `supersedes_event` | 160 | Link (new) |
 | Reverses | `reverses_event` | 160 | Link (new) |
-| Posting Date | `posting_date` | 100 | |
+| Posting Date | `posting_date` | 100 | Business posting date |
+| Effective At | `effective_at` | 140 | New column; business-effective timestamp |
+| Recorded At | `recorded_at` | 140 | New column; application recording timestamp |
 | Source DocType | `source_doctype` | 110 | Hidden |
 | Source Document | `source_document` | 150 | Dynamic Link |
 | Source Row | `source_row` | 150 | |
@@ -346,7 +360,8 @@ Source Evidence (Sales Invoice line)
 | 14 | Reject event deletion | Rejected |
 | 15 | Historical events retained after projection rebuild | Accepted (events not rewritten) |
 | 16 | Active count excludes reversed events | Correct aggregation |
-| 17 | Evidence correction: existing Credit retained, Reversal references previous Credit, replacement Credit references previous Credit via supersedes_event, active aggregate contains replacement contribution only | Active population and event_set_hash reflect replacement, not old Credit or Reversal |
+| 17 | Evidence correction: existing Credit (A) retained, Reversal (C) references A via reverses_event, replacement Credit (B) references A via supersedes_event. Active aggregate contains B only. | event_count=3, active_event_count=1, only B is active, A and C excluded, event_set_hash represents B not A or C |
+| 18 | Historical knowledge cutoff: cutoff before C and B were recorded reconstructs A as active; cutoff after both reconstructs B as active | Earlier cutoff yields A; later cutoff yields B. Later reversal does not rewrite earlier knowledge. |
 
 ### 4.2 Snapshot History Tests
 
