@@ -314,11 +314,9 @@ class TestSnapshotHistoryReport(_BaseTestCase):
 
     def test_provenance_values(self):
         """Reviewer, approver, and legacy provenance values verified."""
-        if not self.unique_targets:
-            self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
-        target = self.unique_targets[0]
+        target = "PT-TEST"
         # Controlled row with distinct provenance values
         mock_row = {
             "name": "SNAP-PROV", "performance_target": "PT-TEST", "docstatus": 1,
