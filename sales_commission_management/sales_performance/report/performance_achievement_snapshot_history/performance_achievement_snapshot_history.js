@@ -32,6 +32,17 @@ frappe.query_reports["Performance Achievement Snapshot History"] = {
             };
         });
 
+        // Capture summary data from render_summary (Frappe does not assign report_summary).
+        var original_render_summary = report.render_summary;
+        report._summary_captured = false;
+        report.render_summary = function (summary) {
+            report._last_summary = summary || [];
+            report._summary_captured = true;
+            if (original_render_summary) {
+                original_render_summary.apply(this, arguments);
+            }
+        };
+
         // Retain handles returned by add_inner_button
         var prev_btn = report.page.add_inner_button(__("Previous"), function () {
             var offset = report.get_filter_value("offset") || 0;
@@ -63,15 +74,17 @@ frappe.query_reports["Performance Achievement Snapshot History"] = {
     },
 
     after_refresh: function (report) {
-        // Determine if there are more records from the truncation indicator
-        // The backend returns truncated in report_summary
-        var summary = report.report_summary || [];
+        // Determine if there are more records from the captured summary.
+        // Use the summary value (boolean) as a stable machine-readable marker.
         var truncated = false;
-        summary.forEach(function (s) {
-            if (s.label === "Truncated" && s.value) {
-                truncated = true;
-            }
-        });
+        if (report._summary_captured) {
+            (report._last_summary || []).forEach(function (s) {
+                if (s && (s.value === true || s.value === 1)) {
+                    truncated = true;
+                }
+            });
+        }
+        report._summary_captured = false;
         report._has_more = truncated;
         update_pagination_state(report);
     }
