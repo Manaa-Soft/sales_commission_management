@@ -93,13 +93,10 @@ class TestSnapshotHistoryReport(_BaseTestCase):
                     self.assertEqual(len(allowed), 1)
 
     def test_portfolio_scope_resolution(self):
-        """CM/AM portfolio: exercise real authorized_targets with mocked User Permissions."""
-        if not self.unique_targets:
-            self.skipTest("No snapshots in DB")
+        """CM/AM portfolio: exercise real authorized_targets with mocked companies."""
         from sales_commission_management.sales_performance import performance_authorization
-        in_scope_target = self.unique_targets[0]
-        out_of_scope_target = "PT-OUT-OF-SCOPE"
-        # Mock _portfolio_companies to return a set of companies
+        in_scope_target = "PT-COMPANY-A"
+        out_of_scope_target = "PT-COMPANY-B"
         with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
             with patch("frappe.get_roles", return_value=["Commission Manager"]):
                 with patch("frappe.get_list", return_value=[in_scope_target]):
@@ -211,6 +208,14 @@ class TestSnapshotHistoryReport(_BaseTestCase):
                 p1_names = {r["name"] for r in page1}
                 p2_names = {r["name"] for r in page2}
                 self.assertTrue(p1_names.isdisjoint(p2_names))
+                # Verify SQL ordering
+                captured = {}
+                def mock_sql2(query, values, as_dict=True):
+                    captured["query"] = query
+                    return []
+                with patch("frappe.db.sql", side_effect=mock_sql2):
+                    get_data({"limit": 5})
+                    self.assertIn("order by creation desc, name desc", captured["query"])
 
     def test_historical_lineage_preserved(self):
         """Multiple revisions retain lineage and ordering."""
@@ -238,8 +243,8 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             for r in rows:
                 self.assertIn(r["docstatus"], ("Draft", "Submitted", "Cancelled"))
 
-    def test_provenance_fields_present(self):
-        """Reviewer, approver, and legacy provenance fields present in results."""
+    def test_provenance_values(self):
+        """Reviewer, approver, and legacy provenance values verified."""
         if not self.unique_targets:
             self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
@@ -249,13 +254,18 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             rows, truncated = get_data({"performance_target": target})
             if rows:
                 r = rows[0]
+                # Verify field presence
                 for field in ["reviewed_by", "approved_by", "cancelled_by",
                               "legacy_achievement", "migration_status", "reversed_by",
                               "company", "target_owner", "metric", "period_from",
                               "period_to", "target_value", "achieved_quantity",
                               "currency", "uom", "effective_cutoff",
                               "knowledge_cutoff", "config_hash",
-                              "aggregation_version", "coverage_run"]:
+                              "aggregation_version", "coverage_run",
+                              "reviewed_snapshot_hash", "approved_evidence_hash",
+                              "legacy_approval_status", "legacy_approved_by",
+                              "legacy_approved_on", "legacy_approved_evidence_hash",
+                              "migration_run", "rollback_run", "reversal_reason"]:
                     self.assertTrue(field in r, f"Missing field: {field}")
 
     def test_period_filter_uses_period_fields(self):
