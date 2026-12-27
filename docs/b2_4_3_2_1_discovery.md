@@ -10,7 +10,7 @@
 
 The `Performance Achievement Snapshot` DocType is already the immutable historical approval record. No new DocTypes or database fields are needed.
 
-### 1.1 Field Inventory (62 fields)
+### 1.1 Field Inventory (56 data-bearing fields + 8 layout fields = 64 configured definitions)
 
 **Identity / Target fields:**
 | Field | Type | Purpose |
@@ -41,7 +41,7 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | `uom` | Link (UOM) | Unit of measure |
 | `attainment_raw_pct` | Float | Unrounded attainment |
 | `attainment_pct` | Percent | Attainment percentage |
-| `measurement_status` | Select | Complete / Incomplete / Error |
+| `measurement_status` | Select | No Evidence / Complete / Incomplete |
 | `coverage_status` | Select | Covered / Uncovered / Unknown |
 | `active_event_count` | Int | Active events in evidence |
 | `complete_event_count` | Int | Complete events |
@@ -135,7 +135,7 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 
 ## 2. Proposed Snapshot History Report Specification
 
-### 2.1 Report Columns (29 fields, matching existing DocType)
+### 2.1 Report Columns (29 total: 27 data-bearing Snapshot fields + 2 standard Frappe metadata fields)
 
 | # | Column | Field | Type | Width | Notes |
 |---|--------|-------|------|-------|-------|
@@ -144,7 +144,7 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | 3 | Revision No | `revision_no` | Int | 80 | |
 | 4 | Revision Key | `revision_key` | Data | 180 | |
 | 5 | Supersedes | `supersedes_snapshot` | Link | 180 | |
-| 6 | Docstatus | `docstatus` | Select | 90 | Draft(0)/Submitted(1)/Cancelled(2) |
+| 6 | Docstatus | `docstatus` | Select | 90 | Standard Frappe metadata. Draft(0)/Submitted(1)/Cancelled(2) |
 | 7 | Reviewer | `reviewed_by` | Link (User) | 140 | |
 | 8 | Reviewed On | `reviewed_on` | Datetime | 140 | |
 | 9 | Review Notes | `review_notes` | Small Text | 200 | |
@@ -161,13 +161,13 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | 20 | Approved Evidence Hash | `approved_evidence_hash` | Data | 200 | |
 | 21 | Achieved Amount | `achieved_amount` | Float | 120 | |
 | 22 | Attainment % | `attainment_pct` | Percent | 100 | |
-| 23 | Measurement Status | `measurement_status` | Data | 110 | |
+| 23 | Measurement Status | `measurement_status` | Select | 110 | No Evidence / Complete / Incomplete |
 | 24 | Coverage Status | `coverage_status` | Data | 110 | |
 | 25 | Active Events | `active_event_count` | Int | 80 | |
 | 26 | Complete Events | `complete_event_count` | Int | 80 | |
 | 27 | Incomplete Events | `incomplete_event_count` | Int | 80 | |
 | 28 | Error Events | `error_event_count` | Int | 80 | |
-| 29 | Created | `creation` | Datetime | 140 | |
+| 29 | Created | `creation` | Datetime | 140 | Standard Frappe metadata |
 
 ### 2.2 Report Filters
 
@@ -188,8 +188,20 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 - `authorized_targets()` scoping — empty scope returns no rows
 - User-supplied target filter must not widen scope
 - Commission Manager: report=1, read=0 on DocType (same as Progress Register)
+- Accounts Manager: report=1, read=0 on DocType (portfolio-scoped, same pattern as Commission Manager). Company scope enforced through `authorized_targets()`.
 - Cancelled Snapshots must remain visible to authorized users (audit trail)
 - No exposure of review/approval metadata to unauthorized users
+
+### 2.4 Report Role Permission Matrix
+
+| Role | DocType read | DocType report | Report execution | Target scope |
+|------|-------------|----------------|------------------|--------------|
+| System Manager | Yes | Yes | Yes | All targets |
+| Sales Performance Manager | Yes | Yes | Yes | Own/team scoped |
+| Sales Performance User | Yes | Yes | Yes | Own targets only |
+| Commission Manager | No | Yes | Yes | Portfolio (company) |
+| Accounts Manager | No | Yes | Yes | Portfolio (company) |
+| Unauthorized | No | No | No | None |
 
 ### 2.4 Security Assessment
 
