@@ -339,12 +339,14 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             "cancellation_reason": "Test cancellation",
         }
         def mock_sql(query, values, as_dict=True):
+            self.assertEqual(values["performance_target"], target)
             return [dict(mock_row)]
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
             with patch("frappe.db.sql", side_effect=mock_sql):
                 rows, truncated = get_data({"performance_target": target})
                 self.assertEqual(len(rows), 1)
                 r = rows[0]
+                self.assertEqual(r["performance_target"], target)
                 # Assert actual values
                 self.assertEqual(r["reviewed_by"], "reviewer@test.com")
                 self.assertEqual(r["approved_by"], "approver@test.com")
