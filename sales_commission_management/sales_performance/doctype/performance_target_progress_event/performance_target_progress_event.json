@@ -606,7 +606,7 @@
   },
   {
    "role": "Commission Manager",
-   "read": 1,
+   "read": 0,
    "report": 1
   }
  ],
