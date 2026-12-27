@@ -74,7 +74,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             self.assertEqual(rows, [])
 
     def test_spm_scope_resolution(self):
-        """SPM scope: exercise real authorized_targets with mocked scope."""
+        """SPM scope: exercise real authorized_targets with mocked _manager_scope."""
         if not self.unique_targets:
             self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance import performance_authorization
@@ -91,6 +91,21 @@ class TestSnapshotHistoryReport(_BaseTestCase):
                     self.assertIn(in_scope, allowed)
                     self.assertNotIn(out_of_scope, allowed)
                     self.assertEqual(len(allowed), 1)
+
+    def test_portfolio_scope_resolution(self):
+        """CM/AM portfolio: exercise real authorized_targets with mocked User Permissions."""
+        if not self.unique_targets:
+            self.skipTest("No snapshots in DB")
+        from sales_commission_management.sales_performance import performance_authorization
+        in_scope_target = self.unique_targets[0]
+        out_of_scope_target = "PT-OUT-OF-SCOPE"
+        # Mock _portfolio_companies to return a set of companies
+        with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
+            with patch("frappe.get_roles", return_value=["Commission Manager"]):
+                with patch("frappe.get_list", return_value=[in_scope_target]):
+                    allowed = performance_authorization.authorized_targets(user="test@test.com")
+                    self.assertIn(in_scope_target, allowed)
+                    self.assertNotIn(out_of_scope_target, allowed)
 
     def test_cm_am_permission_regression(self):
         """CM/AM have report=1, read=0 on Snapshot DocType."""
@@ -132,7 +147,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             {"name": "SNAP-3", "docstatus": 2, "performance_target": target},
         ]
         def mock_sql(query, values, as_dict=True):
-            return list(mock_rows)
+            return [dict(r) for r in mock_rows]
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
             with patch("frappe.db.sql", side_effect=mock_sql):
                 rows, truncated = get_data({"performance_target": target})
@@ -153,9 +168,9 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
             with patch("frappe.db.sql", side_effect=mock_sql):
                 get_data({"limit": 0})
-                self.assertEqual(captured["values"]["limit"], 2)  # 0 clamped to 1, +1
+                self.assertEqual(captured["values"]["limit"], 2)
                 get_data({"limit": 10000})
-                self.assertEqual(captured["values"]["limit"], 5001)  # 5000 clamped, +1
+                self.assertEqual(captured["values"]["limit"], 5001)
                 get_data({"limit": 5, "offset": -5})
                 self.assertEqual(captured["values"]["offset"], 0)
 
@@ -164,7 +179,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
         target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
-        mock_rows = [{"name": f"SNAP-{i}", "performance_target": target, "docstatus": 0} for i in range(5)]
+        mock_rows = [{"name": f"SNAP-{i}", "performance_target": target} for i in range(5)]
         def mock_sql(query, values, as_dict=True):
             limit = values.get("limit", 1000)
             offset = values.get("offset", 0)
@@ -182,7 +197,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
         target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
-        mock_rows = [{"name": f"SNAP-{i}", "performance_target": target, "docstatus": 0} for i in range(5)]
+        mock_rows = [{"name": f"SNAP-{i}", "performance_target": target} for i in range(5)]
         def mock_sql(query, values, as_dict=True):
             limit = values.get("limit", 1000)
             offset = values.get("offset", 0)
