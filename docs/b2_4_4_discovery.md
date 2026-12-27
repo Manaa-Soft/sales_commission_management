@@ -3,6 +3,7 @@
 **Status:** Discovery only. No production code changes.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-27
+**Revision:** R1 (corrected per reviewer feedback)
 
 ---
 
@@ -10,47 +11,48 @@
 
 ### 1.1 Custom Workspaces (4)
 
-| Workspace | Module | Public | Shortcuts | Links | Cards | Charts |
-|-----------|--------|--------|-----------|-------|-------|--------|
-| Sales Commission Management | Sales Commission Management | Yes | 29 | 0 | 6 | 5 |
-| Sales Credit Governance | Sales Credit Governance | Yes | 0 | 6 | 0 | 0 |
-| Sales Organization | Sales Organization | Yes | 0 | 7 | 0 | 0 |
-| Sales Performance | Sales Performance | Yes | 0 | 14 | 0 | 0 |
+| Workspace | Module | Public | Shortcuts | Link Rows (incl. Card Breaks) | Cards | Charts |
+|-----------|--------|--------|-----------|-------------------------------|-------|--------|
+| Sales Commission Management | Sales Commission Management | Yes | 8 | 49 (6 Card Breaks + 43 links) | 6 | 5 |
+| Sales Credit Governance | Sales Credit Governance | Yes | 0 | 6 (2 Card Breaks + 4 links) | 0 | 0 |
+| Sales Organization | Sales Organization | Yes | 0 | 10 (3 Card Breaks + 7 links) | 0 | 0 |
+| Sales Performance | Sales Performance | Yes | 0 | 11 (3 Card Breaks + 8 links) | 0 | 0 |
 
 ### 1.2 Workspace Structure Analysis
 
 **Sales Commission Management** (most complete):
-- 29 shortcuts (28 DocTypes/Reports + 1 Dashboard URL)
+- 8 shortcuts (DocType links)
+- 49 link rows: 6 Card Breaks + 43 actual links (DocTypes, Reports, URL)
 - 6 number cards, 5 charts
-- No links section (uses shortcuts only)
 - Contains both Commission Management AND Sales Performance items (mixed)
 
 **Sales Credit Governance**:
 - 0 shortcuts
-- 6 links (1 card break + 2 DocTypes + 1 card break + 3 reports)
+- 6 link rows: 2 Card Breaks + 4 links (2 DocTypes + 2 Reports)
 - No cards or charts
-- Minimal coverage
 
 **Sales Organization**:
 - 0 shortcuts
-- 7 links (1 card break + 6 DocTypes)
+- 10 link rows: 3 Card Breaks + 7 links (6 DocTypes + 1 Report)
 - No cards or charts
-- Covers organization DocTypes only
 
 **Sales Performance**:
 - 0 shortcuts
-- 14 links (2 card breaks + 3 Commission Target DocTypes + 1 card break + 4 Performance DocTypes + 1 card break + 3 reports)
+- 11 link rows: 3 Card Breaks + 8 links (5 DocTypes + 3 Reports)
 - No cards or charts
-- Mixes Commission Target and Performance DocTypes
 
-### 1.3 Workspace Gaps Identified
+### 1.3 Workspace Visibility (Roles)
 
-1. **Sales Commission Management workspace is overloaded**: Contains 29 shortcuts mixing Commission Management and Sales Performance items. No separation between the two business modules.
-2. **Sales Credit Governance has no shortcuts**: Only 6 links, no dashboard cards or charts. Underdeveloped.
-3. **Sales Organization has no shortcuts**: Only 7 links, no dashboard cards or charts. Underdeveloped.
-4. **Sales Performance has no shortcuts**: Only 14 links, no dashboard cards or charts. Underdeveloped.
-5. **No Sales Credit & Governance dedicated shortcuts**: Sales Credit Event is in "Sales Commission Management" module, not "Sales Credit Governance".
-6. **Inconsistent navigation patterns**: Some workspaces use shortcuts, others use links. No standardization.
+All four workspace JSON files contain explicit `roles` arrays in addition to `public: 1`. Per Frappe's Workspace settings logic, a public workspace with role entries is classified as **group access**, not unrestricted public access.
+
+| Workspace | Configured Roles |
+|-----------|-----------------|
+| Sales Commission Management | System Manager, Commission Manager, Accounts Manager, Sales Manager |
+| Sales Credit Governance | System Manager, Commission Manager, Accounts Manager |
+| Sales Organization | System Manager, Commission Manager, Sales Organization Manager |
+| Sales Performance | System Manager, Commission Manager, Accounts Manager, Sales Performance Manager, Sales Performance User |
+
+**Note:** These role allowlists exist in workspace metadata. Whether they produce the intended runtime visibility has not been verified in this discovery. DocType permissions, report authorization, and target-scoped access remain the actual security controls.
 
 ---
 
@@ -60,10 +62,10 @@
 
 | Module | Purpose | DocTypes | Reports |
 |--------|---------|----------|---------|
-| **Commission Management** | Commission plans, calculations, ledger, collections, accruals, settlements, payouts, recoveries | 23 (Commission Plan, Entry, Settlement, etc.) | 30 |
-| **Sales Performance** | Performance plans, targets, quotas, measurement, attainment, reviews, snapshots | 17 (Performance Plan, Target, Achievement, Snapshot, etc.) | 4 |
-| **Sales Organization** | Positions, assignments, teams, relationships, territory alignment | 6 (Sales Position, Assignment, Organization Unit, etc.) | 2 |
-| **Sales Credit & Governance** | Attribution ledger, credit policies, reconciliation, replay, audit | 1 (Sales Credit Event) + shared services | 3 |
+| **Commission Management** | Commission plans, calculations, ledger, collections, accruals, settlements, payouts, recoveries | 23 | 30 |
+| **Sales Performance** | Performance plans, targets, quotas, measurement, attainment, reviews, snapshots | 17 | 4 |
+| **Sales Organization** | Positions, assignments, teams, relationships, territory alignment | 6 | 2 |
+| **Sales Credit & Governance** | Attribution ledger, credit policies, reconciliation, replay, audit | 1 (Sales Credit Event) | 3 |
 
 ### 2.2 Module-to-Workspace Mapping
 
@@ -74,17 +76,29 @@
 | Sales Organization | "Sales Organization" | Exists but underdeveloped (links only) |
 | Sales Credit & Governance | "Sales Credit Governance" | Exists but underdeveloped (links only) |
 
-### 2.3 DocType-to-Module Assignment Issues
+### 2.3 DocType-to-Module Assignment vs Workspace Placement
 
-- `Sales Credit Event` is in `Sales Commission Management` module, but should be in `Sales Credit Governance`
-- `Commission Target` DocTypes are in `Sales Commission Management` module, but are referenced in `Sales Performance` workspace
-- `Performance Target Progress Event` is in `Sales Performance` module, but is a progress ledger (could belong to either)
+**Important distinction:** A DocType's Frappe module assignment (in its JSON definition) is separate from its workspace link placement. A DocType can be assigned to one module but linked in another workspace.
+
+| DocType | Frappe Module | Current Workspace Link | Intended Business Module |
+|---------|--------------|----------------------|------------------------|
+| Sales Credit Event | Sales Commission Management | Sales Credit Governance | Sales Credit & Governance |
+| Commission Target | Sales Commission Management | Sales Commission Management | Commission Management |
+| Commission Target Achievement | Sales Commission Management | Sales Commission Management | Commission Management |
+| Commission Target Progress Event | Sales Commission Management | Sales Commission Management | Commission Management |
+| Performance Target Progress Event | Sales Performance | Sales Performance | Sales Performance |
+| Performance Achievement Snapshot | Sales Performance | (not linked) | Sales Performance |
+
+### 2.4 DocType-to-Module Assignment Issues
+
+- `Sales Credit Event` is assigned to Frappe module `Sales Commission Management` but linked in `Sales Credit Governance` workspace. Its intended business module is Sales Credit & Governance.
+- `Commission Target` family (Commission Target, Commission Target Achievement, Commission Target Progress Event) are commission concepts assigned to `Sales Commission Management` module and linked in `Sales Performance` workspace. They should remain on the Commission Management side of the workspace boundary (legacy commission-target model, not a reason to merge bounded contexts).
 
 ---
 
 ## 3. Role and Permission Alignment
 
-### 3.1 Custom Roles
+### 3.1 Custom Roles (10)
 
 | Role | Desk Access | Module Visibility |
 |------|-------------|-------------------|
@@ -99,16 +113,18 @@
 | Accounts Manager | Yes | Commission Management (portfolio) |
 | Accounts User | Yes | Commission Management (user) |
 
-### 3.2 Role-to-Workspace Mapping (Current)
+Note: System Manager is an ERPNext-native role, not a custom role. The proposed matrix includes it as a row but it is not counted among the 10 custom roles.
 
-All 4 workspaces are public (public=1), meaning all desk users can see them. There is no role-based workspace filtering currently configured.
+### 3.2 Role-to-Workspace Visibility
+
+All 4 workspaces have explicit `roles` arrays (group access). The allowlists are configured but runtime visibility has not been verified in this discovery.
 
 ### 3.3 Permission Inconsistencies
 
-1. **No role-based workspace visibility**: All workspaces are public. Commission Managers can see Sales Performance workspace, etc.
-2. **Commission Manager has read=0 on Progress Event** (correct for report-only access) but no role-based workspace restriction
+1. **Role allowlists exist but may not match intended visibility**: Workspace metadata has role lists, but they may not produce the intended runtime visibility.
+2. **Commission Manager has read=0 on Progress Event** (correct for report-only access) but workspace doesn't restrict visibility
 3. **Sales Performance Manager has scoped target access** but workspace shows all performance DocTypes
-4. **No desk access restrictions** on workspaces based on role
+4. **DocType permissions, report authorization, and target-scoped access** are the actual security controls, not workspace role allowlists
 
 ---
 
@@ -123,25 +139,25 @@ All 4 workspaces are public (public=1), meaning all desk users can see them. The
 | Performance Target | Sales Performance (links) | Sales Performance |
 | Quota Distribution | Sales Performance (links) | Sales Performance |
 | Performance Achievement | Sales Performance (links) | Sales Performance |
-| Performance Achievement Snapshot | (not listed in any workspace) | Sales Performance |
+| Performance Achievement Snapshot | (not listed) | Sales Performance |
 | Performance Measurement Run | (not listed) | Sales Performance |
 | Performance Metric Policy | (not listed) | Sales Performance |
 | Performance Owner Type | (not listed) | Sales Performance |
 | Performance Scope Dimension | (not listed) | Sales Performance |
 | Performance Source Event | (not listed) | Sales Performance |
 | Performance Target Progress Event | Sales Performance (links) | Sales Performance |
-| Commission Target | Sales Performance (links) | Sales Performance (or Commission Management?) |
-| Commission Target Achievement | Sales Performance (links) | Sales Performance (or Commission Management?) |
-| Commission Target Progress Event | Sales Performance (links) | Sales Performance (or Commission Management?) |
+| Commission Target | Sales Performance (links) | Commission Management (legacy) |
+| Commission Target Achievement | Sales Performance (links) | Commission Management (legacy) |
+| Commission Target Progress Event | Sales Performance (links) | Commission Management (legacy) |
 
 ### 4.2 Sales Performance Module — Reports (4)
 
 | Report | Current Workspace | Intended Workspace |
 |--------|-------------------|-------------------|
-| Performance Target Progress Register | (not in any workspace) | Sales Performance |
-| Target Reconciliation | (not in any workspace) | Sales Performance |
-| Performance Measurement Diagnostic | (not in any workspace) | Sales Performance |
-| Performance Achievement Snapshot History | (not in any workspace) | Sales Performance |
+| Performance Target Progress Register | Sales Performance (links) | Sales Performance |
+| Target Reconciliation | Sales Performance (links) AND Commission Management (shortcuts) | Sales Performance |
+| Performance Measurement Diagnostic | Sales Performance (links) | Sales Performance |
+| Performance Achievement Snapshot History | (not linked) | Sales Performance |
 
 ### 4.3 Sales Organization Module — DocTypes (6)
 
@@ -158,14 +174,14 @@ All 4 workspaces are public (public=1), meaning all desk users can see them. The
 
 | Report | Current Workspace | Intended Workspace |
 |--------|-------------------|-------------------|
-| Assignment Coverage | (not in any workspace) | Sales Organization |
-| Target Map | (not in any workspace) | Sales Organization |
+| Assignment Coverage | Sales Organization (links) AND Commission Management (shortcuts) | Sales Organization |
+| Target Map | Sales Organization (links) AND Commission Management (shortcuts) | Sales Organization |
 
 ### 4.5 Sales Credit Governance Module — DocTypes (1)
 
 | DocType | Current Workspace | Intended Workspace |
 |---------|-------------------|-------------------|
-| Sales Credit Event | Sales Commission Management (shortcuts) | Sales Credit Governance |
+| Sales Credit Event | Sales Credit Governance (links) | Sales Credit Governance |
 
 ### 4.6 Sales Credit Governance Module — Reports (3)
 
@@ -183,37 +199,49 @@ All 23 Commission Management DocTypes are in "Sales Commission Management" works
 
 All 30 Commission Management reports are in "Sales Commission Management" workspace shortcuts.
 
+### 4.9 Cross-Workspace Duplicates (actual)
+
+| Item | Workspaces Where Linked |
+|------|------------------------|
+| Target Reconciliation | Sales Performance + Sales Commission Management |
+| Assignment Coverage | Sales Organization + Sales Commission Management |
+| Target Map | Sales Organization + Sales Commission Management |
+
 ---
 
 ## 5. Gap Analysis
 
-### 5.1 Missing Shortcuts/Links
+### 5.1 Missing Shortcuts/Links (corrected)
 
 | Workspace | Missing Items |
 |-----------|---------------|
 | Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Quota Distribution, Quota Distribution Item, Performance Target Progress Event |
-| Sales Performance | All 4 Sales Performance reports (Progress Register, Target Reconciliation, Measurement Diagnostic, Snapshot History) |
-| Sales Organization | Assignment Coverage report, Target Map report |
-| Sales Credit Governance | Sales Credit Event DocType (currently in Commission Management) |
+| Sales Performance | Performance Achievement Snapshot History report (only report not linked) |
+| Sales Organization | (no missing DocTypes; all 6 linked) |
+| Sales Organization | No missing reports (both linked) |
+| Sales Credit Governance | (no missing DocTypes; Sales Credit Event already linked) |
+| Sales Credit Governance | No missing reports (all 3 linked) |
 
-### 5.2 Duplicate/Misplaced Items
+### 5.2 Duplicate/Misplaced Items (corrected)
 
 | Item | Current Location | Issue |
 |------|-----------------|-------|
-| Commission Target | Sales Performance workspace | Should be in Commission Management (it's a commission concept) |
-| Commission Target Achievement | Sales Performance workspace | Should be in Commission Management |
-| Commission Target Progress Event | Sales Performance workspace | Should be in Commission Management |
-| Sales Credit Event | Sales Commission Management shortcuts | Should be in Sales Credit Governance |
-| Performance Target Progress Event | Sales Performance workspace | Correct (it's a performance concept) |
+| Sales Credit Event | Sales Credit Governance (links) | Correctly placed in workspace (module assignment is Sales Commission Management, but workspace link is correct) |
+| Commission Target | Sales Performance (links) | Misplaced — should be Commission Management (legacy commission-target model) |
+| Commission Target Achievement | Sales Performance (links) | Misplaced — should be Commission Management |
+| Commission Target Progress Event | Sales Performance (links) | Misplaced — should be Commission Management |
+| Target Reconciliation | Sales Performance + Commission Management | Duplicate — should be Sales Performance only |
+| Assignment Coverage | Sales Organization + Commission Management | Duplicate — should be Sales Organization only |
+| Target Map | Sales Organization + Commission Management | Duplicate — should be Sales Organization only |
 
 ### 5.3 Inconsistent Navigation Patterns
 
 | Workspace | Pattern | Issue |
 |-----------|---------|-------|
-| Sales Commission Management | Shortcuts (29) | Most complete, has cards and charts |
-| Sales Credit Governance | Links only (6) | No shortcuts, no cards, no charts |
-| Sales Organization | Links only (7) | No shortcuts, no cards, no charts |
-| Sales Performance | Links only (14) | No shortcuts, no cards, no charts |
+| Sales Commission Management | Shortcuts (8) + Links (43) | Most complete, has cards and charts |
+| Sales Credit Governance | Links only (4 + 2 breaks) | No shortcuts, no cards, no charts |
+| Sales Organization | Links only (7 + 3 breaks) | No shortcuts, no cards, no charts |
+| Sales Performance | Links only (8 + 3 breaks) | No shortcuts, no cards, no charts |
 
 ### 5.4 Missing Dashboard Elements
 
@@ -228,10 +256,10 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 
 ### 5.5 Permission Inconsistencies
 
-1. **No role-based workspace visibility**: All 4 workspaces are public. Any desk user can see all workspaces.
-2. **Commission Manager has read=0 on Progress Event** but workspace doesn't restrict visibility
+1. **Role allowlists exist in workspace metadata** but may not produce intended runtime visibility
+2. **Commission Manager has read=0 on Progress Event** (correct for report-only access) but workspace doesn't restrict visibility
 3. **Sales Performance Manager has scoped target access** but workspace shows all performance DocTypes
-4. **No desk access restrictions** on workspaces based on role
+4. **DocType permissions, report authorization, and target-scoped access** are the actual security controls, not workspace role allowlists
 
 ---
 
@@ -239,7 +267,7 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 
 ### 6.1 Sales Commission Management Workspace
 - **Shortcuts**: Commission Plan, Commission Entry, Commission Settlement, Commission Accrual Batch, Commission Period, Commission Settings, Commission Target, Commission Target Achievement, Commission Target Progress Event
-- **Reports**: Commission Register, Sales Person Statement, Sales Partner Statement, Commission Payable & Aging, GL Reconciliation, Collection-Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns & Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit vs Commission, Commission ROI by Item Group, Commission Target Performance
+- **Reports**: Commission Register, Sales Person Statement, Sales Partner Statement, Commission Payable & Aging, GL Reconciliation, Collection-Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns & Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit vs Commission, Commission ROI by Item Group, Commission Target Performance, Target Achievement, Target Achievement Register, Slab Achievement, Commission Target Variance by Item Group, Commission Target Variance by Sales Person, Commission Target Variance by Sales Partner, Commission Component Register, Commission Payout Event History, Settlement vs Actual Payments, Recoverable Commission
 - **Cards**: Total Commission Payable, Total Commission Paid, Pending Settlements, Active Plans, Active Targets, Commission ROI
 - **Charts**: Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit
 
