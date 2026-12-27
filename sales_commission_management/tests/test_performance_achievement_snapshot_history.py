@@ -17,7 +17,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         self.unique_targets = list(set(self.targets))
 
     def test_execute_returns_correct_structure(self):
-        """execute() returns 5-tuple with list report_summary."""
+        """execute() returns 5-tuple with 59 columns and list report_summary."""
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import execute
         result = execute({})
         self.assertEqual(len(result), 5)
@@ -73,55 +73,133 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             rows, truncated = get_data({"performance_target": target, "company": "NONEXISTENT-COMPANY"})
             self.assertEqual(rows, [])
 
-    def test_get_data_status_filter_native_docstatus(self):
-        """Status filter maps to native docstatus integers."""
+    def test_spm_scope_resolution(self):
+        """SPM scope: exercise real authorized_targets with mocked scope."""
         if not self.unique_targets:
             self.skipTest("No snapshots in DB")
+        from sales_commission_management.sales_performance import performance_authorization
+        in_scope = self.unique_targets[0]
+        out_of_scope = "PT-OUT-OF-SCOPE"
+        mock_scope = {("Test Company", in_scope)}
+        with patch("sales_commission_management.sales_performance.performance_authorization._manager_scope", return_value=mock_scope):
+            with patch("frappe.get_roles", return_value=["Sales Performance Manager"]):
+                with patch("frappe.get_list", return_value=[
+                    {"name": in_scope, "company": "Test Company", "target_owner": in_scope},
+                    {"name": out_of_scope, "company": "Other Company", "target_owner": "OTHER-SP"},
+                ]):
+                    allowed = performance_authorization.authorized_targets(user="test@test.com")
+                    self.assertIn(in_scope, allowed)
+                    self.assertNotIn(out_of_scope, allowed)
+                    self.assertEqual(len(allowed), 1)
+
+    def test_cm_am_permission_regression(self):
+        """CM/AM have report=1, read=0 on Snapshot DocType."""
+        for role in ["Commission Manager", "Accounts Manager"]:
+            perms = frappe.get_all(
+                "DocPerm",
+                filters={"parent": "Performance Achievement Snapshot", "role": role},
+                fields=["read", "report"],
+            )
+            self.assertTrue(len(perms) > 0, f"{role} has no DocPerm")
+            self.assertEqual(perms[0]["read"], 0, f"{role} has read=1")
+            self.assertEqual(perms[0]["report"], 1, f"{role} has report=0")
+
+    def test_status_filter_native_docstatus(self):
+        """Status filter maps to native docstatus integers (SQL params verified)."""
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
-        target = self.unique_targets[0]
-        with patch(rpt_mod + ".authorized_targets", return_value={target}):
-            for status, expected_ds in [("Draft", 0), ("Submitted", 1), ("Cancelled", 2)]:
-                rows, truncated = get_data({"performance_target": target, "status": status})
-                for r in rows:
-                    self.assertEqual(r["docstatus"], status)
+        target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
+        captured = {}
+        def mock_sql(query, values, as_dict=True):
+            captured["values"] = dict(values)
+            captured["query"] = query
+            return []
+        _status_map = {"Draft": 0, "Submitted": 1, "Cancelled": 2}
+        for status_label, expected_ds in _status_map.items():
+            with patch(rpt_mod + ".authorized_targets", return_value={target}):
+                with patch("frappe.db.sql", side_effect=mock_sql):
+                    get_data({"performance_target": target, "status": status_label})
+                    self.assertEqual(captured["values"].get("_docstatus"), expected_ds)
 
     def test_docstatus_display_mapping(self):
         """Native docstatus 0/1/2 maps to Draft/Submitted/Cancelled labels."""
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
         target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
+        mock_rows = [
+            {"name": "SNAP-1", "docstatus": 0, "performance_target": target},
+            {"name": "SNAP-2", "docstatus": 1, "performance_target": target},
+            {"name": "SNAP-3", "docstatus": 2, "performance_target": target},
+        ]
+        def mock_sql(query, values, as_dict=True):
+            return list(mock_rows)
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
-            rows, truncated = get_data({"performance_target": target})
-            for r in rows:
-                self.assertIn(r["docstatus"], ("Draft", "Submitted", "Cancelled"))
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                rows, truncated = get_data({"performance_target": target})
+                labels = {r["docstatus"] for r in rows}
+                self.assertIn("Draft", labels)
+                self.assertIn("Submitted", labels)
+                self.assertIn("Cancelled", labels)
 
     def test_pagination_bounds(self):
         """Limit and offset are bounded correctly."""
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
         target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
+        captured = {}
+        def mock_sql(query, values, as_dict=True):
+            captured["values"] = dict(values)
+            return []
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
-            rows, truncated = get_data({"limit": 0})
-            self.assertLessEqual(len(rows), 1)
-            rows2, truncated2 = get_data({"limit": 5, "offset": -5})
-            self.assertIsInstance(rows2, list)
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                get_data({"limit": 0})
+                self.assertEqual(captured["values"]["limit"], 2)  # 0 clamped to 1, +1
+                get_data({"limit": 10000})
+                self.assertEqual(captured["values"]["limit"], 5001)  # 5000 clamped, +1
+                get_data({"limit": 5, "offset": -5})
+                self.assertEqual(captured["values"]["offset"], 0)
 
-    def test_truncation_indicator(self):
-        """Truncation flag set when more rows than limit."""
+    def test_truncation_both_sides(self):
+        """Truncation correctly indicated on both sides of boundary."""
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
         target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
+        mock_rows = [{"name": f"SNAP-{i}", "performance_target": target, "docstatus": 0} for i in range(5)]
+        def mock_sql(query, values, as_dict=True):
+            limit = values.get("limit", 1000)
+            offset = values.get("offset", 0)
+            return [dict(r) for r in mock_rows[offset:offset + limit]]
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
-            rows, truncated = get_data({"limit": 1})
-            total = frappe.db.count("Performance Achievement Snapshot", {"performance_target": target})
-            if total > 1:
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                rows, truncated = get_data({"limit": 2})
                 self.assertTrue(truncated)
-                self.assertLessEqual(len(rows), 1)
+                self.assertEqual(len(rows), 2)
+                rows2, truncated2 = get_data({"limit": 10})
+                self.assertFalse(truncated2)
+
+    def test_consecutive_pages_no_overlap(self):
+        """Consecutive pages return non-overlapping rows."""
+        from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
+        rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
+        target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
+        mock_rows = [{"name": f"SNAP-{i}", "performance_target": target, "docstatus": 0} for i in range(5)]
+        def mock_sql(query, values, as_dict=True):
+            limit = values.get("limit", 1000)
+            offset = values.get("offset", 0)
+            return [dict(r) for r in mock_rows[offset:offset + limit]]
+        with patch(rpt_mod + ".authorized_targets", return_value={target}):
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                page1, t1 = get_data({"limit": 2, "offset": 0})
+                page2, t2 = get_data({"limit": 2, "offset": 2})
+                self.assertEqual(len(page1), 2)
+                self.assertEqual(len(page2), 2)
+                p1_names = {r["name"] for r in page1}
+                p2_names = {r["name"] for r in page2}
+                self.assertTrue(p1_names.isdisjoint(p2_names))
 
     def test_historical_lineage_preserved(self):
         """Multiple revisions retain lineage and ordering."""
-        if len(self.unique_targets) < 1:
+        if not self.unique_targets:
             self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
@@ -129,16 +207,12 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
             rows, truncated = get_data({"performance_target": target})
             if len(rows) > 1:
-                # Verify revision_no is present
                 for r in rows:
                     self.assertIsNotNone(r.get("revision_no"))
-                # Verify supersedes_snapshot linkage exists where applicable
-                superseding = [r for r in rows if r.get("supersedes_snapshot")]
-                # At least verify the field is in the result set
                 self.assertTrue("supersedes_snapshot" in rows[0])
 
     def test_cancelled_snapshots_visible(self):
-        """Cancelled snapshots remain in history."""
+        """Cancelled snapshots remain visible in history."""
         if not self.unique_targets:
             self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
@@ -146,7 +220,6 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         target = self.unique_targets[0]
         with patch(rpt_mod + ".authorized_targets", return_value={target}):
             rows, truncated = get_data({"performance_target": target})
-            # All rows should have docstatus as string label
             for r in rows:
                 self.assertIn(r["docstatus"], ("Draft", "Submitted", "Cancelled"))
 
@@ -161,10 +234,27 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             rows, truncated = get_data({"performance_target": target})
             if rows:
                 r = rows[0]
-                # Verify key provenance fields are in the result
-                self.assertTrue("reviewed_by" in r)
-                self.assertTrue("approved_by" in r)
-                self.assertTrue("cancelled_by" in r)
-                self.assertTrue("legacy_achievement" in r)
-                self.assertTrue("migration_status" in r)
-                self.assertTrue("reversed_by" in r)
+                for field in ["reviewed_by", "approved_by", "cancelled_by",
+                              "legacy_achievement", "migration_status", "reversed_by",
+                              "company", "target_owner", "metric", "period_from",
+                              "period_to", "target_value", "achieved_quantity",
+                              "currency", "uom", "effective_cutoff",
+                              "knowledge_cutoff", "config_hash",
+                              "aggregation_version", "coverage_run"]:
+                    self.assertTrue(field in r, f"Missing field: {field}")
+
+    def test_period_filter_uses_period_fields(self):
+        """Period filters use period_from/period_to, not creation."""
+        from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
+        rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
+        target = self.unique_targets[0] if self.unique_targets else "PT-TEST"
+        captured = {}
+        def mock_sql(query, values, as_dict=True):
+            captured["query"] = query
+            captured["values"] = dict(values)
+            return []
+        with patch(rpt_mod + ".authorized_targets", return_value={target}):
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                get_data({"performance_target": target, "from_date": "2026-01-01", "to_date": "2026-12-31"})
+                self.assertIn("period_from >=", captured["query"])
+                self.assertIn("period_to <=", captured["query"])
