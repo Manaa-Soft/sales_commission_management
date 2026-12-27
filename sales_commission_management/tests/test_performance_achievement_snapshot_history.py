@@ -98,30 +98,29 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         in_scope_target = "PT-COMPANY-A"
         out_of_scope_target = "PT-COMPANY-B"
         captured = {}
-        original_get_list = frappe.get_list
         def mock_get_list(doctype, filters=None, pluck=None, **kwargs):
             captured["filters"] = filters
             captured["pluck"] = pluck
             return [in_scope_target]
+        # Commission Manager
         with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
             with patch("frappe.get_roles", return_value=["Commission Manager"]):
                 with patch("frappe.get_list", side_effect=mock_get_list):
                     allowed = performance_authorization.authorized_targets(user="test@test.com")
                     self.assertIn(in_scope_target, allowed)
                     self.assertNotIn(out_of_scope_target, allowed)
-                    # Verify company filter was applied
                     self.assertIn("company", captured["filters"])
                     self.assertEqual(captured["filters"]["company"], ["in", ["Company A"]])
-
         # Accounts Manager
         with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
             with patch("frappe.get_roles", return_value=["Accounts Manager"]):
                 with patch("frappe.get_list", side_effect=mock_get_list):
                     allowed = performance_authorization.authorized_targets(user="test@test.com")
                     self.assertIn(in_scope_target, allowed)
+                    self.assertNotIn(out_of_scope_target, allowed)
 
     def test_cm_am_permission_regression(self):
-        """CM/AM have report=1, read=0 on Snapshot DocType (config-level)."""
+        """CM/AM have report=1, read=0 on Snapshot DocType."""
         for role in ["Commission Manager", "Accounts Manager"]:
             perms = frappe.get_all(
                 "DocPerm",
