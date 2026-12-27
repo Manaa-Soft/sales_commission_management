@@ -91,7 +91,11 @@ def get_data(filters):
     where = ("where " + " and ".join(conditions)) if conditions else ""
 
     # Pagination: bounded limit and offset.
-    limit = int(filters.get("limit") or 1000)
+    _raw_limit = filters.get("limit")
+    if _raw_limit is None:
+        limit = 1000
+    else:
+        limit = int(_raw_limit)
     if limit < 1:
         limit = 1
     if limit > 5000:
