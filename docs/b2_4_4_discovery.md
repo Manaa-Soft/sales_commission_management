@@ -357,8 +357,8 @@ PYEOF
 
 **Status:** Planned candidate only. **Not authorized.** Not merged into the gated feature branch.
 
-- **Archive branch:** rchive/b2.4.4.1-navigation-candidate (commit 725086e)
-- **Feature branch baseline:** 850ff7 (candidate reverted; gate preserved)
+- **Archive branch:** `archive/b2.4.4.1-navigation-candidate` (commit `725086e`)
+- **Feature branch baseline:** `f850ff7` (candidate reverted; gate preserved)
 - **Scope (8 files):**
   - sales_commission_management/sales_commission_management/sidebar/sales_commission_management/sales_commission_management.json
   - sales_commission_management/sales_commission_management/workspace/Sales Commission Management/Sales Commission Management.json
