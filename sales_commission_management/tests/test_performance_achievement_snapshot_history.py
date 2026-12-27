@@ -40,11 +40,9 @@ class TestSnapshotHistoryReport(_BaseTestCase):
 
     def test_get_data_unauthorized_target_returns_empty(self):
         """Existing but unauthorized target returns zero rows."""
-        if not self.unique_targets:
-            self.skipTest("No snapshots in DB")
         from sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_achievement_snapshot_history.performance_achievement_snapshot_history"
-        target = self.unique_targets[0]
+        target = "PT-TEST"
         with patch(rpt_mod + ".authorized_targets", return_value={"PT-UNAUTHORIZED-999"}):
             rows, truncated = get_data({"performance_target": target})
             self.assertEqual(rows, [])
@@ -323,7 +321,7 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         target = self.unique_targets[0]
         # Controlled row with distinct provenance values
         mock_row = {
-            "name": "SNAP-PROV", "performance_target": target, "docstatus": 1,
+            "name": "SNAP-PROV", "performance_target": "PT-TEST", "docstatus": 1,
             "reviewed_by": "reviewer@test.com", "approved_by": "approver@test.com",
             "cancelled_by": "canceller@test.com", "cancelled_on": "2026-03-01",
             "cancellation_reason": "Test cancellation", "reviewed_snapshot_hash": "HASH-REVIEWED",
