@@ -87,7 +87,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Operations",
-   "link_count": 3,
+   "link_count": 4,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -117,6 +117,16 @@
    "label": "Commission Payout Event",
    "link_count": 0,
    "link_to": "Commission Payout Event",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Sales Credit Event",
+   "link_count": 0,
+   "link_to": "Sales Credit Event",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -514,7 +524,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-20 00:00:00.000000",
+ "modified": "2026-12-28 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Commission Management",
  "name": "Sales Commission Management",
@@ -741,6 +751,19 @@
    "icon": "",
    "indent": 0,
    "keep_closed": 0,
+   "label": "Sales Credit Event",
+   "link_to": "Sales Credit Event",
+   "link_type": "DocType",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
    "label": "Commission Target",
    "link_to": "Commission Target",
    "link_type": "DocType",
@@ -860,6 +883,19 @@
    "keep_closed": 0,
    "label": "Collection Based Commission",
    "link_to": "Collection Based Commission",
+   "link_type": "Report",
+   "open_in_new_tab": 0,
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Commission Accrual Register",
+   "link_to": "Commission Accrual Register",
    "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,
