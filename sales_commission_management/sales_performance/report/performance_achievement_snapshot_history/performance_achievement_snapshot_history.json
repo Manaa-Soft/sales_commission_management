@@ -1,0 +1,73 @@
+{
+ "doctype": "Report",
+ "report_name": "Performance Achievement Snapshot History",
+ "report_type": "Script Report",
+ "ref_doctype": "Performance Achievement Snapshot",
+ "module": "Sales Performance",
+ "is_standard": "Yes",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Performance Manager"
+  },
+  {
+   "role": "Sales Performance User"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  }
+ ],
+ "filters": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company"
+  },
+  {
+   "fieldname": "performance_target",
+   "fieldtype": "Link",
+   "label": "Performance Target",
+   "options": "Performance Target"
+  },
+  {
+   "fieldname": "target_owner",
+   "fieldtype": "Data",
+   "label": "Target Owner"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "\nDraft\nSubmitted\nCancelled"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From Date"
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To Date"
+  },
+  {
+   "fieldname": "limit",
+   "fieldtype": "Int",
+   "label": "Page Size",
+   "default": 1000
+  },
+  {
+   "fieldname": "offset",
+   "fieldtype": "Int",
+   "label": "Offset",
+   "default": 0
+  }
+ ],
+ "name": "Performance Achievement Snapshot History"
+}

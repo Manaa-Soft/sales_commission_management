@@ -513,6 +513,34 @@
    "submit": 0,
    "write": 0,
    "cancel": 0
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 0,
+   "report": 1,
+   "role": "Commission Manager",
+   "share": 0,
+   "submit": 0,
+   "write": 0,
+   "cancel": 0
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 0,
+   "export": 0,
+   "print": 0,
+   "read": 0,
+   "report": 1,
+   "role": "Accounts Manager",
+   "share": 0,
+   "submit": 0,
+   "write": 0,
+   "cancel": 0
   }
  ],
  "sort_field": "modified",
