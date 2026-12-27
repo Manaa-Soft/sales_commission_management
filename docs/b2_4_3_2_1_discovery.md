@@ -135,7 +135,9 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 
 ## 2. Proposed Snapshot History Report Specification
 
-### 2.1 Report Columns (29 total: 27 data-bearing Snapshot fields + 2 standard Frappe metadata fields)
+### 2.1 Report Columns (29 total: 26 configured Snapshot fields + 3 standard Frappe metadata fields)
+
+*Standard Frappe metadata (not configured DocType fields): `name`, `docstatus`, `creation`.*
 
 | # | Column | Field | Type | Width | Notes |
 |---|--------|-------|------|-------|-------|
@@ -162,7 +164,7 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | 21 | Achieved Amount | `achieved_amount` | Float | 120 | |
 | 22 | Attainment % | `attainment_pct` | Percent | 100 | |
 | 23 | Measurement Status | `measurement_status` | Select | 110 | No Evidence / Complete / Incomplete |
-| 24 | Coverage Status | `coverage_status` | Data | 110 | |
+| 24 | Coverage Status | `coverage_status` | Select | 110 | Covered / Uncovered / Unknown |
 | 25 | Active Events | `active_event_count` | Int | 80 | |
 | 26 | Complete Events | `complete_event_count` | Int | 80 | |
 | 27 | Incomplete Events | `incomplete_event_count` | Int | 80 | |
