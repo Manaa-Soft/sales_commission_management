@@ -12,7 +12,7 @@
  "idx": 0,
  "indicator_color": "#2980b9",
  "is_hidden": 0,
- "label": "Sales Credit Governance",
+ "label": "Sales Credit Reports & Reconciliation",
  "links": [
   {
    "hidden": 0,
@@ -71,7 +71,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-28 00:00:00.000000",
+ "modified": "2026-12-20 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sales Credit Governance",
  "name": "Sales Credit Governance",
@@ -95,99 +95,6 @@
  "sequence_id": 4.0,
  "shortcuts": [],
  "standard": 1,
- "title": "Sales Credit Governance",
- "type": "Workspace",
- "sidebar_items": [
-  {
-   "child": 0,
-   "collapsible": 1,
-   "icon": "house",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Home",
-   "link_to": "Sales Credit Governance",
-   "link_type": "Workspace",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 0,
-   "collapsible": 1,
-   "icon": "scale",
-   "indent": 1,
-   "keep_closed": 1,
-   "label": "Credit Ledger",
-   "link_to": "",
-   "link_type": "",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Section Break"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "icon": "",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Sales Credit Event",
-   "link_to": "Sales Credit Event",
-   "link_type": "DocType",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 0,
-   "collapsible": 1,
-   "icon": "chart-line",
-   "indent": 1,
-   "keep_closed": 1,
-   "label": "Reports",
-   "link_to": "",
-   "link_type": "",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Section Break"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "icon": "",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Sales Credit Register",
-   "link_to": "Sales Credit Register",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "icon": "",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Collection Attribution Register",
-   "link_to": "Collection Attribution Register",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "icon": "",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "GL Component Reconciliation",
-   "link_to": "GL Component Reconciliation",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  }
- ]
+ "title": "Sales Credit Reports & Reconciliation",
+ "type": "Workspace"
 }
