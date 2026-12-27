@@ -27,5 +27,47 @@ frappe.query_reports["Performance Achievement Snapshot History"] = {
                 }
             };
         });
+
+        // Add Previous / Next navigation buttons
+        report.page.add_inner_button(__("Previous"), function () {
+            var offset = report.get_filter_value("offset") || 0;
+            var limit = report.get_filter_value("limit") || 1000;
+            if (offset > 0) {
+                var new_offset = Math.max(0, offset - limit);
+                report.set_filter_value("offset", new_offset);
+                report.refresh();
+            }
+        }, __("Pagination"));
+
+        report.page.add_inner_button(__("Next"), function () {
+            var offset = report.get_filter_value("offset") || 0;
+            var limit = report.get_filter_value("limit") || 1000;
+            // Check if there are more records (truncation indicator)
+            var new_offset = offset + limit;
+            report.set_filter_value("offset", new_offset);
+            report.refresh();
+        }, __("Pagination"));
+
+        // Disable Previous on first page
+        report.page.fields_dict.offset && report.page.fields_dict.offset.$input.on("change", function () {
+            update_pagination_buttons(report);
+        });
+        update_pagination_buttons(report);
+    },
+
+    after_refresh: function (report) {
+        update_pagination_buttons(report);
     }
 };
+
+function update_pagination_buttons(report) {
+    var offset = report.get_filter_value("offset") || 0;
+    var prev_btn = report.page.inner_buttons && report.page.inner_buttons["Previous"];
+    if (prev_btn) {
+        if (offset <= 0) {
+            prev_btn.prop("disabled", true);
+        } else {
+            prev_btn.prop("disabled", false);
+        }
+    }
+}
