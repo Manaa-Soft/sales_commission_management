@@ -23,7 +23,7 @@
 | Field | Purpose |
 |-------|---------|
 | `event_key` | Identity of an immutable event revision |
-| `logical_key` | Stable identity of a logical contribution |
+| `logical_key` | Identity of a logical contribution (stable under same target/policy/attribution; not stable across plan-version or config changes) |
 | `supersedes_event` | References an earlier event revision being replaced |
 | `reverses_event` | References an earlier event being economically reversed |
 | `event_type` | Credit / Reversal / Adjustment |
@@ -65,9 +65,11 @@
 
 The ledger aggregates Progress Events into measurement summaries:
 
-- Filters by target, period, cutoff
-- Groups by logical key
-- Computes achieved amounts, quantities, attainment percentages
+- Filters by target, policy, period, and cutoffs
+- Identifies original events referenced by Reversal records
+- Excludes reversed originals and Reversal rows from the active population
+- Sums the remaining active contributions
+- Does NOT perform explicit logical-key grouping
 - Produces `event_set_hash` (deterministic hash over active event population including event identity, event type, calculation status)
 - Accounts for effective cutoff and knowledge cutoff
 - Returns `active_count`, `complete_count`, `incomplete_count`, `error_count`, `unresolved_count` (incomplete + error), `event_count` (total rows including reversals)
@@ -138,27 +140,63 @@ Current Progress Register Script Report:
 
 ### 2.2 Supersession vs Reversal
 
-```
-Supersession (evidence replacement):
-  Event A (v1) --supersedes_event--> Event B (v2)
-  Both events share logical_key and performance_target.
-  Event B replaces Event A in active aggregation.
-  Event A remains in history (not deleted).
+**Direction:** The new event references the previous event. `supersedes_event` and
+`reverses_event` both point from the newly created event to the existing event.
 
-Reversal (economic negation):
-  Event A (Credit, +100) --reverses_event--> Event B (Reversal, -100)
-  Both events share logical_key and performance_target.
-  Both events remain in active aggregation (they cancel out).
-  Event B is a separate economic fact, not a replacement.
-```
+**Supersession (evidence replacement):**
+When evidence changes, `_record_credit_for_row()` performs:
+1. Finds the latest Credit for the logical key.
+2. Sets the new Credit's `supersedes_event` = previous Credit.
+3. Creates a Reversal event referencing the previous Credit (`reverses_event` = previous Credit).
+4. Creates the new Credit event.
+
+Resulting sequence:
+  Event A (Old Credit) -> Event C (Reversal of A) + Event B (New Superseding Credit)
+  The Reversal (Event C) causes the aggregator to exclude Event A from the
+  active population. Event B (new Credit) is the active contribution.
+  The `supersedes_event` reference itself does NOT deactivate the previous
+  contribution; the associated Reversal does.
+
+**Reversal (economic negation):**
+  Event A (Credit, +100)
+  Event B (Reversal, -100) --reverses_event = Event A--
+  The Reversal does not replace Event A; it records a separate economic fact
+  that negates the original contribution.
+
+**Aggregation semantics (actual implementation):**
+
+`aggregate_target_from_events()` performs the following:
+1. Filters events by target, policy, period, and cutoffs.
+2. Identifies original events referenced by `reverses_event` in Reversal rows.
+3. EXCLUDES those original events from the active population.
+4. EXCLUDES Reversal rows themselves from the active population.
+5. Sums the remaining active contributions.
+6. Retains all historical rows (including reversed originals and Reversals) in
+   the filtered source population; `event_count` reflects total rows.
+
+A reversal is an immutable historical record of an economic reversal. Its negative
+value is NOT added to the active achievement total; instead, the original event
+is excluded from active aggregation.
+
+**Key distinction:** Supersession replaces evidence (the old event is excluded via
+an associated Reversal). Reversal records an economic fact (the original is
+excluded, the reversal itself is also excluded from active sums). These must not
+be conflated in audit trails or aggregations.
+
+**Logical key stability:** `make_logical_key()` includes Performance Target, Plan
+Version, Config Hash, Owner and source identity, Metric and measurement basis,
+and Attribution reference (where present). It is stable for revisions of the
+same logical contribution under the same target, policy/configuration, and
+attribution identity. It is NOT necessarily stable across plan-version or
+configuration changes.
 
 ### 2.3 Traceability Chain
 
 ```
 Source Evidence (Sales Invoice line)
   → Attribution (sales credit allocation)
-    → Progress Event (immutable measurement fact)
-      → Measurement Run (operation identity)
+    → Measurement Run (operation identity, associated with event creation)
+      → Progress Event (immutable measurement fact, linked to Measurement Run)
         → Ledger Aggregation (event_set_hash over active events)
           → Performance Achievement (Projection, current state)
             → Performance Achievement Snapshot (approved historical record)
@@ -253,11 +291,24 @@ Source Evidence (Sales Invoice line)
 
 ### 3.3 Security and Completeness Assessment
 
-**Current Progress Register security gaps:**
-1. No `authorized_targets()` call — relies on Frappe's built-in permission checks only
-2. Hard-coded `LIMIT 5000` without truncation indication
-3. Source-document filter hardcoded to Sales Invoice (event model supports generic source DocType)
-4. No target-level authorization for Sales Performance Manager scope
+**Current Progress Register security gaps (production-sensitive):**
+1. Direct SQL (`frappe.db.sql`) does NOT automatically apply row-level permission filtering.
+   Role checks restrict who can open the report, but do not enforce each user's
+   authorized Performance Target scope. A Sales Performance User or Manager permitted
+   to open the report could receive rows for targets outside their authorized scope.
+   This is an effective target-level data exposure risk.
+2. Hard-coded `LIMIT 5000` without truncation indication — older lineage records hidden.
+3. Source-document filter configured for Sales Invoice only, despite generic source DocType support.
+4. No `authorized_targets()` call or equivalent fail-closed scope.
+
+**Required implementation corrections:**
+1. Explicit target authorization using `authorized_targets()` or equivalent fail-closed scope.
+2. Empty authorized scope returns no records.
+3. Every returned row restricted to an authorized target.
+4. Report access and supported roles aligned with centralized authorization policy.
+5. Tests verify out-of-scope events never appear in results.
+6. Pagination or explicit truncation indicator for large result sets.
+7. Generic source DocType filter support.
 
 **Required corrections before extending:**
 1. Add `authorized_targets()` scoping to the report query
@@ -295,6 +346,7 @@ Source Evidence (Sales Invoice line)
 | 14 | Reject event deletion | Rejected |
 | 15 | Historical events retained after projection rebuild | Accepted (events not rewritten) |
 | 16 | Active count excludes reversed events | Correct aggregation |
+| 17 | Evidence correction: existing Credit retained, Reversal references previous Credit, replacement Credit references previous Credit via supersedes_event, active aggregate contains replacement contribution only | Active population and event_set_hash reflect replacement, not old Credit or Reversal |
 
 ### 4.2 Snapshot History Tests
 
