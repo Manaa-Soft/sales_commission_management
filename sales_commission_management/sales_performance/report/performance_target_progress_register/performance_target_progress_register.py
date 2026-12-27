@@ -16,7 +16,10 @@ def execute(filters=None):
     assert_read()
     columns = get_columns()
     data, truncated = get_data(filters)
-    return columns, data, None, None, {"truncated": truncated}
+    # report_summary must be a list of dicts (Frappe contract).
+    summary = [{"label": _("Truncated"), "value": truncated, "indicator": "orange" if truncated else "green"}]
+    message = _("Results truncated; use pagination to view more.") if truncated else None
+    return columns, data, message, None, summary
 
 
 def get_columns():
@@ -87,12 +90,17 @@ def get_data(filters):
 
     where = ("where " + " and ".join(conditions)) if conditions else ""
 
-    # Pagination: use a limit with explicit truncation indicator.
+    # Pagination: bounded limit and offset.
     limit = int(filters.get("limit") or 1000)
+    if limit < 1:
+        limit = 1
+    if limit > 5000:
+        limit = 5000
     offset = int(filters.get("offset") or 0)
+    if offset < 0:
+        offset = 0
 
-    rows = frappe.db.sql(
-        f"""
+    query = """
         select
             name,
             performance_target,
@@ -122,10 +130,12 @@ def get_data(filters):
             plan_version,
             config_hash
         from `tabPerformance Target Progress Event`
-        {where}
-        order by posting_date desc, creation desc
+        """ + where + """
+        order by posting_date desc, creation desc, name desc
         limit %(limit)s offset %(offset)s
-        """,
+    """
+    rows = frappe.db.sql(
+        query,
         {**values, "limit": limit + 1, "offset": offset},
         as_dict=True,
     )
