@@ -147,7 +147,7 @@ All 4 workspaces have explicit `roles` arrays (group access). The allowlists are
 | Performance Owner Type | (not listed) | Sales Performance |
 | Performance Scope Dimension | (not listed) | Sales Performance |
 | Performance Source Event | (not listed) | Sales Performance |
-| Performance Target Progress Event | Sales Performance (links) | Sales Performance |
+| Performance Target Progress Event | (not linked) | Sales Performance |
 
 ### 4.2 Sales Performance Module — Reports (4)
 
@@ -194,11 +194,11 @@ All 4 workspaces have explicit `roles` arrays (group access). The allowlists are
 
 The Commission Management workspace contains 6 DocType shortcuts (out of 23 module DocTypes). The remaining 17 are internal/supporting DocTypes not independently exposed in workspace navigation.
 
-DocType shortcuts in workspace: Commission Plan, Commission Entry, Commission Settlement, Commission Accrual Batch, Commission Period, Commission Settings.
+DocType shortcuts in workspace: Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Target, Commission Settings.
 
 ### 4.8 Commission Management Module — Reports (30)
 
-The Commission Management workspace contains 2 Report shortcuts (Commission Register, Sales Person Statement) plus 27 Report links. Not all 30 reports are independently exposed as shortcuts; many are accessible via the links section.
+The Commission Management workspace contains 2 Report shortcuts (Commission Register, Commission Payable & Aging) plus 33 Report link rows (including 30 Commission reports plus 3 belonging to other business modules: Target Reconciliation, Assignment Coverage, Target Map). Not all 30 Commission reports are independently exposed as shortcuts; many are accessible via the links section.
 
 ### 4.9 Cross-Workspace Duplicates (actual)
 
@@ -216,7 +216,7 @@ The Commission Management workspace contains 2 Report shortcuts (Commission Regi
 
 | Workspace | Missing Items |
 |-----------|---------------|
-| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Quota Distribution, Quota Distribution Item, Performance Target Progress Event |
+| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Quota Distribution Item, Performance Target Progress Event |
 | Sales Performance | Performance Achievement Snapshot History report (only report not linked) |
 | Sales Organization | (no missing DocTypes; all 6 linked) |
 | Sales Organization | No missing reports (both linked) |
@@ -269,7 +269,7 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 ### 6.1 Sales Commission Management Workspace
 - **Shortcuts**: Commission Plan, Commission Entry, Commission Settlement, Commission Accrual Batch, Commission Period, Commission Settings
 - **Additional Links**: Commission Target, Commission Target Achievement, Commission Target Progress Event
-- **Reports**: Commission Register, Sales Person Statement, Sales Partner Statement, Commission Payable & Aging, GL Reconciliation, Collection-Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns & Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit vs Commission, Commission ROI by Item Group, Commission Target Performance, Target Achievement, Target Achievement Register, Slab Achievement, Commission Target Variance by Item Group, Commission Target Variance by Sales Person, Commission Target Variance by Sales Partner, Commission Component Register, Commission Payout Event History, Settlement vs Actual Payments, Recoverable Commission
+- **Reports**: Commission Register, Sales Person Statement, Sales Partner Statement, Commission Payable & Aging, GL Reconciliation, Collection-Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns & Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit vs Commission, Commission ROI by Item Group, Commission Target Performance, Target Achievement, Target Achievement Register, Slab Achievement, Commission Target Variance by Item Group, Commission Target Variance by Sales Person, Commission Target Variance by Sales Partner, Commission Component Register, Commission Payout Event History, Settlement vs Actual Payments, Recoverable Commission, Commission Target Progress Event Register
 - **Cards**: Total Commission Payable, Total Commission Paid, Pending Settlements, Active Plans, Active Targets, Commission ROI
 - **Charts**: Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit
 
