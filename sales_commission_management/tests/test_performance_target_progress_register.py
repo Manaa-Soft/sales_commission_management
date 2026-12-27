@@ -36,32 +36,40 @@ class TestProgressRegisterReport(_BaseTestCase):
         self.assertFalse(truncated)
 
     def test_get_data_pagination_bounds(self):
-        """Limit and offset are bounded correctly."""
+        """Limit and offset are bounded correctly (SQL params verified)."""
         from sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register"
         all_targets = set(self.unique_targets) if self.unique_targets else {"PT-TEST"}
+        captured = {}
+        def mock_sql(query, values, as_dict=True):
+            captured["values"] = dict(values)
+            return []
         with patch(rpt_mod + ".authorized_targets", return_value=all_targets):
-            # limit=0 clamped to 1
-            rows, truncated = get_data({"limit": 0})
-            self.assertLessEqual(len(rows), 1)
-            # offset=-5 clamped to 0
-            rows2, truncated2 = get_data({"limit": 5, "offset": -5})
-            self.assertIsInstance(rows2, list)
-            # limit=10000 clamped to 5000
-            rows3, truncated3 = get_data({"limit": 10000})
-            self.assertIsInstance(rows3, list)
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                get_data({"limit": 0})
+                self.assertEqual(captured["values"]["limit"], 2)  # 0 clamped to 1, +1 for truncation
+                get_data({"limit": 10000})
+                self.assertEqual(captured["values"]["limit"], 5001)  # 5000 clamped, +1
+                get_data({"limit": 5, "offset": -5})
+                self.assertEqual(captured["values"]["offset"], 0)
 
     def test_get_data_truncation_indicator(self):
         """Truncation flag set when more rows than limit."""
         from sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register"
         all_targets = set(self.unique_targets) if self.unique_targets else {"PT-TEST"}
+        mock_rows = [{"name": f"EVT-{i}", "performance_target": "PT-1"} for i in range(5)]
+        def mock_sql(query, values, as_dict=True):
+            limit = values.get("limit", 1000)
+            offset = values.get("offset", 0)
+            return mock_rows[offset:offset + limit]
         with patch(rpt_mod + ".authorized_targets", return_value=all_targets):
-            rows, truncated = get_data({"limit": 1})
-            total = frappe.db.count("Performance Target Progress Event")
-            if total > 1:
+            with patch("frappe.db.sql", side_effect=mock_sql):
+                rows, truncated = get_data({"limit": 2})
                 self.assertTrue(truncated)
-                self.assertLessEqual(len(rows), 1)
+                self.assertEqual(len(rows), 2)
+                rows2, truncated2 = get_data({"limit": 10})
+                self.assertFalse(truncated2)
 
     def test_get_data_authorized_scope_empty(self):
         """Empty authorized scope returns no rows."""
@@ -98,18 +106,21 @@ class TestProgressRegisterReport(_BaseTestCase):
             self.assertEqual(rows, [])
 
     def test_get_data_spm_scope_filters(self):
-        """SPM scope: authorized_targets resolver is exercised deterministically."""
+        """SPM scope: exercise real authorized_targets resolver."""
         if not self.unique_targets:
             self.skipTest("No events in DB")
-        from sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register import get_data
-        rpt_mod = "sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register"
-        # Use a single authorized target
-        allowed = {self.unique_targets[0]}
-        with patch(rpt_mod + ".authorized_targets", return_value=allowed):
-            rows, truncated = get_data({})
-            self.assertGreater(len(rows), 0)
-            for r in rows:
-                self.assertIn(r["performance_target"], allowed)
+        from sales_commission_management.sales_performance import performance_authorization
+        # Mock _manager_scope to return a controlled scope
+        # Mock _manager_scope to return a set of (company, sales_person) tuples
+        mock_scope = {("Test Company", self.unique_targets[0])}
+        with patch("sales_commission_management.sales_performance.performance_authorization._manager_scope", return_value=mock_scope):
+            with patch("frappe.get_roles", return_value=["Sales Performance Manager"]):
+                # Mock get_list to return targets
+                with patch("frappe.get_list", return_value=[{"name": self.unique_targets[0], "company": "Test Company", "target_owner": self.unique_targets[0]}]):
+                    allowed = performance_authorization.authorized_targets(user="test@test.com")
+                    self.assertIn(self.unique_targets[0], allowed)
+                    out_of_scope = "PT-OUT-OF-SCOPE"
+                    self.assertNotIn(out_of_scope, allowed)
 
     def test_get_data_company_filter_outside_scope(self):
         """Company filter outside permitted scope returns no rows."""
@@ -126,20 +137,25 @@ class TestProgressRegisterReport(_BaseTestCase):
         """Generic source_doctype filter works with non-Sales-Invoice type."""
         from sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register"
-        # Mock SQL to return a POS Invoice row
         mock_row = {"name": "EVT-1", "source_doctype": "POS Invoice", "performance_target": "PT-1"}
+        captured = {}
+        def mock_sql(query, values, as_dict=True):
+            captured["query"] = query
+            captured["values"] = dict(values)
+            return [mock_row]
         with patch(rpt_mod + ".authorized_targets", return_value={"PT-1"}):
-            with patch("frappe.db.sql", return_value=[mock_row]):
+            with patch("frappe.db.sql", side_effect=mock_sql):
                 rows, truncated = get_data({"source_doctype": "POS Invoice"})
-                for r in rows:
-                    if r.get("source_doctype"):
-                        self.assertEqual(r["source_doctype"], "POS Invoice")
+                # Verify SQL contains source_doctype condition
+                self.assertIn("source_doctype", captured["query"])
+                self.assertEqual(captured["values"].get("source_doctype"), "POS Invoice")
+                # Verify non-empty result
+                self.assertGreater(len(rows), 0)
 
     def test_pagination_consecutive_pages(self):
         """Consecutive pages return non-overlapping rows."""
         from sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register import get_data
         rpt_mod = "sales_commission_management.sales_performance.report.performance_target_progress_register.performance_target_progress_register"
-        # Mock 5 rows
         mock_rows = [{"name": f"EVT-{i}", "performance_target": "PT-1"} for i in range(5)]
         def mock_sql(query, values, as_dict=True):
             limit = values.get("limit", 1000)
@@ -151,7 +167,6 @@ class TestProgressRegisterReport(_BaseTestCase):
                 page2, t2 = get_data({"limit": 2, "offset": 2})
                 self.assertEqual(len(page1), 2)
                 self.assertEqual(len(page2), 2)
-                # No overlap
                 p1_names = {r["name"] for r in page1}
                 p2_names = {r["name"] for r in page2}
                 self.assertTrue(p1_names.isdisjoint(p2_names))
@@ -167,11 +182,9 @@ class TestProgressRegisterReport(_BaseTestCase):
             return mock_rows[offset:offset + limit]
         with patch(rpt_mod + ".authorized_targets", return_value={"PT-1"}):
             with patch("frappe.db.sql", side_effect=mock_sql):
-                # limit=2, 5 rows -> truncated
                 rows, truncated = get_data({"limit": 2})
                 self.assertTrue(truncated)
                 self.assertEqual(len(rows), 2)
-                # limit=10, 5 rows -> not truncated
                 rows2, truncated2 = get_data({"limit": 10})
                 self.assertFalse(truncated2)
 
