@@ -103,7 +103,21 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         def mock_get_list_cm(doctype, filters=None, pluck=None, **kwargs):
             captured_cm["filters"] = filters
             captured_cm["pluck"] = pluck
-            return [in_scope_target]
+            # Simulate company filtering based on captured filters
+            permitted = filters.get("company", [])
+            if isinstance(permitted, (list, tuple)):
+                permitted = permitted[1] if len(permitted) > 1 else permitted
+            if isinstance(permitted, (list, tuple)):
+                permitted = set(permitted)
+            else:
+                permitted = {permitted}
+            result = []
+            for t in [in_scope_target, out_of_scope_target]:
+                # in_scope_target is in Company A, out_of_scope is in Company B
+                comp = "Company A" if t == in_scope_target else "Company B"
+                if comp in permitted:
+                    result.append(t)
+            return result
         with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
             with patch("frappe.get_roles", return_value=["Commission Manager"]):
                 with patch("frappe.get_list", side_effect=mock_get_list_cm):
@@ -118,13 +132,27 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         def mock_get_list_am(doctype, filters=None, pluck=None, **kwargs):
             captured_am["filters"] = filters
             captured_am["pluck"] = pluck
-            return [in_scope_target]
+            permitted = filters.get("company", [])
+            if isinstance(permitted, (list, tuple)):
+                permitted = permitted[1] if len(permitted) > 1 else permitted
+            if isinstance(permitted, (list, tuple)):
+                permitted = set(permitted)
+            else:
+                permitted = {permitted}
+            result = []
+            for t in [in_scope_target, out_of_scope_target]:
+                comp = "Company A" if t == in_scope_target else "Company B"
+                if comp in permitted:
+                    result.append(t)
+            return result
         with patch("sales_commission_management.sales_performance.performance_authorization._portfolio_companies", return_value={"Company A"}):
             with patch("frappe.get_roles", return_value=["Accounts Manager"]):
                 with patch("frappe.get_list", side_effect=mock_get_list_am):
                     allowed = performance_authorization.authorized_targets(user="test@test.com")
                     self.assertIn(in_scope_target, allowed)
                     self.assertNotIn(out_of_scope_target, allowed)
+                    self.assertIn("company", captured_am["filters"])
+                    self.assertEqual(captured_am["filters"]["company"], ["in", ["Company A"]])
                     self.assertIn("company", captured_am["filters"])
                     self.assertEqual(captured_am["filters"]["company"], ["in", ["Company A"]])
 
@@ -297,7 +325,8 @@ class TestSnapshotHistoryReport(_BaseTestCase):
         mock_row = {
             "name": "SNAP-PROV", "performance_target": target, "docstatus": 1,
             "reviewed_by": "reviewer@test.com", "approved_by": "approver@test.com",
-            "cancelled_by": None, "reviewed_snapshot_hash": "HASH-REVIEWED",
+            "cancelled_by": "canceller@test.com", "cancelled_on": "2026-03-01",
+            "cancellation_reason": "Test cancellation", "reviewed_snapshot_hash": "HASH-REVIEWED",
             "approved_evidence_hash": "HASH-APPROVED", "legacy_achievement": "LA-1",
             "legacy_approval_status": "Approved", "legacy_approved_by": "legacy@test.com",
             "legacy_approved_on": "2026-01-01", "legacy_approved_evidence_hash": "HASH-LEGACY",
@@ -310,8 +339,8 @@ class TestSnapshotHistoryReport(_BaseTestCase):
             "uom": "Nos", "effective_cutoff": "2026-06-30", "knowledge_cutoff": "2026-06-30",
             "config_hash": "CFG-1", "aggregation_version": "agg-v1",
             "coverage_run": "COV-1", "reviewed_on": "2026-07-01",
-            "approved_on": "2026-07-02", "cancelled_on": None,
-            "cancellation_reason": None,
+            "approved_on": "2026-07-02",
+            "cancellation_reason": "Test cancellation",
         }
         def mock_sql(query, values, as_dict=True):
             return [dict(mock_row)]
@@ -334,6 +363,14 @@ class TestSnapshotHistoryReport(_BaseTestCase):
                 self.assertEqual(r["reversal_reason"], "Correction")
                 self.assertEqual(r["migration_run"], "MIG-RUN-1")
                 self.assertEqual(r["rollback_run"], "ROLL-RUN-1")
+                # Cancellation and timestamp provenance
+                self.assertEqual(r["cancelled_by"], "canceller@test.com")
+                self.assertEqual(r["cancelled_on"], "2026-03-01")
+                self.assertEqual(r["cancellation_reason"], "Test cancellation")
+                self.assertEqual(r["reviewed_on"], "2026-07-01")
+                self.assertEqual(r["approved_on"], "2026-07-02")
+                self.assertEqual(r["legacy_approved_on"], "2026-01-01")
+                self.assertEqual(r["reversed_on"], "2026-02-01")
                 self.assertEqual(r["company"], "Test Co")
                 self.assertEqual(r["target_owner"], "SP-1")
                 self.assertEqual(r["metric"], "Net Sales")
