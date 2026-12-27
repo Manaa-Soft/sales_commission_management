@@ -350,3 +350,26 @@ From B2.4.2 and B2.4.3, these scenarios remain high-priority before production r
 
 No workspace JSON, database Workspace records, module definitions, roles, or permissions have been modified. This is discovery only.
 PYEOF
+
+---
+
+## 11. Navigation Candidate (planned, NOT authorized)
+
+**Status:** Planned candidate only. **Not authorized.** Not merged into the gated feature branch.
+
+- **Archive branch:** rchive/b2.4.4.1-navigation-candidate (commit 725086e)
+- **Feature branch baseline:** 850ff7 (candidate reverted; gate preserved)
+- **Scope (8 files):**
+  - sales_commission_management/sales_commission_management/sidebar/sales_commission_management/sales_commission_management.json
+  - sales_commission_management/sales_commission_management/workspace/Sales Commission Management/Sales Commission Management.json
+  - sales_commission_management/sales_credit_governance/sidebar/sales_credit_governance/sales_credit_governance.json
+  - sales_commission_management/sales_credit_governance/workspace/Sales Credit Governance/Sales Credit Governance.json
+  - sales_commission_management/sales_organization/sidebar/sales_organization/sales_organization.json
+  - sales_commission_management/sales_organization/workspace/Sales Organization/Sales Organization.json
+  - sales_commission_management/sales_performance/sidebar/sales_performance/sales_performance.json
+  - sales_commission_management/sales_performance/workspace/Sales Performance/Sales Performance.json
+- **Intent (as reported):** workspace/sidebar navigation sync; add Snapshot History navigation in Performance; add Sales Credit Event/Accrual Register navigation in Commission; normalize Credit Governance/Organization naming/structure.
+- **Gate:** may be brought back for review/implementation **only after** B2.4.3.2.4 is formally accepted (4 Desk UI smoke checks recorded) and B2.4.4.1 is explicitly authorized.
+- **Review note before implementation:** confirm Sales Credit Event placement (business ownership = Credit Governance) and verify no permission/role/ordering regressions.
+
+This section records intent only; it does not authorize implementation.
