@@ -35,7 +35,7 @@ def get_columns():
         {"fieldname": "revision_no", "label": _("Revision No"), "fieldtype": "Int", "width": 80},
         {"fieldname": "revision_key", "label": _("Revision Key"), "fieldtype": "Data", "width": 180},
         {"fieldname": "supersedes_snapshot", "label": _("Supersedes"), "fieldtype": "Link", "options": "Performance Achievement Snapshot", "width": 180},
-        {"fieldname": "docstatus", "label": _("Docstatus"), "fieldtype": "Select", "width": 90},
+        {"fieldname": "docstatus", "label": _("Docstatus"), "fieldtype": "Select", "width": 90, "options": "Draft\nSubmitted\nCancelled"},
         {"fieldname": "reviewed_by", "label": _("Reviewer"), "fieldtype": "Link", "options": "User", "width": 140},
         {"fieldname": "reviewed_on", "label": _("Reviewed On"), "fieldtype": "Datetime", "width": 140},
         {"fieldname": "review_notes", "label": _("Review Notes"), "fieldtype": "Small Text", "width": 200},
@@ -76,11 +76,11 @@ def get_columns():
         {"fieldname": "legacy_approved_on", "label": _("Legacy Approved On"), "fieldtype": "Datetime", "width": 140},
         {"fieldname": "legacy_approved_evidence_hash", "label": _("Legacy Approved Evidence Hash"), "fieldtype": "Data", "width": 200},
         {"fieldname": "migration_status", "label": _("Migration Status"), "fieldtype": "Select", "width": 110},
-        {"fieldname": "reversed_by", "label": _("Reversed By"), "fieldtype": "Link", "width": 140},
+        {"fieldname": "reversed_by", "label": _("Reversed By"), "fieldtype": "Link", "options": "User", "width": 140},
         {"fieldname": "reversed_on", "label": _("Reversed On"), "fieldtype": "Datetime", "width": 140},
         {"fieldname": "reversal_reason", "label": _("Reversal Reason"), "fieldtype": "Small Text", "width": 200},
-        {"fieldname": "rollback_run", "label": _("Rollback Run"), "fieldtype": "Link", "width": 140},
-        {"fieldname": "migration_run", "label": _("Migration Run"), "fieldtype": "Link", "width": 140},
+        {"fieldname": "rollback_run", "label": _("Rollback Run"), "fieldtype": "Link", "options": "Performance Achievement Migration Run", "width": 140},
+        {"fieldname": "migration_run", "label": _("Migration Run"), "fieldtype": "Link", "options": "Performance Achievement Migration Run", "width": 140},
         {"fieldname": "creation", "label": _("Created"), "fieldtype": "Datetime", "width": 140},
     ]
 
@@ -118,10 +118,10 @@ def get_data(filters):
         values["allowed_targets"] = tuple(allowed)
 
     if filters.get("from_date"):
-        conditions.append("creation >= %(from_date)s")
+        conditions.append("period_from >= %(from_date)s")
         values["from_date"] = filters.from_date
     if filters.get("to_date"):
-        conditions.append("creation <= %(to_date)s")
+        conditions.append("period_to <= %(to_date)s")
         values["to_date"] = filters.to_date
 
     where = ("where " + " and ".join(conditions)) if conditions else ""
@@ -211,6 +211,10 @@ def get_data(filters):
         {**values, "limit": limit + 1, "offset": offset},
         as_dict=True,
     )
+
+    # Ensure docstatus is integer (native authority).
+    for r in rows:
+        r["docstatus"] = int(r.get("docstatus") or 0)
 
     truncated = len(rows) > limit
     if truncated:
