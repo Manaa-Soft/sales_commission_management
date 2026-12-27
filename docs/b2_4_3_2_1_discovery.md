@@ -141,8 +141,6 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 
 | # | Column | Field | Type | Width | Notes |
 |---|--------|-------|------|-------|-------|
-| # | Column | Field | Type | Width | Notes |
-|---|--------|-------|------|-------|-------|
 | 1 | Snapshot ID | `name` | Link | 180 | Standard Frappe metadata (primary key) |
 | 2 | Performance Target | `performance_target` | Link | 160 | |
 | 3 | Company | `company` | Link | 120 | Company associated with the historical result |
@@ -190,23 +188,22 @@ The `Performance Achievement Snapshot` DocType is already the immutable historic
 | 45 | Aggregation Version | `aggregation_version` | Data | 120 | |
 | 46 | Coverage Run | `coverage_run` | Link | 140 | |
 | 47 | Coverage Established On | `coverage_established_on` | Datetime | 140 | |
-| 49 | Legacy Achievement | `legacy_achievement` | Link | 160 | Legacy migration provenance |
-| 50 | Legacy Approval Status | `legacy_approval_status` | Data | 120 | |
-| 51 | Legacy Approved By | `legacy_approved_by` | Link (User) | 140 | |
-| 52 | Legacy Approved On | `legacy_approved_on` | Datetime | 140 | |
-| 53 | Legacy Approved Evidence Hash | `legacy_approved_evidence_hash` | Data | 200 | |
-| 54 | Migration Status | `migration_status` | Select | 110 | Migrated / Reversed |
-| 55 | Reversed By | `reversed_by` | Link | 140 | |
-| 56 | Reversed On | `reversed_on` | Datetime | 140 | |
-| 57 | Reversal Reason | `reversal_reason` | Small Text | 200 | |
-| 58 | Rollback Run | `rollback_run` | Link | 140 | |
-| 59 | Migration Run | `migration_run` | Link | 140 | |
-| 60 | Created | `creation` | Datetime | 140 | Standard Frappe metadata |
+| 48 | Legacy Achievement | `legacy_achievement` | Link | 160 | Legacy migration provenance |
+| 49 | Legacy Approval Status | `legacy_approval_status` | Data | 120 | |
+| 50 | Legacy Approved By | `legacy_approved_by` | Link (User) | 140 | |
+| 51 | Legacy Approved On | `legacy_approved_on` | Datetime | 140 | |
+| 52 | Legacy Approved Evidence Hash | `legacy_approved_evidence_hash` | Data | 200 | |
+| 53 | Migration Status | `migration_status` | Select | 110 | Migrated / Reversed |
+| 54 | Reversed By | `reversed_by` | Link | 140 | |
+| 55 | Reversed On | `reversed_on` | Datetime | 140 | |
+| 56 | Reversal Reason | `reversal_reason` | Small Text | 200 | |
+| 57 | Rollback Run | `rollback_run` | Link | 140 | |
+| 58 | Migration Run | `migration_run` | Link | 140 | |
+| 59 | Created | `creation` | Datetime | 140 | Standard Frappe metadata |
 
 *Standard Frappe metadata (not configured DocType fields): `name`, `docstatus`, `creation`.*
-*All other 57 columns map to configured Snapshot DocType fields.*
+*All other 56 columns map to configured Snapshot DocType fields.*
 
-### 2.2 Report Filters
 ### 2.2 Report Filters
 
 | Filter | Type | Purpose |
