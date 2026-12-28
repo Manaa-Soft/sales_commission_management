@@ -3,7 +3,7 @@
 **Status:** Plan only. Not authorized for implementation.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R1 (corrected per reviewer feedback)
+**Revision:** R2 (corrected per reviewer feedback)
 **Prerequisite:** B2.4.3.2.4 formal acceptance (4 Desk UI smoke checks) + B2.4.4.0 discovery acceptance
 
 ---
@@ -21,38 +21,66 @@
 
 ### 1.2 Key Gaps
 
-1. **Sales Performance**: Missing 7 standalone DocType shortcuts (Snapshot, Measurement Run, Metric Policy, Owner Type, Scope Dimension, Source Event, Progress Event) + Quota Distribution Item (internal, no shortcut) + 1 report (Snapshot History)
+1. **Sales Performance**: Missing 6 user-facing standalone DocType shortcuts (Snapshot, Measurement Run, Owner Type, Scope Dimension, Source Event, Progress Event) + 1 admin-only DocType (Performance Achievement Migration Run, System Manager only) + 1 report (Snapshot History). Performance Metric Policy and Quota Distribution Item are child tables (no independent shortcut).
 2. **Sales Credit Governance**: No shortcuts, no cards/charts. Underdeveloped.
 3. **Sales Organization**: No shortcuts, no cards/charts. Underdeveloped.
 4. **Sales Commission Management**: Mixes Commission and Performance items (3 cross-workspace report duplicates)
 5. **Cross-workspace duplicates**: Target Reconciliation (Performance + Commission), Assignment Coverage (Org + Commission), Target Map (Org + Commission)
+6. **Sidebar leak**: Sales Performance sidebar contains 6 Commission-side items (Commission Target, Commission Target Achievement, Commission Target Progress Event, Target Achievement, Commission Target Performance, Slab Achievement) and its Dashboard link points to Commission Target Performance.
+7. **Commission Target**: Currently exposed as both a shortcut and an additional link in Commission Management sidebar. It is a child table (istable=1) and must be removed from all independent navigation destinations.
 
 ---
 
 ## 2. Planned Changes by Checkpoint
 
-### 2.1 B2.4.4.1 — Workspace restructuring: shortcuts and links ONLY
+### 2.1 B2.4.4.1 — Workspace AND Sidebar restructuring: shortcuts, links, and sidebar items
 
 **No cards, charts, or permission changes in this checkpoint.**
 
+**Scope includes both:**
+- Four Workspace JSON definitions (shortcuts, links, section breaks)
+- Four standalone Sidebar JSON definitions (items, sections, dashboard link)
+
 #### Sales Commission Management
-- **Retain** existing 8 shortcuts (Commission Plan, Entry, Settlement, Period, Target, Register, Payable Aging, Settings)
+- **Retain** existing 7 shortcuts (Commission Plan, Entry, Settlement, Period, Register, Payable Aging, Settings)
+- **Remove** Commission Target from shortcuts (child table, not independently navigable)
+- **Remove** Commission Target from additional links
 - **Remove** 3 duplicate cross-workspace report links: Target Reconciliation, Assignment Coverage, Target Map
 - **Verify** intended Commission report links against discovery (30 reports, exact names)
+- **Commission Target Achievement**: retain as additional link (standalone DocType)
+- **Commission Target Progress Event**: retain as additional link (standalone DocType)
 - **Sales Credit Event**: keep in Sales Credit Governance as primary location; do NOT add to Commission Management without explicit business justification and authorization
+
+#### Sales Commission Management Sidebar
+- **Remove** Commission Target from "Commission Ledger" section (child table, not independently navigable)
+- **Retain** Commission Target Achievement and Commission Target Progress Event
+- **Remove** duplicate cross-workspace report links (Target Reconciliation, Target Map, Assignment Coverage) from "Reports" and "Organization Diagnostics" sections
 
 #### Sales Performance
 - **Add 11 shortcuts**: Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
-- **Note**: Quota Distribution Item is an internal/supporting child DocType — no independent shortcut unless separately justified
+- **Note**: Quota Distribution Item and Performance Metric Policy are internal/supporting child DocTypes — no independent shortcut
 - **Add 4 report links**: Performance Target Progress Register, Target Reconciliation, Performance Measurement Diagnostic, Performance Achievement Snapshot History
+
+#### Sales Performance Sidebar
+- **Remove** Commission Target, Commission Target Achievement, Commission Target Progress Event from "Targets" section (Commission-side leak)
+- **Remove** Target Achievement, Commission Target Performance, Slab Achievement from "Reports" section (Commission-side leak)
+- **Fix** Dashboard link: point to Performance-specific dashboard, not Commission Target Performance
+- **Add** Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
+- **Add** report links: Performance Target Progress Register, Performance Measurement Diagnostic, Performance Achievement Snapshot History
 
 #### Sales Organization
 - **Add 6 shortcuts**: Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment
 - **Add 2 report links**: Assignment Coverage, Target Map
 
+#### Sales Organization Sidebar
+- **No changes needed** — already correctly scoped to Organization items
+
 #### Sales Credit Governance
 - **Add 1 shortcut**: Sales Credit Event
 - **Add 3 report links**: Sales Credit Register, Collection Attribution Register, GL Component Reconciliation
+
+#### Sales Credit Governance Sidebar
+- **No changes needed** — already correctly scoped to Credit Governance items
 
 ### 2.2 B2.4.4.2 — Dashboard cards and charts (separate checkpoint)
 
@@ -104,6 +132,7 @@
 6. Preserve all 10 accepted invariants from B2.4.4.0.
 7. Cards and charts are B2.4.4.2 scope, not B2.4.4.1.
 8. Role-based visibility is B2.4.4.3 scope, not B2.4.4.1.
+9. Sidebar JSON modifications are B2.4.4.1 scope (explicitly included).
 
 ---
 
