@@ -132,16 +132,6 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Commission Target",
-   "link_count": 0,
-   "link_to": "Commission Target",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
    "label": "Commission Target Achievement",
    "link_count": 0,
    "link_to": "Commission Target Achievement",
@@ -161,41 +151,11 @@
   },
   {
    "hidden": 0,
-   "is_query_report": 1,
-   "label": "Target Reconciliation",
-   "link_count": 0,
-   "link_to": "Target Reconciliation",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
    "is_query_report": 0,
    "label": "Organization Diagnostics",
    "link_count": 2,
    "onboard": 0,
    "type": "Card Break"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Target Map",
-   "link_count": 0,
-   "link_to": "Target Map",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 1,
-   "label": "Assignment Coverage",
-   "link_count": 0,
-   "link_to": "Assignment Coverage",
-   "link_type": "Report",
-   "onboard": 0,
-   "type": "Link"
   },
   {
    "hidden": 0,
@@ -594,14 +554,6 @@
    "doc_view": "List",
    "label": "Commission Period",
    "link_to": "Commission Period",
-   "type": "DocType",
-   "url": ""
-  },
-  {
-   "color": "#2980b9",
-   "doc_view": "List",
-   "label": "Commission Target",
-   "link_to": "Commission Target",
    "type": "DocType",
    "url": ""
   },

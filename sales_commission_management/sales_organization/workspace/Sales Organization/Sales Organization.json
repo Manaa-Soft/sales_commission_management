@@ -133,7 +133,44 @@
   }
  ],
  "sequence_id": 3.0,
- "shortcuts": [],
+ "shortcuts": [
+  {
+   "type": "DocType",
+   "label": "Sales Position",
+   "link_to": "Sales Position",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Sales Position Assignment",
+   "link_to": "Sales Position Assignment",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Sales Organization Unit",
+   "link_to": "Sales Organization Unit",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Sales Organization Unit Membership",
+   "link_to": "Sales Organization Unit Membership",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Sales Position Relationship",
+   "link_to": "Sales Position Relationship",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Sales Territory Alignment",
+   "link_to": "Sales Territory Alignment",
+   "doc_view": "List"
+  }
+ ],
  "standard": 1,
  "title": "Sales Organization",
  "type": "Workspace"

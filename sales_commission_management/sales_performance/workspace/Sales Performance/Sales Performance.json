@@ -109,6 +109,11 @@
    "type": "Link"
   },
   {
+   "type": "Link",
+   "label": "Performance Achievement Snapshot History",
+   "link_to": "Performance Achievement Snapshot History"
+  },
+  {
    "hidden": 0,
    "is_query_report": 1,
    "label": "Target Reconciliation",
@@ -147,7 +152,74 @@
   }
  ],
  "sequence_id": 2.0,
- "shortcuts": [],
+ "shortcuts": [
+  {
+   "type": "DocType",
+   "label": "Performance Plan",
+   "link_to": "Performance Plan",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Plan Version",
+   "link_to": "Performance Plan Version",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Target",
+   "link_to": "Performance Target",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Quota Distribution",
+   "link_to": "Quota Distribution",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Achievement",
+   "link_to": "Performance Achievement",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Achievement Snapshot",
+   "link_to": "Performance Achievement Snapshot",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Measurement Run",
+   "link_to": "Performance Measurement Run",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Owner Type",
+   "link_to": "Performance Owner Type",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Scope Dimension",
+   "link_to": "Performance Scope Dimension",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Source Event",
+   "link_to": "Performance Source Event",
+   "doc_view": "List"
+  },
+  {
+   "type": "DocType",
+   "label": "Performance Target Progress Event",
+   "link_to": "Performance Target Progress Event",
+   "doc_view": "List"
+  }
+ ],
  "standard": 1,
  "title": "Sales Performance",
  "type": "Workspace"

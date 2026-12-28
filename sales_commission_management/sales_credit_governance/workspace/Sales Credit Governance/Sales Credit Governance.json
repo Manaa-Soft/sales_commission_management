@@ -93,7 +93,14 @@
   }
  ],
  "sequence_id": 4.0,
- "shortcuts": [],
+ "shortcuts": [
+  {
+   "type": "DocType",
+   "label": "Sales Credit Event",
+   "link_to": "Sales Credit Event",
+   "doc_view": "List"
+  }
+ ],
  "standard": 1,
  "title": "Sales Credit Reports & Reconciliation",
  "type": "Workspace"
