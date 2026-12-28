@@ -3,7 +3,7 @@
 **Status:** Discovery only. No production code or workspace changes.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R2 (corrected per reviewer feedback)
+**Revision:** R3 (corrected per reviewer feedback)
 
 ---
 
@@ -22,61 +22,37 @@
 
 ### 1.2 Frappe Structure Classification
 
-Classification based on actual DocType JSON metadata (`istable`, `issingle`).
+Classification based on actual DocType JSON metadata (`istable`, `issingle`). Three concepts are tracked separately:
+
+1. **Frappe structure**: child table (`istable=1`), normal DocType (`istable=0, issingle=0`), or Single (`issingle=1`).
+2. **Business classification**: which bounded context owns the DocType.
+3. **Navigation decision**: independently exposed, admin-only, embedded, or internal.
 
 **Sales Commission Management (23):**
-| Classification | Count | DocTypes |
-|----------------|-------|----------|
-| Standalone (non-table, non-single) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Rule, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event |
-| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Plan Version, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail |
-| Single (issingle=1) | 1 | Commission Settings |
 
-Wait — let me recount. From the actual metadata query:
-
-Non-table, non-single (istable=0, issingle=0): Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event = 13
-Child-table (istable=1): Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Plan Version, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail = 10
-Single (issingle=1): Commission Settings = 1
-Total: 13 + 10 + 1 = 24? That's wrong. Let me recount from the query output.
-
-From the query output:
-- Commission Account Mapping (table=1) → child
-- Commission Accrual Batch (table=0, single=0) → standalone
-- Commission Accrual Batch Item (table=1) → child
-- Commission Collection Allocation Event (table=0, single=0) → standalone
-- Commission Collection Event (table=1) → child
-- Commission Contributor (table=1) → child
-- Commission Entry (table=0, single=0) → standalone
-- Commission GL Idempotency (table=0, single=0) → standalone
-- Commission Payout Event (table=0, single=0) → standalone
-- Commission Period (table=0, single=0) → standalone
-- Commission Plan (table=0, single=0) → standalone
-- Commission Plan Version (table=0, single=0) → standalone
-- Commission Rule (table=1) → child
-- Commission Salary Allocation (table=0, single=0) → standalone
-- Commission Settings (single=1, table=0) → single
-- Commission Settlement (table=0, single=0) → standalone
-- Commission Settlement Item (table=1) → child
-- Commission Slab (table=1) → child
-- Commission Target (table=1) → child
-- Commission Target Achievement (table=0, single=0) → standalone
-- Commission Target Achievement Detail (table=1) → child
-- Commission Target Progress Event (table=0, single=0) → standalone
-- Sales Credit Event (table=0, single=0) → standalone
-
-Standalone (non-table, non-single): Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event = 13
-Child-table (istable=1): Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail = 9
-Single (issingle=1): Commission Settings = 1
-Total: 13 + 9 + 1 = 23 ✓
+| Frappe Structure | Count | DocTypes | Navigation Decision |
+|------------------|-------|----------|---------------------|
+| Standalone (normal) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event | Independently exposed |
+| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Plan Version, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail | Embedded in parent DocType; not independently navigable |
+| Single (issingle=1) | 1 | Commission Settings | Admin-only settings form |
 
 **Sales Performance (17):**
-Standalone (non-table, non-single): Performance Achievement, Performance Achievement Migration Run, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Plan, Performance Plan Version, Performance Scope Dimension, Performance Source Event, Performance Target, Performance Target Progress Event, Quota Distribution = 12
-Child-table (istable=1): Performance Measurement Run Target, Performance Metric Policy, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item = 5
-Single (issingle=1): none = 0
-Total: 12 + 5 + 0 = 17 ✓
 
-**Sales Organization (6):** All standalone (non-table, non-single) = 6
+| Frappe Structure | Count | DocTypes | Navigation Decision |
+|------------------|-------|----------|---------------------|
+| Standalone (normal) | 12 | Performance Achievement, Performance Achievement Migration Run, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Plan, Performance Plan Version, Performance Scope Dimension, Performance Source Event, Performance Target, Performance Target Progress Event, Quota Distribution | Independently exposed |
+| Child-table (istable=1) | 5 | Performance Measurement Run Target, Performance Metric Policy, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item | Embedded in parent DocType; not independently navigable |
+| Single (issingle=1) | 0 | — | — |
 
-**Sales Credit Governance (0):** No DocTypes
+**Sales Organization (6):** All standalone (non-table, non-single).
+
+**Sales Credit Governance (0):** No DocTypes.
+
+**Key classification notes:**
+- `Commission Target` is a child table (istable=1). It is Commission Management business data, but its Frappe structure means it is managed through its owning document, not as an independent navigation destination.
+- `Performance Metric Policy` is a child table (istable=1). Listing it as an independently navigable Performance shortcut requires correction.
+- `Quota Distribution Item` is a child table. It should not be treated as a missing standalone navigation shortcut.
+- `Performance Achievement Migration Run` is a separate operational DocType, but its permissions grant access only to System Manager. It is admin-only, not generally user-facing.
 
 ### 1.3 Business Classification (separate from Frappe structure)
 
@@ -87,7 +63,7 @@ Total: 12 + 5 + 0 = 17 ✓
 | Child-table (embedded) | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Settlement Item, Commission Target Achievement Detail, Commission Target (child), Commission Slab (child), Commission Target Progress Event (child), Performance Metric Policy (child), Performance Plan Version Owner Type (child), Performance Plan Version Scope Dimension (child), Quota Distribution Item (child) |
 | Single (settings) | Commission Settings |
 
-**Note:** Commission Target and Performance Metric Policy are child tables (istable=1) in Frappe structure but are classified as "standalone (user-facing)" in business classification because they are independently navigable. This distinction matters for navigation decisions.
+**Note:** Commission Target and Performance Metric Policy are child tables in Frappe structure but are classified as "standalone (user-facing)" in business classification because they are independently navigable. This distinction matters for navigation decisions.
 
 ---
 
@@ -104,10 +80,11 @@ Total: 12 + 5 + 0 = 17 ✓
 
 ---
 
-## 3. Workspace Inventory (actual, verified)
+## 3. Workspace and Sidebar Inventory (actual, verified)
 
-### 3.1 Sales Commission Management Workspace
+### 3.1 Sales Commission Management
 
+**Workspace:**
 | Element | Count | Details |
 |---------|-------|---------|
 | Shortcuts | 8 | 6 DocTypes + 2 Reports |
@@ -116,13 +93,12 @@ Total: 12 + 5 + 0 = 17 ✓
 | Charts | 5 | Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit |
 | Roles | 4 | System Manager, Commission Manager, Accounts Manager, Sales Manager |
 
-**Shortcut DocTypes:** Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Target, Commission Settings
-**Shortcut Reports:** Commission Register, Commission Payable Aging
-**Link DocTypes:** Commission Settlement, Commission Accrual Batch, Commission Payout Event, Commission Target, Commission Target Achievement, Commission Target Progress Event
-**Link Reports (33):** Commission Accrual Register, Commission Payable Aging, Commission Gl Reconciliation, Commission Register, Collection Based Commission, Payment Allocation Register, Settlement Register, Settlement Variance Report, Settlement vs Actual Payments, Commission Payout Event History, Commission Expense Analysis, Commission Component Register, Recoverable Commission, Returns And Clawbacks, Gross Profit Vs Commission, Commission Roi By Item Group, Commission By Item, Commission By Item Group, Commission By Plan, Sales Person Commission Statement, Sales Partner Commission Statement, Sales Person Performance, Commission Target Performance, Commission Target Progress Event Register, Commission Target Variance by Item Group, Commission Target Variance by Sales Partner, Commission Target Variance by Sales Person, Slab Achievement, Target Achievement, Target Achievement Register, Target Reconciliation, Assignment Coverage, Target Map
+**Sidebar (26 items):**
+Home, Dashboard, Section: Commission Setup (Commission Plan, Commission Period, Commission Settings), Section: Commission Ledger (Commission Entry, Commission Target, Commission Target Achievement, Commission Target Progress Event), Section: Settlements (Commission Settlement, Commission Accrual Batch, Commission Payout Event), Section: Reports (Commission Register, Collection Based Commission, Commission Payable Aging, Commission Gl Reconciliation, Settlement Register, Commission Target Performance, Target Reconciliation), Section: Organization Diagnostics (Target Map, Assignment Coverage)
 
-### 3.2 Sales Credit Governance Workspace
+### 3.2 Sales Credit Governance
 
+**Workspace:**
 | Element | Count | Details |
 |---------|-------|---------|
 | Shortcuts | 0 | — |
@@ -131,8 +107,12 @@ Total: 12 + 5 + 0 = 17 ✓
 | Charts | 0 | — |
 | Roles | 3 | Commission Manager, Accounts Manager, System Manager |
 
-### 3.3 Sales Organization Workspace
+**Sidebar (7 items):**
+Home, Section: Credit Ledger (Sales Credit Event), Section: Reports (Sales Credit Register, Collection Attribution Register, GL Component Reconciliation)
 
+### 3.3 Sales Organization
+
+**Workspace:**
 | Element | Count | Details |
 |---------|-------|---------|
 | Shortcuts | 0 | — |
@@ -141,8 +121,12 @@ Total: 12 + 5 + 0 = 17 ✓
 | Charts | 0 | — |
 | Roles | 3 | Sales Organization Manager, Commission Manager, System Manager |
 
-### 3.4 Sales Performance Workspace
+**Sidebar (11 items):**
+Home, Section: Organization (Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment), Section: Diagnostics (Target Map, Assignment Coverage)
 
+### 3.4 Sales Performance
+
+**Workspace:**
 | Element | Count | Details |
 |---------|-------|---------|
 | Shortcuts | 0 | — |
@@ -151,11 +135,16 @@ Total: 12 + 5 + 0 = 17 ✓
 | Charts | 0 | — |
 | Roles | 5 | Sales Performance User, Sales Performance Manager, Commission Manager, Accounts Manager, System Manager |
 
+**Sidebar (17 items):**
+Home, Dashboard (Commission Target Performance), Section: Targets (Commission Target, Commission Target Achievement, Commission Target Progress Event), Section: Performance (Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement), Section: Reports (Target Achievement, Commission Target Performance, Slab Achievement, Target Reconciliation)
+
+**Sidebar leak identified:** The Sales Performance standalone sidebar contains Commission-side navigation items: Commission Target, Commission Target Achievement, Commission Target Progress Event, Target Achievement, Commission Target Performance, Slab Achievement. Its Dashboard link points to Commission Target Performance. These should be removed or reconciled during B2.4.4.1.
+
 ---
 
 ## 4. Gap Analysis
 
-### 4.1 Missing Shortcuts/Links (corrected)
+### 4.1 Missing Navigation Items
 
 | Workspace | Missing Items |
 |-----------|---------------|
@@ -165,7 +154,7 @@ Total: 12 + 5 + 0 = 17 ✓
 | Sales Credit Governance | (no missing DocTypes; Sales Credit Event already linked) |
 | Sales Credit Governance | No missing reports (all 3 linked) |
 
-Note: Quota Distribution Item is a child/supporting DocType and should not be exposed as an independent navigation shortcut.
+Note: Quota Distribution Item is a child/supporting DocType and should not be exposed as an independent navigation shortcut. Performance Metric Policy is also a child table.
 
 ### 4.2 Duplicate/Misplaced Items (actual)
 
@@ -214,7 +203,7 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 - **Charts**: Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit
 
 ### 5.2 Sales Performance Workspace
-- **Shortcuts**: Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
+- **Shortcuts**: Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
 - **Reports**: Performance Target Progress Register, Target Reconciliation, Performance Measurement Diagnostic, Performance Achievement Snapshot History
 - **Cards**: Active Targets, Targets Met, Average Attainment, Pending Reviews, Pending Approvals
 - **Charts**: Attainment by Target, Measurement Status Distribution, Coverage Status
@@ -283,7 +272,7 @@ From B2.4.2 and B2.4.3, these scenarios remain high-priority before production r
 | Checkpoint | Scope | Prerequisite |
 |------------|-------|--------------|
 | B2.4.4.0 | Discovery and gap analysis (this document) | — |
-| B2.4.4.1 | Workspace restructuring (4 workspaces, shortcuts, links) | 4.0 review |
+| B2.4.4.1 | Workspace restructuring (4 workspaces, shortcuts, links) | 4.0 review + B2.4.3.2.4 acceptance |
 | B2.4.4.2 | Dashboard cards and charts per workspace | 4.1 review |
 | B2.4.4.3 | Role-based visibility and permission alignment | 4.2 review |
 | B2.4.4.4 | Navigation regression and smoke tests | 4.3 review |
