@@ -3,7 +3,7 @@
 **Status:** Discovery only. No production code or workspace changes.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R4 (corrected per reviewer feedback)
+**Revision:** R5 (corrected per reviewer feedback)
 
 ---
 
