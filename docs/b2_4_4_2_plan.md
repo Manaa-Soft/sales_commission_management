@@ -3,7 +3,7 @@
 **Status:** Plan only. Not authorized for implementation.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R2 (corrected per reviewer feedback)
+**Revision:** R3 (corrected per reviewer feedback)
 **Prerequisite:** B2.4.4.1 formal acceptance (commit `20e6416`) + B2.4.4.2 explicit authorization
 
 ---
@@ -68,65 +68,80 @@
 
 ### 2.2 Sales Performance — New dashboard (5 cards, 3 charts)
 
-All Performance metrics use the **current authorized measurement projection** (`Performance Achievement`), not historical snapshots (`Performance Achievement Snapshot`). Historical snapshots must not be counted as multiple current achievements.
+All Performance metrics use the **current authorized measurement projection** (`Performance Achievement` with `is_projection = 1` and matching `active_projection_key`), not historical snapshots (`Performance Achievement Snapshot`). Historical snapshots must not be counted as multiple current achievements.
+
+**Current projection identification rule:**
+- Filter `Performance Achievement` where `is_projection = 1`
+- AND `active_projection_key` matches the target's current active projection key
+- AND `projection_version` matches the target's current projection version
+- This ensures only the latest authorized projection is counted, excluding superseded or historical rows
 
 #### Number Card 1: Active Targets
 - **Source:** `Performance Target` DocType
 - **Filter:** `status = 'Active'` AND `effective_from <= today` AND (`effective_to` is null OR `effective_to >= today`)
 - **Count:** Number of Performance Targets matching the filter
 - **Authorization:** Scoped to user's authorized targets (target-scoped access)
+- **Note:** Only Active targets. Approved targets are excluded until they become Active (consistent with target lifecycle).
 
 #### Number Card 2: Targets Met
-- **Source:** `Performance Achievement` DocType (current projection)
-- **Filter:** `attainment_pct >= 100` AND linked to an Active Performance Target
+- **Source:** `Performance Achievement` DocType (current projection only)
+- **Filter:** `attainment_pct >= 100` AND `measurement_status = 'Complete'` AND current projection filter (B4 above)
 - **Count:** Number of Performance Achievements matching the filter
+- **Treatment of incomplete measurements:** Excluded (measurement_status must be 'Complete')
 - **Authorization:** Scoped to user's authorized targets
 
 #### Number Card 3: Average Attainment
-- **Source:** `Performance Achievement` DocType (current projection)
-- **Calculation:** Simple average of `attainment_pct` across all current Performance Achievements for Active targets
+- **Source:** `Performance Achievement` DocType (current projection only)
+- **Calculation:** Simple average of `attainment_pct` across all current Performance Achievements for Active targets with `measurement_status = 'Complete'`
 - **Treatment of targets without evidence:** Excluded from average (not counted as 0%)
+- **Treatment of incomplete measurements:** Excluded (measurement_status must be 'Complete')
+- **Duplicate projection prevention:** Apply current projection filter to avoid counting historical rows
 - **Authorization:** Scoped to user's authorized targets
 
 #### Number Card 4: Pending Reviews
 - **Source:** `Performance Achievement Snapshot` DocType
 - **Filter:** `docstatus = 0` (Draft) AND `reviewed_by` is null AND `cancelled_by` is null
 - **Count:** Number of snapshots matching the filter
-- **Rationale:** A snapshot is "pending review" when it is in Draft state and has not yet been reviewed (no `reviewed_by` value). Cancelled snapshots are excluded.
+- **Rationale:** A snapshot is "pending review" when it is in Draft state and has not yet been reviewed (no `reviewed_by` value). Cancelled snapshots (docstatus=2 or cancelled_by set) are excluded.
 - **Mutual exclusivity with Pending Approvals:** A snapshot cannot be both pending review and pending approval. Pending review means `reviewed_by` is null; pending approval means `reviewed_by` is set but `approved_by` is null.
+- **Workflow queue, not approval state:** This card represents a workflow queue for reviewers. It does not imply that `approved_by` alone constitutes final approval. Native Frappe submission (docstatus=1) is the sole approval authority.
 
 #### Number Card 5: Pending Approvals
 - **Source:** `Performance Achievement Snapshot` DocType
 - **Filter:** `docstatus = 0` (Draft) AND `reviewed_by` is not null AND `approved_by` is null AND `cancelled_by` is null
 - **Count:** Number of snapshots matching the filter
 - **Rationale:** A snapshot is "pending approval" when it has been reviewed (`reviewed_by` is set) but not yet approved (`approved_by` is null). Cancelled snapshots are excluded.
+- **Cancellation authority:** `docstatus = 2` is the authoritative cancellation state. `cancelled_by` is audit evidence, not the authority.
 
 **Lifecycle state transitions:**
-- Draft (docstatus=0) + reviewed_by=null → Pending Review
-- Draft (docstatus=0) + reviewed_by set + approved_by=null → Pending Approval
-- Draft (docstatus=0) + approved_by set → Ready for submission (not a dashboard card)
+- Draft (docstatus=0) + reviewed_by=null + cancelled_by=null → Pending Review
+- Draft (docstatus=0) + reviewed_by set + approved_by=null + cancelled_by=null → Pending Approval
+- Draft (docstatus=0) + approved_by set + cancelled_by=null → Ready for submission (not a dashboard card)
 - Submitted (docstatus=1) → Approved/finalized (not a dashboard card)
 - Cancelled (docstatus=2 or cancelled_by set) → Excluded from all cards
 
+**Authority note:** `reviewed_by` records review evidence. `approved_by` records pre-submission approval metadata. Neither constitutes final approval. `docstatus = 1` (native Frappe submission) is the sole approval authority.
+
 #### Dashboard Chart 1: Attainment by Target
-- **Source:** `Performance Achievement` DocType (current projection)
+- **Source:** `Performance Achievement` DocType (current projection only)
 - **Type:** Distribution/histogram of `attainment_pct` values
-- **Population:** Active Performance Targets with current projections
+- **Population:** Active Performance Targets with current projections (is_projection filter applied)
 - **Aggregation:** Count of targets in each attainment bucket (0-25%, 26-50%, 51-75%, 76-100%, >100%)
 
 #### Dashboard Chart 2: Measurement Status Distribution
-- **Source:** `Performance Achievement` DocType (current projection)
+- **Source:** `Performance Achievement` DocType (current projection only)
 - **Type:** Group By `measurement_status`
-- **Population:** Active Performance Targets with current projections
-- **Values:** Complete, Incomplete, Error (from `measurement_status` Select field)
-- **Note:** Reads current projections only. Historical snapshots are not counted.
+- **Population:** Active Performance Targets with current projections (is_projection filter applied)
+- **Values:** No Evidence, Complete, Incomplete (the three actual Select options)
+- **Note:** Reads current projections only. Historical snapshots are not counted. Error-event counts are available via `error_event_count` field but are not a separate measurement_status value.
 
 #### Dashboard Chart 3: Coverage Status
-- **Source:** `Performance Achievement` DocType (current projection)
+- **Source:** `Performance Achievement` DocType (current projection only)
 - **Type:** Group By `coverage_status`
-- **Population:** Active Performance Targets with current projections
-- **Values:** Covered, Unknown, and any targets outside measurement scope
-- **Treatment of Unknown:** Included in the chart as a separate category. Not excluded or defaulted.
+- **Population:** Active Performance Targets with current projections (is_projection filter applied)
+- **Values:** Covered, Uncovered, Unknown (all three actual Select options)
+- **Treatment of Unknown:** Included as a separate category. Not excluded or defaulted.
+- **Treatment of targets without current projection:** Excluded from the chart (they have no coverage_status to report).
 
 ### 2.3 Sales Organization — New dashboard (4 cards, 2 charts)
 
@@ -147,10 +162,11 @@ All Performance metrics use the **current authorized measurement projection** (`
 - **Count:** Number of enabled positions without an active assignment
 
 #### Number Card 4: Coverage Gaps
-- **Source:** `Sales Territory Alignment` DocType + `Sales Territory` (or all territories)
-- **Filter:** Count of territories that have no active `Sales Territory Alignment` where `valid_from <= today` AND (`valid_to` is null OR `valid_to >= today`)
-- **Population:** All territories in the system (not just those appearing in alignment records)
+- **Source:** `Territory` DocType + `Sales Territory Alignment` DocType
+- **Filter:** Count of territories (from `Territory` DocType) that have no active `Sales Territory Alignment` where `valid_from <= today` AND (`valid_to` is null OR `valid_to >= today`)
+- **Population:** All territories in the `Territory` DocType (not just those appearing in alignment records)
 - **As-of date:** Today (current date)
+- **Note:** Uses `Territory` DocType (not `Sales Territory`). If the ERPNext Territory model has lifecycle fields (disabled/inactive), those should be considered in the population filter.
 
 #### Dashboard Chart 1: Position Coverage by Territory
 - **Source:** `Sales Position` + `Sales Territory Alignment`
@@ -166,21 +182,25 @@ All Performance metrics use the **current authorized measurement projection** (`
 
 #### Number Card 1: Total Sales Credit
 - **Source:** `Sales Credit Event` DocType
-- **Filter:** `docstatus = 1` (Submitted) AND `event_type != 'Reversal'` (or equivalent reversal indicator)
-- **Calculation:** Sum of `credited_amount` — **single currency only**. The card must filter to a single currency (default: company currency). If multiple currencies exist, display separate cards per currency or show a currency filter.
-- **Reversal treatment:** Reversal events (`event_type` indicating reversal, or `reverses_event` is not null) are excluded from positive totals. `cumulative_reversed_amount` is tracked separately.
+- **Filter:** `docstatus = 1` (Submitted) AND `event_type != 'Reversal'` (event_type = 'Credit')
+- **Calculation:** Sum of `credited_amount` — **single currency only**. The card must filter to a single currency (default: company currency resolved from the user's default company or system default). If an event has no currency, it is excluded from the sum.
+- **Reversal treatment:** Reversal events (`event_type = 'Reversal'` or `reverses_event` is not null) are excluded from positive totals. `cumulative_reversed_amount` is tracked separately.
 - **Split credits:** Each credit event is counted individually. Split percentages are already reflected in `credited_amount`.
-- **Roll-ups:** Roll-up events are counted as separate events. Do not double-count by also counting their source events.
+- **Roll-ups:** Roll-up events (credit_type = 'Team Roll-up', 'Management Roll-up', 'Partner Overlay') are counted as separate events. Do not double-count by also counting their source events.
+- **Attribution classification (redefined):** The `credit_pool` field has values `PRIMARY_SELLER`, `TEAM_ROLLUP`, `PARTNER_OVERLAY`. These are credit categories, NOT attribution status. Attribution is defined as:
+  - **Attributed:** Credit events where `recipient_id` is not null (has a valid recipient)
+  - **Unattributed:** Credit events where `recipient_id` is null (no recipient assigned)
+  - This is a recipient-presence rule, not a credit_pool value
 
 #### Number Card 2: Attributed Credit
 - **Source:** `Sales Credit Event` DocType
-- **Filter:** Same as Total Sales Credit, plus `credit_pool = 'Attributed'` (or equivalent attributed indicator)
+- **Filter:** Same as Total Sales Credit, plus `recipient_id` is not null
 - **Calculation:** Sum of `credited_amount` for attributed credits only
 - **Currency:** Single currency (same as Total Sales Credit)
 
 #### Number Card 3: Unattributed Credit
 - **Source:** `Sales Credit Event` DocType
-- **Filter:** Same as Total Sales Credit, plus `credit_pool != 'Attributed'` (or equivalent unattributed indicator)
+- **Filter:** Same as Total Sales Credit, plus `recipient_id` is null
 - **Calculation:** Sum of `credited_amount` for unattributed credits only
 - **Currency:** Single currency (same as Total Sales Credit)
 
@@ -188,7 +208,7 @@ All Performance metrics use the **current authorized measurement projection** (`
 - **Source:** `GL Component Reconciliation` report (existing report in Sales Credit Governance module)
 - **Clarification:** This metric does NOT reconcile Sales Credit Event records. It reconciles commission liability GL balances against commission accrual, settlement, and payout components (as defined by the existing `GL Component Reconciliation` report).
 - **Ownership:** Sales Credit Governance module (the report already exists there)
-- **Calculation:** Count of reconciliation records where GL balance does not match the sum of commission components
+- **Calculation:** Count of reconciliation records (report rows) where GL balance does not match the sum of commission components. The report produces account/component rows; aggregation must count distinct unreconciled accounts, not every row.
 - **Filters:** By company and reporting date (as-of date)
 - **Rationale for placement:** The `GL Component Reconciliation` report is already in the Sales Credit Governance module. The card surfaces its summary count. It is NOT a sales-credit reconciliation.
 
@@ -203,6 +223,7 @@ All Performance metrics use the **current authorized measurement projection** (`
 - **Type:** Attributed vs unattributed credit amounts
 - **Population:** Submitted, non-reversal credit events
 - **Currency:** Single currency
+- **Classification:** Attributed = recipient_id is not null; Unattributed = recipient_id is null
 
 #### Dashboard Chart 3: GL Reconciliation Status
 - **Source:** `GL Component Reconciliation` report
@@ -250,6 +271,8 @@ All Performance metrics use the **current authorized measurement projection** (`
 8. Performance cards/charts must use Performance measurement model, not Commission Target.
 9. Currency normalization must be explicit (single currency filter or verified normalization).
 10. Reversal events must be excluded from positive credit totals.
+11. Current projection filter must be applied to all Performance Achievement-based metrics.
+12. Cancelled snapshots must be excluded from all snapshot-based metrics.
 
 ---
 
