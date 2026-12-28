@@ -125,6 +125,11 @@
 
 ---
 
+## 3.5 Execution Safeguards (non-blocking clarifications)
+
+1. **Preserve Target Reconciliation in Performance Sidebar**: Target Reconciliation is already present in the Sales Performance Sidebar and is being removed only from Commission Management navigation. The implementation must NOT remove it from Performance.
+2. **Exclude Performance Achievement Migration Run from general navigation**: This DocType is System Manager-only (admin-operational). It must NOT be added as a user-facing shortcut or link in any workspace or sidebar.
+
 ## 4. Implementation Boundaries
 
 1. No microservices, separate apps, or separate databases.
