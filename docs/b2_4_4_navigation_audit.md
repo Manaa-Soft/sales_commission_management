@@ -32,8 +32,8 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 
 | Frappe Structure | Count | DocTypes | Navigation Decision |
 |------------------|-------|----------|---------------------|
-| Standalone (normal) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event | Independently exposed (user-facing or admin-operational) |
-| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Plan Version, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail | Embedded in parent DocType; not independently navigable |
+| Standalone (normal) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event | Independently exposed (user-facing or admin-operational) |
+| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail | Embedded in parent DocType; not independently navigable |
 | Single (issingle=1) | 1 | Commission Settings | Admin-only settings form |
 
 **Sales Performance (17):**
@@ -49,22 +49,23 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 **Sales Credit Governance (0):** No DocTypes.
 
 **Key classification notes:**
-- `Commission Target` is a child table (istable=1). Its business ownership is Commission Management, but its Frappe structure means it is managed through its owning document. It should not be treated as a normal standalone list shortcut.
-- `Performance Metric Policy` is a child table (istable=1). It should not be proposed as an independently navigable Performance shortcut.
-- `Quota Distribution Item` is a child table. It should not be treated as a missing standalone navigation shortcut.
+- `Commission Target` is a child table (istable=1). Its business ownership is Commission Management, but its Frappe structure means it is managed through its owning document. Navigation decision: embedded, not independently exposed as a standalone list shortcut.
+- `Performance Metric Policy` is a child table (istable=1). Navigation decision: embedded, not independently exposed.
+- `Quota Distribution Item` is a child table. Navigation decision: embedded, not independently exposed.
 - `Performance Achievement Migration Run` is a separate operational DocType, but its permissions grant access only to System Manager. It is admin-only, not generally user-facing.
 - `Commission Settings` is a Single DocType (issingle=1). It is a settings form, not a list view.
+- `Commission Plan Version` is a normal DocType (istable=0, issingle=0). It appears in the standalone list only.
 
 ### 1.3 Business Classification (separate from Frappe structure)
 
 | Business Classification | DocTypes |
 |------------------------|----------|
-| Standalone (user-facing) | Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event, Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment |
+| Standalone (user-facing) | Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event, Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment |
 | Supporting/Internal | Commission Accrual Batch, Commission Collection Event, Commission Collection Allocation Event, Commission Payout Event, Commission Rule, Commission Salary Allocation, Commission Slab, Commission GL Idempotency, Performance Achievement Migration Run, Performance Measurement Run Target, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item |
 | Child-table (embedded) | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Settlement Item, Commission Target Achievement Detail, Commission Target (child), Commission Slab (child), Commission Target Progress Event (child), Performance Metric Policy (child), Performance Plan Version Owner Type (child), Performance Plan Version Scope Dimension (child), Quota Distribution Item (child) |
 | Single (settings) | Commission Settings |
 
-**Note:** Commission Target and Performance Metric Policy are child tables in Frappe structure but are classified as "standalone (user-facing)" in business classification because they are independently navigable. This distinction matters for navigation decisions. However, the navigation decision should follow Frappe structure: child tables should be managed through their owning document, not exposed as independent shortcuts.
+**Note:** Business classification and Frappe structure are separate concerns. A DocType may be a child table in Frappe structure but still be independently navigable if business requirements justify it. However, the default navigation decision should follow Frappe structure: child tables are managed through their owning document.
 
 ---
 
@@ -149,7 +150,7 @@ Home, Dashboard (Commission Target Performance), Section: Targets (Commission Ta
 
 | Workspace | Missing Items |
 |-----------|---------------|
-| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy (child table), Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Performance Achievement Snapshot History report |
+| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Performance Achievement Snapshot History report |
 | Sales Organization | (no missing DocTypes; all 6 linked) |
 | Sales Organization | No missing reports (both linked) |
 | Sales Credit Governance | (no missing DocTypes; Sales Credit Event already linked) |
