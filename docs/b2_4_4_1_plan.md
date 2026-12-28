@@ -3,7 +3,7 @@
 **Status:** Plan only. Not authorized for implementation.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R2 (corrected per reviewer feedback)
+**Revision:** R3 (corrected per reviewer feedback)
 **Prerequisite:** B2.4.3.2.4 formal acceptance (4 Desk UI smoke checks) + B2.4.4.0 discovery acceptance
 
 ---
@@ -64,10 +64,10 @@
 #### Sales Performance Sidebar
 - **Remove** Commission Target, Commission Target Achievement, Commission Target Progress Event from "Targets" section (Commission-side leak)
 - **Remove** Target Achievement, Commission Target Performance, Slab Achievement from "Reports" section (Commission-side leak)
-- **Dashboard link**: No Performance Dashboard definition currently exists in the repository (only "Commission Target Performance" and "Sales Commission Management" Dashboards exist). Two options:
-  - Option A (B2.4.4.1): Remove the Dashboard link entirely during B2.4.4.1. Keep the Sales Performance Home link pointing to the Sales Performance Workspace. Add a separate Dashboard link later when a Performance Dashboard exists.
-  - Option B (B2.4.4.2, preferred): Defer the Dashboard link correction to B2.4.4.2. Create the Performance-specific Dashboard definition as part of the dashboard checkpoint, attach its approved Performance cards and charts, and then update the Sidebar destination.
-  - **Decision**: Option B is preferred if the intended user experience requires a dedicated Performance Dashboard. The B2.4.4.2 checkpoint must include Dashboard creation before the Sidebar link is updated.
+- **Dashboard link**: No Performance Dashboard definition currently exists in the repository (only "Commission Target Performance" and "Sales Commission Management" Dashboards exist).
+  - **Selected approach (Option A)**: Remove the incorrect Dashboard link from the Sales Performance Sidebar during B2.4.4.1. Keep the Sales Performance Home link pointing to the Sales Performance Workspace. This eliminates the cross-domain navigation leak immediately.
+  - **B2.4.4.2 dependency**: Create the Performance-specific Dashboard definition during B2.4.4.2, attach approved Performance cards and charts, then add the new Dashboard link to the Performance Sidebar.
+  - **Rationale**: Deferring removal until B2.4.4.2 would leave an explicitly identified cross-domain navigation leak in place throughout B2.4.4.1. Removing it now makes B2.4.4.1's navigation cleanup internally consistent.
 - **Add** Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
 - **Add** report links: Performance Target Progress Register, Performance Measurement Diagnostic, Performance Achievement Snapshot History
 
