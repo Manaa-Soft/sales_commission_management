@@ -84,7 +84,7 @@
 
 ### 2.2 B2.4.4.2 — Dashboard cards and charts (separate checkpoint)
 
-- Sales Commission Management: 6 cards, 5 charts (already present)
+- Sales Commission Management: 6 attached cards + 5 attached charts (already present). 6 additional unattached cards and 6 additional unattached charts are Commission Plan-based and Commission report-based respectively; they remain in Commission Management or are marked for retirement. They are NOT assigned to Performance.
 - Sales Performance: 5 cards, 3 charts (new)
 - Sales Organization: 4 cards, 2 charts (new)
 - Sales Credit Governance: 4 cards, 3 charts (new)

@@ -63,7 +63,7 @@ This table replaces the previous overlapping business classification. Each DocTy
 
 | # | DocType | Frappe Module | Business Owner | Structure | Operational Role | Navigation Disposition | Intended Workspace |
 |---|---------|---------------|----------------|-----------|-------------------|----------------------|-------------------|
-| 1 | Commission Accrual Batch | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 1 | Commission Accrual Batch | Commission Mgmt | Commission | Normal | Supporting/Internal | Workspace link + Sidebar (admin-operational) | Commission Mgmt |
 | 2 | Commission Account Mapping | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
 | 3 | Commission Accrual Batch Item | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
 | 4 | Commission Collection Allocation Event | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
@@ -71,13 +71,13 @@ This table replaces the previous overlapping business classification. Each DocTy
 | 6 | Commission Contributor | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
 | 7 | Commission Entry | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
 | 8 | Commission GL Idempotency | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
-| 9 | Commission Payout Event | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 9 | Commission Payout Event | Commission Mgmt | Commission | Normal | Supporting/Internal | Workspace link + Sidebar (admin-operational) | Commission Mgmt |
 | 10 | Commission Period | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
 | 11 | Commission Plan | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
 | 12 | Commission Plan Version | Commission Mgmt | Commission | Normal | Supporting/Internal | Workspace link | Commission Mgmt |
 | 13 | Commission Rule | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
 | 14 | Commission Salary Allocation | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
-| 15 | Commission Settings | Commission Mgmt | Commission | Single | Admin-only | Settings form | Commission Mgmt |
+| 15 | Commission Settings | Commission Mgmt | Commission | Single | Admin-only | Workspace shortcut to Single settings form; administrator access only | Commission Mgmt |
 | 16 | Commission Settlement | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
 | 17 | Commission Settlement Item | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
 | 18 | Commission Slab | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
@@ -245,8 +245,8 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 - **Shortcuts**: Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings
 - **Additional Links**: Commission Target Achievement, Commission Target Progress Event
 - **Reports**: Commission Register, Sales Person Commission Statement, Sales Partner Commission Statement, Commission Payable Aging, Commission Gl Reconciliation, Collection Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns And Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit Vs Commission, Commission Roi By Item Group, Commission Target Performance, Target Achievement, Target Achievement Register, Slab Achievement, Commission Target Variance by Item Group, Commission Target Variance by Sales Person, Commission Target Variance by Sales Partner, Commission Component Register, Commission Payout Event History, Settlement vs Actual Payments, Recoverable Commission, Commission Target Progress Event Register
-- **Cards**: Total Commission Payable, Total Commission Paid, Pending Settlements, Active Plans, Active Targets, Commission ROI
-- **Charts**: Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit
+- **Cards**: Total Earned Commission, Total Payable Commission, Total Paid Commission, Outstanding Commission, Total Accrued Commission, Total Commission Entries (existing 6 attached cards; proposed future redesign may add Active Plans, Active Targets, Commission ROI as new cards in B2.4.4.2)
+- **Charts**: Commission Trend, Commission by Beneficiary Type, Commission by Status, Commission by Sales Person, Commission by Sales Partner (existing 5 attached charts; proposed future redesign may add Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit as new charts in B2.4.4.2)
 
 **Note:** Commission Target is NOT proposed as a shortcut or additional link. It is a child table (istable=1) and is managed through its owning document. Commission Target Achievement and Commission Target Progress Event are different, standalone DocTypes and remain as additional links.
 
@@ -397,12 +397,12 @@ This section records intent only; it does not authorize implementation.
 | 4 | Outstanding Commission | Attached (Commission workspace) | Retain |
 | 5 | Total Accrued Commission | Attached (Commission workspace) | Retain |
 | 6 | Total Commission Entries | Attached (Commission workspace) | Retain |
-| 7 | Achieved Targets | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 8 | Active Targets | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 9 | Average Target Achievement | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 10 | Incomplete Target Records | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 11 | Targets At Risk | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 12 | Targets Not Started | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 7 | Achieved Targets | Not attached | Retain in Commission Management (Commission Plan document_type) or mark for retirement |
+| 8 | Active Targets | Not attached | Retain in Commission Management (Commission Plan document_type) or mark for retirement |
+| 9 | Average Target Achievement | Not attached | Retain in Commission Management (Commission Plan document_type) or mark for retirement |
+| 10 | Incomplete Target Records | Not attached | Retain in Commission Management (Commission Plan document_type) or mark for retirement |
+| 11 | Targets At Risk | Not attached | Retain in Commission Management (Commission Plan document_type) or mark for retirement |
+| 12 | Targets Not Started | Not attached | Retain in Commission Management (Commission Plan document_type) or mark for retirement |
 
 ### 12.2 Dashboard Charts (11 total)
 
@@ -413,11 +413,18 @@ This section records intent only; it does not authorize implementation.
 | 3 | Commission by Status | Attached (Commission workspace) | Retain |
 | 4 | Commission by Sales Person | Attached (Commission workspace) | Retain |
 | 5 | Commission by Sales Partner | Attached (Commission workspace) | Retain |
-| 6 | Achievement by Sales Partner | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 7 | Achievement by Sales Person | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 8 | Target Achievement by Item Group | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 9 | Target Performance by Commission Plan | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 10 | Target Status Distribution | Not attached | Assign to Performance workspace (B2.4.4.2) |
-| 11 | Target vs Actual by Period | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 6 | Achievement by Sales Partner | Not attached | Retain in Commission Management (Report: Commission Target Variance by Sales Partner) |
+| 7 | Achievement by Sales Person | Not attached | Retain in Commission Management (Report: Commission Target Variance by Sales Person) |
+| 8 | Target Achievement by Item Group | Not attached | Retain in Commission Management (Report: Commission Target Variance by Item Group) |
+| 9 | Target Performance by Commission Plan | Not attached | Retain in Commission Management (Custom: Target Performance by Commission Plan) |
+| 10 | Target Status Distribution | Not attached | Retain in Commission Management (Custom: Target Status Distribution) |
+| 11 | Target vs Actual by Period | Not attached | Retain in Commission Management (Report: Commission Target Performance) |
 
-**Note:** The previously listed chart names (Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit) do NOT match the actual Chart references in the current Workspace JSON. The correct attached chart names are: Commission Trend, Commission by Beneficiary Type, Commission by Status, Commission by Sales Person, Commission by Sales Partner.
+**Note 1:** The previously listed chart names (Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit) do NOT match the actual Chart references in the current Workspace JSON. The correct attached chart names are: Commission Trend, Commission by Beneficiary Type, Commission by Status, Commission by Sales Person, Commission by Sales Partner.
+
+**Note 2:** All six unattached Number Cards have `document_type: Commission Plan` in their JSON definitions. They are Commission-owned assets, not Performance-owned. They should be retained in Commission Management or explicitly marked for retirement. They must NOT be assigned to Sales Performance.
+
+**Note 3:** All six unattached Dashboard Charts are Commission-oriented:
+- 4 are Report-based: Commission Target Variance by Sales Partner, Commission Target Variance by Sales Person, Commission Target Variance by Item Group, Commission Target Performance
+- 2 are Custom: Target Performance by Commission Plan, Target Status Distribution
+They are Commission-owned assets and should be retained in Commission Management or explicitly marked for retirement. They must NOT be assigned to Sales Performance.
