@@ -65,7 +65,7 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 | Child-table (embedded) | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Settlement Item, Commission Target Achievement Detail, Commission Target (child), Commission Slab (child), Commission Target Progress Event (child), Performance Metric Policy (child), Performance Plan Version Owner Type (child), Performance Plan Version Scope Dimension (child), Quota Distribution Item (child) |
 | Single (settings) | Commission Settings |
 
-**Note:** Business classification and Frappe structure are separate concerns. A DocType may be a child table in Frappe structure but still be independently navigable if business requirements justify it. However, the default navigation decision should follow Frappe structure: child tables are managed through their owning document.
+**Note:** Business classification and Frappe structure are separate concerns. Business ownership determines which module a DocType belongs to. Navigation decisions should follow Frappe structure: child tables (istable=1) are managed through their owning document and are not independently exposed as standalone list shortcuts, unless a separately justified navigation requirement is approved.
 
 ---
 
@@ -198,7 +198,7 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 ## 5. Proposed Navigation Hierarchy (for B2.4.4 implementation)
 
 ### 5.1 Sales Commission Management Workspace
-- **Shortcuts**: Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Target, Commission Settings
+- **Shortcuts**: Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings
 - **Additional Links**: Commission Target, Commission Target Achievement, Commission Target Progress Event
 - **Reports**: Commission Register, Sales Person Commission Statement, Sales Partner Commission Statement, Commission Payable Aging, Commission Gl Reconciliation, Collection Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns And Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit Vs Commission, Commission Roi By Item Group, Commission Target Performance, Target Achievement, Target Achievement Register, Slab Achievement, Commission Target Variance by Item Group, Commission Target Variance by Sales Person, Commission Target Variance by Sales Partner, Commission Component Register, Commission Payout Event History, Settlement vs Actual Payments, Recoverable Commission, Commission Target Progress Event Register
 - **Cards**: Total Commission Payable, Total Commission Paid, Pending Settlements, Active Plans, Active Targets, Commission ROI
@@ -318,4 +318,3 @@ The candidate is a partial navigation change, not a complete implementation of a
 - **Review note before implementation:** confirm Sales Credit Event placement (business ownership = Credit Governance) and verify no permission/role/ordering regressions.
 
 This section records intent only; it does not authorize implementation.
-PYEOF

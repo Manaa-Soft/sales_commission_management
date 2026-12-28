@@ -42,7 +42,7 @@
 - **Sales Credit Event**: keep in Sales Credit Governance as primary location; do NOT add to Commission Management without explicit business justification and authorization
 
 #### Sales Performance
-- **Add 12 shortcuts**: Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
+- **Add 11 shortcuts**: Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
 - **Note**: Quota Distribution Item is an internal/supporting child DocType — no independent shortcut unless separately justified
 - **Add 4 report links**: Performance Target Progress Register, Target Reconciliation, Performance Measurement Diagnostic, Performance Achievement Snapshot History
 
