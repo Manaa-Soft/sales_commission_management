@@ -153,4 +153,3 @@
 - Review of archived candidate (`archive/b2.4.4.1-navigation-candidate`, `725086e`) against accepted discovery
 
 **Status:** Plan only. Not authorized for implementation. No files modified.
-PYEOF
