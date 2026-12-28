@@ -3,7 +3,7 @@
 **Status:** Discovery only. No production code or workspace changes.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R3 (corrected per reviewer feedback)
+**Revision:** R4 (corrected per reviewer feedback)
 
 ---
 
@@ -55,17 +55,60 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 - `Performance Achievement Migration Run` is a separate operational DocType, but its permissions grant access only to System Manager. It is admin-only, not generally user-facing.
 - `Commission Settings` is a Single DocType (issingle=1). It is a settings form, not a list view.
 - `Commission Plan Version` is a normal DocType (istable=0, issingle=0). It appears in the standalone list only.
+- `Commission Target Progress Event` is a normal, standalone DocType (istable=0, issingle=0). There is no separate child-table DocType with that name.
 
-### 1.3 Business Classification (separate from Frappe structure)
+### 1.3 Authoritative DocType Inventory (one row per DocType)
 
-| Business Classification | DocTypes |
-|------------------------|----------|
-| Standalone (user-facing) | Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event, Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment |
-| Supporting/Internal | Commission Accrual Batch, Commission Collection Event, Commission Collection Allocation Event, Commission Payout Event, Commission Rule, Commission Salary Allocation, Commission Slab, Commission GL Idempotency, Performance Achievement Migration Run, Performance Measurement Run Target, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item |
-| Child-table (embedded) | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Settlement Item, Commission Target Achievement Detail, Commission Target (child), Commission Slab (child), Commission Target Progress Event (child), Performance Metric Policy (child), Performance Plan Version Owner Type (child), Performance Plan Version Scope Dimension (child), Quota Distribution Item (child) |
-| Single (settings) | Commission Settings |
+This table replaces the previous overlapping business classification. Each DocType appears exactly once. Technical structure, business ownership, and navigation disposition are separate dimensions.
 
-**Note:** Business classification and Frappe structure are separate concerns. Business ownership determines which module a DocType belongs to. Navigation decisions should follow Frappe structure: child tables (istable=1) are managed through their owning document and are not independently exposed as standalone list shortcuts, unless a separately justified navigation requirement is approved.
+| # | DocType | Frappe Module | Business Owner | Structure | Operational Role | Navigation Disposition | Intended Workspace |
+|---|---------|---------------|----------------|-----------|-------------------|----------------------|-------------------|
+| 1 | Commission Accrual Batch | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 2 | Commission Account Mapping | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 3 | Commission Accrual Batch Item | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 4 | Commission Collection Allocation Event | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 5 | Commission Collection Event | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 6 | Commission Contributor | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 7 | Commission Entry | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
+| 8 | Commission GL Idempotency | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 9 | Commission Payout Event | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 10 | Commission Period | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
+| 11 | Commission Plan | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
+| 12 | Commission Plan Version | Commission Mgmt | Commission | Normal | Supporting/Internal | Workspace link | Commission Mgmt |
+| 13 | Commission Rule | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 14 | Commission Salary Allocation | Commission Mgmt | Commission | Normal | Supporting/Internal | Not exposed | — |
+| 15 | Commission Settings | Commission Mgmt | Commission | Single | Admin-only | Settings form | Commission Mgmt |
+| 16 | Commission Settlement | Commission Mgmt | Commission | Normal | User-facing | Workspace link + shortcut | Commission Mgmt |
+| 17 | Commission Settlement Item | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 18 | Commission Slab | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 19 | Commission Target | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded (managed through owning document) | — |
+| 20 | Commission Target Achievement | Commission Mgmt | Commission | Normal | User-facing | Workspace link + additional link | Commission Mgmt |
+| 21 | Commission Target Achievement Detail | Commission Mgmt | Commission | Child-table | Supporting/Internal | Embedded | — |
+| 22 | Commission Target Progress Event | Commission Mgmt | Commission | Normal | User-facing | Workspace link + additional link | Commission Mgmt |
+| 23 | Sales Credit Event | Commission Mgmt | Credit Governance | Normal | User-facing | Workspace link + shortcut | Credit Governance |
+| 24 | Performance Achievement | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 25 | Performance Achievement Migration Run | Sales Performance | Performance | Normal | Admin-only (System Manager only) | Not exposed (admin-only) | — |
+| 26 | Performance Achievement Snapshot | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 27 | Performance Measurement Run | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 28 | Performance Measurement Run Target | Sales Performance | Performance | Child-table | Supporting/Internal | Embedded | — |
+| 29 | Performance Metric Policy | Sales Performance | Performance | Child-table | Supporting/Internal | Embedded | — |
+| 30 | Performance Owner Type | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 31 | Performance Plan | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 32 | Performance Plan Version | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 33 | Performance Plan Version Owner Type | Sales Performance | Performance | Child-table | Supporting/Internal | Embedded | — |
+| 34 | Performance Plan Version Scope Dimension | Sales Performance | Performance | Child-table | Supporting/Internal | Embedded | — |
+| 35 | Performance Scope Dimension | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 36 | Performance Source Event | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 37 | Performance Target | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 38 | Performance Target Progress Event | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 39 | Quota Distribution | Sales Performance | Performance | Normal | User-facing | Workspace link + shortcut | Sales Performance |
+| 40 | Quota Distribution Item | Sales Performance | Performance | Child-table | Supporting/Internal | Embedded | — |
+| 41 | Sales Position | Sales Organization | Organization | Normal | User-facing | Workspace link + shortcut | Sales Organization |
+| 42 | Sales Position Assignment | Sales Organization | Organization | Normal | User-facing | Workspace link + shortcut | Sales Organization |
+| 43 | Sales Organization Unit | Sales Organization | Organization | Normal | User-facing | Workspace link + shortcut | Sales Organization |
+| 44 | Sales Organization Unit Membership | Sales Organization | Organization | Normal | User-facing | Workspace link + shortcut | Sales Organization |
+| 45 | Sales Position Relationship | Sales Organization | Organization | Normal | User-facing | Workspace link + shortcut | Sales Organization |
+| 46 | Sales Territory Alignment | Sales Organization | Organization | Normal | User-facing | Workspace link + shortcut | Sales Organization |
 
 ---
 
@@ -91,8 +134,8 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 |---------|-------|---------|
 | Shortcuts | 8 | 6 DocTypes + 2 Reports |
 | Links | 49 (6 breaks + 43 links) | |
-| Cards | 6 | Outstanding Commission, Total Accrued Commission, Total Earned Commission, Total Paid Commission, Total Payable Commission, Total Commission Entries |
-| Charts | 5 | Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit |
+| Cards | 6 | Total Earned Commission, Total Payable Commission, Total Paid Commission, Outstanding Commission, Total Accrued Commission, Total Commission Entries |
+| Charts | 5 | Commission Trend, Commission by Beneficiary Type, Commission by Status, Commission by Sales Person, Commission by Sales Partner |
 | Roles | 4 | System Manager, Commission Manager, Accounts Manager, Sales Manager |
 
 **Sidebar (26 items):**
@@ -156,7 +199,7 @@ Home, Dashboard (Commission Target Performance), Section: Targets (Commission Ta
 | Sales Credit Governance | (no missing DocTypes; Sales Credit Event already linked) |
 | Sales Credit Governance | No missing reports (all 3 linked) |
 
-Note: Quota Distribution Item and Performance Metric Policy are child/supporting DocTypes and should not be exposed as independent navigation shortcuts.
+Note: Quota Distribution Item, Performance Metric Policy, and Commission Target are child/supporting DocTypes and should not be exposed as independent navigation shortcuts.
 
 ### 4.2 Duplicate/Misplaced Items (actual)
 
@@ -198,25 +241,31 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 ## 5. Proposed Navigation Hierarchy (for B2.4.4 implementation)
 
 ### 5.1 Sales Commission Management Workspace
+
 - **Shortcuts**: Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings
-- **Additional Links**: Commission Target, Commission Target Achievement, Commission Target Progress Event
+- **Additional Links**: Commission Target Achievement, Commission Target Progress Event
 - **Reports**: Commission Register, Sales Person Commission Statement, Sales Partner Commission Statement, Commission Payable Aging, Commission Gl Reconciliation, Collection Based Commission, Payment Allocation Register, Commission by Item, Commission by Item Group, Commission by Plan, Returns And Clawbacks, Sales Person Performance, Commission Accrual Register, Settlement Register, Settlement Variance Report, Commission Expense Analysis, Gross Profit Vs Commission, Commission Roi By Item Group, Commission Target Performance, Target Achievement, Target Achievement Register, Slab Achievement, Commission Target Variance by Item Group, Commission Target Variance by Sales Person, Commission Target Variance by Sales Partner, Commission Component Register, Commission Payout Event History, Settlement vs Actual Payments, Recoverable Commission, Commission Target Progress Event Register
 - **Cards**: Total Commission Payable, Total Commission Paid, Pending Settlements, Active Plans, Active Targets, Commission ROI
 - **Charts**: Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit
 
+**Note:** Commission Target is NOT proposed as a shortcut or additional link. It is a child table (istable=1) and is managed through its owning document. Commission Target Achievement and Commission Target Progress Event are different, standalone DocTypes and remain as additional links.
+
 ### 5.2 Sales Performance Workspace
+
 - **Shortcuts**: Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event
 - **Reports**: Performance Target Progress Register, Target Reconciliation, Performance Measurement Diagnostic, Performance Achievement Snapshot History
 - **Cards**: Active Targets, Targets Met, Average Attainment, Pending Reviews, Pending Approvals
 - **Charts**: Attainment by Target, Measurement Status Distribution, Coverage Status
 
 ### 5.3 Sales Organization Workspace
+
 - **Shortcuts**: Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment
 - **Reports**: Assignment Coverage, Target Map
 - **Cards**: Active Positions, Filled Positions, Open Positions, Coverage Gaps
 - **Charts**: Position Coverage by Territory, Assignment Status
 
 ### 5.4 Sales Credit Governance Workspace
+
 - **Shortcuts**: Sales Credit Event
 - **Reports**: Sales Credit Register, Collection Attribution Register, GL Component Reconciliation
 - **Cards**: Total Sales Credit, Attributed Credit, Unattributed Credit, GL Reconciliation Status
@@ -274,7 +323,7 @@ From B2.4.2 and B2.4.3, these scenarios remain high-priority before production r
 | Checkpoint | Scope | Prerequisite |
 |------------|-------|--------------|
 | B2.4.4.0 | Discovery and gap analysis (this document) | — |
-| B2.4.4.1 | Workspace restructuring (4 workspaces, shortcuts, links) | 4.0 review + B2.4.3.2.4 acceptance |
+| B2.4.4.1 | Workspace restructuring (4 workspaces, shortcuts, links, sidebars) | 4.0 review + B2.4.3.2.4 acceptance |
 | B2.4.4.2 | Dashboard cards and charts per workspace | 4.1 review |
 | B2.4.4.3 | Role-based visibility and permission alignment | 4.2 review |
 | B2.4.4.4 | Navigation regression and smoke tests | 4.3 review |
@@ -285,14 +334,29 @@ No workspace JSON, database Workspace records, module definitions, roles, or per
 
 ## 10. Archived Candidate Review (725086e)
 
-The archived navigation candidate should be compared against this corrected inventory before implementation. Key differences to verify:
+### Actual comparison results
 
-1. **Sales Credit Event placement**: Candidate adds it to Commission Management sidebar; discovery says primary location is Credit Governance. Needs explicit business justification.
-2. **Sidebar/embedded sidebar_items consistency**: Candidate rebuilds sidebar structures; verify no schema or ordering regressions.
+| Candidate change | Verified finding |
+|------------------|------------------|
+| Sales Credit Event | Added to both Commission Management Workspace and Sidebar |
+| Commission Accrual Register | Added to Commission Management Sidebar |
+| Snapshot History | Added to Performance Workspace and Sidebar |
+| Performance Measurement Diagnostic | Added to Performance Sidebar |
+| Performance Target Progress Register | Added to Performance Sidebar |
+| Credit Governance title | Normalized to Sales Credit Governance |
+| Workspace role arrays | Preserved |
+| Existing card/chart references | Preserved |
+| Cross-workspace report duplicates | Still present (not removed) |
+| Desk rendering | Not verified |
+
+### Review notes
+
+1. **Sales Credit Event placement**: The candidate adds it to both Commission Management Workspace and Sidebar. Its business ownership is Credit Governance. Adding it to Commission Management as well requires a documented justification. It should not be accepted simply because it exists in that Frappe module.
+2. **Sidebar/embedded sidebar_items consistency**: Candidate rebuilds sidebar structures. Verify no schema or ordering regressions.
 3. **Exact shortcut/report inventories**: Candidate has 8 shortcuts (vs proposed 6) and 33 report links (vs 30 Commission + 3 cross-module). Verify which additions are intentional.
-4. **Cross-workspace duplicate removal**: Candidate does not appear to remove the 3 cross-workspace report duplicates (Target Reconciliation, Assignment Coverage, Target Map).
-5. **Preservation of workspace roles and metadata**: Verify role arrays and card/chart references are preserved.
-6. **Frappe Desk rendering**: Verify actual navigation behavior, role-specific visibility, and report access.
+4. **Cross-workspace duplicate removal**: Candidate does not remove the 3 cross-workspace report duplicates (Target Reconciliation, Assignment Coverage, Target Map).
+5. **Preservation of workspace roles and metadata**: Role arrays and card/chart references are preserved.
+6. **Frappe Desk rendering**: Not verified. Actual navigation behavior, role-specific visibility, and report access need testing.
 
 The candidate is a partial navigation change, not a complete implementation of all proposed dashboard and governance improvements.
 
@@ -318,3 +382,42 @@ The candidate is a partial navigation change, not a complete implementation of a
 - **Review note before implementation:** confirm Sales Credit Event placement (business ownership = Credit Governance) and verify no permission/role/ordering regressions.
 
 This section records intent only; it does not authorize implementation.
+
+---
+
+## 12. Dashboard Asset Reconciliation
+
+### 12.1 Number Cards (12 total)
+
+| # | Card Name | Status | Proposed Action |
+|---|-----------|--------|-----------------|
+| 1 | Total Earned Commission | Attached (Commission workspace) | Retain |
+| 2 | Total Payable Commission | Attached (Commission workspace) | Retain |
+| 3 | Total Paid Commission | Attached (Commission workspace) | Retain |
+| 4 | Outstanding Commission | Attached (Commission workspace) | Retain |
+| 5 | Total Accrued Commission | Attached (Commission workspace) | Retain |
+| 6 | Total Commission Entries | Attached (Commission workspace) | Retain |
+| 7 | Achieved Targets | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 8 | Active Targets | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 9 | Average Target Achievement | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 10 | Incomplete Target Records | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 11 | Targets At Risk | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 12 | Targets Not Started | Not attached | Assign to Performance workspace (B2.4.4.2) |
+
+### 12.2 Dashboard Charts (11 total)
+
+| # | Chart Name | Status | Proposed Action |
+|---|-----------|--------|-----------------|
+| 1 | Commission Trend | Attached (Commission workspace) | Retain |
+| 2 | Commission by Beneficiary Type | Attached (Commission workspace) | Retain |
+| 3 | Commission by Status | Attached (Commission workspace) | Retain |
+| 4 | Commission by Sales Person | Attached (Commission workspace) | Retain |
+| 5 | Commission by Sales Partner | Attached (Commission workspace) | Retain |
+| 6 | Achievement by Sales Partner | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 7 | Achievement by Sales Person | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 8 | Target Achievement by Item Group | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 9 | Target Performance by Commission Plan | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 10 | Target Status Distribution | Not attached | Assign to Performance workspace (B2.4.4.2) |
+| 11 | Target vs Actual by Period | Not attached | Assign to Performance workspace (B2.4.4.2) |
+
+**Note:** The previously listed chart names (Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit) do NOT match the actual Chart references in the current Workspace JSON. The correct attached chart names are: Commission Trend, Commission by Beneficiary Type, Commission by Status, Commission by Sales Person, Commission by Sales Partner.
