@@ -25,14 +25,14 @@
 Classification based on actual DocType JSON metadata (`istable`, `issingle`). Three concepts are tracked separately:
 
 1. **Frappe structure**: child table (`istable=1`), normal DocType (`istable=0, issingle=0`), or Single (`issingle=1`).
-2. **Business classification**: which bounded context owns the DocType.
+2. **Business classification**: which bounded context owns it.
 3. **Navigation decision**: independently exposed, admin-only, embedded, or internal.
 
 **Sales Commission Management (23):**
 
 | Frappe Structure | Count | DocTypes | Navigation Decision |
 |------------------|-------|----------|---------------------|
-| Standalone (normal) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event | Independently exposed |
+| Standalone (normal) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event | Independently exposed (user-facing or admin-operational) |
 | Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Plan Version, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail | Embedded in parent DocType; not independently navigable |
 | Single (issingle=1) | 1 | Commission Settings | Admin-only settings form |
 
@@ -40,7 +40,7 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 
 | Frappe Structure | Count | DocTypes | Navigation Decision |
 |------------------|-------|----------|---------------------|
-| Standalone (normal) | 12 | Performance Achievement, Performance Achievement Migration Run, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Plan, Performance Plan Version, Performance Scope Dimension, Performance Source Event, Performance Target, Performance Target Progress Event, Quota Distribution | Independently exposed |
+| Standalone (normal) | 12 | Performance Achievement, Performance Achievement Migration Run, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Plan, Performance Plan Version, Performance Scope Dimension, Performance Source Event, Performance Target, Performance Target Progress Event, Quota Distribution | Independently exposed (user-facing or admin-operational) |
 | Child-table (istable=1) | 5 | Performance Measurement Run Target, Performance Metric Policy, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item | Embedded in parent DocType; not independently navigable |
 | Single (issingle=1) | 0 | — | — |
 
@@ -49,10 +49,11 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 **Sales Credit Governance (0):** No DocTypes.
 
 **Key classification notes:**
-- `Commission Target` is a child table (istable=1). It is Commission Management business data, but its Frappe structure means it is managed through its owning document, not as an independent navigation destination.
-- `Performance Metric Policy` is a child table (istable=1). Listing it as an independently navigable Performance shortcut requires correction.
+- `Commission Target` is a child table (istable=1). Its business ownership is Commission Management, but its Frappe structure means it is managed through its owning document. It should not be treated as a normal standalone list shortcut.
+- `Performance Metric Policy` is a child table (istable=1). It should not be proposed as an independently navigable Performance shortcut.
 - `Quota Distribution Item` is a child table. It should not be treated as a missing standalone navigation shortcut.
 - `Performance Achievement Migration Run` is a separate operational DocType, but its permissions grant access only to System Manager. It is admin-only, not generally user-facing.
+- `Commission Settings` is a Single DocType (issingle=1). It is a settings form, not a list view.
 
 ### 1.3 Business Classification (separate from Frappe structure)
 
@@ -63,7 +64,7 @@ Classification based on actual DocType JSON metadata (`istable`, `issingle`). Th
 | Child-table (embedded) | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Settlement Item, Commission Target Achievement Detail, Commission Target (child), Commission Slab (child), Commission Target Progress Event (child), Performance Metric Policy (child), Performance Plan Version Owner Type (child), Performance Plan Version Scope Dimension (child), Quota Distribution Item (child) |
 | Single (settings) | Commission Settings |
 
-**Note:** Commission Target and Performance Metric Policy are child tables in Frappe structure but are classified as "standalone (user-facing)" in business classification because they are independently navigable. This distinction matters for navigation decisions.
+**Note:** Commission Target and Performance Metric Policy are child tables in Frappe structure but are classified as "standalone (user-facing)" in business classification because they are independently navigable. This distinction matters for navigation decisions. However, the navigation decision should follow Frappe structure: child tables should be managed through their owning document, not exposed as independent shortcuts.
 
 ---
 
@@ -148,13 +149,13 @@ Home, Dashboard (Commission Target Performance), Section: Targets (Commission Ta
 
 | Workspace | Missing Items |
 |-----------|---------------|
-| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Performance Achievement Snapshot History report |
+| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy (child table), Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Performance Achievement Snapshot History report |
 | Sales Organization | (no missing DocTypes; all 6 linked) |
 | Sales Organization | No missing reports (both linked) |
 | Sales Credit Governance | (no missing DocTypes; Sales Credit Event already linked) |
 | Sales Credit Governance | No missing reports (all 3 linked) |
 
-Note: Quota Distribution Item is a child/supporting DocType and should not be exposed as an independent navigation shortcut. Performance Metric Policy is also a child table.
+Note: Quota Distribution Item and Performance Metric Policy are child/supporting DocTypes and should not be exposed as independent navigation shortcuts.
 
 ### 4.2 Duplicate/Misplaced Items (actual)
 
@@ -293,4 +294,27 @@ The archived navigation candidate should be compared against this corrected inve
 6. **Frappe Desk rendering**: Verify actual navigation behavior, role-specific visibility, and report access.
 
 The candidate is a partial navigation change, not a complete implementation of all proposed dashboard and governance improvements.
+
+---
+
+## 11. Navigation Candidate (planned, NOT authorized)
+
+**Status:** Planned candidate only. **Not authorized.** Not merged into the gated feature branch.
+
+- **Archive branch:** `archive/b2.4.4.1-navigation-candidate` (commit `725086e`)
+- **Feature branch baseline:** `f850ff7` (candidate reverted; gate preserved)
+- **Scope (8 files):**
+  - sales_commission_management/sales_commission_management/sidebar/sales_commission_management/sales_commission_management.json
+  - sales_commission_management/sales_commission_management/workspace/Sales Commission Management/Sales Commission Management.json
+  - sales_commission_management/sales_credit_governance/sidebar/sales_credit_governance/sales_credit_governance.json
+  - sales_commission_management/sales_credit_governance/workspace/Sales Credit Governance/Sales Credit Governance.json
+  - sales_commission_management/sales_organization/sidebar/sales_organization/sales_organization.json
+  - sales_commission_management/sales_organization/workspace/Sales Organization/Sales Organization.json
+  - sales_commission_management/sales_performance/sidebar/sales_performance/sales_performance.json
+  - sales_commission_management/sales_performance/workspace/Sales Performance/Sales Performance.json
+- **Intent (as reported):** workspace/sidebar navigation sync; add Snapshot History navigation in Performance; add Sales Credit Event/Accrual Register navigation in Commission; normalize Credit Governance/Organization naming/structure.
+- **Gate:** may be brought back for review/implementation **only after** B2.4.3.2.4 is formally accepted (4 Desk UI smoke checks recorded) and B2.4.4.1 is explicitly authorized.
+- **Review note before implementation:** confirm Sales Credit Event placement (business ownership = Credit Governance) and verify no permission/role/ordering regressions.
+
+This section records intent only; it does not authorize implementation.
 PYEOF
