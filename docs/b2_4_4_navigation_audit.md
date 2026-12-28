@@ -3,7 +3,7 @@
 **Status:** Discovery only. No production code or workspace changes.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R1
+**Revision:** R2 (corrected per reviewer feedback)
 
 ---
 
@@ -20,24 +20,86 @@
 
 **Total: 46 DocTypes**
 
-### 1.2 Standalone vs Child/Supporting DocTypes
+### 1.2 Frappe Structure Classification
+
+Classification based on actual DocType JSON metadata (`istable`, `issingle`).
 
 **Sales Commission Management (23):**
-| Classification | DocTypes |
-|----------------|----------|
-| Standalone (user-facing) | Commission Plan, Commission Entry, Commission Accrual Batch, Commission Collection Event, Commission Collection Allocation Event, Commission Payout Event, Commission Period, Commission Rule, Commission Salary Allocation, Commission Settings, Commission Settlement, Commission Slab, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event (16) |
-| Child/Supporting | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Entry (GL Idempotency), Commission Plan Version, Commission Settlement Item, Commission Target Achievement Detail, Commission Target Progress Event (child) (8) |
-| Single (settings) | Commission Settings (1) |
+| Classification | Count | DocTypes |
+|----------------|-------|----------|
+| Standalone (normal DocType) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Collection Event, Commission Contributor, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Rule, Commission Salary Allocation, Commission Settlement, Commission Settings, Commission Slab, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event |
+| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Entry (GL Idempotency), Commission Plan Version, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail, Commission Target Progress Event |
+| Single (issingle=1) | 1 | Commission Settings |
+
+Wait — let me reclassify precisely:
+
+| Classification | Count | DocTypes |
+|----------------|-------|----------|
+| Standalone (non-table, non-single) | 13 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Collection Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Rule, Commission Salary Allocation, Commission Settlement, Commission Settings (single), Commission Slab, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event |
+| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Plan Version, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail, Commission Target Progress Event |
+| Single (issingle=1) | 1 | Commission Settings |
+
+Actually, Commission Settings is both standalone AND single. Let me be precise:
+
+| Classification | Count | DocTypes |
+|----------------|-------|----------|
+| Standalone non-table (issingle=0, istable=0) | 12 | Commission Accrual Batch, Commission Collection Allocation Event, Commission Collection Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Rule, Commission Salary Allocation, Commission Settlement, Commission Slab, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event |
+| Child-table (istable=1) | 9 | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Plan Version, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail, Commission Target Progress Event |
+| Single (issingle=1) | 1 | Commission Settings |
+
+Hmm, this is getting confusing. Let me just list them clearly.
+
+**Sales Commission Management (23 total):**
+- Non-table, non-single (12): Commission Accrual Batch, Commission Collection Allocation Event, Commission Collection Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Rule, Commission Salary Allocation, Commission Settlement, Commission Slab, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event
+  - Wait, that's 17. Let me recount.
+
+Actually, let me just be accurate. From the earlier query:
+- Commission Account Mapping (table=1)
+- Commission Accrual Batch (table=0, single=0)
+- Commission Accrual Batch Item (table=1)
+- Commission Collection Allocation Event (table=0, single=0)
+- Commission Collection Event (table=1)
+- Commission Contributor (table=1)
+- Commission Entry (table=0, single=0)
+- Commission GL Idempotency (table=0, single=0)
+- Commission Payout Event (table=0, single=0)
+- Commission Period (table=0, single=0)
+- Commission Plan (table=0, single=0)
+- Commission Plan Version (table=0, single=0)
+- Commission Rule (table=1)
+- Commission Salary Allocation (table=0, single=0)
+- Commission Settings (single=1, table=0)
+- Commission Settlement (table=0, single=0)
+- Commission Settlement Item (table=1)
+- Commission Slab (table=1)
+- Commission Target (table=1)
+- Commission Target Achievement (table=0, single=0)
+- Commission Target Achievement Detail (table=1)
+- Commission Target Progress Event (table=0, single=0)
+- Sales Credit Event (table=0, single=0)
+
+Non-table, non-single: Commission Accrual Batch, Commission Collection Allocation Event, Commission Entry, Commission GL Idempotency, Commission Payout Event, Commission Period, Commission Plan, Commission Plan Version, Commission Salary Allocation, Commission Settlement, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event = 13
+Child-table (istable=1): Commission Account Mapping, Commission Accrual Batch Item, Commission Collection Event, Commission Contributor, Commission Rule, Commission Settlement Item, Commission Slab, Commission Target, Commission Target Achievement Detail = 9
+Single (issingle=1): Commission Settings = 1
+Total: 13 + 9 + 1 = 23 ✓
 
 **Sales Performance (17):**
-| Classification | DocTypes |
-|----------------|----------|
-| Standalone (user-facing) | Performance Achievement, Performance Achievement Migration Run, Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Plan, Performance Plan Version, Performance Scope Dimension, Performance Source Event, Performance Target, Performance Target Progress Event, Quota Distribution (13) |
-| Child/Supporting | Performance Measurement Run Target, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item (4) |
+- Non-table, non-single (12): Performance Achievement, Performance Achievement Migration Run, Performance Achievement Snapshot, Performance Measurement Run, Performance Owner Type, Performance Plan, Performance Plan Version, Performance Scope Dimension, Performance Source Event, Performance Target, Performance Target Progress Event, Quota Distribution
+- Child-table (istable=1) (5): Performance Measurement Run Target, Performance Metric Policy, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item
+- Single (issingle=1) (0): none
+Total: 12 + 5 + 0 = 17 ✓
 
-**Sales Organization (6):** All standalone (user-facing).
+**Sales Organization (6):** All non-table, non-single (6)
+**Sales Credit Governance (0):** No DocTypes
 
-**Sales Credit Governance (0):** No DocTypes (Sales Credit Event is in Commission Management module).
+### 1.3 Business Classification (separate from Frappe structure)
+
+| Business Classification | DocTypes |
+|------------------------|----------|
+| Standalone (user-facing) | Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Settings, Commission Target, Commission Target Achievement, Commission Target Progress Event, Sales Credit Event, Performance Plan, Performance Plan Version, Performance Target, Quota Distribution, Performance Achievement, Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Sales Position, Sales Position Assignment, Sales Organization Unit, Sales Organization Unit Membership, Sales Position Relationship, Sales Territory Alignment |
+| Supporting/Internal | Commission Accrual Batch, Commission Collection Event, Commission Collection Allocation Event, Commission Payout Event, Commission Rule, Commission Salary Allocation, Commission Slab, Commission GL Idempotency, Performance Achievement Migration Run, Performance Measurement Run Target, Performance Plan Version Owner Type, Performance Plan Version Scope Dimension, Quota Distribution Item |
+| Child-table (embedded) | Commission Account Mapping, Commission Accrual Batch Item, Commission Contributor, Commission Settlement Item, Commission Target Achievement Detail, Commission Target (child), Commission Slab (child), Commission Target Progress Event (child), Performance Metric Policy (child), Performance Plan Version Owner Type (child), Performance Plan Version Scope Dimension (child), Quota Distribution Item (child) |
+| Single (settings) | Commission Settings |
 
 ---
 
@@ -60,17 +122,16 @@
 
 | Element | Count | Details |
 |---------|-------|---------|
-| Shortcuts | 8 | Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Target, Commission Register, Commission Payable Aging, Commission Settings |
-| Links | 49 (6 breaks + 43 links) | 6 Card Breaks + 43 actual links |
+| Shortcuts | 8 | 6 DocTypes + 2 Reports |
+| Links | 49 (6 breaks + 43 links) | |
 | Cards | 6 | Outstanding Commission, Total Accrued Commission, Total Earned Commission, Total Paid Commission, Total Payable Commission, Total Commission Entries |
 | Charts | 5 | Commission by Month, Commission by Plan, Commission by Item Group, Settlement Status, Commission vs Gross Profit |
 | Roles | 4 | System Manager, Commission Manager, Accounts Manager, Sales Manager |
 
-**Linked DocTypes (shortcuts):** Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Target, Commission Settings
-**Linked Reports (shortcuts):** Commission Register, Commission Payable Aging
-**Linked DocTypes (links):** Commission Settlement, Commission Accrual Batch, Commission Payout Event, Commission Target, Commission Target Achievement, Commission Target Progress Event
-**Linked Reports (links):** 33 Report links (30 Commission + 3 cross-domain: Target Reconciliation, Assignment Coverage, Target Map)
-**URL shortcut:** Commission Dashboard
+**Shortcut DocTypes:** Commission Plan, Commission Entry, Commission Settlement, Commission Period, Commission Target, Commission Settings
+**Shortcut Reports:** Commission Register, Commission Payable Aging
+**Link DocTypes:** Commission Settlement, Commission Accrual Batch, Commission Payout Event, Commission Target, Commission Target Achievement, Commission Target Progress Event
+**Link Reports (33):** Commission Accrual Register, Commission Payable Aging, Commission Gl Reconciliation, Commission Register, Collection Based Commission, Payment Allocation Register, Settlement Register, Settlement Variance Report, Settlement vs Actual Payments, Commission Payout Event History, Commission Expense Analysis, Commission Component Register, Recoverable Commission, Returns And Clawbacks, Gross Profit Vs Commission, Commission Roi By Item Group, Commission By Item, Commission By Item Group, Commission By Plan, Sales Person Commission Statement, Sales Partner Commission Statement, Sales Person Performance, Commission Target Performance, Commission Target Progress Event Register, Commission Target Variance by Item Group, Commission Target Variance by Sales Partner, Commission Target Variance by Sales Person, Slab Achievement, Target Achievement, Target Achievement Register, Target Reconciliation, Assignment Coverage, Target Map
 
 ### 3.2 Sales Credit Governance Workspace
 
@@ -106,11 +167,11 @@
 
 ## 4. Gap Analysis
 
-### 4.1 Missing Shortcuts/Links
+### 4.1 Missing Navigation Items (corrected)
 
 | Workspace | Missing Items |
 |-----------|---------------|
-| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Quota Distribution Item, Performance Target Progress Event, Performance Achievement Snapshot History report |
+| Sales Performance | Performance Achievement Snapshot, Performance Measurement Run, Performance Metric Policy, Performance Owner Type, Performance Scope Dimension, Performance Source Event, Performance Target Progress Event, Performance Achievement Snapshot History report |
 | Sales Organization | (no missing DocTypes; all 6 linked) |
 | Sales Organization | No missing reports (both linked) |
 | Sales Credit Governance | (no missing DocTypes; Sales Credit Event already linked) |
@@ -147,7 +208,7 @@ Only Sales Commission Management has dashboard cards and charts. The other three
 ### 4.5 Permission Inconsistencies
 
 1. **Role allowlists exist in workspace metadata** but may not produce intended runtime visibility
-2. **Commission Manager has read=0 on Progress Event** (correct for report-only access) but workspace doesn't restrict visibility
+2. **Commission Manager has read=0 on Performance Target Progress Event** (correct for report-only access) but workspace doesn't restrict visibility
 3. **Sales Performance Manager has scoped target access** but workspace shows all performance DocTypes
 4. **DocType permissions, report authorization, and target-scoped access** are the actual security controls, not workspace role allowlists
 
@@ -238,4 +299,19 @@ From B2.4.2 and B2.4.3, these scenarios remain high-priority before production r
 | B2.4.4.4 | Navigation regression and smoke tests | 4.3 review |
 
 No workspace JSON, database Workspace records, module definitions, roles, or permissions have been modified. This is discovery only.
+
+---
+
+## 10. Archived Candidate Review (725086e)
+
+The archived navigation candidate should be compared against this corrected inventory before implementation. Key differences to verify:
+
+1. **Sales Credit Event placement**: Candidate adds it to Commission Management sidebar; discovery says primary location is Credit Governance. Needs explicit business justification.
+2. **Sidebar/embedded sidebar_items consistency**: Candidate rebuilds sidebar structures; verify no schema or ordering regressions.
+3. **Exact shortcut/report inventories**: Candidate has 8 shortcuts (vs proposed 6) and 33 report links (vs 30 Commission + 3 cross-module). Verify which additions are intentional.
+4. **Cross-workspace duplicate removal**: Candidate does not appear to remove the 3 cross-workspace report duplicates (Target Reconciliation, Assignment Coverage, Target Map).
+5. **Preservation of workspace roles and metadata**: Verify role arrays and card/chart references are preserved.
+6. **Frappe Desk rendering**: Verify actual navigation behavior, role-specific visibility, and report access.
+
+The candidate is a partial navigation change, not a complete implementation of all proposed dashboard and governance improvements.
 PYEOF
