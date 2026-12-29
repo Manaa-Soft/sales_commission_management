@@ -89,17 +89,15 @@ def _sum_credit(filters):
 
 
 def _format_currency(total, currency):
-    """Return a formatted currency string including the currency code.
+    """Return a formatted currency string using Frappe's currency-aware formatter.
 
-    Uses the system currency precision. Returns a safe string even when
-    currency is None.
+    Uses fmt_money which resolves precision from the currency's fraction_units.
+    Returns a safe string even when currency is None.
     """
-    precision = frappe.db.get_single_value("System Settings", "currency_precision")
-    if precision is None:
-        precision = 2
-    if currency:
-        return f"{currency} {flt(total, precision):,.{precision}f}"
-    return "N/A"
+    from frappe.utils import fmt_money
+    if not currency:
+        return "N/A"
+    return fmt_money(total, currency=currency)
 
 
 # ── Number Cards ──────────────────────────────────────────────────────────────
