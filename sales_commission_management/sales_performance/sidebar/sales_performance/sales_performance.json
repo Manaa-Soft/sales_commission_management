@@ -113,8 +113,7 @@
   {
    "type": "Link",
    "label": "Performance Target Achievement",
-   "link_to": "Performance Target Achievement",
-   "link_type": "Report"
+   "link_to": "Performance Target Achievement"
   }
  ],
  "modified": "2026-12-20 00:00:00.000000",
