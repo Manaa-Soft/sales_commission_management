@@ -24,15 +24,23 @@ def _effective_company(filters):
     3. If neither exists, return None (fail closed).
 
     Validates that the current user has permission to access the company.
+    Raises PermissionError if an explicitly selected company is unauthorized.
     """
     filters = filters or {}
     company = filters.get("company")
+    explicitly_selected = bool(company)
+
     if not company:
         company = frappe.db.get_single_value("Global Defaults", "default_company")
     if not company:
         return None
-    # Validate user permission for this company
+
     if not frappe.has_permission("Company", "read", company):
+        if explicitly_selected:
+            frappe.throw(
+                f"You are not permitted to access company: {company}",
+                frappe.PermissionError,
+            )
         return None
     return company
 
@@ -131,11 +139,8 @@ def number_card_gl_reconciliation_status(filters=None):
         return 0
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
-    try:
-        from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
-        rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
-    except Exception:
-        raise
+    from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
+    rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
     unreconciled_accounts = set()
     for row in rows:
         if row.get("indent", 0) == 0 and row.get("status") == "Unattributed difference":
@@ -193,11 +198,8 @@ def chart_gl_reconciliation_status(filters=None):
         return {"Reconciled": 0, "Unreconciled": 0}
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
-    try:
-        from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
-        rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
-    except Exception:
-        raise
+    from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
+    rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
     reconciled = set()
     unreconciled = set()
     for row in rows:

@@ -4,8 +4,6 @@
 import frappe
 from frappe.utils import getdate, nowdate
 
-# Sales Organization Manager is excluded: it lacks read permission on
-# Sales Position, Sales Position Assignment, and Sales Territory Alignment.
 ORG_ROLES = ("System Manager", "Commission Manager", "Accounts Manager")
 
 
@@ -23,11 +21,20 @@ def _today():
 
 
 def _effective_company(filters):
-    """Resolve and validate the effective company."""
+    """Resolve and validate the effective company.
+
+    Returns None when no company is selected.
+    Raises PermissionError when an explicitly selected company is unauthorized.
+    """
     filters = filters or {}
     company = filters.get("company")
-    if company and not frappe.has_permission("Company", "read", company):
+    if not company:
         return None
+    if not frappe.has_permission("Company", "read", company):
+        frappe.throw(
+            "You are not permitted to access company: " + str(company),
+            frappe.PermissionError,
+        )
     return company
 
 
@@ -39,8 +46,6 @@ def number_card_active_positions(filters=None):
     _require_org_access()
     filters = filters or {}
     company = _effective_company(filters)
-    if company and not frappe.has_permission("Company", "read", company):
-        return 0
     flt = {"enabled": 1}
     if company:
         flt["company"] = company
@@ -54,8 +59,6 @@ def number_card_filled_positions(filters=None):
     _require_org_access()
     filters = filters or {}
     company = _effective_company(filters)
-    if company and not frappe.has_permission("Company", "read", company):
-        return 0
     today = _today()
     flt = {"enabled": 1}
     if company:
@@ -87,8 +90,6 @@ def number_card_open_positions(filters=None):
     _require_org_access()
     filters = filters or {}
     company = _effective_company(filters)
-    if company and not frappe.has_permission("Company", "read", company):
-        return 0
     today = _today()
     flt = {"enabled": 1}
     if company:
@@ -123,24 +124,19 @@ def number_card_coverage_gaps(filters=None):
 
     Alignment records are scoped through positions belonging to the authorized
     company. If a company filter is provided, only positions for that company
-    are considered. Territories are scoped to those reachable through authorized
-    positions and their alignments.
+    are considered.
     """
     _require_org_access()
     filters = filters or {}
     company = _effective_company(filters)
-    if company and not frappe.has_permission("Company", "read", company):
-        return 0
     today = _today()
 
-    # Get authorized positions (company-scoped)
     pos_filters = {"enabled": 1}
     if company:
         pos_filters["company"] = company
     positions = frappe.get_list("Sales Position", filters=pos_filters, fields=["name"], ignore_permissions=False)
     authorized_position_names = {p.get("name") if isinstance(p, dict) else getattr(p, "name", None) for p in positions}
 
-    # Get alignments only for authorized positions
     aligned = set()
     all_alignments = frappe.get_list(
         "Sales Territory Alignment",
@@ -156,7 +152,6 @@ def number_card_coverage_gaps(filters=None):
         if vt is None or getdate(vt) >= today:
             aligned.add(a.get("territory") if isinstance(a, dict) else getattr(a, "territory", None))
 
-    # Count territories not in aligned set
     territories = frappe.get_list("Territory", fields=["name"], ignore_permissions=False)
     count = 0
     for t in territories:
@@ -174,8 +169,6 @@ def chart_position_coverage_by_territory(filters=None):
     _require_org_access()
     filters = filters or {}
     company = _effective_company(filters)
-    if company and not frappe.has_permission("Company", "read", company):
-        return {}
     today = _today()
     pos_filters = {"enabled": 1}
     if company:
@@ -206,9 +199,7 @@ def chart_assignment_status(filters=None):
     """Count of enabled positions by filled/open status."""
     _require_org_access()
     filters = filters or {}
-    company = filters.get("company")
-    if company and not frappe.has_permission("Company", "read", company):
-        return {}
+    company = _effective_company(filters)
     filled = number_card_filled_positions(filters)
     open_pos = number_card_open_positions(filters)
     return {"Filled": filled, "Open": open_pos}
