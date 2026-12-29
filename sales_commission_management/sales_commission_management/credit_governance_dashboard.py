@@ -94,7 +94,9 @@ def _format_currency(total, currency):
     Uses the system currency precision. Returns a safe string even when
     currency is None.
     """
-    precision = frappe.db.get_single_value("System Settings", "currency_precision") or 2
+    precision = frappe.db.get_single_value("System Settings", "currency_precision")
+    if precision is None:
+        precision = 2
     if currency:
         return f"{currency} {flt(total, precision):,.{precision}f}"
     return "N/A"

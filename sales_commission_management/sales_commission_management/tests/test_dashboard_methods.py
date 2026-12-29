@@ -126,18 +126,44 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_total_sales_credit()
         self.assertIsInstance(result, str)
-        # Should contain currency code
-        self.assertTrue(len(result) > 0)
+        # Should contain currency code and formatted amount
+        self.assertIn("YER", result)
+        self.assertIn("2,830,000", result)
+
+    def test_total_sales_credit_no_company_returns_na(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        # With no global default company, should return "N/A"
+        result = cgd.number_card_total_sales_credit({"company": "NonExistentCompany123"})
+        self.assertEqual(result, "N/A")
+
+    def test_total_sales_credit_unauthorized_company_raises(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        original = frappe.has_permission
+        def mock_perm(doctype, ptype, doc=None, user=None):
+            if doctype == "Company" and doc == "UnauthorizedCompany":
+                return False
+            return original(doctype, ptype, doc, user)
+        frappe.has_permission = mock_perm
+        try:
+            with self.assertRaises(frappe.PermissionError):
+                cgd.number_card_total_sales_credit({"company": "UnauthorizedCompany"})
+        finally:
+            frappe.has_permission = original
 
     def test_recipient_populated_returns_string(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_attributed_credit()
         self.assertIsInstance(result, str)
+        self.assertIn("YER", result)
+        self.assertIn("2,830,000", result)
 
     def test_recipient_empty_returns_string(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_unattributed_credit()
         self.assertIsInstance(result, str)
+        self.assertIn("YER", result)
+        self.assertIn("0.00", result)
 
     def test_gl_reconciliation_returns_int(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
