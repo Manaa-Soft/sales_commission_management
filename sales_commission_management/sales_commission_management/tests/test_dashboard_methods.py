@@ -196,12 +196,12 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
 
     def test_credit_currency_formatting(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
-        result = cgd.number_card_total_sales_credit()
-        self.assertIsInstance(result, str)
-        # Should contain a space (currency + amount)
-        self.assertIn(" ", result)
-        # Should not be "N/A" for default company
-        self.assertNotEqual(result, "N/A")
+        import unittest.mock as mock
+        with mock.patch.object(cgd, "_sum_credit", return_value=(12345.67, "YER")):
+            result = cgd.number_card_total_sales_credit()
+            self.assertIsInstance(result, str)
+            # Should contain currency code and formatted amount
+            self.assertIn("12,345.67", result)
 
     def test_credit_card_returns_formatted_currency(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
@@ -222,12 +222,11 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
     def test_credit_card_precision_zero(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         import unittest.mock as mock
-        # Mock _company_currency to return a currency, and _sum_credit to return a value
         with mock.patch.object(cgd, "_sum_credit", return_value=(100.5, "YER")):
             result = cgd.number_card_total_sales_credit()
             self.assertIsInstance(result, str)
-            # Should contain the currency symbol
-            self.assertTrue(len(result) > 0)
+            # Should contain the amount with 2 decimal places (YER default precision)
+            self.assertIn("100.50", result)
 
     def test_unauthorized_company_credit_raises(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
