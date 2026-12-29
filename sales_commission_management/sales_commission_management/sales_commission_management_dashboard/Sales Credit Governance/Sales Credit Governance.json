@@ -1,0 +1,43 @@
+{
+ "cards": [
+  {
+   "card": "Total Sales Credit"
+  },
+  {
+   "card": "Attributed Credit"
+  },
+  {
+   "card": "Unattributed Credit"
+  },
+  {
+   "card": "GL Reconciliation Status"
+  }
+ ],
+ "charts": [
+  {
+   "chart": "Credit by Source",
+   "width": "Half"
+  },
+  {
+   "chart": "Attribution Coverage",
+   "width": "Half"
+  },
+  {
+   "chart": "GL Reconciliation Status",
+   "width": "Full"
+  }
+ ],
+ "creation": "2026-01-01 00:00:00.000000",
+ "dashboard_name": "Sales Credit Governance",
+ "docstatus": 0,
+ "doctype": "Dashboard",
+ "idx": 0,
+ "insights_dashboard": "sales_commission_management",
+ "is_default": 1,
+ "is_standard": 1,
+ "modified": "2026-01-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Credit Governance",
+ "name": "Sales Credit Governance",
+ "owner": "Administrator"
+}

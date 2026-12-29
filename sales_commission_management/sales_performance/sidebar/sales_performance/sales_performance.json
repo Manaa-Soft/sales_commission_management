@@ -23,6 +23,11 @@
    "type": "Link"
   },
   {
+   "type": "Link",
+   "label": "Dashboard",
+   "link_to": "Sales Performance"
+  },
+  {
    "type": "Section Break",
    "label": "Performance"
   },

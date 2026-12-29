@@ -1,6 +1,19 @@
 {
  "app": "sales_commission_management",
- "charts": [],
+ "charts": [
+  {
+   "chart_name": "Performance Attainment by Target",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Performance Measurement Status Distribution",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Performance Coverage Status",
+   "width": "Full"
+  }
+ ],
  "content": "[{\"id\": \"card-plans\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance Plans\", \"col\": 4}}, {\"id\": \"card-targets\", \"type\": \"card\", \"data\": {\"card_name\": \"Targets & Achievements\", \"col\": 4}}, {\"id\": \"card-reports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}]",
  "creation": "2026-12-18 00:00:00.000000",
  "custom_blocks": [],
@@ -133,7 +146,23 @@
  "modified_by": "Administrator",
  "module": "Sales Performance",
  "name": "Sales Performance",
- "number_cards": [],
+ "number_cards": [
+  {
+   "number_card_name": "Performance Active Targets"
+  },
+  {
+   "number_card_name": "Performance Targets Met"
+  },
+  {
+   "number_card_name": "Performance Average Attainment"
+  },
+  {
+   "number_card_name": "Performance Pending Reviews"
+  },
+  {
+   "number_card_name": "Performance Pending Approvals"
+  }
+ ],
  "owner": "Administrator",
  "parent_page": "",
  "public": 1,

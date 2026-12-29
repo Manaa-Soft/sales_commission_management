@@ -1,0 +1,39 @@
+{
+ "cards": [
+  {
+   "card": "Active Positions"
+  },
+  {
+   "card": "Filled Positions"
+  },
+  {
+   "card": "Open Positions"
+  },
+  {
+   "card": "Coverage Gaps"
+  }
+ ],
+ "charts": [
+  {
+   "chart": "Position Coverage by Territory",
+   "width": "Half"
+  },
+  {
+   "chart": "Assignment Status",
+   "width": "Half"
+  }
+ ],
+ "creation": "2026-01-01 00:00:00.000000",
+ "dashboard_name": "Sales Organization",
+ "docstatus": 0,
+ "doctype": "Dashboard",
+ "idx": 0,
+ "insights_dashboard": "sales_commission_management",
+ "is_default": 1,
+ "is_standard": 1,
+ "modified": "2026-01-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Organization",
+ "name": "Sales Organization",
+ "owner": "Administrator"
+}

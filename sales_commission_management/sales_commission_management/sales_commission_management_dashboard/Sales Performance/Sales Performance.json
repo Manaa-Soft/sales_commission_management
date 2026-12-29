@@ -1,0 +1,46 @@
+{
+ "cards": [
+  {
+   "card": "Performance Active Targets"
+  },
+  {
+   "card": "Performance Targets Met"
+  },
+  {
+   "card": "Performance Average Attainment"
+  },
+  {
+   "card": "Performance Pending Reviews"
+  },
+  {
+   "card": "Performance Pending Approvals"
+  }
+ ],
+ "charts": [
+  {
+   "chart": "Performance Attainment by Target",
+   "width": "Half"
+  },
+  {
+   "chart": "Performance Measurement Status Distribution",
+   "width": "Half"
+  },
+  {
+   "chart": "Performance Coverage Status",
+   "width": "Full"
+  }
+ ],
+ "creation": "2026-01-01 00:00:00.000000",
+ "dashboard_name": "Sales Performance",
+ "docstatus": 0,
+ "doctype": "Dashboard",
+ "idx": 0,
+ "insights_dashboard": "sales_commission_management",
+ "is_default": 1,
+ "is_standard": 1,
+ "modified": "2026-01-01 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "name": "Sales Performance",
+ "owner": "Administrator"
+}

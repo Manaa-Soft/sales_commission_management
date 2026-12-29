@@ -23,6 +23,11 @@
    "type": "Link"
   },
   {
+   "type": "Link",
+   "label": "Dashboard",
+   "link_to": "Sales Organization"
+  },
+  {
    "added": 0,
    "child": 0,
    "collapsible": 1,

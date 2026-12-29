@@ -1,6 +1,15 @@
 {
  "app": "sales_commission_management",
- "charts": [],
+ "charts": [
+  {
+   "chart_name": "Position Coverage by Territory",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Assignment Status",
+   "width": "Half"
+  }
+ ],
  "content": "[{\"id\":\"card0\",\"type\":\"card\",\"data\":{\"card_name\":\"Organization\",\"col\":6}},{\"id\":\"card1\",\"type\":\"card\",\"data\":{\"card_name\":\"Diagnostics\",\"col\":6}}]",
  "creation": "2026-12-18 00:00:00.000000",
  "custom_blocks": [],
@@ -115,7 +124,20 @@
  "modified_by": "Administrator",
  "module": "Sales Organization",
  "name": "Sales Organization",
- "number_cards": [],
+ "number_cards": [
+  {
+   "number_card_name": "Active Positions"
+  },
+  {
+   "number_card_name": "Filled Positions"
+  },
+  {
+   "number_card_name": "Open Positions"
+  },
+  {
+   "number_card_name": "Coverage Gaps"
+  }
+ ],
  "owner": "Administrator",
  "parent_page": "",
  "public": 1,
