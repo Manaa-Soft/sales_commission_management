@@ -1,6 +1,6 @@
 {
  "app": "sales_commission_management",
- "creation": "2026-12-18 00:00:00.000000",
+ "creation": "2026-12-18 00:00:00",
  "docstatus": 0,
  "doctype": "Dock",
  "idx": 0,
@@ -38,7 +38,7 @@
    "title": "Sales Credit Governance"
   }
  ],
- "modified": "2026-12-20 00:00:00.000000",
+ "modified": "2026-12-30 01:25:10.835445",
  "modified_by": "Administrator",
  "name": "sales_commission_management",
  "owner": "Administrator",
