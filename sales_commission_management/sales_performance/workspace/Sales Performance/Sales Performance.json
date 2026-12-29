@@ -272,5 +272,6 @@
  ],
  "standard": 1,
  "title": "Sales Performance",
- "type": "Workspace"
+ "type": "Workspace",
+ "link_type": "DocType"
 }
