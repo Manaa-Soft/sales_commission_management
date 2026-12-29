@@ -88,16 +88,36 @@ def _sum_credit(filters):
     return total, currency
 
 
+def _currency_precision(currency):
+    """Resolve decimal precision from the currency's fraction_units.
+
+    fraction_units represents the number of smallest units in one major unit.
+    For example, 100 (cents) -> 2 decimals, 1000 (fils) -> 3 decimals,
+    0 (no sub-units) -> 0 decimals. Falls back to system precision for
+    non-standard fraction units.
+    """
+    fraction_units = frappe.db.get_value("Currency", currency, "fraction_units", cache=True)
+    if fraction_units is None:
+        return int(frappe.db.get_single_value("System Settings", "currency_precision") or 2)
+    if fraction_units <= 1:
+        return 0
+    precision = len(str(fraction_units)) - 1
+    if 10 ** precision != fraction_units:
+        return int(frappe.db.get_single_value("System Settings", "currency_precision") or 2)
+    return precision
+
+
 def _format_currency(total, currency):
     """Return a formatted currency string using Frappe's currency-aware formatter.
 
-    Uses fmt_money which resolves precision from the currency's fraction_units.
-    Returns a safe string even when currency is None.
+    Resolves precision from the currency's fraction_units, not the global
+    system default. Returns a safe string even when currency is None.
     """
     from frappe.utils import fmt_money
     if not currency:
         return "N/A"
-    return fmt_money(total, currency=currency)
+    precision = _currency_precision(currency)
+    return fmt_money(total, precision=precision, currency=currency)
 
 
 # ── Number Cards ──────────────────────────────────────────────────────────────
