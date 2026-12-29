@@ -22,12 +22,19 @@ def _effective_company(filters):
     1. Use the selected company when present.
     2. Otherwise use Global Defaults.default_company.
     3. If neither exists, return None (fail closed).
+
+    Validates that the current user has permission to access the company.
     """
-    company = (filters or {}).get("company")
-    if company:
-        return company
-    default_company = frappe.db.get_single_value("Global Defaults", "default_company")
-    return default_company or None
+    filters = filters or {}
+    company = filters.get("company")
+    if not company:
+        company = frappe.db.get_single_value("Global Defaults", "default_company")
+    if not company:
+        return None
+    # Validate user permission for this company
+    if not frappe.has_permission("Company", "read", company):
+        return None
+    return company
 
 
 def _company_currency(company):
@@ -40,8 +47,8 @@ def _company_currency(company):
 def _sum_credit(filters):
     """Sum credited_amount for submitted, non-reversal credit events.
 
-    Applies company filter and currency scope. Excludes reversal events
-    using both event_type and reverses_event conditions.
+    Applies company filter, currency filter, and reversal exclusion.
+    Returns (total, currency) tuple.
     """
     filters = filters or {}
     company = _effective_company(filters)
@@ -52,11 +59,15 @@ def _sum_credit(filters):
     if not currency:
         return 0.0, None
 
-    conditions = ["docstatus = 1", "event_type = 'Credit'", "reverses_event IS NULL"]
-    values = {"company": company}
-    conditions.append("company = %(company)s")
+    conditions = [
+        "docstatus = 1",
+        "event_type = 'Credit'",
+        "reverses_event IS NULL",
+        "company = %(company)s",
+        "currency = %(currency)s",
+    ]
+    values = {"company": company, "currency": currency}
 
-    # Recipient filter
     recipient_filter = filters.get("recipient_id")
     if recipient_filter is True:
         conditions.append("recipient_id IS NOT NULL")
@@ -124,8 +135,7 @@ def number_card_gl_reconciliation_status(filters=None):
         from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
         rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
     except Exception:
-        return 0
-    # Count distinct accounts with indent=0 and status="Unattributed difference"
+        raise
     unreconciled_accounts = set()
     for row in rows:
         if row.get("indent", 0) == 0 and row.get("status") == "Unattributed difference":
@@ -143,8 +153,11 @@ def chart_credit_by_source(filters=None):
     company = _effective_company(filters)
     if not company:
         return {}
-    conditions = ["docstatus = 1", "event_type = 'Credit'", "reverses_event IS NULL", "company = %(company)s"]
-    values = {"company": company}
+    currency = _company_currency(company)
+    if not currency:
+        return {}
+    conditions = ["docstatus = 1", "event_type = 'Credit'", "reverses_event IS NULL", "company = %(company)s", "currency = %(currency)s"]
+    values = {"company": company, "currency": currency}
     where = " AND ".join(conditions)
     rows = frappe.db.sql(
         f"SELECT credit_type, SUM(credited_amount) as total FROM `tabSales Credit Event` WHERE {where} GROUP BY credit_type",
@@ -184,7 +197,7 @@ def chart_gl_reconciliation_status(filters=None):
         from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
         rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
     except Exception:
-        return {"Reconciled": 0, "Unreconciled": 0}
+        raise
     reconciled = set()
     unreconciled = set()
     for row in rows:
