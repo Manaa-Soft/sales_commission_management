@@ -18,5 +18,6 @@
  "stats_time_interval": "Monthly",
  "type": "Custom",
  "method": "sales_commission_management.sales_commission_management.credit_governance_dashboard.number_card_unattributed_credit",
- "document_type": "Sales Credit Event"
+ "document_type": "Sales Credit Event",
+ "currency": "YER"
 }
