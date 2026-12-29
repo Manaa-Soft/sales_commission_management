@@ -213,7 +213,7 @@ def chart_attribution_coverage(filters=None):
     filters = filters or {}
     company = _effective_company(filters)
     if not company:
-        return {}
+        return {"Recipient-populated": 0, "Recipient-empty": 0}
     populated = _sum_credit({**filters, "recipient_id": True})[0]
     empty = _sum_credit({**filters, "recipient_id": False})[0]
     return {"Recipient-populated": populated, "Recipient-empty": empty}
