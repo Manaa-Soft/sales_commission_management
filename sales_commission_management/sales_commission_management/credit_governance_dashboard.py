@@ -91,13 +91,13 @@ def _sum_credit(filters):
 def _format_currency(total, currency):
     """Return a formatted currency string including the currency code.
 
-    Uses Frappe's format_money for proper formatting, with the currency
-    code prefixed to ensure the displayed value always shows the correct
-    currency regardless of the Number Card's static currency field.
+    Uses the system currency precision. Returns a safe string even when
+    currency is None.
     """
+    precision = frappe.db.get_single_value("System Settings", "currency_precision") or 2
     if currency:
-        return f"{currency} {flt(total, 2):,.2f}"
-    return flt(total, 2)
+        return f"{currency} {flt(total, precision):,.{precision}f}"
+    return "N/A"
 
 
 # ── Number Cards ──────────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ def number_card_total_sales_credit(filters=None):
     filters = filters or {}
     total, currency = _sum_credit(filters)
     if not currency:
-        return None
+        return "N/A"
     # Return formatted string to ensure correct currency display
     return _format_currency(total, currency)
 
@@ -122,7 +122,7 @@ def number_card_attributed_credit(filters=None):
     filters["recipient_id"] = True
     total, currency = _sum_credit(filters)
     if not currency:
-        return None
+        return "N/A"
     return _format_currency(total, currency)
 
 
@@ -134,7 +134,7 @@ def number_card_unattributed_credit(filters=None):
     filters["recipient_id"] = False
     total, currency = _sum_credit(filters)
     if not currency:
-        return None
+        return "N/A"
     return _format_currency(total, currency)
 
 

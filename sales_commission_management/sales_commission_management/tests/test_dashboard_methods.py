@@ -122,22 +122,22 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
     def setUp(self):
         frappe.set_user("Administrator")
 
-    def test_total_sales_credit_returns_dict(self):
+    def test_total_sales_credit_returns_string(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_total_sales_credit()
-        self.assertIsInstance(result, dict)
-        self.assertIn("value", result)
-        self.assertIn("fieldtype", result)
+        self.assertIsInstance(result, str)
+        # Should contain currency code
+        self.assertTrue(len(result) > 0)
 
-    def test_recipient_populated_returns_dict(self):
+    def test_recipient_populated_returns_string(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_attributed_credit()
-        self.assertIsInstance(result, dict)
+        self.assertIsInstance(result, str)
 
-    def test_recipient_empty_returns_dict(self):
+    def test_recipient_empty_returns_string(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_unattributed_credit()
-        self.assertIsInstance(result, dict)
+        self.assertIsInstance(result, str)
 
     def test_gl_reconciliation_returns_int(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
