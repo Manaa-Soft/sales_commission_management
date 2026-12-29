@@ -1,25 +1,15 @@
 # Copyright (c) 2026, Manaa-Soft and contributors
 # Performance Dashboard metrics for B2.4.4.2.
-#
-# All metrics use the current authorized measurement projection
-# (Performance Achievement with is_projection=1, latest by modified desc).
-# No historical snapshots are counted as multiple current achievements.
-# All aggregations are restricted to authorized Performance Targets.
 
 import frappe
-from frappe import _
-from frappe.utils import cint, flt, getdate, nowdate
+from frappe.utils import flt, getdate, nowdate
 
 
-def _authorized_target_names():
-    """Return the set of Performance Target names authorized for the current user.
-
-    Uses the existing performance_authorization policy. Fails closed (empty set)
-    when authorization cannot be established.
-    """
+def _authorized_target_names(company=None):
+    """Return the set of Performance Target names authorized for the current user."""
     try:
         from sales_commission_management.sales_performance import performance_authorization as pa
-        return pa.authorized_targets()
+        return set(pa.authorized_targets(company=company))
     except Exception:
         return set()
 
@@ -56,24 +46,39 @@ def _current_projection_for_target(target_name):
 
 @frappe.whitelist()
 def number_card_active_targets(filters=None):
-    """Count of Active Performance Targets within the user's authorization scope."""
-    authorized = _authorized_target_names()
+    """Count of Active Performance Targets within effective period and authorization scope."""
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     if not authorized:
         return 0
-    count = frappe.db.count(
+    today = getdate(nowdate())
+    count = 0
+    targets = frappe.get_all(
         "Performance Target",
         filters={
             "name": ["in", list(authorized)],
             "status": "Active",
         },
+        fields=["name", "effective_from", "effective_to"],
     )
+    for t in targets:
+        ef = t.get("effective_from")
+        et = t.get("effective_to")
+        if ef and getdate(ef) > today:
+            continue
+        if et and getdate(et) < today:
+            continue
+        count += 1
     return count
 
 
 @frappe.whitelist()
 def number_card_targets_met(filters=None):
     """Count of Performance Targets with attainment >= 100% (Complete measurement)."""
-    authorized = _authorized_target_names()
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     if not authorized:
         return 0
     targets = frappe.get_all(
@@ -95,7 +100,9 @@ def number_card_targets_met(filters=None):
 @frappe.whitelist()
 def number_card_average_attainment(filters=None):
     """Simple average attainment_pct across authorized Active targets with Complete measurement."""
-    authorized = _authorized_target_names()
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     if not authorized:
         return {"value": None, "fieldtype": "Percent"}
     targets = frappe.get_all(
@@ -119,8 +126,10 @@ def number_card_average_attainment(filters=None):
 
 @frappe.whitelist()
 def number_card_pending_reviews(filters=None):
-    """Count of Draft snapshots pending review (reviewed_by is null), for authorized targets."""
-    authorized = _authorized_target_names()
+    """Count of Draft snapshots pending review, for authorized targets."""
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     if not authorized:
         return 0
     count = frappe.db.count(
@@ -136,8 +145,10 @@ def number_card_pending_reviews(filters=None):
 
 @frappe.whitelist()
 def number_card_pending_approvals(filters=None):
-    """Count of Draft snapshots pending approval (reviewed but not approved), for authorized targets."""
-    authorized = _authorized_target_names()
+    """Count of Draft snapshots pending approval, for authorized targets."""
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     if not authorized:
         return 0
     count = frappe.db.count(
@@ -157,7 +168,9 @@ def number_card_pending_approvals(filters=None):
 @frappe.whitelist()
 def chart_attainment_by_target(filters=None):
     """Distribution of attainment_pct across authorized Active targets."""
-    authorized = _authorized_target_names()
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     buckets = {"0-25%": 0, "26-50%": 0, "51-75%": 0, "76-100%": 0, ">100%": 0}
     if not authorized:
         return buckets
@@ -171,7 +184,7 @@ def chart_attainment_by_target(filters=None):
     )
     for t in targets:
         proj = _current_projection_for_target(t["name"])
-        if proj and proj.get("measurement_status") == "Complete":
+        if proj:
             pct = flt(proj.get("attainment_pct"))
             if pct <= 25:
                 buckets["0-25%"] += 1
@@ -189,7 +202,9 @@ def chart_attainment_by_target(filters=None):
 @frappe.whitelist()
 def chart_measurement_status(filters=None):
     """Group By measurement_status for authorized Active targets."""
-    authorized = _authorized_target_names()
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     result = {"No Evidence": 0, "Complete": 0, "Incomplete": 0}
     if not authorized:
         return result
@@ -213,7 +228,9 @@ def chart_measurement_status(filters=None):
 @frappe.whitelist()
 def chart_coverage_status(filters=None):
     """Group By coverage_status for authorized Active targets."""
-    authorized = _authorized_target_names()
+    filters = filters or {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
     result = {"Covered": 0, "Uncovered": 0, "Unknown": 0}
     if not authorized:
         return result

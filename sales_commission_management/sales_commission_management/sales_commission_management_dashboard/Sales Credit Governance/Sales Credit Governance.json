@@ -4,10 +4,10 @@
    "card": "Total Sales Credit"
   },
   {
-   "card": "Attributed Credit"
+   "card": "Recipient-Populated Credit"
   },
   {
-   "card": "Unattributed Credit"
+   "card": "Recipient-Empty Credit"
   },
   {
    "card": "GL Reconciliation Status"

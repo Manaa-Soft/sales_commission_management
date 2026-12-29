@@ -2,39 +2,75 @@
 # Sales Credit Governance Dashboard metrics for B2.4.4.2.
 
 import frappe
-from frappe import _
-from frappe.utils import cint, flt, getdate, nowdate
+from frappe.utils import flt
+
+CREDIT_ROLES = ("System Manager", "Commission Manager", "Accounts Manager")
 
 
-def _company_currency(company=None):
-    """Resolve company currency. If no company, use Global Defaults default_company."""
+def _require_credit_access():
+    """Server-side authorization for Credit Governance dashboard endpoints."""
+    if not set(frappe.get_roles()) & set(CREDIT_ROLES):
+        frappe.throw(
+            "You are not permitted to view Credit Governance dashboard metrics.",
+            frappe.PermissionError,
+        )
+
+
+def _effective_company(filters):
+    """Resolve the effective company for currency and filtering.
+
+    1. Use the selected company when present.
+    2. Otherwise use Global Defaults.default_company.
+    3. If neither exists, return None (fail closed).
+    """
+    company = (filters or {}).get("company")
     if company:
-        return frappe.db.get_value("Company", company, "default_currency")
+        return company
     default_company = frappe.db.get_single_value("Global Defaults", "default_company")
-    if default_company:
-        return frappe.db.get_value("Company", default_company, "default_currency")
-    return None
+    return default_company or None
+
+
+def _company_currency(company):
+    """Resolve company currency from the given company."""
+    if not company:
+        return None
+    return frappe.db.get_value("Company", company, "default_currency")
 
 
 def _sum_credit(filters):
-    """Sum credited_amount for submitted, non-reversal credit events matching filters."""
-    conditions = ["docstatus = 1", "event_type = 'Credit'"]
-    values = {}
-    if filters.get("company"):
-        conditions.append("company = %(company)s")
-        values["company"] = filters["company"]
-    if filters.get("recipient_id") is not None:
-        if filters["recipient_id"]:
-            conditions.append("recipient_id IS NOT NULL")
-        else:
-            conditions.append("recipient_id IS NULL")
+    """Sum credited_amount for submitted, non-reversal credit events.
+
+    Applies company filter and currency scope. Excludes reversal events
+    using both event_type and reverses_event conditions.
+    """
+    filters = filters or {}
+    company = _effective_company(filters)
+    if not company:
+        return 0.0, None
+
+    currency = _company_currency(company)
+    if not currency:
+        return 0.0, None
+
+    conditions = ["docstatus = 1", "event_type = 'Credit'", "reverses_event IS NULL"]
+    values = {"company": company}
+    conditions.append("company = %(company)s")
+
+    # Recipient filter
+    recipient_filter = filters.get("recipient_id")
+    if recipient_filter is True:
+        conditions.append("recipient_id IS NOT NULL")
+    elif recipient_filter is False:
+        conditions.append("recipient_id IS NULL")
+
     where = " AND ".join(conditions)
     result = frappe.db.sql(
         f"SELECT SUM(credited_amount) FROM `tabSales Credit Event` WHERE {where}",
         values,
         as_list=True,
     )
-    return flt(result[0][0]) if result and result[0][0] else 0.0
+    total = flt(result[0][0]) if result and result[0][0] else 0.0
+    return total, currency
 
 
 # ── Number Cards ──────────────────────────────────────────────────────────────
@@ -42,49 +78,59 @@ def _sum_credit(filters):
 @frappe.whitelist()
 def number_card_total_sales_credit(filters=None):
     """Total Sales Credit: sum of credited_amount for submitted, non-reversal events."""
+    _require_credit_access()
     filters = filters or {}
-    currency = _company_currency(filters.get("company"))
+    total, currency = _sum_credit(filters)
     if not currency:
         return {"value": None, "fieldtype": "Currency"}
-    total = _sum_credit(filters)
     return {"value": flt(total, 2), "fieldtype": "Currency"}
 
 
 @frappe.whitelist()
 def number_card_attributed_credit(filters=None):
-    """Recipient-populated (attributed) credit sum."""
+    """Recipient-populated credit sum."""
+    _require_credit_access()
     filters = (filters or {}).copy()
-    filters["recipient_id"] = True  # not null
-    currency = _company_currency(filters.get("company"))
+    filters["recipient_id"] = True
+    total, currency = _sum_credit(filters)
     if not currency:
         return {"value": None, "fieldtype": "Currency"}
-    total = _sum_credit(filters)
     return {"value": flt(total, 2), "fieldtype": "Currency"}
 
 
 @frappe.whitelist()
 def number_card_unattributed_credit(filters=None):
-    """Recipient-empty (unattributed) credit sum."""
+    """Recipient-empty credit sum."""
+    _require_credit_access()
     filters = (filters or {}).copy()
-    filters["recipient_id"] = False  # null
-    currency = _company_currency(filters.get("company"))
+    filters["recipient_id"] = False
+    total, currency = _sum_credit(filters)
     if not currency:
         return {"value": None, "fieldtype": "Currency"}
-    total = _sum_credit(filters)
     return {"value": flt(total, 2), "fieldtype": "Currency"}
 
 
 @frappe.whitelist()
 def number_card_gl_reconciliation_status(filters=None):
-    """Count of distinct unreconciled accounts from GL Component Reconciliation."""
-    # This is a simplified count. The actual GL Component Reconciliation report
-    # produces account/component rows. We count distinct accounts with at least
-    # one mismatched component.
+    """Count of distinct unreconciled accounts from GL Component Reconciliation report."""
+    _require_credit_access()
     filters = filters or {}
-    company = filters.get("company")
-    # For now, return 0 as the report needs to be run to get actual data.
-    # In implementation, this should call the report and count distinct unreconciled accounts.
-    return 0
+    company = _effective_company(filters)
+    if not company:
+        return 0
+    from_date = filters.get("from_date")
+    to_date = filters.get("to_date")
+    try:
+        from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
+        rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
+    except Exception:
+        return 0
+    # Count distinct accounts with indent=0 and status="Unattributed difference"
+    unreconciled_accounts = set()
+    for row in rows:
+        if row.get("indent", 0) == 0 and row.get("status") == "Unattributed difference":
+            unreconciled_accounts.add(row.get("account"))
+    return len(unreconciled_accounts)
 
 
 # ── Dashboard Charts ──────────────────────────────────────────────────────────
@@ -92,12 +138,13 @@ def number_card_gl_reconciliation_status(filters=None):
 @frappe.whitelist()
 def chart_credit_by_source(filters=None):
     """Group By credit_type for submitted, non-reversal credit events."""
+    _require_credit_access()
     filters = filters or {}
-    conditions = ["docstatus = 1", "event_type = 'Credit'"]
-    values = {}
-    if filters.get("company"):
-        conditions.append("company = %(company)s")
-        values["company"] = filters["company"]
+    company = _effective_company(filters)
+    if not company:
+        return {}
+    conditions = ["docstatus = 1", "event_type = 'Credit'", "reverses_event IS NULL", "company = %(company)s"]
+    values = {"company": company}
     where = " AND ".join(conditions)
     rows = frappe.db.sql(
         f"SELECT credit_type, SUM(credited_amount) as total FROM `tabSales Credit Event` WHERE {where} GROUP BY credit_type",
@@ -113,15 +160,38 @@ def chart_credit_by_source(filters=None):
 @frappe.whitelist()
 def chart_attribution_coverage(filters=None):
     """Recipient-populated vs recipient-empty credit amounts."""
+    _require_credit_access()
     filters = filters or {}
-    populated = _sum_credit({**filters, "recipient_id": True})
-    empty = _sum_credit({**filters, "recipient_id": False})
+    company = _effective_company(filters)
+    if not company:
+        return {}
+    populated = _sum_credit({**filters, "recipient_id": True})[0]
+    empty = _sum_credit({**filters, "recipient_id": False})[0]
     return {"Recipient-populated": populated, "Recipient-empty": empty}
 
 
 @frappe.whitelist()
 def chart_gl_reconciliation_status(filters=None):
     """Reconciled vs unreconciled counts from GL Component Reconciliation."""
-    # Simplified: returns placeholder counts
-    # In implementation, should call the report and count
-    return {"Reconciled": 0, "Unreconciled": 0}
+    _require_credit_access()
+    filters = filters or {}
+    company = _effective_company(filters)
+    if not company:
+        return {"Reconciled": 0, "Unreconciled": 0}
+    from_date = filters.get("from_date")
+    to_date = filters.get("to_date")
+    try:
+        from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
+        rows = get_data({"company": company, "from_date": from_date, "to_date": to_date})
+    except Exception:
+        return {"Reconciled": 0, "Unreconciled": 0}
+    reconciled = set()
+    unreconciled = set()
+    for row in rows:
+        if row.get("indent", 0) == 0:
+            account = row.get("account")
+            if row.get("status") == "Reconciled":
+                reconciled.add(account)
+            elif row.get("status") == "Unattributed difference":
+                unreconciled.add(account)
+    return {"Reconciled": len(reconciled), "Unreconciled": len(unreconciled)}

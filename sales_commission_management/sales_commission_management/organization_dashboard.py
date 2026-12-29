@@ -2,9 +2,19 @@
 # Sales Organization Dashboard metrics for B2.4.4.2.
 
 import frappe
-from frappe import _
-from frappe.utils import cint, flt, getdate, nowdate
-from datetime import date
+from frappe.utils import getdate, nowdate
+
+
+ORG_ROLES = ("System Manager", "Sales Organization Manager", "Commission Manager")
+
+
+def _require_org_access():
+    """Server-side authorization for Organization dashboard endpoints."""
+    if not set(frappe.get_roles()) & set(ORG_ROLES):
+        frappe.throw(
+            "You are not permitted to view Organization dashboard metrics.",
+            frappe.PermissionError,
+        )
 
 
 def _today():
@@ -16,12 +26,14 @@ def _today():
 @frappe.whitelist()
 def number_card_active_positions(filters=None):
     """Count of enabled Sales Positions."""
+    _require_org_access()
     return frappe.db.count("Sales Position", filters={"enabled": 1})
 
 
 @frappe.whitelist()
 def number_card_filled_positions(filters=None):
-    """Count of enabled positions with an active assignment (valid_from <= today <= valid_to)."""
+    """Count of enabled positions with an active assignment."""
+    _require_org_access()
     today = _today()
     positions = frappe.get_all("Sales Position", filters={"enabled": 1}, fields=["name"])
     count = 0
@@ -45,6 +57,7 @@ def number_card_filled_positions(filters=None):
 @frappe.whitelist()
 def number_card_open_positions(filters=None):
     """Count of enabled positions without an active assignment."""
+    _require_org_access()
     today = _today()
     positions = frappe.get_all("Sales Position", filters={"enabled": 1}, fields=["name"])
     count = 0
@@ -71,6 +84,7 @@ def number_card_open_positions(filters=None):
 @frappe.whitelist()
 def number_card_coverage_gaps(filters=None):
     """Count of territories with no active Sales Territory Alignment."""
+    _require_org_access()
     today = _today()
     territories = frappe.get_all("Territory", fields=["name"])
     aligned = set()
@@ -95,6 +109,7 @@ def number_card_coverage_gaps(filters=None):
 @frappe.whitelist()
 def chart_position_coverage_by_territory(filters=None):
     """Distribution of enabled positions across territories."""
+    _require_org_access()
     today = _today()
     positions = frappe.get_all("Sales Position", filters={"enabled": 1}, fields=["name"])
     result = {}
@@ -118,6 +133,7 @@ def chart_position_coverage_by_territory(filters=None):
 @frappe.whitelist()
 def chart_assignment_status(filters=None):
     """Count of enabled positions by filled/open status."""
+    _require_org_access()
     filled = number_card_filled_positions(filters)
     open_pos = number_card_open_positions(filters)
     return {"Filled": filled, "Open": open_pos}

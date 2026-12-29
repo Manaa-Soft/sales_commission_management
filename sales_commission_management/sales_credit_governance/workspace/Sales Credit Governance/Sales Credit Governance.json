@@ -93,10 +93,10 @@
    "number_card_name": "Total Sales Credit"
   },
   {
-   "number_card_name": "Attributed Credit"
+   "number_card_name": "Recipient-Populated Credit"
   },
   {
-   "number_card_name": "Unattributed Credit"
+   "number_card_name": "Recipient-Empty Credit"
   },
   {
    "number_card_name": "GL Reconciliation Status"
