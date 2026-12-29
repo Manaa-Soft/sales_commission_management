@@ -95,7 +95,6 @@ def _format_currency(total, currency):
     code prefixed to ensure the displayed value always shows the correct
     currency regardless of the Number Card's static currency field.
     """
-    from frappe.utils import fmt_money
     if currency:
         return f"{currency} {flt(total, 2):,.2f}"
     return flt(total, 2)
