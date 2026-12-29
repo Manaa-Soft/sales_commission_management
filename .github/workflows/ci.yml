@@ -126,3 +126,11 @@ jobs:
             bench --site test.localhost run-tests --module "$m"
             echo "::endgroup::"
           done
+
+      - name: Run dashboard tests (independent)
+        working-directory: frappe-bench
+        shell: bash
+        run: |
+          set -e
+          bench --site test.localhost run-tests --module \
+            sales_commission_management.sales_commission_management.tests.test_dashboard_methods
