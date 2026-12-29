@@ -98,12 +98,14 @@ def _currency_precision(currency):
     """
     fraction_units = frappe.db.get_value("Currency", currency, "fraction_units", cache=True)
     if fraction_units is None:
-        return int(frappe.db.get_single_value("System Settings", "currency_precision") or 2)
+        configured = frappe.db.get_single_value("System Settings", "currency_precision")
+        return int(configured) if configured not in (None, "") else 2
     if fraction_units <= 1:
         return 0
     precision = len(str(fraction_units)) - 1
     if 10 ** precision != fraction_units:
-        return int(frappe.db.get_single_value("System Settings", "currency_precision") or 2)
+        configured = frappe.db.get_single_value("System Settings", "currency_precision")
+        return int(configured) if configured not in (None, "") else 2
     return precision
 
 

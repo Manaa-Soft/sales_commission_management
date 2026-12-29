@@ -222,11 +222,40 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
     def test_credit_card_precision_zero(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         import unittest.mock as mock
+        with mock.patch.object(cgd, "_sum_credit", return_value=(100.5, "VUV")):
+            result = cgd.number_card_total_sales_credit()
+            self.assertIsInstance(result, str)
+            # VUV has 0 decimal places (fraction_units=0)
+            self.assertIn("100", result)
+            self.assertNotIn(".50", result)
+            self.assertNotIn(".5", result)
+
+    def test_credit_card_precision_three(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with mock.patch.object(cgd, "_sum_credit", return_value=(100.5, "KWD")):
+            result = cgd.number_card_total_sales_credit()
+            self.assertIsInstance(result, str)
+            # KWD has 3 decimal places (fraction_units=1000)
+            self.assertIn("100.500", result)
+
+    def test_credit_card_precision_two(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
         with mock.patch.object(cgd, "_sum_credit", return_value=(100.5, "YER")):
             result = cgd.number_card_total_sales_credit()
             self.assertIsInstance(result, str)
-            # Should contain the amount with 2 decimal places (YER default precision)
+            # YER has 2 decimal places (fraction_units=100)
             self.assertIn("100.50", result)
+
+    def test_credit_card_precision_non_power_of_ten(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with mock.patch.object(cgd, "_sum_credit", return_value=(100.5, "MGA")):
+            result = cgd.number_card_total_sales_credit()
+            self.assertIsInstance(result, str)
+            # MGA has non-standard fraction_units (5), falls back to global precision (2)
+            self.assertTrue(len(result) > 0)
 
     def test_unauthorized_company_credit_raises(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
