@@ -8,7 +8,7 @@
   {
    "added": 0,
    "hidden": 0,
-   "icon": "percent",
+   "icon": "calculator-soft",
    "link_to": "Sales Commission Management",
    "link_type": "Sidebar",
    "title": "Sales Commission Management"
@@ -16,7 +16,7 @@
   {
    "added": 0,
    "hidden": 0,
-   "icon": "target",
+   "icon": "gantt-chart-soft",
    "link_to": "Sales Performance",
    "link_type": "Sidebar",
    "title": "Sales Performance"
@@ -24,7 +24,7 @@
   {
    "added": 0,
    "hidden": 0,
-   "icon": "users",
+   "icon": "users-soft",
    "link_to": "Sales Organization",
    "link_type": "Sidebar",
    "title": "Sales Organization"
@@ -32,13 +32,13 @@
   {
    "added": 0,
    "hidden": 0,
-   "icon": "scale",
+   "icon": "handshake-soft",
    "link_to": "Sales Credit Governance",
    "link_type": "Sidebar",
    "title": "Sales Credit Governance"
   }
  ],
- "modified": "2026-12-30 01:25:10.835445",
+ "modified": "2026-12-30 01:39:53.866356",
  "modified_by": "Administrator",
  "name": "sales_commission_management",
  "owner": "Administrator",
