@@ -7,6 +7,8 @@ from frappe.utils import flt, getdate, nowdate
 
 def _authorized_target_names(company=None):
     """Return the set of Performance Target names authorized for the current user."""
+    if company and not frappe.has_permission("Company", "read", company):
+        return set()
     try:
         from sales_commission_management.sales_performance import performance_authorization as pa
         return set(pa.authorized_targets(company=company))
@@ -17,12 +19,7 @@ def _authorized_target_names(company=None):
 def _current_projection_for_target(target_name):
     """Retrieve the current projection for a single target.
 
-    Matches _current_projection() in performance_achievement_snapshot_service.py:
-    - Filter performance_target = target_name
-    - Filter is_projection = 1
-    - Order by modified desc
-    - Limit 1
-    - Check active_projection_key is populated
+    Matches _current_projection() in performance_achievement_snapshot_service.py.
     """
     rows = frappe.get_all(
         "Performance Achievement",
