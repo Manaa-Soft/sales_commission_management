@@ -2,7 +2,7 @@ name: Test Suite
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, feature/enterprise-spm-modular-monolith]
   pull_request:
 
 concurrency:

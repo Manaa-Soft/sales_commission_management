@@ -257,6 +257,42 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
             # MGA has non-standard fraction_units (5), falls back to global precision (2)
             self.assertTrue(len(result) > 0)
 
+    def test_non_power_of_ten_preserves_zero_global_precision(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with (
+            mock.patch.object(cgd.frappe.db, "get_value", return_value=5),
+            mock.patch.object(cgd.frappe.db, "get_single_value", return_value=0),
+        ):
+            self.assertEqual(cgd._currency_precision("MGA"), 0)
+
+    def test_fraction_units_none_preserves_zero_global_precision(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with (
+            mock.patch.object(cgd.frappe.db, "get_value", return_value=None),
+            mock.patch.object(cgd.frappe.db, "get_single_value", return_value=0),
+        ):
+            self.assertEqual(cgd._currency_precision("VUV"), 0)
+
+    def test_fraction_units_none_with_global_precision_two(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with (
+            mock.patch.object(cgd.frappe.db, "get_value", return_value=None),
+            mock.patch.object(cgd.frappe.db, "get_single_value", return_value=2),
+        ):
+            self.assertEqual(cgd._currency_precision("VUV"), 2)
+
+    def test_non_power_of_ten_with_global_precision_two(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with (
+            mock.patch.object(cgd.frappe.db, "get_value", return_value=5),
+            mock.patch.object(cgd.frappe.db, "get_single_value", return_value=2),
+        ):
+            self.assertEqual(cgd._currency_precision("MGA"), 2)
+
     def test_unauthorized_company_credit_raises(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         original = frappe.has_permission
