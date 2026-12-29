@@ -86,7 +86,19 @@ class TestReopenOperation(_BaseTestCase):
     """The real reopen operation, not a hand-built document."""
 
     def _closed_period(self):
-        company = frappe.get_all("Company", limit=1, pluck="name")[0]
+        companies = frappe.get_all("Company", limit=1, pluck="name")
+        if not companies:
+            # Create a minimal company for test purposes
+            comp = frappe.get_doc({
+                "doctype": "Company",
+                "company_name": "Test Company",
+                "default_currency": "USD",
+                "country": "United States",
+            })
+            comp.insert(ignore_permissions=True)
+            frappe.db.commit()
+            companies = [comp.name]
+        company = companies[0]
         doc = frappe.get_doc({
             "doctype": "Commission Period",
             "company": company,

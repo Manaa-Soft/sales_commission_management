@@ -336,10 +336,15 @@ class TestDnBundlePackedItemLookup(unittest.TestCase):
             }
 
         with patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_all", side_effect=_fake_get_all), \
+             patch("sales_commission_management.sales_commission_management.cost_evidence.frappe.get_all", side_effect=_fake_get_all), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.get_value", side_effect=_fake_get_value), \
+             patch("sales_commission_management.sales_commission_management.cost_evidence.frappe.db.get_value", side_effect=_fake_get_value), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", side_effect=_fake_get_cached_value), \
+             patch("sales_commission_management.sales_commission_management.cost_evidence.frappe.get_cached_value", side_effect=_fake_get_cached_value), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True), \
+             patch("sales_commission_management.sales_commission_management.cost_evidence.frappe.db.exists", return_value=True), \
              patch("sales_commission_management.sales_commission_management.target_performance._resolve_outgoing_sle_cost", side_effect=_fake_resolve_outgoing_sle_cost), \
+             patch("sales_commission_management.sales_commission_management.cost_evidence._resolve_outgoing_sle_cost", side_effect=_fake_resolve_outgoing_sle_cost), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.log_error", return_value=None):
             res = resolve_posted_cost_result(item, "COMPANY", "USD", doc=doc)
 
@@ -488,7 +493,7 @@ class TestBundleComponentIdentity(unittest.TestCase):
                 return {"resolution_status": "Resolved", "amount_company": 5.0, "source": "test", "reason_code": None, "inputs": {}}
             return real(comp, company, company_currency, doc=doc, _skip_bundle_expansion=_skip_bundle_expansion)
 
-        with patch.object(tp, "resolve_posted_cost_result", side_effect=_spy), \
+        with patch("sales_commission_management.sales_commission_management.cost_evidence.resolve_posted_cost_result", side_effect=_spy), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.get_cached_value", return_value=1), \
              patch("sales_commission_management.sales_commission_management.target_performance.frappe.db.exists", return_value=True):
             res = tp.resolve_posted_cost_result(item, "C", "USD", doc=doc)
