@@ -20,6 +20,30 @@
   {
    "chart_name": "Commission by Sales Partner",
    "label": "Commission by Sales Partner"
+  },
+  {
+   "chart_name": "Achievement by Sales Partner",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Achievement by Sales Person",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Target Achievement by Item Group",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Target Performance by Commission Plan",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Target Status Distribution",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Target vs Actual by Period",
+   "width": "Half"
   }
  ],
  "content": "[{\"id\":\"ob0\",\"type\":\"onboarding\",\"data\":{\"onboarding_name\":\"Commission Management Onboarding\",\"col\":12}},{\"id\":\"card0\",\"type\":\"card\",\"data\":{\"card_name\":\"Getting Started\",\"col\":4}},{\"id\":\"card1\",\"type\":\"card\",\"data\":{\"card_name\":\"Operations\",\"col\":4}},{\"id\":\"card2\",\"type\":\"card\",\"data\":{\"card_name\":\"Targets & Performance\",\"col\":4}},{\"id\":\"card3\",\"type\":\"card\",\"data\":{\"card_name\":\"Organization Diagnostics\",\"col\":4}},{\"id\":\"card4\",\"type\":\"card\",\"data\":{\"card_name\":\"Finance & Settlement Reports\",\"col\":4}},{\"id\":\"card5\",\"type\":\"card\",\"data\":{\"card_name\":\"Target & Slab Reports\",\"col\":4}}]",
@@ -502,6 +526,24 @@
   {
    "label": "Total Commission Entries",
    "number_card_name": "Total Commission Entries"
+  },
+  {
+   "number_card_name": "Achieved Targets"
+  },
+  {
+   "number_card_name": "Active Targets"
+  },
+  {
+   "number_card_name": "Average Target Achievement"
+  },
+  {
+   "number_card_name": "Incomplete Target Records"
+  },
+  {
+   "number_card_name": "Targets At Risk"
+  },
+  {
+   "number_card_name": "Targets Not Started"
   }
  ],
  "owner": "Administrator",

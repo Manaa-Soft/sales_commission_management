@@ -1,7 +1,7 @@
 # B2.4.4.2 — Unattached Commission Dashboard Asset Disposition
 
 **Date:** 2026-12-29
-**Status:** Disposition decision recorded
+**Status:** Disposition decision recorded + assets attached
 **Authority:** R6 implementation plan §2.1 and §3.1
 **Constraint:** Assets must NOT be moved to Sales Performance. Preserve Commission ownership.
 
@@ -31,9 +31,9 @@
 
 ## Summary
 
-- **All 12 assets: RETAIN** (no retirements at this time)
+- **All 12 assets: RETAIN + ATTACHED** (no retirements at this time)
 - **Rationale:** These assets serve the legacy Commission Target analytics model. While the new Performance dashboard uses the Performance measurement model, the Commission Target system remains in production and its analytics are still needed.
-- **Action:** Attach all 12 to the Commission Management Workspace during B2.4.4.2 implementation.
+- **Action:** All 12 assets attached to Commission Management Workspace (commit pending).
 - **Constraint:** These assets remain Commission-owned. They must NOT be moved to Sales Performance.
 
 ## Disposition Authority
