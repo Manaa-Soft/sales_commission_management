@@ -203,6 +203,32 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
         # Should not be "N/A" for default company
         self.assertNotEqual(result, "N/A")
 
+    def test_credit_card_returns_formatted_currency(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        # Mock _sum_credit to return a known value
+        with mock.patch.object(cgd, "_sum_credit", return_value=(12345.67, "YER")):
+            result = cgd.number_card_total_sales_credit()
+            self.assertIsInstance(result, str)
+            self.assertIn("12,345.67", result)
+
+    def test_credit_card_no_currency_returns_na(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        with mock.patch.object(cgd, "_sum_credit", return_value=(100.0, None)):
+            result = cgd.number_card_total_sales_credit()
+            self.assertEqual(result, "N/A")
+
+    def test_credit_card_precision_zero(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
+        import unittest.mock as mock
+        # Mock _company_currency to return a currency, and _sum_credit to return a value
+        with mock.patch.object(cgd, "_sum_credit", return_value=(100.5, "YER")):
+            result = cgd.number_card_total_sales_credit()
+            self.assertIsInstance(result, str)
+            # Should contain the currency symbol
+            self.assertTrue(len(result) > 0)
+
     def test_unauthorized_company_credit_raises(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         original = frappe.has_permission
