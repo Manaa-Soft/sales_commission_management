@@ -109,6 +109,12 @@
    "type": "Link",
    "label": "Target Reconciliation",
    "link_to": "Target Reconciliation"
+  },
+  {
+   "type": "Link",
+   "label": "Performance Target Achievement",
+   "link_to": "Performance Target Achievement",
+   "link_type": "Report"
   }
  ],
  "modified": "2026-12-20 00:00:00.000000",
