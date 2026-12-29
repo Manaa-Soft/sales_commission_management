@@ -8,7 +8,7 @@
   {
    "added": 0,
    "hidden": 0,
-   "icon": "calculator-soft",
+   "icon": "percent",
    "link_to": "Sales Commission Management",
    "link_type": "Sidebar",
    "title": "Sales Commission Management"
@@ -16,7 +16,7 @@
   {
    "added": 0,
    "hidden": 0,
-   "icon": "gantt-chart-soft",
+   "icon": "target",
    "link_to": "Sales Performance",
    "link_type": "Sidebar",
    "title": "Sales Performance"
