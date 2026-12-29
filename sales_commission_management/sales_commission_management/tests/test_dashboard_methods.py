@@ -2,6 +2,7 @@
 
 import frappe
 import unittest
+import unittest.mock as mock
 
 
 class TestPerformanceDashboard(unittest.TestCase):
@@ -56,13 +57,14 @@ class TestPerformanceDashboard(unittest.TestCase):
 
     def test_empty_authorized_set_returns_zero(self):
         from sales_commission_management.sales_commission_management import performance_dashboard as pd
-        # Mock authorized_targets to return empty set
-        import unittest.mock as mock
         with mock.patch("sales_commission_management.sales_performance.performance_authorization.authorized_targets", return_value=[]):
             self.assertEqual(pd.number_card_active_targets(), 0)
             self.assertEqual(pd.number_card_targets_met(), 0)
             self.assertEqual(pd.number_card_pending_reviews(), 0)
             self.assertEqual(pd.number_card_pending_approvals(), 0)
+            self.assertEqual(pd.chart_attainment_by_target(), {"0-25%": 0, "26-50%": 0, "51-75%": 0, "76-100%": 0, ">100%": 0})
+            self.assertEqual(pd.chart_measurement_status(), {"No Evidence": 0, "Complete": 0, "Incomplete": 0})
+            self.assertEqual(pd.chart_coverage_status(), {"Covered": 0, "Uncovered": 0, "Unknown": 0})
 
 
 class TestOrganizationDashboard(unittest.TestCase):
@@ -103,17 +105,15 @@ class TestOrganizationDashboard(unittest.TestCase):
 
     def test_unauthorized_company_raises(self):
         from sales_commission_management.sales_commission_management import organization_dashboard as od
-        import unittest.mock as mock
-        # Mock has_permission to return False for a specific company
         original = frappe.has_permission
         def mock_perm(doctype, ptype, doc=None, user=None):
-            if doctype == "Company" and doc == "Unauthorized Company":
+            if doctype == "Company" and doc == "UnauthorizedCompany":
                 return False
             return original(doctype, ptype, doc, user)
         frappe.has_permission = mock_perm
         try:
             with self.assertRaises(frappe.PermissionError):
-                od.number_card_active_positions({"company": "Unauthorized Company"})
+                od.number_card_active_positions({"company": "UnauthorizedCompany"})
         finally:
             frappe.has_permission = original
 
@@ -126,13 +126,11 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_total_sales_credit()
         self.assertIsInstance(result, str)
-        # Should contain currency symbol and formatted amount
+        # Should contain a space (currency + amount) or be "N/A"
         self.assertTrue(len(result) > 0)
 
     def test_total_sales_credit_no_company_returns_na(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
-        import unittest.mock as mock
-        # Mock get_single_value to return None for default_company
         original = frappe.db.get_single_value
         def mock_get_single(doctype, field):
             if doctype == "Global Defaults" and field == "default_company":
@@ -147,7 +145,6 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
 
     def test_total_sales_credit_unauthorized_company_raises(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
-        import unittest.mock as mock
         original = frappe.has_permission
         def mock_perm(doctype, ptype, doc=None, user=None):
             if doctype == "Company" and doc == "UnauthorizedCompany":
@@ -172,20 +169,11 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
         self.assertIsInstance(result, str)
         self.assertTrue(len(result) > 0)
 
-    def test_credit_currency_formatting(self):
-        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
-        # Verify the method returns a formatted string with currency
-        result = cgd.number_card_total_sales_credit()
-        self.assertIsInstance(result, str)
-        # The result should not be "N/A" for the default company
-        self.assertNotEqual(result, "N/A")
-        # Should contain a space (currency + amount)
-        self.assertIn(" ", result)
-
     def test_gl_reconciliation_returns_int(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.number_card_gl_reconciliation_status()
         self.assertIsInstance(result, int)
+        self.assertGreaterEqual(result, 0)
 
     def test_credit_by_source_returns_dict(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
@@ -206,17 +194,25 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
         self.assertIn("Reconciled", result)
         self.assertIn("Unreconciled", result)
 
-    def test_unauthorized_company_raises(self):
+    def test_credit_currency_formatting(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
-        import unittest.mock as mock
+        result = cgd.number_card_total_sales_credit()
+        self.assertIsInstance(result, str)
+        # Should contain a space (currency + amount)
+        self.assertIn(" ", result)
+        # Should not be "N/A" for default company
+        self.assertNotEqual(result, "N/A")
+
+    def test_unauthorized_company_credit_raises(self):
+        from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         original = frappe.has_permission
         def mock_perm(doctype, ptype, doc=None, user=None):
-            if doctype == "Company" and doc == "Unauthorized Company":
+            if doctype == "Company" and doc == "UnauthorizedCompany":
                 return False
             return original(doctype, ptype, doc, user)
         frappe.has_permission = mock_perm
         try:
             with self.assertRaises(frappe.PermissionError):
-                cgd.number_card_total_sales_credit({"company": "Unauthorized Company"})
+                cgd.chart_credit_by_source({"company": "UnauthorizedCompany"})
         finally:
             frappe.has_permission = original
