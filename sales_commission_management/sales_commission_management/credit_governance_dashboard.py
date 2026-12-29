@@ -19,12 +19,8 @@ def _require_credit_access():
 def _effective_company(filters):
     """Resolve the effective company for currency and filtering.
 
-    1. Use the selected company when present.
-    2. Otherwise use Global Defaults.default_company.
-    3. If neither exists, return None (fail closed).
-
-    Validates that the current user has permission to access the company.
-    Raises PermissionError if an explicitly selected company is unauthorized.
+    Returns None when no company is selected.
+    Raises PermissionError when an explicitly selected company is unauthorized.
     """
     filters = filters or {}
     company = filters.get("company")
@@ -38,7 +34,7 @@ def _effective_company(filters):
     if not frappe.has_permission("Company", "read", company):
         if explicitly_selected:
             frappe.throw(
-                f"You are not permitted to access company: {company}",
+                "You are not permitted to access company: " + str(company),
                 frappe.PermissionError,
             )
         return None
@@ -92,6 +88,19 @@ def _sum_credit(filters):
     return total, currency
 
 
+def _format_currency(total, currency):
+    """Return a formatted currency string including the currency code.
+
+    Uses Frappe's format_money for proper formatting, with the currency
+    code prefixed to ensure the displayed value always shows the correct
+    currency regardless of the Number Card's static currency field.
+    """
+    from frappe.utils import fmt_money
+    if currency:
+        return f"{currency} {flt(total, 2):,.2f}"
+    return flt(total, 2)
+
+
 # ── Number Cards ──────────────────────────────────────────────────────────────
 
 @frappe.whitelist()
@@ -102,7 +111,8 @@ def number_card_total_sales_credit(filters=None):
     total, currency = _sum_credit(filters)
     if not currency:
         return {"value": None, "fieldtype": "Currency"}
-    return {"value": flt(total, 2), "fieldtype": "Currency", "currency": currency}
+    # Return formatted string to ensure correct currency display
+    return {"value": _format_currency(total, currency), "fieldtype": "Data"}
 
 
 @frappe.whitelist()
@@ -114,7 +124,7 @@ def number_card_attributed_credit(filters=None):
     total, currency = _sum_credit(filters)
     if not currency:
         return {"value": None, "fieldtype": "Currency"}
-    return {"value": flt(total, 2), "fieldtype": "Currency", "currency": currency}
+    return {"value": _format_currency(total, currency), "fieldtype": "Data"}
 
 
 @frappe.whitelist()
@@ -126,7 +136,7 @@ def number_card_unattributed_credit(filters=None):
     total, currency = _sum_credit(filters)
     if not currency:
         return {"value": None, "fieldtype": "Currency"}
-    return {"value": flt(total, 2), "fieldtype": "Currency", "currency": currency}
+    return {"value": _format_currency(total, currency), "fieldtype": "Data"}
 
 
 @frappe.whitelist()

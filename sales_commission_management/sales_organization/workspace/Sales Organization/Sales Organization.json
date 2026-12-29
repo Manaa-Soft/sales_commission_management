@@ -145,13 +145,13 @@
  "restrict_to_domain": "",
  "roles": [
   {
-   "role": "Sales Organization Manager"
+   "role": "System Manager"
   },
   {
    "role": "Commission Manager"
   },
   {
-   "role": "System Manager"
+   "role": "Accounts Manager"
   }
  ],
  "sequence_id": 3.0,
