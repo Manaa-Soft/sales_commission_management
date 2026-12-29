@@ -3,7 +3,7 @@
 **Status:** Plan only. Not authorized for implementation.
 **App:** sales_commission_management (branch feature/enterprise-spm-modular-monolith)
 **Date:** 2026-12-28
-**Revision:** R5 (corrected per reviewer feedback)
+**Revision:** R6 (corrected per reviewer feedback)
 **Prerequisite:** B2.4.4.1 formal acceptance (commit `20e6416`) + B2.4.4.2 explicit authorization
 
 ---
@@ -70,6 +70,9 @@
 
 All Performance metrics use the **current authorized measurement projection**, not historical snapshots (`Performance Achievement Snapshot`). Historical snapshots must not be counted as multiple current achievements.
 
+**Authorization scope (applies to ALL Performance dashboard elements):**
+All Performance dashboard aggregations must be restricted to the current user's authorized Performance Targets before any calculation. This uses the existing `performance_authorization.authorized_targets()` function. The authorized target set must be resolved first; if empty, all cards and charts return zero/no data (fail closed). Do not create new roles, permissions, or a second authorization mechanism.
+
 **Current projection identification rule (MUST match `_current_projection()` in `performance_achievement_snapshot_service.py` exactly):**
 
 The authoritative service function `_current_projection(target_name)` performs:
@@ -79,49 +82,50 @@ The authoritative service function `_current_projection(target_name)` performs:
 4. Retrieve one row (`limit_page_length=1`)
 5. Check that `active_projection_key` is populated (not null/empty)
 
-**The dashboard MUST use this exact same selection logic.** Do not add `active_projection_key = target_name` equality, `projection_version` filter, or any other condition not present in the service. The service generates `active_projection_key = target_name` and sets `projection_version = "proj-v1"` during rebuild, but the retrieval predicate does not enforce these as filters.
+**The dashboard MUST use this exact same selection logic.** Do not add `active_projection_key = target_name` equality, `projection_version` filter, or any other condition not present in the service.
 
-**Uniqueness assumption:** The service reuses an existing projection by looking up `active_projection_key`. If duplicate rows exist (e.g., from a race condition), the most recently modified row is selected. The dashboard must apply the same selection to avoid counting duplicates.
+**Uniqueness assumption:** The service reuses an existing projection by looking up `active_projection_key`. If duplicate rows exist, the most recently modified row is selected. The dashboard must apply the same selection to avoid counting duplicates.
 
-**One selected projection per target:** The dashboard counts one row per target. If multiple projection rows exist for a target, only the latest (by `modified desc`) is used.
+**One selected projection per target:** The dashboard counts one row per target.
 
 #### Number Card 1: Active Targets
 - **Source:** `Performance Target` DocType
 - **Filter:** `status = 'Active'` AND `effective_from <= today` AND (`effective_to` is null OR `effective_to >= today`)
-- **Count:** Number of Performance Targets matching the filter
-- **Authorization:** Scoped to user's authorized targets (target-scoped access)
-- **Note:** Only Active targets. Approved targets are excluded until they become Active (consistent with target lifecycle: Draft → Approved → Active → Superseded → Closed).
+- **Authorization:** Restricted to authorized Performance Targets (via `authorized_targets()`)
+- **Count:** Number of authorized Performance Targets matching the filter
+- **Note:** Only Active targets. Approved targets are excluded until they become Active.
 
 #### Number Card 2: Targets Met
 - **Source:** `Performance Achievement` DocType (current projection only, per rule above)
+- **Authorization:** Restricted to authorized Performance Targets before calculation
 - **Filter:** `attainment_pct >= 100` AND `measurement_status = 'Complete'` AND current projection filter
-- **Count:** Number of Performance Achievements matching the filter
-- **Treatment of incomplete measurements:** Excluded (measurement_status must be 'Complete')
-- **Authorization:** Scoped to user's authorized targets
+- **Count:** Number of authorized Performance Achievements matching the filter
+- **Treatment of incomplete measurements:** Excluded
 
 #### Number Card 3: Average Attainment
 - **Source:** `Performance Achievement` DocType (current projection only, per rule above)
-- **Calculation:** Simple average of `attainment_pct` across all current Performance Achievements for Active targets with `measurement_status = 'Complete'`
+- **Authorization:** Restricted to authorized Performance Targets before calculation
+- **Calculation:** Simple average of `attainment_pct` across all current Performance Achievements for authorized Active targets with `measurement_status = 'Complete'`
 - **Treatment of targets without evidence:** Excluded from average (not counted as 0%)
-- **Treatment of incomplete measurements:** Excluded (measurement_status must be 'Complete')
+- **Treatment of incomplete measurements:** Excluded
 - **Duplicate projection prevention:** Apply current projection filter (one row per target)
-- **Authorization:** Scoped to user's authorized targets
 
 #### Number Card 4: Pending Reviews
 - **Source:** `Performance Achievement Snapshot` DocType
-- **Filter:** `docstatus = 0` (Draft) AND `reviewed_by` is null
-- **Count:** Number of snapshots matching the filter
-- **Rationale:** A snapshot is "pending review" when it is in Draft state and has not yet been reviewed (`reviewed_by` is null). Cancelled documents (docstatus=2) are excluded by the `docstatus = 0` filter.
-- **Mutual exclusivity with Pending Approvals:** A snapshot cannot be both pending review and pending approval. Pending review means `reviewed_by` is null; pending approval means `reviewed_by` is set but `approved_by` is null.
-- **Workflow queue, not approval state:** This card represents a workflow queue for reviewers. It does not imply that `approved_by` alone constitutes final approval. Native Frappe submission (docstatus=1) is the sole approval authority.
-
-**Authority note:** `reviewed_by` records review evidence. `approved_by` records pre-submission approval metadata. Neither constitutes final approval. `docstatus = 1` (native Frappe submission) is the sole approval authority. Pending Review and Pending Approval are workflow queues, not separate approval states.
+- **Authorization:** Restricted to authorized Performance Targets (via `performance_target` field on the snapshot)
+- **Filter:** `docstatus = 0` (Draft) AND `reviewed_by` is null AND `docstatus != 2`
+- **Count:** Number of snapshots for authorized targets matching the filter
+- **Rationale:** A snapshot is "pending review" when it is in Draft state and has not yet been reviewed. Cancelled documents (docstatus=2) are excluded by the `docstatus = 0` filter.
+- **Mutual exclusivity with Pending Approvals:** A snapshot cannot be both pending review and pending approval.
+- **Workflow queue, not approval state:** This card represents a workflow queue. It does not imply that `approved_by` alone constitutes final approval. Native Frappe submission (docstatus=1) is the sole approval authority.
+- **Authority note:** `reviewed_by` records review evidence. `approved_by` records pre-submission approval metadata. Neither constitutes final approval.
 
 #### Number Card 5: Pending Approvals
 - **Source:** `Performance Achievement Snapshot` DocType
-- **Filter:** `docstatus = 0` (Draft) AND `reviewed_by` is not null AND `approved_by` is null
-- **Count:** Number of snapshots matching the filter
-- **Rationale:** A snapshot is "pending approval" when it has been reviewed (`reviewed_by` is set) but not yet approved (`approved_by` is null). Cancelled documents (docstatus=2) are excluded by the `docstatus = 0` filter.
+- **Authorization:** Restricted to authorized Performance Targets (via `performance_target` field on the snapshot)
+- **Filter:** `docstatus = 0` (Draft) AND `reviewed_by` is not null AND `approved_by` is null AND `docstatus != 2`
+- **Count:** Number of snapshots for authorized targets matching the filter
+- **Rationale:** A snapshot is "pending approval" when it has been reviewed (`reviewed_by` is set) but not yet approved (`approved_by` is null). Cancelled documents are excluded.
 
 **Lifecycle state transitions:**
 - Draft (docstatus=0) + reviewed_by=null → Pending Review
@@ -131,25 +135,28 @@ The authoritative service function `_current_projection(target_name)` performs:
 - Cancelled (docstatus=2) → Excluded from all cards
 
 #### Dashboard Chart 1: Attainment by Target
-- **Source:** `Performance Achievement` DocType (current projection only, per rule above)
+- **Source:** `Performance Achievement` DocType (current projection only)
+- **Authorization:** Restricted to authorized Performance Targets before calculation
 - **Type:** Distribution/histogram of `attainment_pct` values
-- **Population:** Active Performance Targets with current projections
+- **Population:** Authorized Active Performance Targets with current projections
 - **Aggregation:** Count of targets in each attainment bucket (0-25%, 26-50%, 51-75%, 76-100%, >100%)
 
 #### Dashboard Chart 2: Measurement Status Distribution
-- **Source:** `Performance Achievement` DocType (current projection only, per rule above)
+- **Source:** `Performance Achievement` DocType (current projection only)
+- **Authorization:** Restricted to authorized Performance Targets before calculation
 - **Type:** Group By `measurement_status`
-- **Population:** Active Performance Targets with current projections
+- **Population:** Authorized Active Performance Targets with current projections
 - **Values:** No Evidence, Complete, Incomplete (the three actual Select options)
-- **Note:** Reads current projections only. Historical snapshots are not counted. Error-event counts are available via `error_event_count` field but are not a separate measurement_status value.
+- **Note:** Reads current projections only. Historical snapshots are not counted.
 
 #### Dashboard Chart 3: Coverage Status
-- **Source:** `Performance Achievement` DocType (current projection only, per rule above)
+- **Source:** `Performance Achievement` DocType (current projection only)
+- **Authorization:** Restricted to authorized Performance Targets before calculation
 - **Type:** Group By `coverage_status`
-- **Population:** Active Performance Targets with current projections
+- **Population:** Authorized Active Performance Targets with current projections
 - **Values:** Covered, Uncovered, Unknown (all three actual Select options)
 - **Treatment of Unknown:** Included as a separate category. Not excluded or defaulted.
-- **Treatment of targets without current projection:** Excluded from the chart (they have no coverage_status to report).
+- **Treatment of targets without current projection:** Excluded from the chart.
 
 ### 2.3 Sales Organization — New dashboard (4 cards, 2 charts)
 
@@ -191,21 +198,21 @@ The authoritative service function `_current_projection(target_name)` performs:
 - **Source:** `Sales Credit Event` DocType
 - **Filter:** `docstatus = 1` (Submitted) AND `event_type = 'Credit'` (not Reversal)
 - **Calculation:** Sum of `credited_amount` — **single currency only**.
-- **Currency resolution:** The card filters to the company selected in the dashboard's data scope. The company currency is resolved from that company's `default_currency` field. If no company is selected, the system default company's currency is used. Never aggregate amounts across different company currencies.
+- **Currency resolution:** The card filters to the company selected in the dashboard's data scope. The company currency is resolved from that company's `default_currency` field (Company.default_currency). If no company is selected, resolve the system default company from `Global Defaults.default_company` (NOT from `get_default_company()` which checks user preferences first), then read that company's `default_currency`. If no global default company is configured, require company selection or show no aggregate. Never fall back to a different currency or silently combine currencies.
 - **Reversal treatment:** Reversal events (`event_type = 'Reversal'` or `reverses_event` is not null) are excluded from positive totals. `cumulative_reversed_amount` is tracked separately.
 - **Split credits:** Each credit event is counted individually. Split percentages are already reflected in `credited_amount`.
 - **Roll-ups:** Roll-up events (credit_type = 'Team Roll-up', 'Management Roll-up', 'Partner Overlay') are counted as separate events. Do not double-count by also counting their source events.
 
 #### Number Card 2: Recipient-Populated Credit
 - **Source:** `Sales Credit Event` DocType
-- **Filter:** Same as Total Sales Credit, plus `recipient_id` is not null (has a recipient value)
+- **Filter:** Same as Total Sales Credit, plus `recipient_id` is not null
 - **Calculation:** Sum of `credited_amount` for recipient-populated credits only
 - **Currency:** Single currency (same as Total Sales Credit)
-- **Definition:** "Recipient-populated" means the `recipient_id` Data field contains a value. This is a presence test, not a validity check. A populated value is not verified as a valid recipient.
+- **Definition:** "Recipient-populated" means the `recipient_id` Data field contains a value. This is a presence test, not a validity check.
 
 #### Number Card 3: Recipient-Empty Credit
 - **Source:** `Sales Credit Event` DocType
-- **Filter:** Same as Total Sales Credit, plus `recipient_id` is null (no recipient assigned)
+- **Filter:** Same as Total Sales Credit, plus `recipient_id` is null
 - **Calculation:** Sum of `credited_amount` for recipient-empty credits only
 - **Currency:** Single currency (same as Total Sales Credit)
 
@@ -279,6 +286,7 @@ The authoritative service function `_current_projection(target_name)` performs:
 11. Current projection filter must be applied to all Performance Achievement-based metrics.
 12. Cancelled snapshots must be excluded from all snapshot-based metrics.
 13. Attribution is defined as recipient-populated vs recipient-empty (presence rule, not validity check).
+14. All Performance dashboard elements must be restricted to authorized Performance Targets via `authorized_targets()`. Fail closed when the authorized set is empty.
 
 ---
 
