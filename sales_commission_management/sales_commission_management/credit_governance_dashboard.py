@@ -110,9 +110,9 @@ def number_card_total_sales_credit(filters=None):
     filters = filters or {}
     total, currency = _sum_credit(filters)
     if not currency:
-        return {"value": None, "fieldtype": "Currency"}
+        return None
     # Return formatted string to ensure correct currency display
-    return {"value": _format_currency(total, currency), "fieldtype": "Data"}
+    return _format_currency(total, currency)
 
 
 @frappe.whitelist()
@@ -123,8 +123,8 @@ def number_card_attributed_credit(filters=None):
     filters["recipient_id"] = True
     total, currency = _sum_credit(filters)
     if not currency:
-        return {"value": None, "fieldtype": "Currency"}
-    return {"value": _format_currency(total, currency), "fieldtype": "Data"}
+        return None
+    return _format_currency(total, currency)
 
 
 @frappe.whitelist()
@@ -135,8 +135,8 @@ def number_card_unattributed_credit(filters=None):
     filters["recipient_id"] = False
     total, currency = _sum_credit(filters)
     if not currency:
-        return {"value": None, "fieldtype": "Currency"}
-    return {"value": _format_currency(total, currency), "fieldtype": "Data"}
+        return None
+    return _format_currency(total, currency)
 
 
 @frappe.whitelist()
