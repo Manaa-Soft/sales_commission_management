@@ -187,12 +187,8 @@ class TestQuotaDistribution(_BaseTestCase):
 
     def test_approved_distribution_is_immutable(self):
         dist = self._distribution(
-            [(self.child_a.name, 60), (self.child_b.name, 40)]
+            [(self.child_a.name, 60), (self.child_b.name, 40)], prepared_by="Guest"
         ).insert(ignore_permissions=True)
-        # prepared_by was auto-set to the creating user (Administrator); use a
-        # distinct preparer identity so the maker-checker gate is satisfied.
-        frappe.db.set_value("Quota Distribution", dist.name, "prepared_by", "Guest", update_modified=False)
-        dist.reload()
         dist.submit()
         dist.reload()
         dist.notes = "changed"
