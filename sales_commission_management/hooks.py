@@ -129,10 +129,26 @@ scheduler_events = {
 # narrow them for users who hold only seller roles.
 has_permission = {
     "Commission Entry": "sales_commission_management.sales_commission_management.permissions.commission_entry_has_permission",
+    "Performance Target": "sales_commission_management.sales_performance.performance_authorization.performance_target_has_permission",
+    "Performance Achievement": "sales_commission_management.sales_performance.performance_authorization.performance_achievement_has_permission",
+    "Performance Achievement Snapshot": "sales_commission_management.sales_performance.performance_authorization.performance_snapshot_has_permission",
+    "Performance Target Progress Event": "sales_commission_management.sales_performance.performance_authorization.performance_progress_event_has_permission",
+    "Performance Plan": "sales_commission_management.sales_performance.performance_authorization.performance_plan_has_permission",
+    "Performance Plan Version": "sales_commission_management.sales_performance.performance_authorization.performance_plan_version_has_permission",
+    "Quota Distribution": "sales_commission_management.sales_performance.performance_authorization.quota_distribution_has_permission",
+    "Performance Measurement Run": "sales_commission_management.sales_performance.performance_authorization.performance_measurement_run_has_permission",
 }
 
 permission_query_conditions = {
     "Commission Entry": "sales_commission_management.sales_commission_management.permissions.commission_entry_query_conditions",
+    "Performance Target": "sales_commission_management.sales_performance.performance_authorization.performance_target_query_conditions",
+    "Performance Achievement": "sales_commission_management.sales_performance.performance_authorization.performance_achievement_query_conditions",
+    "Performance Achievement Snapshot": "sales_commission_management.sales_performance.performance_authorization.performance_snapshot_query_conditions",
+    "Performance Target Progress Event": "sales_commission_management.sales_performance.performance_authorization.performance_progress_event_query_conditions",
+    "Performance Plan": "sales_commission_management.sales_performance.performance_authorization.performance_plan_query_conditions",
+    "Performance Plan Version": "sales_commission_management.sales_performance.performance_authorization.performance_plan_version_query_conditions",
+    "Quota Distribution": "sales_commission_management.sales_performance.performance_authorization.quota_distribution_query_conditions",
+    "Performance Measurement Run": "sales_commission_management.sales_performance.performance_authorization.performance_measurement_run_query_conditions",
 }
 
 doctype_list_js = {

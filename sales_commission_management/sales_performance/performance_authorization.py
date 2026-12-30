@@ -239,3 +239,320 @@ def assert_target_access(user, target_name, ptype="read"):
         frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)
     if not frappe.has_permission("Performance Target", ptype, target_name):
         frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)
+
+
+# ---------------------------------------------------------------------------
+# Row-level permission helpers for Performance DocTypes.
+# ---------------------------------------------------------------------------
+
+
+def _escape_list(values):
+    return ", ".join(frappe.db.escape(v) for v in (values or []))
+
+
+def performance_target_query_conditions(user=None):
+    """SQL condition for Performance Target list access (fail-closed)."""
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    if "Sales Performance Manager" in roles:
+        scope = _manager_scope(user)
+        if not scope:
+            return "1=0"
+        parts = []
+        for (company, owner) in scope:
+            if company == "__any__":
+                parts.append("`tabPerformance Target`.`target_owner` = %s" % frappe.db.escape(owner))
+            else:
+                parts.append(
+                    "(`tabPerformance Target`.`company` = %s AND `tabPerformance Target`.`target_owner` = %s)"
+                    % (frappe.db.escape(company), frappe.db.escape(owner))
+                )
+        # Company user permissions for portfolio roles are handled below; managers
+        # also get their portfolio companies if applicable.
+        if roles & PORTFOLIO_ROLES:
+            companies = _portfolio_companies(user)
+            if companies:
+                parts.append("`tabPerformance Target`.`company` IN (%s)" % _escape_list(companies))
+        if not parts:
+            return "1=0"
+        return "(" + " OR ".join(parts) + ")"
+    if "Sales Performance User" in roles:
+        own = None
+        try:
+            from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
+            own = get_user_sales_person(user)
+        except Exception:
+            own = None
+        if not own:
+            return "1=0"
+        return "`tabPerformance Target`.`target_owner` = %s" % frappe.db.escape(own)
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        if not companies:
+            return "1=0"
+        return "`tabPerformance Target`.`company` IN (%s)" % _escape_list(companies)
+    return "1=0"
+
+
+def performance_target_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    target_name = doc.get("name") if hasattr(doc, "get") else doc
+    try:
+        assert_target_access(user, target_name, ptype)
+        return True
+    except frappe.PermissionError:
+        return False
+
+
+def _authorized_target_names_for_user(user):
+    """Return authorized Performance Target names without recursion concerns.
+
+    Uses authorized_targets() (queries Performance Target, but with our query
+    conditions applied; safe because this is called from has_permission of
+    *other* doctypes, not Performance Target itself).
+    """
+    try:
+        return set(authorized_targets(user))
+    except Exception:
+        return set()
+
+
+def performance_achievement_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    allowed = _authorized_target_names_for_user(user)
+    if not allowed:
+        return "1=0"
+    return "`tabPerformance Achievement`.`performance_target` IN (%s)" % _escape_list(allowed)
+
+
+def performance_achievement_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    target = doc.get("performance_target") if hasattr(doc, "get") else None
+    if not target:
+        return False
+    try:
+        assert_target_access(user, target, ptype)
+        return True
+    except frappe.PermissionError:
+        return False
+
+
+def performance_snapshot_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    allowed = _authorized_target_names_for_user(user)
+    if not allowed:
+        return "1=0"
+    return "`tabPerformance Achievement Snapshot`.`performance_target` IN (%s)" % _escape_list(allowed)
+
+
+def performance_snapshot_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    target = doc.get("performance_target") if hasattr(doc, "get") else None
+    if not target:
+        return False
+    try:
+        assert_target_access(user, target, ptype)
+        return True
+    except frappe.PermissionError:
+        return False
+
+
+def performance_progress_event_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    allowed = _authorized_target_names_for_user(user)
+    if not allowed:
+        return "1=0"
+    return "`tabPerformance Target Progress Event`.`performance_target` IN (%s)" % _escape_list(allowed)
+
+
+def performance_progress_event_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    target = doc.get("performance_target") if hasattr(doc, "get") else None
+    if not target:
+        return False
+    try:
+        assert_target_access(user, target, ptype)
+        return True
+    except frappe.PermissionError:
+        return False
+
+
+def performance_plan_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        if not companies:
+            return "1=0"
+        return "`tabPerformance Plan`.`company` IN (%s)" % _escape_list(companies)
+    # Restricted seller/manager roles see only their company's plans.
+    own_company = None
+    try:
+        own_company = frappe.db.get_value("User", user, "default_company") or None
+    except Exception:
+        own_company = None
+    if not own_company:
+        # Fall back to all companies the user can read.
+        return "1=0"
+    return "`tabPerformance Plan`.`company` = %s" % frappe.db.escape(own_company)
+
+
+def performance_plan_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        company = doc.get("company") if hasattr(doc, "get") else None
+        return bool(company and company in companies)
+    # Restricted roles: allow only their default company.
+    own_company = None
+    try:
+        own_company = frappe.db.get_value("User", user, "default_company") or None
+    except Exception:
+        own_company = None
+    company = doc.get("company") if hasattr(doc, "get") else None
+    return bool(company and own_company and company == own_company)
+
+
+def performance_plan_version_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    # Plan Version links to Performance Plan; filter by plan's company.
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        if not companies:
+            return "1=0"
+        return ("`tabPerformance Plan Version`.`plan` IN ("
+                "SELECT name FROM `tabPerformance Plan` WHERE company IN (%s))" % _escape_list(companies))
+    own_company = None
+    try:
+        own_company = frappe.db.get_value("User", user, "default_company") or None
+    except Exception:
+        own_company = None
+    if not own_company:
+        return "1=0"
+    return ("`tabPerformance Plan Version`.`plan` IN ("
+            "SELECT name FROM `tabPerformance Plan` WHERE company = %s)" % frappe.db.escape(own_company))
+
+
+def performance_plan_version_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    plan = doc.get("plan") if hasattr(doc, "get") else None
+    if not plan:
+        return False
+    try:
+        plan_company = frappe.db.get_value("Performance Plan", plan, "company")
+    except Exception:
+        return False
+    if roles & PORTFOLIO_ROLES:
+        return plan_company in (_portfolio_companies(user) or set())
+    own_company = None
+    try:
+        own_company = frappe.db.get_value("User", user, "default_company") or None
+    except Exception:
+        own_company = None
+    return bool(plan_company and own_company and plan_company == own_company)
+
+
+def quota_distribution_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    allowed = _authorized_target_names_for_user(user)
+    if allowed:
+        return "`tabQuota Distribution`.`parent_target` IN (%s)" % _escape_list(allowed)
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        if not companies:
+            return "1=0"
+        return "`tabQuota Distribution`.`company` IN (%s)" % _escape_list(companies)
+    return "1=0"
+
+
+def quota_distribution_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    parent_target = doc.get("parent_target") if hasattr(doc, "get") else None
+    if parent_target:
+        try:
+            assert_target_access(user, parent_target, ptype)
+            return True
+        except frappe.PermissionError:
+            return False
+    company = doc.get("company") if hasattr(doc, "get") else None
+    if company and roles & PORTFOLIO_ROLES:
+        return company in (_portfolio_companies(user) or set())
+    return False
+
+
+def performance_measurement_run_query_conditions(user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return ""
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        if not companies:
+            return "1=0"
+        return "`tabPerformance Measurement Run`.`company` IN (%s)" % _escape_list(companies)
+    own_company = None
+    try:
+        own_company = frappe.db.get_value("User", user, "default_company") or None
+    except Exception:
+        own_company = None
+    if not own_company:
+        return "1=0"
+    return "`tabPerformance Measurement Run`.`company` = %s" % frappe.db.escape(own_company)
+
+
+def performance_measurement_run_has_permission(doc, ptype="read", user=None):
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    company = doc.get("company") if hasattr(doc, "get") else None
+    if not company:
+        return False
+    if roles & PORTFOLIO_ROLES:
+        return company in (_portfolio_companies(user) or set())
+    own_company = None
+    try:
+        own_company = frappe.db.get_value("User", user, "default_company") or None
+    except Exception:
+        own_company = None
+    return bool(own_company and company == own_company)
