@@ -119,7 +119,7 @@ Rules:
 
 - Immutable ledgers: Commission Target Progress Event (KPI movements) and Commission Collection Allocation Event (collection allocation movements).
 - Invoice and POS submit and cancel hooks create or reverse KPI progress events (append-only). Collected Net Sales is driven by allocation events only.
-- `target_performance` supports cutover partitioning through `Commission Settings.target_progress_cutover_date`. A blank value keeps legacy behavior. Cutover read errors fail closed.
+- `target_performance` defaults to legacy Commission Entry aggregation. Explicit Event aggregation (`aggregation_mode="event"`) and Commission Target Progress Event history remain available for diagnostics and controlled evaluation.
 - Guards: a target config-hash mismatch or incomplete evidence marks the bucket incomplete. Credit-affecting target changes and target or plan deletion are blocked when progress-event history exists.
 - Slab, financial isolation, payout, accrual and settlement behavior remain gated. See `docs/stage2-target-progress-ledger-status.md`.
 
@@ -1399,7 +1399,7 @@ Do not expose raw technical ledgers as normal salesperson navigation.
 
 1. Build schema patches for new modules/DocTypes and optional links/fields.
 2. Test `bench migrate` against a fresh site and an upgraded copy of a representative populated site.
-3. Before migration, capture `snapshot_required_from`, `target_progress_cutover_date` and `sales_credit_cutover_date`; compare them with the approved deployment record and abort if the required snapshot cutover has been cleared or unexpectedly changed. Restore the approved original `snapshot_required_from` before proceeding.
+3. Before migration, capture `snapshot_required_from`; compare it with the approved deployment record and abort if the required snapshot cutover has been cleared or unexpectedly changed. Restore the approved original `snapshot_required_from` before proceeding.
 4. Add preflight validation reporting missing company, currency, UOM, owner, policy version and source references.
 5. Build a dry-run adapter from legacy Commission Target records to the new Performance Target contract.
 6. Compare old and new target achievements for a representative period and produce a variance report.
@@ -3809,7 +3809,7 @@ Do not expose raw technical ledgers as normal salesperson navigation.
 
 1. Build schema patches for new modules/DocTypes and optional links/fields.
 2. Test `bench migrate` against a fresh site and an upgraded copy of a representative populated site.
-3. Before migration, capture `snapshot_required_from`, `target_progress_cutover_date` and `sales_credit_cutover_date`; compare them with the approved deployment record and abort if the required snapshot cutover has been cleared or unexpectedly changed. Restore the approved original `snapshot_required_from` before proceeding.
+3. Before migration, capture `snapshot_required_from`; compare it with the approved deployment record and abort if the required snapshot cutover has been cleared or unexpectedly changed. Restore the approved original `snapshot_required_from` before proceeding.
 4. Add preflight validation reporting missing company, currency, UOM, owner, policy version and source references.
 5. Build a dry-run adapter from legacy Commission Target records to the new Performance Target contract.
 6. Compare old and new target achievements for a representative period and produce a variance report.
@@ -4774,7 +4774,7 @@ WIP code slices implemented and pushed. **Not release-ready. Do not enable cutov
 - **2.3 (partial):** SI/POS submit hooks create KPI progress events (invoice credit). Return/cancel create append-only reversals. Collected Net Sales is excluded from invoice/return progress generation (allocation events are authoritative).
 - **2.4a (partial):** Standalone collection allocation event plumbing in commission entry/unreconcile/reconcile paths (idempotent, shared key shape).
 - **2.4b (partial):** Collection Credit/Reversal target progress events generated from standalone allocation events (signed ratio delta, capped to [0,1] cumulative bounds, idempotent deterministic keys).
-- **2.5 (partial):** Global `target_progress_cutover_date` setting (blank = legacy). `target_performance` partitions bucket windows (legacy pre-cutover / event on/after cutover). Event aggregation uses Commission Target Progress Event; config-hash mismatch/missing credited values mark bucket incomplete. Dry-run reconciliation compares legacy vs event and reports missing/unverifiable source diagnostics (read-only, bounded).
+- **2.5:** Target progress defaults to legacy Commission Entry aggregation. Explicit Event aggregation (`aggregation_mode="event"`) and Commission Target Progress Event history remain available for diagnostics and controlled evaluation. Event aggregation uses Commission Target Progress Event; config-hash mismatch/missing credited values mark bucket incomplete. Dry-run reconciliation compares legacy vs event and reports missing/unverifiable source diagnostics (read-only, bounded).
 - **Safety guards:** target credit-affecting field changes blocked after progress events exist; target-row removal blocked when events exist; plan deletion blocked when progress events exist; malformed existing attribution snapshot fails closed; cutover read errors fail closed (missing schema field treated as pre-migration).
 
 ## Known gaps / pending

@@ -732,7 +732,7 @@ No silent comparison between normalised and legacy quantities is performed.
 
 
 ## Stage 2 note
-Stage 2 target-progress cutover uses Commission Settings.target_progress_cutover_date (separate from quantity-normalization decisions). Do not conflate the two cutovers.
+Stage 2 target progress defaults to legacy Commission Entry aggregation. Explicit Event aggregation remains available for diagnostics and controlled evaluation. The target-progress cutover setting has been removed.
 
 
 ---

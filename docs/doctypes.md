@@ -357,9 +357,10 @@ Rules:
 - Generated from shared allocation-operation logic (no separate FX/allocation math path).
 - Standalone path supports invoices with zero Commission Entries.
 
-## Commission Settings (Stage 2 field)
+## Commission Settings (Stage 2)
 
-- `target_progress_cutover_date` (Date, optional): when set, target performance/achievement partitions buckets by this date (legacy before cutover, progress-event aggregation on/after cutover). Blank = legacy behavior. Read errors fail closed (missing schema field treated as pre-migration).
+Target progress defaults to legacy Commission Entry aggregation. Explicit Event
+aggregation remains available for diagnostics and controlled evaluation.
 
 ## Commission Target Achievement (Stage 2, WIP)
 
@@ -480,13 +481,11 @@ Effective-dated organizational records. Every question is resolved as of a date 
 | Sales Position Relationship | parent_position, child_position, relationship_type (Reporting / Quota Roll-up / Commission Roll-up), valid_from, valid_to | Hierarchy. Reporting never grants commission credit |
 | Sales Territory Alignment | position or organization_unit, territory, item_group, customer_group, channel, valid_from, valid_to | Effective scope of a seat or unit |
 
-## Commission Settings - cutover fields
+## Commission Settings - key fields
 
 | Field | Type | Notes |
 |---|---|---|
 | snapshot_required_from | Date | v7 attribution snapshot cutover for invoices |
-| target_progress_cutover_date | Date | Target progress event cutover |
-| enable_sales_credit_ledger | Check | Enables durable Sales Credit Events (default off) |
-| sales_credit_cutover_date | Date | First posting date that generates credit. Required when the ledger is enabled |
+| enable_sales_credit_ledger | Check | Enables durable Sales Credit Events for newly submitted supported source documents (default off). No historical backfill. |
 
-There is no automatic backfill for any cutover.
+There is no automatic backfill.

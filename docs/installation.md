@@ -41,10 +41,9 @@ Commission Settings has three cutover controls:
 | Field | Effect when set |
 |---|---|
 | `snapshot_required_from` | Invoices on or after this date use the frozen v7 attribution snapshot. Earlier invoices use the legacy path. |
-| `target_progress_cutover_date` | Target performance uses Commission Target Progress Events on or after this date, and legacy aggregation before it. |
-| `sales_credit_cutover_date` | With **Enable Sales Credit Ledger**, Sales Invoices on or after this date also write durable Sales Credit Events. Invoices before it never generate credit. |
+| `enable_sales_credit_ledger` | When enabled, newly submitted supported source documents write durable Sales Credit Events from their frozen attribution snapshot. There is no historical backfill. |
 
-`snapshot_required_from` must stay configured once invoices exist. Clearing it blocks Sales Invoice submission, because the snapshot producer cannot prove which attribution applies - and the next `bench migrate` resets a cleared value to the migration date. Restore the original cutover before migrating, so invoices between the original and reset dates do not silently use the legacy path. The other two cutovers stay blank until their feature is validated. There is no automatic backfill for any of them.
+`snapshot_required_from` must stay configured once invoices exist. Clearing it blocks Sales Invoice submission, because the snapshot producer cannot prove which attribution applies - and the next `bench migrate` resets a cleared value to the migration date. There is no automatic backfill.
 
 ## Workspace and report sync
 

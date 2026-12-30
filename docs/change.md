@@ -10,7 +10,7 @@ Implements the seven stages of `docs/plan-sales-performance-incentive.md` as ind
 - **Performance (Stage 5)**: `performance_engine.py` with measurement bases, target attainment and quota distribution.
 - **Incentive (Stage 6)**: `incentive_engine.py` with direct commission, accelerators and the manager override.
 - **Governance (Stage 7)**: `incentive_governance.py` with reconciliation, replay, period-close evidence and batching.
-- **Durable ledger**: added the Sales Credit Event DocType (database-unique identity, immutable after submit) and `credit_ledger.py`. Sales Invoice submit persists events from the frozen snapshot in the same transaction. Cancellation posts linked reversals. The path is behind `enable_sales_credit_ledger` and `sales_credit_cutover_date`.
+- **Durable ledger**: added the Sales Credit Event DocType (database-unique identity, immutable after submit) and `credit_ledger.py`. Sales Invoice submit persists events from the frozen snapshot in the same transaction. Cancellation posts linked reversals. The path is behind `enable_sales_credit_ledger`. When enabled, only newly submitted supported source documents generate events; there is no historical backfill.
 
 ## Stage 2 WIP - Target Progress Ledger (2026-05-08, branch eat/commission-target-progress-ledger)
 

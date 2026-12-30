@@ -471,33 +471,6 @@ def normalize_achievement_event(
     }
 
 
-def _target_progress_cutover_date():
-    """Return configured cutover date.
-
-    Blank/None = legacy behavior (explicitly not configured).
-    Read errors fail closed to avoid silently disabling a configured cutover.
-    """
-    try:
-        raw = frappe.db.get_single_value(
-            "Commission Settings", "target_progress_cutover_date"
-        )
-    except Exception as e:
-        frappe.throw(
-            _(
-                "Cannot read Commission Settings.target_progress_cutover_date; refusing to guess cutover behavior. ({0})"
-            ).format(e)
-        )
-    if raw is None or not str(raw).strip():
-        return None
-    parsed = getdate(raw)
-    # Treat the Frappe "empty date" sentinel (0001-01-01) as unconfigured
-    # so that targets fall back to the legacy aggregation path instead of
-    # being routed through the event-ledger with an invalid cutover.
-    if parsed is None or parsed.year <= 1:
-        return None
-    return parsed
-
-
 def _progress_metric_for_target_bucket(target, bfrom, bto, company=None):
     """Backward-compatible wrapper: (total_metric, incomplete)."""
     result = _progress_bucket_evaluation(target, bfrom, bto, company=company)
@@ -1739,7 +1712,7 @@ def compute_rows(filters=None, aggregation_mode=None, *, user_selected_fiscal_ye
         tc = target.get("item_code")
         tg = target.get("item_group")
         mode = (aggregation_mode or "").strip().lower() or None
-        cutover = _target_progress_cutover_date()
+        cutover = None
         # Resolve full event-ledger history once per target when event evidence may be used.
         event_context = None
         needs_event_context = mode == "event"
@@ -2263,7 +2236,7 @@ def dry_run_target_progress_reconciliation(filters=None):
     Dry-run only: returns comparison rows, writes nothing, no backfill.
     """
     filters = dict(filters or {})
-    cutover = _target_progress_cutover_date()
+    cutover = None
 
     # Achievement-status filtering hides rows needed for pairing/mismatch detection.
     # Apply it (if ever needed) after pairing, not before reconciliation.

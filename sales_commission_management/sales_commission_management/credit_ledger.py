@@ -11,8 +11,9 @@ snapshot of a submitted invoice, inside the invoice transaction:
   winner and verifies the immutable payload instead of trusting it;
 - cancelling a source invoice never cancels a ledger row. It posts linked
   reversal events from the persisted originals (amount, quantity or both);
-- the whole path is behind a feature flag and a cutover date. Disabled (the
-  default) leaves the existing commission path exactly as it was.
+- the whole path is behind a feature flag. Disabled (the default) leaves the
+  existing commission path exactly as it was. When enabled, only newly
+  submitted supported source documents generate events; there is no backfill.
 
 Commission Entry generation is deliberately out of scope: sales credit is an
 attribution ledger, not a commission obligation.
@@ -39,7 +40,6 @@ DOCTYPE = "Sales Credit Event"
 
 _SETTINGS_DOCTYPE = "Commission Settings"
 _ENABLE_FIELD = "enable_sales_credit_ledger"
-_CUTOVER_FIELD = "sales_credit_cutover_date"
 
 _AMOUNT_FIELDS = (
     "credited_amount",
@@ -64,33 +64,14 @@ def is_credit_ledger_enabled():
     return bool(frappe.db.get_single_value(_SETTINGS_DOCTYPE, _ENABLE_FIELD))
 
 
-def get_credit_cutover_date():
-    value = frappe.db.get_single_value(_SETTINGS_DOCTYPE, _CUTOVER_FIELD)
-    if not value:
-        return None
-    parsed = getdate(value)
-    if parsed is None or parsed.year <= 1:
-        # An unset Date single reads back as the minimum date, not None.
-        return None
-    return parsed
-
-
 def should_generate_for(doc):
-    """Feature flag + cutover decision for one source document.
+    """Feature flag decision for one source document.
 
-    Disabled by default. Enabled without a cutover date fails closed instead of
-    silently generating for all history.
+    Disabled by default. When enabled, newly submitted supported source
+    documents generate events; there is no historical backfill.
     """
     if not is_credit_ledger_enabled():
         return False
-    cutover = get_credit_cutover_date()
-    if not cutover:
-        frappe.throw(
-            _(
-                "The sales credit ledger is enabled but its cutover date is "
-                "not configured; refusing to generate."
-            )
-        )
     posting_date = _get(doc, "posting_date")
     if not posting_date:
         frappe.throw(
@@ -98,7 +79,7 @@ def should_generate_for(doc):
                 _get(doc, "name")
             )
         )
-    return getdate(posting_date) >= getdate(cutover)
+    return True
 
 
 def build_credit_events_for_invoice(

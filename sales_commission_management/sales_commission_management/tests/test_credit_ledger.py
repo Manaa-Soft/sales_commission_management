@@ -447,10 +447,9 @@ class _LedgerFixture(_BaseTestCase):
         ).insert(ignore_permissions=True)
         self._set_settings(enabled=0, cutover=None, snapshot_from="2020-01-01")
 
-    def _set_settings(self, enabled, cutover, snapshot_from=None):
+    def _set_settings(self, enabled, cutover=None, snapshot_from=None):
         settings = frappe.get_single("Commission Settings")
         settings.enable_sales_credit_ledger = 1 if enabled else 0
-        settings.sales_credit_cutover_date = cutover
         if snapshot_from is not None:
             settings.snapshot_required_from = snapshot_from
         settings.save(ignore_permissions=True)
@@ -558,21 +557,16 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         frozen_region = snapshot["items"][stored.source_row]["dimensions"]["region"]
         self.assertEqual(stored.region, frozen_region)
 
-    def test_cutover_boundary(self):
-        today = frappe.utils.getdate(frappe.utils.nowdate())
-        # Enabled, cutover tomorrow: today's invoice is before the cutover.
-        self._set_settings(enabled=1, cutover=frappe.utils.add_days(today, 1))
-        invoice = self._make_invoice()
-        self.assertEqual(self._events(invoice), [])
-        # Cutover exactly on the posting date is inclusive.
-        self._set_settings(enabled=1, cutover=today)
+    def test_enabled_generates_without_cutover(self):
+        # Enable flag alone is sufficient; no cutover date is required.
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         self.assertGreater(len(self._events(invoice)), 0)
 
-    def test_enabled_without_cutover_fails_closed(self):
-        self._set_settings(enabled=1, cutover=None)
-        with self.assertRaises(frappe.ValidationError):
-            self._make_invoice()
+    def test_disabled_generates_no_events(self):
+        self._set_settings(enabled=0)
+        invoice = self._make_invoice()
+        self.assertEqual(self._events(invoice), [])
 
     def test_cancel_posts_reversals_and_keeps_originals(self):
         self._set_settings(enabled=1, cutover=frappe.utils.nowdate())

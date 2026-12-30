@@ -81,7 +81,7 @@ def get_data(filters):
     performance_targets = _performance_targets(filters)
     plan_company = _plan_company(legacy_targets) if legacy_targets else {}
     fy_cache = _fiscal_year_cache(legacy_targets, filters)
-    cutover = _target_progress_cutover_date()
+    cutover = None
 
     legacy_events, performance_events, shared = _progress_event_counts(filters.get("company"))
     _auth_targets = [t.name for t in performance_targets]
@@ -130,8 +130,8 @@ def get_data(filters):
         flags = []
         if performance and legacy_events_count and performance_events_count:
             flags.append(_("Duplicate measurement risk: both paths produced events"))
-        if legacy_events_count and not cutover:
-            flags.append(_("Legacy progress events exist while the pre-cutover path aggregates Commission Entries"))
+        if legacy_events_count:
+            flags.append(_("Legacy progress events exist while the default path aggregates Commission Entries"))
         if performance and shared_count:
             flags.append(_("Shared ledger events (same events on both references)"))
         if match["classification"] == "Conflicting Definition":
@@ -152,9 +152,7 @@ def get_data(filters):
                 "currency_uom": legacy.target_currency or legacy.target_uom,
                 "matched_target": performance.name if performance else None,
                 "match_basis": match["basis"],
-                "measurement_path": _("Target progress ledger (cutover {0})").format(cutover)
-                if cutover
-                else _("Commission Entry aggregation (pre-cutover)"),
+                "measurement_path": _("Commission Entry aggregation (legacy default)"),
                 "legacy_events": legacy_events_count,
                 "performance_events": performance_events_count,
                 "shared_events": shared_count,
@@ -526,13 +524,6 @@ def _reversed_migration_counts(target_names=None):
         tuple(target_names),
     )
     return {target: cint(count) for target, count in rows}
-
-
-def _target_progress_cutover_date():
-    try:
-        return frappe.db.get_single_value("Commission Settings", "target_progress_cutover_date")
-    except Exception:
-        return None
 
 
 def _target_key(owner_type, owner, metric, item_group, item_code):

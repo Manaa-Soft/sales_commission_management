@@ -159,7 +159,6 @@ class TestReturnRace(_LedgerFixture):
     def _configure_credit_ledger_only(self):
         settings = frappe.get_single("Commission Settings")
         settings.enable_sales_credit_ledger = 1
-        settings.sales_credit_cutover_date = frappe.utils.nowdate()
         settings.snapshot_required_from = "2020-01-01"
         settings.save(ignore_permissions=True)
         frappe.clear_document_cache("Commission Settings", "Commission Settings")
