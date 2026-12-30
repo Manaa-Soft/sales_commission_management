@@ -383,7 +383,7 @@ def _credit_events_for_target(target, *, request=None):
     Reads Sales Credit Event ledger (Stage 4) - not commission entries and not
     commission target progress events.
     """
-    if not frappe.db.table_exists("tabSales Credit Event"):
+    if not frappe.db.table_exists("Sales Credit Event"):
         return [], [_diag("missing_sales_credit_ledger", resolution_status="Unresolved", message="Sales Credit Event table is missing")]
     filters = {"docstatus": 1, "metric": target.metric}
     if target.company:
