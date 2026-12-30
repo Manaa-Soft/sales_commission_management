@@ -2,6 +2,7 @@
 # Performance Dashboard metrics for B2.4.4.2.
 
 import frappe
+from frappe import _
 from frappe.utils import flt, getdate, nowdate
 
 
@@ -182,7 +183,7 @@ def chart_attainment_by_target(filters=None):
     authorized = _authorized_target_names(company=company)
     buckets = {"0-25%": 0, "26-50%": 0, "51-75%": 0, "76-100%": 0, ">100%": 0}
     if not authorized:
-        return buckets
+        return {"labels": list(buckets.keys()), "datasets": [{"name": _("Targets"), "values": list(buckets.values())}]}
     targets = frappe.get_all(
         "Performance Target",
         filters={
@@ -205,7 +206,7 @@ def chart_attainment_by_target(filters=None):
                 buckets["76-100%"] += 1
             else:
                 buckets[">100%"] += 1
-    return buckets
+    return {"labels": list(buckets.keys()), "datasets": [{"name": _("Targets"), "values": list(buckets.values())}]}
 
 
 @frappe.whitelist()
@@ -218,7 +219,7 @@ def chart_measurement_status(filters=None):
     authorized = _authorized_target_names(company=company)
     result = {"No Evidence": 0, "Complete": 0, "Incomplete": 0}
     if not authorized:
-        return result
+        return {"labels": list(result.keys()), "datasets": [{"name": _("Targets"), "values": list(result.values())}]}
     targets = frappe.get_all(
         "Performance Target",
         filters={
@@ -233,7 +234,7 @@ def chart_measurement_status(filters=None):
             status = proj.get("measurement_status") or "No Evidence"
             if status in result:
                 result[status] += 1
-    return result
+    return {"labels": list(result.keys()), "datasets": [{"name": _("Targets"), "values": list(result.values())}]}
 
 
 @frappe.whitelist()
@@ -246,7 +247,7 @@ def chart_coverage_status(filters=None):
     authorized = _authorized_target_names(company=company)
     result = {"Covered": 0, "Uncovered": 0, "Unknown": 0}
     if not authorized:
-        return result
+        return {"labels": list(result.keys()), "datasets": [{"name": _("Targets"), "values": list(result.values())}]}
     targets = frappe.get_all(
         "Performance Target",
         filters={
@@ -261,4 +262,123 @@ def chart_coverage_status(filters=None):
             status = proj.get("coverage_status") or "Unknown"
             if status in result:
                 result[status] += 1
-    return result
+    return {"labels": list(result.keys()), "datasets": [{"name": _("Targets"), "values": list(result.values())}]}
+
+# ── Dashboard Chart Sources (Custom) ─────────────────────────────────────────
+
+@frappe.whitelist()
+def chart_performance_attainment_distribution(filters=None):
+    """Average attainment by target, restricted to authorized targets and current projections."""
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+    if not isinstance(filters, dict):
+        filters = {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
+    if not authorized:
+        return {"labels": [], "datasets": []}
+
+    # Build authorized target filter
+    targets = list(authorized)
+    conditions = ["is_projection = 1", "active_projection_key IS NOT NULL", "active_projection_key != ''"]
+    values = {}
+    if company:
+        # Filter by company through performance_target
+        conditions.append("performance_target IN %(targets)s")
+        values["targets"] = tuple(targets)
+
+    rows = frappe.db.sql(
+        """
+        SELECT performance_target, AVG(attainment_pct) as avg_attainment
+        FROM `tabPerformance Achievement`
+        WHERE """ + " AND ".join(conditions) + """
+        GROUP BY performance_target
+        ORDER BY avg_attainment DESC
+        """,
+        values,
+        as_dict=True,
+    )
+
+    labels = [r["performance_target"] for r in rows]
+    values = [flt(r["avg_attainment"], 2) for r in rows]
+    return {
+        "labels": labels,
+        "datasets": [{"name": _("Attainment %"), "values": values}],
+    }
+
+
+@frappe.whitelist()
+def chart_performance_coverage_status(filters=None):
+    """Distribution of coverage_status for current projections of authorized targets."""
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+    if not isinstance(filters, dict):
+        filters = {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
+    if not authorized:
+        return {"labels": [], "datasets": []}
+
+    targets = list(authorized)
+    rows = frappe.db.sql(
+        """
+        SELECT coverage_status, COUNT(*) as cnt
+        FROM `tabPerformance Achievement`
+        WHERE is_projection = 1
+          AND active_projection_key IS NOT NULL
+          AND active_projection_key != ''
+          AND performance_target IN %(targets)s
+        GROUP BY coverage_status
+        """,
+        {"targets": tuple(targets)},
+        as_dict=True,
+    )
+
+    result = {}
+    for r in rows:
+        status = r["coverage_status"] or "Unknown"
+        result[status] = result.get(status, 0) + r["cnt"]
+
+    labels = list(result.keys())
+    values = list(result.values())
+    return {
+        "labels": labels,
+        "datasets": [{"name": _("Targets"), "values": values}],
+    }
+
+
+@frappe.whitelist()
+def chart_performance_measurement_status(filters=None):
+    """Distribution of measurement_status for current projections of authorized targets."""
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+    if not isinstance(filters, dict):
+        filters = {}
+    company = filters.get("company")
+    authorized = _authorized_target_names(company=company)
+    if not authorized:
+        return {"labels": [], "datasets": []}
+
+    targets = list(authorized)
+    rows = frappe.db.sql(
+        """
+        SELECT measurement_status, COUNT(*) as cnt
+        FROM `tabPerformance Achievement`
+        WHERE is_projection = 1
+          AND active_projection_key IS NOT NULL
+          AND active_projection_key != ''
+          AND performance_target IN %(targets)s
+        GROUP BY measurement_status
+        """,
+        {"targets": tuple(targets)},
+        as_dict=True,
+    )
+
+    result = {}
+    for r in rows:
+        status = r["measurement_status"] or "No Evidence"
+        result[status] = result.get(status, 0) + r["cnt"]
+
+    labels = list(result.keys())
+    values = list(result.values())
+    return {
+        "labels": labels,
+        "datasets": [{"name": _("Targets"), "values": values}],
+    }

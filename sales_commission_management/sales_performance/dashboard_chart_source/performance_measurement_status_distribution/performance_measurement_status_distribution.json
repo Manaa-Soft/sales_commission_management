@@ -1,0 +1,11 @@
+{
+ "creation": "2026-01-01 00:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Dashboard Chart Source",
+ "idx": 0,
+ "module": "Sales Performance",
+ "name": "Performance Measurement Status Distribution",
+ "owner": "Administrator",
+ "source_name": "Performance Measurement Status Distribution",
+ "timeseries": 0
+}
