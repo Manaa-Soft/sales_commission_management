@@ -206,7 +206,7 @@ class TestPhase0DiagnosticsUnit(unittest.TestCase):
         patches = {
             "_legacy_targets": lambda filters: [legacy],
             "_performance_targets": lambda filters: [adapted],
-            "_plan_company": lambda: {},
+            "_plan_company": lambda *a, **k: {},
             "_fiscal_year_cache": lambda targets, filters: {},
             "_progress_event_counts": lambda company=None: ({"CT-1": 2}, {"PT-ADAPTED": 1}, {}),
             "_achievement_counts": lambda: {"PT-ADAPTED": 1},
