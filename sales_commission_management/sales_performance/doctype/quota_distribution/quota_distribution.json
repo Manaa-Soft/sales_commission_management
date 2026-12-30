@@ -116,8 +116,7 @@
       "fieldname": "prepared_by",
       "fieldtype": "Link",
       "label": "Prepared By",
-      "options": "User",
-      "read_only": 1
+      "options": "User"
     },
     {
       "fieldname": "approved_by",
