@@ -189,6 +189,7 @@ class TestQuotaDistribution(_BaseTestCase):
         dist = self._distribution(
             [(self.child_a.name, 60), (self.child_b.name, 40)], prepared_by="Guest"
         ).insert(ignore_permissions=True)
+        print("AFTER INSERT prepared_by=", dist.prepared_by)
         dist.submit()
         dist.reload()
         dist.notes = "changed"
