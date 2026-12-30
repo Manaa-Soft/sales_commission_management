@@ -580,20 +580,52 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
     # recorded as an immutable Reversal progress event, not a negative Credit.
     incoming_event_type = (row.get("event_type") or "Credit").strip() or "Credit"
     progress_event_type = "Reversal" if incoming_event_type.lower() == "reversal" else "Credit"
-    reverses_event = row.get("reverses_event") or row.get("reverses_credit_event") or None
-    logical_key = make_logical_key(
-        target_name=target.name,
-        plan_version=target.plan_version,
-        config_hash=getattr(target, "config_hash", "") or "",
-        owner_type=target.owner_type,
-        target_owner=target.target_owner,
-        source_doctype=source_doctype_row,
-        source_document=source_document_row,
-        source_row=source_row_name,
-        metric=target.metric,
-        measurement_basis=target.measurement_basis,
-        attribution_reference=attribution_reference,
-    )
+    source_reverses = row.get("reverses_event") or row.get("reverses_credit_event") or None
+    reverses_event = None
+    # For a reversal, resolve the source Sales Credit Event identity to the
+    # original Performance Progress Event and preserve its logical key, so the
+    # reversal is linked to the correct immutable credit contribution.
+    original_logical_key = None
+    if progress_event_type == "Reversal" and source_reverses:
+        originals = frappe.get_all(
+            "Performance Target Progress Event",
+            filters={
+                "performance_target": target.name,
+                "attribution_reference": source_reverses,
+                "event_type": "Credit",
+            },
+            fields=["name", "logical_key"],
+            limit_page_length=1,
+        )
+        if originals:
+            reverses_event = originals[0].get("name")
+            original_logical_key = originals[0].get("logical_key")
+    # attribution_reference uses the resolved source identity for reversals.
+    if progress_event_type == "Reversal" and source_reverses:
+        attribution_reference = source_reverses
+    else:
+        attribution_reference = (
+            row.get("attribution_reference")
+            or row.get("name")
+            or row.get("sales_credit_event")
+            or ""
+        )
+    if original_logical_key:
+        logical_key = original_logical_key
+    else:
+        logical_key = make_logical_key(
+            target_name=target.name,
+            plan_version=target.plan_version,
+            config_hash=getattr(target, "config_hash", "") or "",
+            owner_type=target.owner_type,
+            target_owner=target.target_owner,
+            source_doctype=source_doctype_row,
+            source_document=source_document_row,
+            source_row=source_row_name,
+            metric=target.metric,
+            measurement_basis=target.measurement_basis,
+            attribution_reference=attribution_reference,
+        )
     payload = {
         "logical_key": logical_key,
         "event_type": progress_event_type,
@@ -662,8 +694,9 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
     ev_hash = make_evidence_hash(payload)
     event_key = make_event_key_v2(
         logical_key=logical_key,
-        event_type=EventType.CREDIT,
+        event_type=progress_event_type,
         evidence_hash=ev_hash,
+        reverses_event=reverses_event,
         supersedes_event=supersedes,
     )
     payload["name"] = event_key

@@ -392,7 +392,7 @@ def _credit_events_for_target(target, *, request=None):
         "Sales Credit Event",
         filters=filters,
         fields=[
-            "name", "recipient_type", "recipient_id", "credit_pool", "credit_type",
+            "name", "event_key", "reverses_event", "recipient_type", "recipient_id", "credit_pool", "credit_type",
             "event_type", "metric", "credited_amount", "credited_quantity",
             "currency", "uom", "region", "item_group", "item_code", "customer",
             "company", "derived_from_credit_event", "source_doctype", "source_document", "source_row",
