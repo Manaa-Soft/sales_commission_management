@@ -180,6 +180,7 @@ class TestQuotaDistribution(_BaseTestCase):
             [(self.child_a.name, 50), (self.child_b.name, 50)]
         ).insert(ignore_permissions=True)
         second.submit()
+        print("DEBUG first.version_no=", first.version_no, "second.version_no=", second.version_no)
         self.assertEqual(first.version_no, 1)
         self.assertEqual(second.version_no, 2)
         first.reload()
