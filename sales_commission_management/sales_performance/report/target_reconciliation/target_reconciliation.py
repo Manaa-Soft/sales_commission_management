@@ -313,17 +313,22 @@ def _legacy_targets(filters):
     query_filters = {"parenttype": "Commission Plan"}
     if filters.get("fiscal_year"):
         query_filters["fiscal_year"] = filters.fiscal_year
-    return frappe.get_list(
-        "Commission Target",
-        filters=query_filters,
-        fields=[
-            "name", "parent", "beneficiary_type", "sales_person", "sales_partner",
-            "item_group", "item_code", "target_metric", "target_value",
-            "target_currency", "target_uom", "fiscal_year", "period_type",
-        ],
-        order_by="parent asc, name asc",
-        limit_page_length=0,
-    )
+    try:
+        return frappe.get_list(
+            "Commission Target",
+            filters=query_filters,
+            fields=[
+                "name", "parent", "beneficiary_type", "sales_person", "sales_partner",
+                "item_group", "item_code", "target_metric", "target_value",
+                "target_currency", "target_uom", "fiscal_year", "period_type",
+            ],
+            order_by="parent asc, name asc",
+            limit_page_length=0,
+        )
+    except frappe.PermissionError:
+        # Users without read access to Commission Target (or Commission Plan)
+        # see only the performance side.
+        return []
 
 
 def _performance_targets(filters):
