@@ -664,6 +664,8 @@ def create_return_credit_events(doc):
                     already_reversed_quantity=already_quantity,
                     reason=own_reason,
                     precision=precision,
+                    source_doctype=_get(doc, "doctype"),
+                    source_document=_get(doc, "name"),
                 )
             elif original_amount <= tolerance and requested_quantity > quantity_tolerance:
                 reversal = sales_credit.reverse_credit_event(
@@ -672,6 +674,8 @@ def create_return_credit_events(doc):
                     already_reversed_quantity=already_quantity,
                     reason=own_reason,
                     precision=precision,
+                    source_doctype=_get(doc, "doctype"),
+                    source_document=_get(doc, "name"),
                 )
             else:
                 # Below precision (or nothing left): never reverse a balance by

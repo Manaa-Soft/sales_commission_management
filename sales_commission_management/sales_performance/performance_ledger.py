@@ -576,6 +576,11 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         or row.get("sales_credit_event")
         or ""
     )
+    # Preserve the source Sales Credit Event's event type so a reversal is
+    # recorded as an immutable Reversal progress event, not a negative Credit.
+    incoming_event_type = (row.get("event_type") or "Credit").strip() or "Credit"
+    progress_event_type = "Reversal" if incoming_event_type.lower() == "reversal" else "Credit"
+    reverses_event = row.get("reverses_event") or row.get("reverses_credit_event") or None
     logical_key = make_logical_key(
         target_name=target.name,
         plan_version=target.plan_version,
@@ -591,7 +596,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
     )
     payload = {
         "logical_key": logical_key,
-        "event_type": "Credit",
+        "event_type": progress_event_type,
         "company": target.company,
         "performance_target": target.name,
         "plan_version": target.plan_version,
@@ -601,6 +606,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "source_doctype": source_doctype_row,
         "source_document": source_document_row,
         "source_row": source_row_name,
+        "reverses_event": reverses_event,
         "posting_date": str(row.get("posting_date") or result.get("as_of_cutoff") or now_datetime())[:10],
         "metric": target.metric,
         "measurement_basis": target.measurement_basis,

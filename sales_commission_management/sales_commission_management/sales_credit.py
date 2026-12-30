@@ -543,6 +543,8 @@ def reverse_credit_event(
     already_reversed_quantity=0.0,
     reason=None,
     precision=None,
+    source_doctype=None,
+    source_document=None,
 ):
     """The signed inverse of one original credit event.
 
@@ -657,6 +659,8 @@ def reverse_credit_event(
         {
             "event_type": EVENT_TYPE_REVERSAL,
             "reverses_event": _get(original, "event_key"),
+            "source_doctype": source_doctype if source_doctype is not None else _get(original, "source_doctype"),
+            "source_document": source_document if source_document is not None else _get(original, "source_document"),
             "credit_split_pct": split_pct,
             "credited_amount": credited_amount,
             "credited_quantity": credited_quantity,
