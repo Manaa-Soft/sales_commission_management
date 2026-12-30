@@ -12,6 +12,14 @@
   {
    "chart_name": "Performance Coverage Status",
    "width": "Full"
+  },
+  {
+   "chart_name": "Performance Attainment Distribution",
+   "width": "Half"
+  },
+  {
+   "chart_name": "Performance Top Attainment",
+   "width": "Half"
   }
  ],
  "content": "[{\"id\": \"card-plans\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance Plans\", \"col\": 4}}, {\"id\": \"card-targets\", \"type\": \"card\", \"data\": {\"card_name\": \"Targets & Achievements\", \"col\": 4}}, {\"id\": \"card-reports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}]",

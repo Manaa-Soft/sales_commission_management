@@ -1,0 +1,13 @@
+{
+  "creation": "2026-12-30 00:00:00.000000",
+  "docstatus": 0,
+  "doctype": "Dashboard Chart Source",
+  "idx": 0,
+  "modified": "2026-12-30 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "Sales Performance",
+  "name": "Performance Attainment Distribution",
+  "owner": "Administrator",
+  "source_name": "Performance Attainment Distribution",
+  "timeseries": 0
+}
