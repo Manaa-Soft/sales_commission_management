@@ -32,12 +32,12 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
                 "doctype": "Performance Plan Version",
                 "plan": plan.name,
                 "effective_from": "2020-01-01",
-                "status": "Approved",
                 "metrics_policy": '[{"metric": "Net Sales"}]',
                 "owner_types": '["Sales Person"]',
                 "scope_policy": "{}",
             }
         ).insert(ignore_permissions=True)
+        version.submit()
         self.perf_plan = plan
         self.perf_version = version
         self.perf_target = frappe.get_doc(
@@ -53,13 +53,9 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
                 "currency": self.currency,
                 "period_from": "2020-01-01",
                 "period_to": "2030-12-31",
-                "status": "Approved",
-                "docstatus": 1,
             }
         ).insert(ignore_permissions=True)
-        # Submit the target (docstatus=1).
-        if self.perf_target.docstatus != 1:
-            self.perf_target.submit()
+        self.perf_target.submit()
 
     def _perf_credits(self, invoice):
         return frappe.get_all(
