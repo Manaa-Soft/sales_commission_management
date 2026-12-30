@@ -237,8 +237,6 @@ def assert_target_access(user, target_name, ptype="read"):
     allowed = authorized_targets(user)
     if target_name not in allowed:
         frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)
-    if not frappe.has_permission("Performance Target", ptype, target_name):
-        frappe.throw(_("Not permitted to access Performance Target {0}.").format(target_name), frappe.PermissionError)
 
 
 # ---------------------------------------------------------------------------
@@ -296,17 +294,60 @@ def performance_target_query_conditions(user=None):
     return "1=0"
 
 
+def _performance_target_scope_allows(user, doc):
+    """Pure scope predicate for a Performance Target document.
+
+    Does not call frappe.has_permission or query Performance Target, so it is
+    safe to invoke from the Performance Target has_permission hook without
+    recursion.
+    """
+    user = user or frappe.session.user
+    roles = user_roles(user)
+    if user == "Administrator" or "System Manager" in roles:
+        return True
+    company = doc.get("company") if hasattr(doc, "get") else None
+    owner = doc.get("target_owner") if hasattr(doc, "get") else None
+    owner_type = doc.get("owner_type") if hasattr(doc, "get") else None
+    if "Sales Performance User" in roles:
+        own = None
+        try:
+            from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
+            own = get_user_sales_person(user)
+        except Exception:
+            own = None
+        if not own:
+            return False
+        return owner_type == "Sales Person" and owner == own
+    if "Sales Performance Manager" in roles:
+        scope = _manager_scope(user)
+        if not scope:
+            return False
+        for (sc, so) in scope:
+            if sc == "__any__" or sc == company:
+                if so == owner:
+                    return True
+        # Portfolio companies also count for managers holding them.
+        if roles & PORTFOLIO_ROLES:
+            companies = _portfolio_companies(user)
+            if company and company in companies:
+                return True
+        return False
+    if roles & PORTFOLIO_ROLES:
+        companies = _portfolio_companies(user)
+        if not companies:
+            return False
+        return bool(company and company in companies)
+    return False
+
+
 def performance_target_has_permission(doc, ptype="read", user=None):
     user = user or frappe.session.user
     roles = user_roles(user)
     if user == "Administrator" or "System Manager" in roles:
         return True
-    target_name = doc.get("name") if hasattr(doc, "get") else doc
-    try:
-        assert_target_access(user, target_name, ptype)
-        return True
-    except frappe.PermissionError:
-        return False
+    # Pure scope check (no frappe.has_permission / no Performance Target query)
+    # to avoid recursion through the registered has_permission hook.
+    return _performance_target_scope_allows(user, doc)
 
 
 def _authorized_target_names_for_user(user):
