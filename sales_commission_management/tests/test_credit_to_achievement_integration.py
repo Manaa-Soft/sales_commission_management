@@ -67,6 +67,11 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
             fields=["name", "event_key", "logical_key", "reverses_event", "credited_amount", "credited_quantity", "adjustment_reference"],
         )
 
+    def _build_return_invoice(self, original, qty=None):
+        ri = super()._build_return_invoice(original, qty)
+        ri.sales_team = [{"sales_person": self.sales_person, "allocated_percentage": 100}]
+        return ri
+
     def _refresh(self, invoice):
         return pr.refresh_for_invoice("Sales Invoice", invoice.name)
 
