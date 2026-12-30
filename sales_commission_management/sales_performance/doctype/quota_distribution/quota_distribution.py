@@ -63,6 +63,8 @@ class QuotaDistribution(Document):
         # prepared_by is set at creation, never overwritten by caller.
         if not self.prepared_by:
             self.prepared_by = frappe.session.user
+        import frappe as _f
+        _f.log_error("VALIDATE prepared_by=%s session=%s" % (self.prepared_by, _f.session.user), "QD DEBUG")
         self.validate_window()
         self.validate_version_number()
         self.apply_method()
