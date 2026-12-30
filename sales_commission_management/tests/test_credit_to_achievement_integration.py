@@ -91,6 +91,8 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
             print("AFFECTED", targets, "SKIPPED", skipped[:3] if skipped else None)
         except Exception as e:
             import traceback; traceback.print_exc()
+        ce = pm._credit_events_for_target(self.perf_target)
+        print("CREDIT EVENTS FOR TARGET:", len(ce[0]) if isinstance(ce, tuple) else ce)
         res = self._refresh(invoice)
         print("REFRESH", res)
         pe = frappe.get_all("Performance Target Progress Event", filters={"source_document": invoice.name})
