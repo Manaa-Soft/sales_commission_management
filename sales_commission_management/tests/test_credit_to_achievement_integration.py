@@ -85,8 +85,12 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         original_pe = original_credits[0]
 
         return_inv = self._make_return_invoice(invoice, qty=-0.4)
-        self._refresh(return_inv)
+        sce = frappe.get_all("Sales Credit Event", filters={"source_document": return_inv.name})
+        print("RETURN SCE:", len(sce), [e.get("event_type") for e in sce])
+        res = self._refresh(return_inv)
+        print("REFRESH:", res)
         reversals = self._perf_reversals(return_inv)
+        print("PERF REVERSALS:", len(reversals))
         self.assertEqual(len(reversals), 1, "Expected one Performance Reversal")
         rev = reversals[0]
         self.assertEqual(rev["reverses_event"], original_pe["name"])
