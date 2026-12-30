@@ -76,7 +76,15 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
 
     def test_original_invoice_creates_performance_credit(self):
         invoice = self._make_invoice()
-        self._refresh(invoice)
+        print("INVOICE", invoice.name)
+        sce = frappe.get_all("Sales Credit Event", filters={"source_document": invoice.name})
+        print("SCE count", len(sce))
+        pts = frappe.get_all("Performance Target", pluck="name")
+        print("PT count", len(pts))
+        res = self._refresh(invoice)
+        print("REFRESH", res)
+        pe = frappe.get_all("Performance Target Progress Event", filters={"source_document": invoice.name})
+        print("PE count", len(pe))
         credits = self._perf_credits(invoice)
         self.assertGreater(len(credits), 0, "Expected at least one Performance Credit Event")
         self.assertEqual(credits[0]["credited_amount"], 100.0)
