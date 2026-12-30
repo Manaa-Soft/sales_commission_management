@@ -2,7 +2,7 @@
 
 Unit tests prove generation reads only frozen evidence; integration tests
 submit and cancel real Sales Invoices on the site and prove persistence,
-idempotency, uniqueness, rollback, cutover and legacy-path isolation. The
+idempotency, uniqueness, rollback, and legacy-path isolation. The
 whole new path is behind a flag, so the legacy commission path is asserted
 unchanged in both states.
 """

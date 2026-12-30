@@ -31,10 +31,13 @@ def execute():
     # in the DocType metadata, so frappe.db.get_single_value() would reject them.
     audit = {}
     placeholders = ", ".join(["%s"] * len(OBSOLETE_FIELDS))
+    query = (
+        "SELECT field, value FROM `tabSingles` "
+        "WHERE doctype = %s AND field IN (" + placeholders + ")"
+    )
     try:
         rows = frappe.db.sql(
-            "SELECT field, value FROM `tabSingles` "
-            "WHERE doctype = %s AND field IN (%s)" % placeholders,
+            query,
             ("Commission Settings",) + tuple(OBSOLETE_FIELDS),
             as_dict=True,
         )
