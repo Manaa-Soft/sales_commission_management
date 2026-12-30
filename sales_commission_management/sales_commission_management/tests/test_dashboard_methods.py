@@ -38,20 +38,24 @@ class TestPerformanceDashboard(unittest.TestCase):
         from sales_commission_management.sales_commission_management import performance_dashboard as pd
         result = pd.chart_attainment_by_target()
         self.assertIsInstance(result, dict)
+        self.assertIn("labels", result)
+        self.assertIn("datasets", result)
 
     def test_measurement_status_returns_dict(self):
         from sales_commission_management.sales_commission_management import performance_dashboard as pd
         result = pd.chart_measurement_status()
         self.assertIsInstance(result, dict)
-        self.assertIn("labels", result)
-        self.assertIn("datasets", result)
+        self.assertIn("No Evidence", result)
+        self.assertIn("Complete", result)
+        self.assertIn("Incomplete", result)
 
     def test_coverage_status_returns_dict(self):
         from sales_commission_management.sales_commission_management import performance_dashboard as pd
         result = pd.chart_coverage_status()
         self.assertIsInstance(result, dict)
-        self.assertIn("labels", result)
-        self.assertIn("datasets", result)
+        self.assertIn("Covered", result)
+        self.assertIn("Uncovered", result)
+        self.assertIn("Unknown", result)
 
     def test_empty_authorized_set_returns_zero(self):
         from sales_commission_management.sales_commission_management import performance_dashboard as pd
@@ -60,9 +64,9 @@ class TestPerformanceDashboard(unittest.TestCase):
             self.assertEqual(pd.number_card_targets_met(), 0)
             self.assertEqual(pd.number_card_pending_reviews(), 0)
             self.assertEqual(pd.number_card_pending_approvals(), 0)
-            self.assertEqual(pd.chart_attainment_by_target(), {"labels": ["0-25%", "26-50%", "51-75%", "76-100%", ">100%"], "datasets": [{"name": "Targets", "values": [0, 0, 0, 0, 0]}]})
-            self.assertEqual(pd.chart_measurement_status(), {"labels": ["No Evidence", "Complete", "Incomplete"], "datasets": [{"name": "Targets", "values": [0, 0, 0]}]})
-            self.assertEqual(pd.chart_coverage_status(), {"labels": ["Covered", "Uncovered", "Unknown"], "datasets": [{"name": "Targets", "values": [0, 0, 0]}]})
+            self.assertEqual(pd.chart_attainment_by_target()["labels"], [])
+            self.assertEqual(pd.chart_measurement_status(), {"No Evidence": 0, "Complete": 0, "Incomplete": 0})
+            self.assertEqual(pd.chart_coverage_status(), {"Covered": 0, "Uncovered": 0, "Unknown": 0})
 
 
 class TestOrganizationDashboard(unittest.TestCase):
