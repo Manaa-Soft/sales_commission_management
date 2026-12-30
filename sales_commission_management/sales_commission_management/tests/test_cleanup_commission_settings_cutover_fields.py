@@ -83,4 +83,3 @@ class TestCleanupCommissionSettingsCutoverFields(IntegrationTestCase):
         patch.execute()
         self.assertEqual(self._obsolete_rows(), [])
         self.assertEqual(self._unrelated_value(), "keep-me")
-"""
