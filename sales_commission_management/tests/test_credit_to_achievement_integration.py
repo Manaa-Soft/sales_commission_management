@@ -11,21 +11,17 @@ from frappe.utils import flt
 
 from sales_commission_management.sales_commission_management.tests.test_credit_ledger import _LedgerFixture
 from sales_commission_management.sales_performance import performance_refresh as pr
-from sales_commission_management.sales_performance import performance_measurement as pm
 
 
 class TestCreditToAchievementIntegration(_LedgerFixture):
     def setUp(self):
         super().setUp()
         self._set_settings(enabled=1)
-        # Create a minimal approved Performance Plan + Version + Target for
-        # Direct Sales Credit measurement.
         self._ensure_performance_target()
 
     def _ensure_performance_target(self):
-        plan_name = "_Test Perf Plan " + frappe.generate_hash(length=6)
         plan = frappe.get_doc(
-            {"doctype": "Performance Plan", "plan_name": plan_name, "company": self.company}
+            {"doctype": "Performance Plan", "plan_name": "_Test Perf Plan " + frappe.generate_hash(length=6), "company": self.company}
         ).insert(ignore_permissions=True)
         version = frappe.get_doc(
             {
@@ -38,9 +34,7 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
             }
         ).insert(ignore_permissions=True)
         version.submit()
-        self.perf_plan = plan
-        self.perf_version = version
-        self.perf_target = frappe.get_doc(
+        target = frappe.get_doc(
             {
                 "doctype": "Performance Target",
                 "performance_plan": plan.name,
@@ -56,9 +50,8 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
                 "company": self.company,
             }
         ).insert(ignore_permissions=True)
-        print("CREATED TARGET:", self.perf_target.name, self.perf_target.docstatus, self.perf_target.status, self.perf_target.company, self.perf_target.target_owner)
-        self.perf_target.submit()
-        print("SUBMITTED:", self.perf_target.name, self.perf_target.docstatus)
+        target.submit()
+        self.perf_target = target
 
     def _perf_credits(self, invoice):
         return frappe.get_all(
@@ -75,28 +68,11 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         )
 
     def _refresh(self, invoice):
-        res = pr.refresh_for_invoice("Sales Invoice", invoice.name)
-        print("REFRESH RESULT:", res)
-        return res
+        return pr.refresh_for_invoice("Sales Invoice", invoice.name)
 
     def test_original_invoice_creates_performance_credit(self):
         invoice = self._make_invoice()
-        print("INVOICE", invoice.name)
-        sce = frappe.get_all("Sales Credit Event", filters={"source_document": invoice.name})
-        print("SCE count", len(sce))
-        pts = frappe.get_all("Performance Target", pluck="name")
-        print("PT count", len(pts))
-        try:
-            targets, skipped = pr.select_affected_targets(invoice)
-            print("AFFECTED", targets, "SKIPPED", skipped[:3] if skipped else None)
-        except Exception as e:
-            import traceback; traceback.print_exc()
-        ce = pm._credit_events_for_target(self.perf_target)
-        print("CREDIT EVENTS FOR TARGET:", len(ce[0]) if isinstance(ce, tuple) else ce, ce)
-        res = self._refresh(invoice)
-        print("REFRESH", res)
-        pe = frappe.get_all("Performance Target Progress Event", filters={"source_document": invoice.name})
-        print("PE count", len(pe))
+        self._refresh(invoice)
         credits = self._perf_credits(invoice)
         self.assertGreater(len(credits), 0, "Expected at least one Performance Credit Event")
         self.assertEqual(credits[0]["credited_amount"], 100.0)
@@ -109,9 +85,6 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         original_pe = original_credits[0]
 
         return_inv = self._make_return_invoice(invoice, qty=-0.4)
-        # check sales credit reversal
-        sce_ret = frappe.get_all("Sales Credit Event", filters={"source_document": return_inv.name})
-        print("RETURN SCE count:", len(sce_ret), [e.get("event_type") for e in sce_ret])
         self._refresh(return_inv)
         reversals = self._perf_reversals(return_inv)
         self.assertEqual(len(reversals), 1, "Expected one Performance Reversal")
@@ -119,7 +92,6 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         self.assertEqual(rev["reverses_event"], original_pe["name"])
         self.assertEqual(rev["logical_key"], original_pe["logical_key"])
         self.assertEqual(rev["credited_amount"], -40.0)
-        # original unchanged
         orig = frappe.get_doc("Performance Target Progress Event", original_pe["name"])
         self.assertEqual(orig.docstatus, 1)
 
