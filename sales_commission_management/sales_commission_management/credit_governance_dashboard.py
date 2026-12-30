@@ -27,8 +27,6 @@ def _effective_company(filters):
     explicitly_selected = bool(company)
 
     if not company:
-        company = frappe.db.get_single_value("Global Defaults", "default_company")
-    if not company:
         return None
 
     if not frappe.has_permission("Company", "read", company):
