@@ -1,0 +1,150 @@
+"""Real-document P1-R1 integration tests: Sales Credit -> Performance reversal -> Achievement.
+
+Reuses _LedgerFixture from test_credit_ledger for invoice/return fixtures.
+Synchronously invokes the Performance refresh so Progress Events are created
+within the test transaction.
+"""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import flt
+
+from sales_commission_management.sales_commission_management.tests.test_credit_ledger import _LedgerFixture
+from sales_commission_management.sales_performance import performance_refresh as pr
+from sales_commission_management.sales_performance import performance_measurement as pm
+
+
+class TestCreditToAchievementIntegration(_LedgerFixture):
+    def setUp(self):
+        super().setUp()
+        self._set_settings(enabled=1)
+        # Create a minimal approved Performance Plan + Version + Target for
+        # Direct Sales Credit measurement.
+        self._ensure_performance_target()
+
+    def _ensure_performance_target(self):
+        plan_name = "_Test Perf Plan " + frappe.generate_hash(length=6)
+        plan = frappe.get_doc(
+            {"doctype": "Performance Plan", "plan_name": plan_name, "company": self.company}
+        ).insert(ignore_permissions=True)
+        version = frappe.get_doc(
+            {
+                "doctype": "Performance Plan Version",
+                "plan": plan.name,
+                "effective_from": "2020-01-01",
+                "status": "Approved",
+                "metrics_policy": '[{"metric": "Net Sales"}]',
+                "owner_types": '["Sales Person"]',
+                "scope_policy": "{}",
+            }
+        ).insert(ignore_permissions=True)
+        self.perf_plan = plan
+        self.perf_version = version
+        self.perf_target = frappe.get_doc(
+            {
+                "doctype": "Performance Target",
+                "performance_plan": plan.name,
+                "plan_version": version.name,
+                "owner_type": "Sales Person",
+                "target_owner": self.sales_person,
+                "metric": "Net Sales",
+                "measurement_basis": "Direct Sales Credit",
+                "target_value": 1000,
+                "currency": self.currency,
+                "period_from": "2020-01-01",
+                "period_to": "2030-12-31",
+                "status": "Approved",
+                "docstatus": 1,
+            }
+        ).insert(ignore_permissions=True)
+        # Submit the target (docstatus=1).
+        if self.perf_target.docstatus != 1:
+            self.perf_target.submit()
+
+    def _perf_credits(self, invoice):
+        return frappe.get_all(
+            "Performance Target Progress Event",
+            filters={"source_document": invoice.name, "event_type": "Credit"},
+            fields=["name", "event_key", "logical_key", "credited_amount", "credited_quantity", "attribution_reference", "reverses_event"],
+        )
+
+    def _perf_reversals(self, invoice):
+        return frappe.get_all(
+            "Performance Target Progress Event",
+            filters={"source_document": invoice.name, "event_type": "Reversal"},
+            fields=["name", "event_key", "logical_key", "reverses_event", "credited_amount", "credited_quantity", "adjustment_reference"],
+        )
+
+    def _refresh(self, invoice):
+        pr.refresh_for_invoice("Sales Invoice", invoice.name)
+
+    def test_original_invoice_creates_performance_credit(self):
+        invoice = self._make_invoice()
+        self._refresh(invoice)
+        credits = self._perf_credits(invoice)
+        self.assertGreater(len(credits), 0, "Expected at least one Performance Credit Event")
+        self.assertEqual(credits[0]["credited_amount"], 100.0)
+
+    def test_first_partial_return_creates_performance_reversal(self):
+        invoice = self._make_invoice()
+        self._refresh(invoice)
+        original_credits = self._perf_credits(invoice)
+        self.assertGreater(len(original_credits), 0)
+        original_pe = original_credits[0]
+
+        return_inv = self._make_return_invoice(invoice, qty=-0.4)
+        self._refresh(return_inv)
+        reversals = self._perf_reversals(return_inv)
+        self.assertEqual(len(reversals), 1, "Expected one Performance Reversal")
+        rev = reversals[0]
+        self.assertEqual(rev["reverses_event"], original_pe["name"])
+        self.assertEqual(rev["logical_key"], original_pe["logical_key"])
+        self.assertEqual(rev["credited_amount"], -40.0)
+        # original unchanged
+        orig = frappe.get_doc("Performance Target Progress Event", original_pe["name"])
+        self.assertEqual(orig.docstatus, 1)
+
+    def test_second_partial_return_creates_second_reversal(self):
+        invoice = self._make_invoice()
+        self._refresh(invoice)
+        original_credits = self._perf_credits(invoice)
+        original_pe = original_credits[0]
+
+        self._make_return_invoice(invoice, qty=-0.4)
+        return_inv2 = self._make_return_invoice(invoice, qty=-0.3)
+        self._refresh(return_inv2)
+        reversals2 = self._perf_reversals(return_inv2)
+        self.assertEqual(len(reversals2), 1)
+        self.assertEqual(reversals2[0]["reverses_event"], original_pe["name"])
+        self.assertEqual(reversals2[0]["credited_amount"], -30.0)
+
+    def test_replay_return_does_not_duplicate_reversal(self):
+        invoice = self._make_invoice()
+        self._refresh(invoice)
+        return_inv = self._make_return_invoice(invoice, qty=-0.4)
+        self._refresh(return_inv)
+        before = len(self._perf_reversals(return_inv))
+        self._refresh(return_inv)
+        after = len(self._perf_reversals(return_inv))
+        self.assertEqual(before, after)
+
+    def test_disable_flag_still_reverses_existing_credit(self):
+        invoice = self._make_invoice()
+        self._refresh(invoice)
+        self._set_settings(enabled=0)
+        return_inv = self._make_return_invoice(invoice, qty=-0.4)
+        self._refresh(return_inv)
+        reversals = self._perf_reversals(return_inv)
+        self.assertEqual(len(reversals), 1)
+
+    def test_cancel_return_guard_remains_effective(self):
+        invoice = self._make_invoice()
+        self._refresh(invoice)
+        return_inv = self._make_return_invoice(invoice, qty=-0.4)
+        self._refresh(return_inv)
+        try:
+            frappe.get_doc("Sales Invoice", return_inv.name).cancel()
+            cancelled = True
+        except Exception:
+            cancelled = False
+        self.assertFalse(cancelled)
