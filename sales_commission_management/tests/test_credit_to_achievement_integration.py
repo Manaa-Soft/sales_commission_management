@@ -235,7 +235,7 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
 
         all_revs = frappe.get_all(
             "Performance Target Progress Event",
-            filters={"event_type": "Reversal"},
+            filters={"reverses_event": original_credits[0]["name"], "event_type": "Reversal"},
             fields=["name", "credited_amount"],
         )
         total = sum(abs(frappe.get_value("Performance Target Progress Event", r["name"], "credited_amount")) for r in all_revs if r.get("credited_amount"))
