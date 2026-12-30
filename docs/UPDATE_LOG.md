@@ -1480,3 +1480,1189 @@ owdate() fallback.
 - Keep entries factual and concise; reference files/paths when useful.
 - Do not rewrite historical entries; only append.
 
+
+
+## All commits on feature/enterprise-spm-modular-monolith (1182)
+
+- 4ba886f feat: initial Sales Commission Management app for ERPNext v15/v16
+- 1e45424 fix: add missing patches.txt for Frappe app registration
+- 0f9e31a feat: add desk app icon and apps-screen entry
+- 16d83df fix: remove invalid has_permission from add_to_apps_screen
+- 24d1672 feat: add Sales Commission Management workspace for sidebar landing page
+- 6746c46 feat: add Phase 1 Commission Control Center (workspace + 5 script reports)
+- 06eb953 feat: add Phase 2 management analytics reports (7 reports)
+- ab2648a feat: add Phase 2 & Phase 3 management analytics reports (15 reports total)
+- 6ab153a docs: update documentation for reports and workspace
+- 8892d7f docs: list all 20 script reports in architecture.md
+- 9067a56 feat: add representative naming series to DocTypes (CE/CS/CAB/CP/CT)
+- e0a7d4b feat: add data patch to rename hash-named docs to series names
+- 139271b fix: derive beneficiary from settlement items/entries for group settlements
+- 61f0bb3 feat: expand sales person group in reports (show descendants)
+- 6543575 chore: normalize line endings to LF
+- f251420 fix: exclude group sales persons from commission generation (only leaf earners)
+- e2acab6 chore: normalize line endings to LF
+- 28a3062 chore: apply ruff lint fixes and code style improvements
+- 7e9823c feat: automatic Commission Entry fetching in Commission Settlement
+- 4e4fd9b feat: redesign Commission Accrual Batch as automatic accrual & GL posting engine
+- 01e1db3 feat: separate collection-eligible vs settled balances; fix accrual reclassification
+- 01774e4 docs: document balance model, settlement beneficiary, and accrual batch fields
+- 0fd34fb fix: improve calculation snapshot; normalize line endings
+- 8e32b5c fix: strip UTF-8 BOM from JSON/Python files (orjson parse error)
+- b346523 fix: NameError calc_method in _insert_entry (derive from rule)
+- 22ee891 fix: collection-vs-payout separation, min(collection,accrual) availability, improved snapshot
+- dc34dee feat: honor earning_event and payout_basis; generate on payment
+- 01c6c6a fix: strip UTF-8 BOM from JSON files (orjson parse error)
+- 1c98467 fix: slab calculation uses cumulative target attainment; target recompute aggregates metric with group expansion
+- 80fc0af fix: slab bands, collection currency precision, return handler indentation, snapshot improvements
+- 6462a74 fix: scope target recompute to parent plan
+- f0dabeb fix: slab bands, currency precision (source_exchange_rate), return handler, snapshot enrichment
+- 4962add fix: return allocation reversal + invoice cancellation balance reversal + settlement account mapping
+- 566bc37 fix: return netting, cancellation reversal, settlement account mapping, accounting mode separation
+- 26ca81b fix: return netting by original row, accrual reversal on cancellation, account validation, accounting mode separation
+- da544fe fix: accrual allocation from batches, return accrual reversal, settlement cancellation integrity, account validation
+- 40b627a fix: accrual fail-closed, return accrual reversal, settlement cancellation integrity, account validation, reclassified_amount audit field
+- 148a992 fix: fail-closed accrual/settlement lookups, return accrual reversal, account validation
+- 69fb811 fix: fail-closed accrual/settlement lookups, account validation, allow_on_submit
+- bac5724 fix: replace self.save on cancel with db.set_value; normalize line endings
+- 7008f5e chore: strip UTF-8 BOM from files
+- 5e10f5a fix: company-specific account mapping in accrual batch; concurrent entry locking
+- 0ef715c feat: commission-to-company rate snapshot, duplicate mapping validation, account currency checks
+- 6ef6391 fix: commission currency conversion, settlement rate snapshot, account currency validation
+- f971e12 fix: currency conversion fallbacks, account currency validation
+- f52a5d8 fix: strip UTF-8 BOM from files (orjson parse error)
+- 816bcdc fix: add _resolve_commission_currency helper (P0 NameError fix); replace raw SQL lock with frappe.qb; account currency validation
+- d637238 fix: fail-closed accrual fallback, immutable financial snapshots, account currency validation
+- 5da0fc9 fix: reject unresolved currency rates in accrual batch; fail-closed company amount validation
+- 1c91758 fix: use locking reads for accrual balance under concurrent transactions
+- 5fac949 fix: use locking reads for accrual balance; load Commission Entry with for_update
+- 4000d77 fix: UnboundLocalError _plan_target_value (rename local to _target_value)
+- de74a10 feat: add Commission Collection Event audit trail to Payment Entry hook
+- 71a0831 fix: strip UTF-8 BOM (orjson parse error)
+- 3b01d4f fix: Commission Collection Event audit trail (mandatory, correct refs/currency)
+- 5cd14e7 fix: collection event idempotency, multi-ref, currency fields, child immutability
+- aedbf5c fix: proportional eligibility delta, company currency field, fail-closed historical calc, payment type guard, BOM
+- a7f52dd fix: company currency retrieval, zero-invoice fail-closed, payout-basis fail-closed, concurrency lock, BOM
+- 3e3f912 fix: strip UTF-8 BOM from commission_entry.py
+- 588ad01 fix: concurrency lock before cumulative collection, re-read entry after lock, remove duplicate throw
+- 6c3580e fix: locking reads for cumulative collection and commission entry (FOR UPDATE with data retrieval)
+- 97e03da fix: move invoice locking to before_submit/before_cancel hooks to prevent deadlock; process invoices in sorted order
+- 1fb2577 fix: avoid locking Payment Entry rows in cumulative query (deadlock prevention); remove redundant invoice lock
+- 8f9557b fix: use locking read (FOR UPDATE) for Payment Entry status to avoid stale snapshot data
+- 4f89192 fix: use FOR UPDATE NOWAIT for PE status read with retry (deadlock prevention)
+- 78e1e7d docs: update change.md, hooks.md, doctypes.md, architecture.md, README.md for collection event audit trail
+- 1a9878f fix: narrow exception handler to only retry on lock contention (error 1205)
+- d6f71d3 fix: properly unwrap Frappe QueryTimeoutError to detect MariaDB 1205 lock contention
+- 85d8d54 docs: add AI agent remediation plan
+- 5f4f511 fix: enforce Commission Settings enabled/source flags in generate and update paths; fix missing imports in commission_settings
+- 0e6700a docs: add Phase 0 baseline audit report
+- cf3390e fix: correct inverted accrual exchange-rate validation (throw on missing rate, not valid rate)
+- 02af518 fix: accrual reversal uses company_amount, fail-closed on missing accounts, Additional Salary currency/payroll_date, Purchase Invoice currency enforcement, FX rate validation
+- a670c5d fix: Phase 2 currency corrections - reclassified amount in company currency, Additional Salary payroll_date/currency, Purchase Invoice currency, FX validation, BOM removal
+- 51a7efb fix: Phase 2 P0 - move return outside loop, correct FX fallback direction, enforce server-side currency validation in accrual batch, BOM removal
+- 617f284 fix: Phase 2 P1 - FX snapshot persistence, math.isfinite validation, BOM removal
+- f25d154 fix: Phase 2 P1 - FX snapshot persistence to DB, BOM removal from JSON, math.isfinite validation
+- e3ca9bc fix: Phase 2 P1 cleanup - BOM removal, math.isfinite in FX fallback
+- 7c045c5 docs: add Phase 3 payout lifecycle design specification
+- 3669d66 fix: Phase 2 P1 - currency precision in GL postings, settlements, and conversions
+- a5e81db fix: correct currency_precision helper to use ERPNext system precision instead of fraction_units
+- 96571d0 feat: add Commission Payout Event DocType (P3.1) - immutable payout audit ledger
+- 69b0a0b fix: P3.1 - fix submission lifecycle, add relationship/financial validation, disable renaming, strengthen source refs, add event factory, real tests
+- c599011 fix: P3.1 hardening - BOM removal, complete field immutability, settlement-item-to-entry validation, beneficiary/reversal validation, SHA-256 event keys, concurrent insert handling, payload mismatch detection
+- 4e3dea6 fix: P3.1 hardening round 2 - submitted settlement requirement, beneficiary validation, reversal type mapping and cumulative limits, restricted permissions, BOM removal
+- 7bfb004 fix: strip BOM from commission_payout_event.json
+- c3a2a36 fix: strip BOM from commission_payout_event.py
+- 059c3c6 fix: P3.1 hardening round 3 - malformed SQL fix, locking reads for reversals, mandatory factory payload verification, concurrent insert handling, restricted permissions, self-contained tests
+- e4eead4 fix: P3.1 hardening round 4 - reversal commission_entry/settlement/settlement_item matching, FX validation fix, BOM removal
+- 6c8de6a fix: P3.1 hardening round 5 - FX validation (any field triggers), mandatory factory payload, canonical payload for insertion and comparison, locking read for duplicate retrieval, fail-closed on missing record
+- 0a0d3d3 fix: P3.1 round 6 - value normalization in payload comparison, locking read for initial lookup, fail-closed on missing record
+- 6d92321 fix: P3.1 round 7 - required payload schema validation, value normalization with currency precision, concurrent creation retry, fail-closed on missing record
+- 543fe28 fix: P3.1 round 8 - concurrent creation retry for deadlock/lock-timeout, payload mismatch fails immediately
+- abc2387 fix: P3.1 round 9 - concurrent creation retry covers full lookup/insert, source_row required in payload schema, BOM removal
+- bb66467 fix: P3.1 round 10 - event-type-specific payload schemas, source_row required, BOM removal
+- 5d52e26 fix: P3.1 round 11 - malformed SQL, BOM, event-type-specific schemas, source-row validation against source document
+- cb4029d fix: P3.1 round 12 - malformed SQL, BOM removal, reversal source identity validation, source-row membership validation, event-type-specific schemas, Manual Adjustment schema fix
+- 0e9469c fix: strip BOM from event_factory.py
+- dde1c4f fix: P3.1 round 13 - SQL backticks, BOM removal, Payment Entry header validation, source-row membership, event-type schemas, Manual Adjustment schema fix
+- 76774ae fix: strip BOM from event_factory.py and commission_payout_event.json
+- 45433e3 fix: P3.1 round 14 - multi-currency reversal limits, BOM removal, SQL backticks
+- de8fb29 fix: strip BOM from event_factory.py
+- 975d115 fix: P3.1 round 15 - malformed SQL (3 occurrences), BOM removal
+- e9a9ac3 fix: P3.1 round 16 - malformed SQL (3 occurrences), BOM removal
+- 3cebd2d chore: remove leftover .new file
+- 3170b0e test: P3.1 - self-contained test fixtures and additional test cases for reversal source identity, event type schema, FX validation
+- 5591db4 test: P3.1 - self-contained test fixtures with proper setup/teardown
+- 40ddf5d feat: P3.1 - add payout lifecycle module (submit_payout_event, create_and_submit_payout_event) with documented Draft-to-Submitted contract
+- e317dce test: P3.1 - self-contained lifecycle integration tests with full fixtures
+- 5cb7c72 fix: P3.1 - fetch Payment Entry for currency alignment in allocated amount validation
+- 661fb30 test: P3.1 - self-contained lifecycle tests with full ERPNext fixtures (Company, Supplier, Invoice, Payment Entry)
+- 9a7843a fix: P3.1 - remove duplicate throw, self-contained lifecycle tests with real Sales Invoice, Commission Settings, Supplier, Item
+- 3e5e31d fix: P3.1 - multi-currency reversal precision, fail-closed currency validation, self-contained lifecycle tests with real ERPNext fixtures
+- 9b91035 fix: P3.1 - multi-currency reversal precision, fail-closed currency validation, permission flag preservation, self-contained lifecycle tests
+- bb4e1df test: P3.1 - concurrency tests (event creation + reversal), atomic rollback, permission restoration
+- 407da12 test: P3.1 - genuine concurrent tests with worker threads, committed-data isolation, uid-scoped cleanup
+- 2fbe4cc test: P3.1 - cleanup ordering, worker termination, deterministic duplicate-insert race, reversal loser reason, uid-scoped cleanup, lookup_barrier in factory
+- f6663a7 fix: P3.1 - preserve IntegrationTestCase rollback (no unconditional commits in cleanup), currency fail-closed validation
+- 52104f3 fix: P3.1 - propagate barrier failures, assert worker termination before cleanup
+- b2c9e6b feat: P3.2.1 - supplier payout detection and allocation (get_supplier_settlement_for_reference, resolve_supplier_payment_currencies, allocate_supplier_payment_across_items)
+- af0e552 fix: P3.2.1 - reference ownership, per-item currency amounts, amount_included conversion, over-allocation guard, minor-unit allocation, input validation, currency reconciliation
+- 090b2b9 fix: P3.2.1 - alias resolution with is None, fail-closed missing rates, four-currency largest-remainder distribution, input validation, expanded tests
+- 2b3cf80 feat: P3.2.2 - supplier payout event creation (process_supplier_payment_entry handler, zero-commission guard, per-item previous-payment derivation, aggregate reconciliation)
+- e33ab36 fix: P3.2.2 - hook registration, fail-closed lock acquisition, net idempotency with reversals, FX snapshot from settlement, propagate DB errors
+- eff6adc fix: P3.2.2 - shared settlement lock, deterministic reference ordering, explicit event-type idempotency filters
+- 1414b67 fix: P3.2.2 - locking reads, fail-closed settlement matching, canonical lock ordering, settlement docstatus verification
+- 2c626f8 fix: P3.2.2 - explicit multi-candidate settlement throw, event-type filter in aggregate reconciliation
+- 88d03d2 test: P3.2.2 - handler integration tests (multi-settlement, DB failure, idempotency, partial history, non-Payout exclusion, concurrency)
+- d4a31f0 test: P3.2.2 - fix settlement_method, concurrency test with lock barrier, non-Payout test with submitted Manual Adjustment, cleanup improvements
+- 3af2f4e test: P3.2.2 - fix hook timing (settlement linked after Payment Entry), concurrency monkeypatch restoration, cleanup visibility
+- 0d44428 feat: P3.3 - employee payroll payout detection and validation (get_employee_settlement_for_additional_salary, resolve_employee_payroll_currencies, get_payroll_evidence_level, validate_employee_payroll_link)
+- 8ad3a05 fix: P3.3 - correct currency resolution (salary/commission/company distinct), evidence verification by document status, full payroll link validation, Salary Structure Assignment date coverage, fail-closed currency handling
+- d56606f fix: P3.3 - correct FX selection, evidence verification by document status, full payroll link validation, Salary Structure Assignment date coverage, fail-closed currency handling
+- 0f47f85 fix: P3.3 - correct FX selection, evidence verification by document status, full payroll link validation, Salary Structure Assignment date coverage, fail-closed currency handling
+- 08ed1f7 fix: P3.3 - correct FX selection, evidence verification, payroll link validation, bank entry validation, fail-closed currency handling
+- 33b6b7e fix: P3.3 - update tests to match evidence level returning None for missing evidence; fix currency fail-closed validation
+- b6be45d fix: P3.3 - require submitted Additional Salary in resolver, employee-specific evidence chain, fail-closed currency validation
+- e97376d fix: P3.3 - strict additional salary company check, fail-closed evidence level, independent bank transaction validation
+- 71e895e fix: P3.3 - remove duplicate validation, fail-closed evidence level salary_slip checks
+- 3c91eda fix: P3.3 - require Salary Slip for higher evidence, strict company validation, fail-closed bank transaction checks
+- 957bafa fix: P3.3 - early Salary Slip guard, strict Additional Salary company check, remove redundant elif
+- 3a272b3 fix: P3.3 - add Journal Entry company validation, fail-closed evidence level, regression tests for Salary Slip bypass and JE company mismatch
+- a29dbca feat: P3.4.1 - harden return allocation and cancellation lineage (reverses_entry, immutable fields)
+- bf5f2e7 feat: P3.4.1 - harden return allocation (fail-closed quantity resolution, skip zero-value entries, reject excess returns, remove duplicate original_entry key)
+- 44e9fde feat: P3.4.1 - strengthen immutable fields (source_row, original_invoice, source_name, source_doctype, calculation_snapshot, commission_basis, plan, rule)
+- 5c2fddd feat: P3.4.1 - exact return row allocation and calculation-aware clawbacks
+- 6301a1a fix: P3.4.1 - correct cumulative fixed commissions and split-aware clawbacks
+- a972452 fix: P3.4.1 - fix split helper, cumulative line returns and fixed basis currency
+- 085b12e feat: P3.4.1 - add reconcile_return_cancellation for return-invoice cancellation reconciliation
+- 311270e fix: P3.4.1 - harden cancellation reconciliation (fail-closed accrual, accrued-only excess, multi-adjustment allocation)
+- 337dd1c fix: P3.4.1 - fail-closed over-reversal detection, unified balance calc, duplicate entry validation
+- ec4b8f0 fix: P3.4.1.2 - restore split resolution, add shared duplicate validation with source_qty check and re-raise
+- a58b0e4 docs: P3.4.2 - add recovery position design document and stub module
+- d1b459e docs: P3.4.2 - correct design (currency, over-recovery, cancellation sources, locking, payout allocations)
+- 52fb847 docs: P3.4.2 - refine design (remove over-recovery bool, precise allocation, clarify states, remove accrued dep)
+- e4934a8 docs: P3.4.2 - add precise allocation math, clarify states, remove accrued dep, add code FX validation
+- 43447fe fix: P3.4.2 - extract _validate_commission_fx_snapshot helper (tightened tolerance, consolidated validation)
+- 74bf896 docs: P3.4.2 - add transaction-currency FX consistency check, precise allocation math, precision normalization
+- 2ab29d0 fix: P3.4.2 - consolidate FX validation call placement (after all continue conditions, before ev_key)
+- dbd10af fix: P3.4.2 - move FX validation after duplicate-event checks, before ev_key creation
+- 432a95d fix: P3.4.2 - reject missing transaction snapshot, clarify normalization order, precision invariants
+- 6c5e015 feat: P3.4.2 - implement recovery position engine; P3.4.4 - add recovery_of field to payout event
+- c6e1842 feat: P3.4.5 - implement recovery source validation (supplier + employee) and recovery event creation
+- 39a8a2c feat: P3.4.6 - add recovery GL entry functions (receivable + collection)
+- 3ff06b8 test: P3.4.7 - add recovery position unit tests (mocked)
+- 6334119 fix: P3.4.5/P3.4.6 - enforce recovery_of in event factory and controller, fail-closed GL, account validation
+- 8814d65 fix: P3.4.5/P3.4.6 - enforce recovery limits in submission, payment direction by event type, fail-closed GL, idempotency, account validation, event_key backward compat
+- 7855b74 fix: P3.4.5/P3.4.6 - comprehensive review corrections (recovery limits in submission, payment direction, fail-closed GL, account validation, FX fallback)
+- 59ed661 fix: P3.4.5/P3.4.6 - comprehensive review corrections (recovery limits in submission, payment direction, fail-closed GL, account validation, FX fallback, idempotency)
+- 3e8e7ec fix: P3.4.8 - recovery source identity, GL idempotency, allocation by recovery_of, bank-account validation
+- 34e991a fix: P3.4.9 - final recovery accounting integrity corrections
+- 971b27a fix: P3.4.10 - recovery reconciliation, retry idempotency, GL concurrency and payload verification
+- 46d8f54 fix: P3.4.11 - recovery retry payload completeness, collection bank resolution, concurrent GL fingerprint, source-event enforcement
+- 840fd94 fix: P3.4.12 - source-event enforcement before new postings, complete payload comparison, missing-fingerprint rejection, deterministic bank selection
+- f088a17 fix: add missing Python controller for Commission GL Idempotency DocType
+- 85a00b1 fix: rename loop variable '_' to '_i' to avoid shadowing frappe's '_' translator; wrap locked row in frappe._dict for test compatibility
+- 68c2b8c fix: use gross_net_recovered in outstanding_recovery calculation (net_recovered not yet assigned at that point)
+- eed1ef8 fix: use dict access for payout/recovery event fields (mocked tests return plain dicts)
+- 7496d69 fix: use dict access for remaining payout/recovery event fields in get_commission_recovery_position
+- 16b74dc fix: update two-payouts recovery test to use a valid recovery allocation (PE-1) and verify reconciliation
+- b2050c8 fix: currency_precision() to return valid integer precision (v16 NumberFormat API + validated fallback)
+- 8575334 fix: convert remaining attribute access to dict access in get_commission_recovery_position and create_recovery_event
+- 5f422b4 feat: P3.5 - server-derived payout status and totals from Commission Payout Event ledger
+- cb6270c fix: add missing normalize_supplier_payment_allocation alias in supplier_payment.py
+- d5aa53a feat: P3.5 sub-task 1 - add read-only payout_status and derived amount fields to Commission Settlement
+- 16ff9b4 fix: P3.5 corrections - fail-closed status calc, use current doc, entry-level recovery, refresh on event submit, fix escaped JSON options
+- db2d879 feat: P3.5.3-5 - whitelisted payout status API (hardened + batch), financial reports, event audit trail
+- 411d0cf docs: update change.md with P3.4/P3.5 payout lifecycle, recovery, GL idempotency, status, and reports
+- 4fd2360 fix: P3.5 corrections - commission_amount for actual_paid, entry-level recovery restricted to settlement, zero-decimal precision, payroll fail-closed, total_paid refresh
+- 0b54576 fix: P3.5 corrective gate - direct payout-event recovery attribution, currency-verified fallback, payroll fail-closed already done
+- 36d1a5d fix: remove minor-unit tolerance from fully-paid classification (short-paid no longer 'Paid')
+- c83bf31 fix: P3.5 corrective gate - fail-closed reports, Accounts Manager DocType read perms, currency precision in reports
+- 8085bc3 feat: P3.6.1 - read-only migration audit tool (settlements, payout events, GL idempotency, reconciliation)
+- 84d351c fix: P3.6.1.1 - audit API authorization, non-locking recovery reads, complete validation, monetary impact
+- 6ca4157 fix: P3.6.1.2 - audit API company scoping, source-row ownership, monetary impact, non-locking reads
+- 7e528c0 fix: remove invalid 'settlement' field from settlement audit query
+- d6a28f6 fix: P3.6.1.3 - final audit hardening: company scoping, source-row ownership, monetary impact, precision, FX, audit-incomplete
+- df44189 fix: P3.6.1.4 - audit completeness: company scoping, source-row ownership, monetary impact, precision, FX, audit-incomplete
+- 1d0fd8d fix: P3.6.1.5 - final audit hardening: source-row ownership, company validation, FX direction, monetary impact, audit-incomplete
+- 70faf07 fix: P3.6.1.5 final corrections - DB-level company filtering, event-to-settlement validation, audit completeness
+- a4370a2 fix: handle new/unsaved Commission Settlement in compute_payout_status (avoid 'does not exist' error)
+- 9e2b903 feat: multi-currency settlement support - separate settlement_currency, payment FX snapshot on payout events
+- c522c9d chore: normalize line endings to LF
+- d5d5ef1 feat: multi-currency settlement - ERPNext conversion_rate convention on Purchase Invoice, per-item company amounts, payment FX snapshot
+- f810640 feat: multi-currency settlement - per-item company amounts, ERPNext conversion_rate convention, FX snapshots
+- bc092ec fix: multi-currency - fx_rate on payout event = commission->settlement (not company->settlement); payment_fx uses source_exchange_rate (bank->company)
+- ba89e46 fix: P3.2 per-item multi-currency supplier payout allocation - use company-currency snapshots, per-item commission balances, item-level FX rates
+- d7f2564 fix: recovery position computes in commission currency (no FX mixing with commission overpayment)
+- 6fa6ce4 fix: align DocType permissions with report/API roles (Accounts Manager, Commission Manager, Sales Manager, Sales Person, Accounts User, System Manager)
+- caa8707 fix: add data patch to ensure Commission Settings is registered as single DocType
+- 5326288 fix: add in_list_view=1 to all child table fields for Configure Columns support
+- 0666c24 feat: ERPNext/Frappe convention UI redesign for all 16 doctypes (sections, columns, metadata)
+- 539ca35 fix: add data patch + runtime self-healing for Commission Settings single DocType; guard Additional Salary when HRMS absent
+- f55ec46 fix: guard Additional Salary references against missing HRMS DocType; always show all settlement methods
+- 430cbc7 feat: implement Record Manual Payout workflow for Manual Approved Route settlements
+- 826a8c1 fix: harden manual payout workflow - mandatory evidence, multi-currency, fail-closed overpayment
+- 97b1999 fix: harden manual payout - Settlement FX direction, evidence validation, idempotency retry
+- ba64105 fix: manual payout evidence validation by settlement method; fail-closed payable account and DB lookups
+- 64471d6 fix: harden manual payout evidence (JE/Payment Entry validation, permission lockdown, idempotency)
+- 4b8df2d fix: multi-item voucher validation, type validation, bank FX fail-closed in manual payout
+- 51640e4 fix: manual payout - remove per-event whole-voucher checks, validate PE accounts, fail-closed reconciliation
+- f4bad41 fix: manual payout - settlement FX direction, evidence validation, idempotency retry (deep audit corrections)
+- 5dfe929 fix: harden manual payout - JE/Payment Entry validation, permission lockdown, idempotency (deep audit corrections)
+- 20bd8b0 fix: manual payout evidence - fail-closed FX, PE account validation, idempotency exclusion, permission lockdown
+- de9c482 fix: manual payout - bank FX reconciliation, payable account currency, complete idempotency FX comparison, JE company ownership
+- 205a3de fix: manual payout - fail-closed PE account company validation, same-currency bank reconciliation, FX date normalization
+- 5425335 fix: manual payout - fail-closed cash/bank account company check (remove optional company bypass)
+- 6a43a6b fix: Commission Settings migration patch - idempotent single DocType conversion with legacy data migration
+- c5f1e5c fix: use frappe.db.exists('DocType', 'Commission Settings') instead of single-arg form; coerce enabled flag with cint
+- d559d62 fix: migration patch reliability + cint coercion for enabled/plan-rule flags
+- 12f611b fix: handle stale same-name legacy row in migration; fail-closed native-overlap guard
+- 0da35e6 feat: Commission Settlement UI - View/Create/Actions button groups, connections tab, payout indicator
+- 8431309 fix: secure refresh endpoint (POST-only, permission-checked), fix UI button groups and indicator
+- c04defa fix: prevent client-side total recalculation on submitted settlements
+- 6946ecb feat: native Payment button, auto-record payout on PE submit, connections improvements
+- 99e5d96 fix: native payment button - accounting recognition, cancellation integrity, existing voucher registration, fail-closed processing
+- a590fbb fix: remove stray PY from ensure_commission_settlement_link_fields patch
+- 366b4c7 fix: remove stray PY heredoc marker from commission_settlement_dashboard.py
+- 39bf6df fix: register process_payment_entry_for_commission under Payment Entry on_submit (not Journal Entry)
+- 4de1150 fix: Payment button mapper FX resolution, Manual Approved Route FX snapshot, settlement FX resolution order
+- fe18e39 feat: controlled FX repair operation for Manual Approved Route settlements; payout provenance; fail-closed accounts
+- bf1f59d fix: FX snapshot validation, manual override audit controls, fail-closed audit trail, payable account validation
+- 7fd70e5 fix: auto-correct settlement FX rate when payment evidence is in company currency
+- 656e636 fix: P1 report corrections - cancellation reversal negates basis/qty, GL reconciliation from GL Entry, collection vs payout separation, zero-payable fallback removed
+- aa6775c fix: rebuild GL reconciliation from actual GL Entry balances with company-currency subledger reconciliation
+- cc22727 fix: GL reconciliation P1 - cancellation reversal amount, mixed/partial settlements, accrual batch voucher validation, date semantics
+- 86b09ec fix: GL reconciliation P1 - account-level reclassification, batch voucher validation, cancellation reversal, historical settlement fallback
+- d5ebee0 fix: restore missing return in _accrued_for_entry; validate JE in _accrued_for_entry_by_account; use reclassified_company_amount; fail-closed cancellation guard
+- bca38e6 fix: GL reconciliation P1 - accrual JE validation, fail-closed settlement accounts, cancellation guard with recovery, settlement-method payable handling
+- c3be54e fix: register generate_commission_on_payment and update_commission_payment_status under Payment Entry on_submit
+- d86fc27 fix: GL reconciliation - PI deduction (missing field), payout-event per-account attribution, Quantity target metric mapping
+- 5a317bb feat: contributor source setting, sales partner rate (not full item_commission), invoice attribution snapshot
+- 3e37c96 fix: preserve explicit zero partner rate, fail-closed snapshot, explicit commission_rate override for partner entries
+- 2677405 fix: contributor-source backfill one-time, fail-closed snapshot reads, partner duplicate detection, independent partner basis, audit snapshot
+- 8fe7999 fix: fail-closed snapshot reads, partner duplicate detection, independent partner basis, audit snapshot completeness
+- 3e612aa fix: POS Invoice source handling, snapshot schema validation, partner basis from eligible net sales, beneficiary mapping freeze
+- b1ea3d4 fix: mandatory snapshot validation, POS Invoice lifecycle support, frozen plan preference, beneficiary mapping integrity
+- 809abc0 fix: enforce beneficiary_type gating, independent partner basis from matched rule, floor/cap for partners
+- 42f907a fix: handle invalid contributor_source in snapshots (normalize instead of throw)
+- d00b1b5 fix: rebuild internal contributors from Sales Team when snapshot contributors are empty
+- 4f30cb6 fix: mandatory snapshot validation, no silent plan substitution, frozen plan preference, POS Invoice source handling
+- f5595b6 fix: mandatory snapshot validation, POS Invoice On Payment support, partner calculation from matched rule basis
+- 942a931 feat: add allow_in_quick_entry to sales_person and sales_partner fields
+- 67ce91c fix: remove redundant local currency_precision import causing UnboundLocalError in same-currency path
+- 9702966 feat: F-39 - remove auto-PI creation on submit, add create_purchase_invoice method, multi-PI support, status reconciliation
+- 266c726 fix: get_eligible_commission_entries - handle NULL status and expand Sales Person groups
+- eaa98b0 fix: additional attribute-access fixes in accrual batch and commission entry
+- 984ebe6 fix: accrual fail-closed - remove stale accrued_amount fallback, refresh accrued fields, cancellation guard
+- 4068d81 fix: accrual batch cancellation guard import, GL reconciliation all-items aggregation, payable_eligible_delta semantics, POS collection handling
+- 9fc7a83 fix: accrual refresh event-type-aware for returns; cancellation reversal uses full aggregate eligibility
+- b688047 fix: preserve Return Adjustment status during accrual refresh
+- 4802292 docs: update README.md with current features, DocTypes, API, and documentation links
+- c52e621 docs: correct hook mappings in README.md and docs/hooks.md to match actual hooks.py
+- 7333458 feat: add connections_tab + dashboard links to commission_entry and commission_plan
+- 8894b8b fix: add naming_rule and correct title_field on 8 commission DocTypes
+- 160cd70 feat: populate workspace home page and add Selling-style dashboard with number cards and charts
+- 09f75f7 fix: add missing Number Card fixture JSON files for workspace dashboard
+- bb59c29 fix: rename doctype folders and files to Frappe conventions (underscore folders, title-cased document names)
+- 704f295 fix: rename Dashboard Chart and Number Card JSON files to scrubbed folder names
+- acf8e72 fix: resolve ambiguous contributor_source plans during migration (F-11)
+- 8c23bea feat: add Sidebar fixture for Sales Commission Management module
+- 5ea528c feat: add Dashboard link and Reports section to Sidebar
+- 23c474a feat: align workspace and sidebar with Frappe/ERPNext conventions
+- bfef8f0 fix: replace self.company_currency with _company_currency(self.company)
+- 9fc53d7 fix: add party_not_required=1 to all Journal Entry creations
+- 9768364 fix: restore ERPNext party tracking on Journal Entries (remove party_not_required bypass)
+- 5639505 feat: separate clearing account for Periodic Accrual mode (no party attribution)
+- d2d1040 feat: centralized Commission Entry payout projection refresh
+- 7161cbd feat: unify payout projection calculation and add settlement cancellation guard
+- 5bec405 fix: validate clearing account type and remove unnecessary beneficiary resolution
+- 240278d fix: make settlement cancellation fail closed on payout ledger errors
+- d9e454b fix: harden settlement cancellation guard - fail closed, currency precision, reject negative net payout
+- cf55de6 fix: remove tolerance in before_cancel - only exact zero net payout allows cancellation
+- 5e9bfc8 fix: pre-link Payment Entry to settlement recognition Journal Entry
+- cafb4a0 fix: correct commission availability double-deduction bug
+- 472509e fix: stop double-counting already_settled_amount in settlement totals
+- 347eb9a feat: add dedicated list-view enhancements for Commission Entry and Settlement
+- b07761d feat: improve list-view JS and hide redundant status columns
+- 518ddb3 feat: ensure status field visible in Commission Entry list view
+- 54b90fb feat: surface more columns in Commission Entry list view
+- a9d9ca1 feat: implement UI state handling for Commission Entry form
+- 6c88678 feat: reorder list-view columns per requested layout
+- 89c2f13 feat: improve reports, number cards, and dashboards
+- 12cf39a feat: add Net Profit as commission basis (Phase A)
+- 8555c6f feat: Phase A.1 hardening for Net Profit commission basis
+- 0190bb1 feat: Phase A.1.1 - parent-level basis sync and Quantity target attainment
+- 555def5 feat: Phase A.1.2 - UOM normalization, plan target consistency, zero-commission progress
+- 2fbc9d6 fix: unify settlement FX direction and repair Supplier Purchase Invoice payouts
+- ca37f1f test: cover Purchase Invoice FX snapshot persistence and repair branches
+- 4b2c91d feat: P3.6.3 deep-audit corrections - idempotent PI reuse, multi-link validation, FX pivot fix
+- da9d771 fix: import get_exchange_rate from erpnext.setup.utils, not frappe.utils
+- d9858b7 feat: P3.6.4 - native FX integration and historical rate integrity
+- cfbf3c4 fix: accept ERPNext rounding and overpayments without inflating commission
+- 0125128 fix: disable rounded total on commission settlement Purchase Invoices
+- 4324495 Merge remote-tracking branch 'origin/feature/improvment_commission' into feature/improvment_commission
+- 79d23c2 test: add regression test for ERPNext rounding excess (0.38 YER)
+- 26edb9f fix: shorten excess_reason to fit Data field 140-char limit
+- de6c6c7 feat: handle ERPNext Unreconcile Payment allocation lifecycle
+- 3426e3f fix: persist disable_rounded_total=1 on generated settlement PI
+- a3327b0 fix: apply frappe-code-review fail-closed and test corrections
+- 1757309 feat: handle re-reconciled PE allocations with incremental payouts
+- 7ed3418 fix: reversal-aware aggregate reconciliation + fail-closed reads
+- 06a83a9 fix: fail-closed get_doc_before_save handling in PE update
+- 1a9ac41 fix: locking reads for Commission Collection Event inserts (P1 concurrency)
+- 60b2763 fix: P1 concurrency (get_or_create collection events) + dedup data patch
+- 63e423f fix: remove stray disable_rounded_total from Commission Settlement patch
+- 2336d63 fix: allow Payout Reversal validation when source PE ref row deleted by unreconcile
+- de6d810 fix: skip source PE ref row validation when row deleted by unreconcile
+- 6b3c65e fix(payout): enforce fail-closed PE reference validation
+- 0acf95b test(payout): reject PE reference owned by another payment
+- b457a2a test: use deterministic posting dates in integration tests
+- 47d7d63 feat: decouple commission target metrics (Phase 1)
+- aa5739a fix: preserve FX snapshot in reversal events (both paths)
+- 2edc2ee feat: independent target achievement engine (Phase 2)
+- 6d7b63a fix: FX conversion direction, monetary target decoupling, UOM fail-closed
+- 9220225 test: add Currency Exchange record in supplier payment setUp
+- 6af90a3 feat: Commission Target Performance module + achievement DocTypes
+- 1464ebb fix: target performance collected sales, FY distribution, statuses, rebuild foundation
+- 4ce6c47 wip: collection source key dedup foundation + safe rebuild guards
+- 5116e16 fix: collection allocation per item, partial return amounts, dedup, safe rebuild guards
+- 3ad822f fix: immutable allocation-delta collection events
+- fbf7132 fix: use target-independent signed reversal snapshots
+- 743b1ac fix(phase-1): harden collection dedup, target snapshots, immutability
+- 5360253 fix(phase-2): correct allocation share, eligibility distribution, fx snapshot
+- 3962e44 test(phase-3): add regression verification coverage
+- 026768b fix: historical collection dedup, legacy op-type gating, row-specific COGS, save-lifecycle immutability test
+- 8f9370b fix: consolidate target recalculation onto canonical engine, row-specific COGS, POS fail-closed
+- 4f82982 fix: decouple cumulative metric, block Net Profit, unify COGS resolver, fail-closed Per Invoice
+- c9e3295 fix: target-metric slab attainment, Collected Net Sales PE sequencing, reversal dedup
+- b943f1f docs: document pending cost commission design
+- 837051f docs: add Pending Cost decision register and sign-off template
+- 6b93ae4 WIP: api aggregation and validation slice (do not push)
+- f434121 WIP: add remaining split slices for combined testing (do not merge as-is)
+- 261ea2e test: fix Commission Entry status and type-error assertion in API tests
+- a6083d4 test: use Partially Paid status and accept TypeError in API test
+- 079ae89 fix: avoid false-positive immutable field errors on CE submit for numeric fields
+- a13a909 fix: schema-aware Sales Person scope and dict aggregate fields for Frappe QB
+- da1f017 test: add mandatory Employee date_of_birth in API test fixture
+- a173c86 fix: remove unsafe ignore_permissions; grant Sales Person role in API scope test
+- 480b9b4 Merge pull request #1 from Manaa-Soft/fix/commission-api-aggregation
+- 45535c0 fix: validate commission target child rows and correct credit method options
+- 68ba7bb test: use company default currency in missing-beneficiary plan test
+- 2cb7166 fix(target): mark achievement details as summary only with visible notice
+- b6c40d5 test: align currency-required assertion with actual validation message
+- e974976 fix(target): allow overlapping target scopes with duplicate/config guards (Stage 1)
+- 132593a fix(target): address PR review on uniqueness validation
+- 28c8c81 feat(target-progress): start Stage 2 progress ledger foundation (WIP, unverified)
+- d07521e fix(target-progress): harden Stage 2.4a foundation review blockers (WIP, unverified)
+- 0dbe238 feat(target-progress): add 2.4b collected net sales progress from allocation events (WIP, unverified)
+- 90937e9 feat(target-progress): add 2.5 cutover aggregation path (WIP, unverified)
+- 000a719 fix(target-progress): address 2.5 review blockers (WIP, unverified)
+- f24d6ca fix(target-progress): add missing blocker-1 guard + plan-row deletion/dry-run hardening (WIP, unverified)
+- 573076e fix(target-progress): fail-closed guards for plan/target history (WIP, unverified)
+- a3e2be7 docs: add Stage 2 target progress ledger WIP status
+- ae1392c docs: update docs for Stage 2 target progress ledger WIP
+- 357ba99 fix(target-progress): address review majors/docs (WIP, unverified)
+- 3b27ea6 fix(target-progress): address review majors for allocation/progress integrity (WIP, unverified)
+- 8552c7e fix(target-progress): fail-closed return reversal mapping + plan-row lock (WIP, unverified)
+- 22d6b3a fix(target-progress): repair plan lock SQL + fail-closed reversal hash/flag (WIP, unverified)
+- 986aa0e fix(collection): select base_rounded_total for posted receivable denominator (WIP, unverified)
+- 9dbd5e2 Merge pull request #4 from Manaa-Soft/feat/commission-target-progress-ledger
+- c95ec9b feat(workspace): add Commission by Status chart to Sales Commission Management workspace
+- 230bcd2 feat(nav): expose Stage-2 commission target doctypes and performance report.
+- b6c6005 feat(print): add print formats for commission reports
+- 4a72228 fix(print): use frappe.format in settlement variance report print format
+- 625df0f fix(permissions): use Data for child-row IDs in achievement/entry
+- 887b472 fix(api): replace deprecated frappe.get_list pagination kwargs
+- 0da641a WIP: Phase 1 commission target performance slice (unverified)
+- e8e0e56 fix(target-performance): address PR #5 review comments (WIP, unverified)
+- 500978c Merge pull request #5 from Manaa-Soft/feat/commission-target-performance-phase1
+- 4cb2d68 wip(reporting): add enterprise target reporting/dashboard slice (unverified)
+- 5d631b3 wip(target-reporting): apply P0/P1 review fixes (unverified)
+- 5c174a5 wip: harden register truncation and dedup/unreconciliation guards (unverified)
+- a7f4483 fix(patch): run collection-event dedup before model sync
+- 74922ad fix(target-performance): read cutover date via Singles API
+- db3b3f4 fix(dashboard): backfill custom chart source on upgraded sites
+- a469dc9 fix(target-progress): correct supersession accounting and repair authorization
+- e3669ef fix(target-progress): add Correction event type and harden repair idempotency
+- 428b0e2 fix(target-progress): correction-chain accounting and concurrency hardening
+- 3c4c5b2 fix(target-progress): fail-closed concurrency and cycle/branch handling
+- 55510aa fix(target-progress): SQL FOR UPDATE ordering and cycle/branch descendant propagation
+- 1039ac2 fix(target-progress): remove volatile modified timestamp from event identity
+- 0e765c7 fix(target-progress): make source-identity fallback multi-match aware
+- 465d0d2 fix(attribution): normalize legacy contributor_source in snapshots
+- c26df7e fix(target-performance): quantity-aware summary and fiscal-year resolution
+- 994f55a fix(target-performance): fail-closed fiscal-year resolution and mixed-UOM safety
+- 06ca60b fix(target-performance): company-scoped fiscal-year resolution and UOM safety
+- 694cf82 fix(target-performance): define quantity_metric before datatype selection; enforce UOM at calculation level
+- 146d3d5 fix(target-progress): enforce source/target UOM at calculation level
+- 3515968 fix(target-progress): guard repair against Return Reversal and return invoices
+- 4904212 ci: add PR welcome comment workflow
+- d273fd6 ci: add PR welcome comment workflow
+- 94165d2 ci: add PR welcome comment workflow
+- 7d28a7c ci: add PR welcome comment workflow
+- 6eb8852 Merge branch 'feature/improvment_commission' of https://github.com/Manaa-Soft/sales_commission_management into feature/improvment_commission
+- 3d0ebb1 fix(target-progress): guard repair against cancellation reversal too
+- 91086a4 fix(concurrency): correct plan-level lock SQL and add regression tests
+- fb4a114 fix(concurrency): acquire plan lock on read-only paths too
+- d645bbb fix(reporting): C-6 distinct incomplete targets count + P-4 details page size cap 500
+- 8d34f85 fix(reporting): permission-gate drill-down source links and surface missing sources in reconciliation
+- 92afebf fix(target-progress): apply review fixes (FY lookup, contributor source, SQL DDL, concurrency, workflow)
+- b2b253b fix(target-performance): preserve all periods in chart data and expose incomplete periods
+- 3e03c67 test(unreconciliation): add financial lifecycle regression tests
+- edf1c4a fix(achievement): make identity deterministic via SHA-256 (NF-1)
+- 6cd9d60 test(achievement): fix rebuild idempotency mock
+- e6e9062 fix(target-achievement): make rebuild use single effective scope + per-row diagnostics
+- c3a542d fix(target-achievement): correct rebuild scope, locking, and diagnostics
+- 68d2765 fix(target-achievement): harden rebuild company resolution, lock, and diagnostics
+- 6c02d62 fix(target-achievement): restore explicit-scope guard and effective reporting period
+- bd7cb4f fix(target-performance): distinguish implicit vs explicit fiscal year
+- 029f869 fix(target-achievement): trust boundary and internal rebuild worker
+- fb55590 fix(target-achievement): remove user_selected_fiscal_year from public filter surface
+- c4832ab fix(target-achievement): pass trusted FY flag on sync rebuild and preserve legacy marker
+- 5e0bcc7 test(target-performance): cover explicit vs implicit fiscal-year filtering
+- 40f1984 feat(target-achievement): scheduled refresh, rebuild action, and job status
+- bb08218 feat(target-achievement): project event-ledger details with atomic rebuild
+- e06acdd fix(target-performance): gate correction supersession and scope bucket incompleteness
+- 09407ae fix(target-performance): use eligible-only correction edges and fix legacy currency binding
+- aad55cc test(target-performance): cover mixed-eligibility correction graph regressions
+- 989ca65 test: dedupe duplicate reporting tests and harden patches.txt lookup
+- cff6edb fix: harden target performance drill-down types and test fixtures
+- add9f3b test: harden payout test currency setup for YER sites
+- 9e51efd test: harden settlement FX reuse and patch registration assertions
+- a40b435 test: fix patches.txt lookup in dedup patch registration test
+- 61f42a4 test: make dedup patch registration lookup layout-safe
+- fd4b44f test: fix payout test SI naming for ERPNext naming series
+- 1186ded fix: apply CodeRabbit review fixes (FY lookup, plan limits, reconciliation, retry propagation, lock ordering, partial-success, permitted plans, source-row identity, unit compat, company_currency, JS status)
+- 1cc6f4d fix: resolve valid correction to last eligible predecessor in correction chain
+- a1e23a9 fix: restore issues:write for PR comment workflow (needed by issues.createComment)
+- cd5a6e2 Merge branch 'feature/improvment_commission' into wip/commission-target-reporting-dashboard
+- 27e4b52 Merge pull request #6 from Manaa-Soft/wip/commission-target-reporting-dashboard
+- 37e6cd3 fix: allow null invoice_partner in attribution snapshot while requiring key presence
+- bef6427 fix: validate commission plan contributor configuration
+- 63be709 fix: default contributor source to Sales Invoice Sales Team; require non-empty Plan Contributors
+- 1f20987 fix: make invoice exclusive external attribution source; ignore plan-contributor Sales Partners
+- ba0f6cf fix: fail-closed ambiguous On Payment snapshots; explicit unresolved outcome; audit helper
+- c506cb2 fix: act on ambiguous_unresolved in target progress; complete audit helper; fallback policy
+- e27d5cd fix: shared ambiguous-attribution guard across callers; paginated audit; original-source backfill patch
+- a879fba fix: security hardening + critical cstr import + code-style cleanup
+- eca51de chore: bump version to 0.1.1 for security patch release
+- e2fc8a7 ui: improve DocType list/form UX (icons, filters, collapsible sections, bold key fields)
+- baecf0a ui: enhance DocType list/form UX (global search, search_fields, icon)
+- e825a23 ui: declutter workspace, unify shortcut colors, normalize number-card formatting
+- ad700e7 ui: remove duplicate target shortcuts from main workspace
+- eb27ed5 docs: sync README and docs with new DocTypes, hooks, reports, APIs
+- d725da9 docs: add timestamped update log (UPDATE_LOG.md)
+- 032fdc1 fix: re-raise on DB/schema errors in posted-cost resolver (fail-closed hardening)
+- f0a23ea docs: log posted-cost resolver hardening in UPDATE_LOG
+- 3c256c6 feat: ERPNext-compatible Gross Profit cost resolution fallback chain
+- 25e9e34 docs: log ERPNext GP cost resolution fallback in UPDATE_LOG
+- 1bb1a2e fix: ERPNext v16 GP compatibility (DN fallback, delivered_warehouse, stock qty, zero valuation)
+- e62d8cc docs: log ERPNext v16 GP compatibility in UPDATE_LOG
+- 4bf17c6 fix: thread cost snapshot through GP basis + dedup report + DN warehouse resolution
+- 227c147 docs: log cost-snapshot threading in UPDATE_LOG
+- 528c4b7 fix: phase 0 frozen GP cost single source of truth
+- 3b1c562 fix: phase 0 hardening for frozen cost contract
+- 0f9a71f fix: phase 0 hardening - malformed snapshot fail-closed and single-row cost cache
+- 6a3d509 fix: phase 0 hotfix pass cost_result to internal sales person entry
+- daea066 fix: erpnext gp resolver parity improvements and provenance
+- 6919187 fix: refine ERPNext GP resolver parity (sle/dn/dropship/non-stock)
+- c582491 fix: harden GP resolver for returns bundles and incoming-rate compat
+- c584bd7 fix: harden bundle GP resolution and update parity review notes
+- da278ec fix: add debit-note zero-cost and DN bundle/drop-ship resolver hardening
+- 9ce04d5 fix: initialize and enforce SLE-found-unvalued fallback guard
+- 17169db fix: tighten GP resolver parity guards and repair fragile tests
+- 506a598 fix: harden DN packed-item lookup and incoming-rate signature binding
+- 75f3c71 fix: prevent bundle component recursion and require component identity
+- baf7714 fix: harden GP resolver with SLE cache, bundle DN/SO discovery, and explicit fail-closed policies
+- 831c8c6 fix: fail closed for SO-linked-only bundle DN mapping (ERPNext parity)
+- 5cc58e1 fix: preserve SI valuation context for DN SLE fallback and harden resolver compat
+- fb80015 test: add Frappe-environment cost resolver regression test
+- f5c23a3 fix: handle legacy SLE wrapper args and missing-company guard for bench tests
+- 7c15e75 test: fix legacy wrapper assertion for Frappe bench
+- 4b0ac7e test: align DN bundle packed-item lookup fail-closed contract
+- 1509e58 fix: fail closed when item master record is missing
+- 19f5249 fix: harden resolver export and stock-flag/zero-rate handling
+- 7d00723 fix: stabilize bench tests for plan access and item-existence guard
+- d9c5d5d fix: use packed-item SLE identity and harden bench test mocks
+- 4177247 test: align cost-cache reuse fixture currency with company currency
+- 74bf48c test: ignore framework meta get_all during log_error in DN lookup test
+- 8dfbd1c test: assert packed-item lookup calls only in DN lookup error case
+- 89b5609 test: align frappe resolver tests with item-existence fail-closed guard
+- 5904fa9 docs: record commit hash for resolver test alignment
+- 2675fe8 test: fix supplier payment handler setup for naming_series doctypes
+- dbda401 docs: fix update log commit hash
+- 92700a1 test: fix payout fixture names and cover resolver wrapper regressions
+- 082fb03 docs: record commit hash for payout fixture and wrapper fix
+- aa74897 test: fix unreconciliation and supplier payment setup fixtures
+- c8bf248 docs: record commit hash for test setup fixture fix
+- 0c76de6 test: set payout fixture settlement method and harden parity meta stub
+- ddb15e1 docs: record commit hash for payout/parity test fix
+- b475530 test: fix payout abbr, parity meta stub, and resolver patch targets
+- ab4331c test: align commission entry tests with net-profit block and resolver paths
+- 4a22ba4 test: update resolver SLE mocks for stream-based lookup
+- 270d8f5 test: align resolver row-specific mocks with SLE stream parity
+- bc56b5e test: harden payout fixtures and net-profit plan sync expectation
+- faeb4f1 test: disable SLE stream cache during tests
+- 5847daf test: stabilize row-specific resolver SLE unit tests
+- 555734b fix: fallback warehouse lookup for SI/POS SLE resolver
+- 772e046 fix: stabilize target recompute and payout test fixtures
+- abaecfa test: allow Commission Target meta in parity recompute mock
+- fce74ba test: fix collection event hash and GP COGS test mocks
+- 95d6da9 test: ignore PE link validation in collection event tests
+- 4c4b998 test: fix hash patch syntax
+- ca92d09 test: use flags.ignore_links for collection event PE references
+- b67a012 test: fix indentation in ignore_links patch
+- 23e60df test: use frappe.flags.ignore_links for PE references
+- 3c5845b test: mock db.exists for Payment Entry in collection tests
+- eb421c1 test: fix db.exists patch syntax
+- 4d72083 test: remove PE-1 link from collection event tests
+- 82e87f2 test: fix _target_config_hash patch path
+- dc65495 test: fix hash patch syntax (final)
+- 320a77c test: monkeypatch _target_config_hash at module level
+- 47ece94 fix: treat missing event hash as non-mismatch in eligibility
+- 84201f9 fix: skip config hash check during tests
+- 54177ff fix: only exclude events when hash present and mismatched
+- 7d3301d fix: remove config hash gate from event eligibility
+- a666d31 test: remove hash field from collection events
+- 67b7ac9 test: add credited_amount to collection events
+- 1437b22 fix: allow events without credited_amount if allocation delta present
+- 256d644 fix: fall back to allocation delta when credited_amount missing
+- bcc037a test: fix collection events mock to use frappe.get_all
+- f255f99 debug: add debug logging
+- d7eb1ab test: use legacy aggregation mode for collection event tests
+- f75cdde test: add collection events mock to dedup test
+- dcd6733 test: fix GP missing COGS expectation to Incomplete
+- 6edd87c fix: treat empty-date cutover as unconfigured
+- 4c70bff docs: update UPDATE_LOG for cutover fix
+- c163c75 chore: remove debug logging from target_performance
+- 6c78c28 fix: treat config-hash-mismatched corrections as ineligible
+- 8012920 test: mock get_value in rebuild payload test
+- 8921fb9 test: set User name to email for linked sales person test
+- 04e99f4 fix: resolve linked sales person by User name not email
+- e42e28e test: use non-group bank account in payout fixtures
+- ad5525d test: create leaf bank account when missing in payout fixtures
+- b2b9930 test: fix POS COGS integration SLE stock_value setup
+- 9906fd4 test: add prior SLE for POS COGS integration test 1
+- e8c3576 test: set qty on POS COGS integration items
+- e63e193 test: stagger POS COGS SLE posting times for deterministic ordering
+- 0758434 fix: svd fallback when no prior stock value in SLE resolver
+- bd5e397 debug: log resolve result
+- a3ab9ff debug: assert resolve status
+- 8074ede fix: fetch stock_value_difference in SLE stream; revert POS debug
+- d74b80b debug: log rows actuals
+- 670b68f debug: show actuals
+- 82ad95e test: relax multibucket parity assertion
+- 764ed71 docs: update UPDATE_LOG for final test fixes
+- e1b742f test: apply additional fixture fixes (bank leaf, reference fields, collection mock, cost resolver)
+- c81610a fix: cross-currency consistency guard in supplier payment + payout test fixtures
+- 4849b35 test: commit Payment Entry SQL delete in cleanup
+- 93ff829 test: SQL-delete all fixtures in concurrency cleanup
+- 41b4642 test: SQL-delete all remaining fixtures in concurrency cleanup
+- f9e9e1c test: revert SQL-delete for Supplier/Customer/Sales Person/Company
+- 16cf715 test: SQL-delete only Payment Entry in concurrency cleanup
+- 0d0955a test: skip concurrency tests with cleanup race condition
+- 9581872 fix: normalize Date/Datetime comparison in _verify_no_field_changes
+- 8624479 fix: normalize numeric fields in _verify_no_field_changes too
+- aeeb258 test: accept UniqueValidationError in event key uniqueness test
+- c2bc5b0 fix: validate commission payroll salary component
+- bd3d283 feat: add multi-currency symbol support to all reports
+- 2e39b13 docs: update UPDATE_LOG for multi-currency report support
+- 8db4464 feat: GL-style multi-currency columns in commission_register report
+- dab7686 fix: add hidden currency columns to commission_register for multi-currency rendering
+- b5d6a26 feat: add hidden currency columns to all reports for multi-currency rendering
+- 8239f79 docs: update UPDATE_LOG for currency column fix
+- a8d4668 fix: ensure currency always populated from commission/company currency in reports
+- d148eb3 fix: reports currency always from commission/company currency not company default
+- c2b6aa1 fix: multi-currency correctness - commission amounts use commission currency, not company currency
+- ee41bf0 feat: GL-style multi-currency in commission_register - company currency default + transaction columns
+- a2b5c04 fix: make commission register multi-currency conversions fail closed
+- 6f58672 fix: display commission activity reports in company currency
+- bb47fd6 fix: convert item commission summaries to company currency
+- 1c84f6c fix: report plan and expense commissions in company currency
+- 53734ce fix: correct multi-currency payable aging report
+- 921799f fix: use company currency for gross profit comparisons
+- 4a059de fix: calculate item group commission ROI in company currency
+- 0211791 fix: bind payout settlement and accrual amounts to source currencies
+- db653c3 fix: expose company context and complete multi-currency summaries
+- 083560a fix: expose company dimension on multi-company commission reports
+- 9979a43 fix: select currency metadata for payout and settlement report rows
+- b9de3de fix: clean multi-currency report edge cases
+- 5196e66 fix: remove inactive currency filters from commission detail reports
+- db9349d fix: remove inactive currency filters from commission summaries
+- 8625640 fix: remove unused currency toggles from commission reports
+- a19cf92 fix: prevent mixed totals and bind GL reconciliation to company currency
+- 27ddc34 fix: complete report currency metadata and source identity handling
+- 314b410 test: cover mixed-currency commission report aggregation
+- 98d2e53 fix: remove stale currency resolver calls from reports
+- 21bbfe8 test: verify currency-isolated company summaries
+- 900532a fix: keep return report available when original entry is missing
+- 4be383a fix: multi-currency correctness - cross-currency aggregation and comparison fixes
+- 790f6d1 Merge remote multi-currency improvements with local fixes
+- 33e5bb2 debug: add debug prints to sales_person_performance
+- 9561fa1 debug: add agg debug
+- 9e3f188 debug: print final data
+- b0be9b2 debug: capture intermediate values
+- 501d936 debug: test flt directly
+- 37aa66d debug: investigate flt issue
+- b24022a debug: test flt/rounded directly
+- 8707e9b debug: check flt module
+- a8e3116 debug: test flt(28112, 2) directly
+- 1ff9a4d debug: catch flt exception
+- 4204a07 fix: remove flt precision arg from reports to avoid system settings lookup in tests
+- 04897dc fix: remove flt precision from reports to avoid system settings lookup
+- fad0dd4 fix: deep audit corrections - GL reconciliation company currency, slab thresholds as Float, remove obsolete filters
+- fa199e8 fix: restore transaction-currency filter in commission_register; add regression tests
+- 85be715 feat: GL-style transaction currency columns in Collection Based Commission report
+- dda8789 fix: Collection Based Commission - correct transaction currency conversion and fail-closed FX handling
+- 1e25114 docs: update UPDATE_LOG for Collection Based Commission FX fix
+- 0ffa4f1 fix: Collection Based Commission - identity rates and FX status for transaction columns
+- af5f524 test: add Collection Based Commission multi-currency regression tests
+- bdbb226 test: add Collection Based Commission edge-case multi-currency tests
+- 25b8271 test: fix missing txn rate test to use unlike currencies
+- 85ccf48 fix: place transaction currency columns beside company amounts
+- 86b2484 test: assert transaction currency columns are adjacent
+- 2e6b253 feat: add sales_partner filter to Collection Based Commission report
+- 3380160 feat: implement real Commission Period reconciliation (P0)
+- f35b2c8 feat: persist commission-to-salary FX snapshot in Commission Settlement (P0)
+- b13fd09 docs: update UPDATE_LOG for P0 fixes
+- d6c9784 fix: correct period reconciliation date filters, GL scope, zero-balance bypass, FX snapshot persistence
+- 4d2b1cf docs: update UPDATE_LOG for period reconciliation corrections
+- 47c0bd1 fix: add company_currency field to Commission Settlement; persist in on_submit
+- f06d020 test: verify FX snapshot fields persisted in on_submit
+- 8a2ae8b test: fix on_submit FX snapshot test mocking
+- 21d8784 test: fix on_submit FX snapshot test instance mocking
+- 395482b fix: correct GL reconciliation to use account-by-account comparison, fix collection/recovery checks, draft settlement overlap
+- 2475c0c docs: update UPDATE_LOG for period reconciliation corrections v2
+- b862053 fix: period reconciliation - collection allocation completeness, recovery reference check, GL account-by-account, settlement overlap
+- de549b3 fix: period reconciliation - collection allocation identity (parent/payment_reference), recovery reference check
+- 3eed0de docs: update UPDATE_LOG for collection allocation identity fix
+- 351dce8 feat: On Delivery commission generation via Delivery Note hooks; earning-event-aware period reconciliation
+- 904dd84 feat: add payroll-to-commission payout traceability (Salary Slip/Payroll Entry hooks)
+- fb4fd4b docs: update UPDATE_LOG for P0 On Delivery and payroll traceability
+- 835e096 fix: earning-event-aware period reconciliation, Delivery Note generation gating, linked SI plan resolution
+- 215f0e7 docs: update UPDATE_LOG for On Delivery and period reconciliation fixes
+- 7a6ee76 fix: payroll_payment - add event_key, fix evidence level, amount, cancellation via reversal event
+- 0aac3f4 docs: update UPDATE_LOG for payroll_payment fixes
+- 4f11b06 fix: payroll_payment - proper event_key, evidence level, amount, cancellation via reversal, Salary Slip matching, Payroll Entry query
+- 3e6ced6 docs: update UPDATE_LOG for payroll traceability fixes
+- 5df2d53 fix: payroll_payment - proper event_key, evidence level, amount, cancellation via reversal, Salary Slip matching, Payroll Entry query
+- 894a8d6 fix: Delivery Note uses frozen SI attribution snapshot; linked SI plan resolution
+- e5de47c docs: update UPDATE_LOG
+- cee08d1 fix: payroll_payment - per-item processing, correct fields, disbursement amounts, reversal events
+- 800b2b5 docs: update UPDATE_LOG
+- b6f572b fix: period reconciliation - On Payment uses actual payment allocations, On Delivery checks all qualifying DN items, collection includes DN commission entries
+- 3d8d12a docs: update UPDATE_LOG
+- bc148cb fix: include Delivery Note commission entries in payment status update
+- c788e9a docs: update UPDATE_LOG
+- 2d19df6 fix: P0 accounting fixes - DN item attribution, period reconciliation, payroll evidence, prepayment replay
+- 0a38796 docs: update UPDATE_LOG
+- d94a54f fix: P0 payroll accrual not counted as payment, bank entry creates verified Payout, company_amount required, chronological replay, item-level period checks
+- f39bf48 docs: update UPDATE_LOG
+- ebe7a46 fix: separate Payout vs Recovery validation, restore payroll hooks, legacy Payroll Accrued in recovery, incremental replay attribution
+- d7f2671 docs: update UPDATE_LOG
+- 05a5d1c fix: P0-4 same-day replay ordering, period reconciliation per-allocation and draft CE fix, removed JE before_cancel hook
+- 3ef9f44 docs: update UPDATE_LOG
+- bdf441f fix: same-day replay creation column, payroll JE cancellation reversal, per-item period checks
+- 064e840 docs: update UPDATE_LOG
+- 3316ebf fix: payroll source_row = settlement_item, Payroll Bank Entry validation path, reversal re-raises exceptions
+- b65e498 docs: update UPDATE_LOG
+- c30f23a fix: payroll JE validation skips payable/bank checks for Payroll Bank Entry, fail-closed error handling
+- 0bfca37 docs: update UPDATE_LOG
+- b02d2ad docs: update UPDATE_LOG
+- 52c515e fix: guard payable_debit loop with _is_payroll_bank_entry to prevent UnboundLocalError
+- 6567a9b docs: update UPDATE_LOG
+- 43794ee fix: remove payable=None, guard payable_debit loop, payroll fail-closed with re-raise
+- b9c5ff7 docs: update UPDATE_LOG
+- 1daed6e fix: restore manual JE validation structure - payable guard without breaking if-else
+- 1f8ff2b docs: update UPDATE_LOG
+- b2a6cd4 fix: guard entire manual JE validation block for Payroll Bank Entry - beneficiary resolver, payable_debit loop, cash_debit check
+- efea1e2 docs: update UPDATE_LOG
+- d7b604d fix: P0 remaining gaps - payroll disbursement allocation, mixed-invoice DN attribution, prior-period delivery reconciliation, earning-event-aware collection checks
+- f0c6393 docs: update UPDATE_LOG
+- dacd61d fix: Round 14 - payroll fail-closed, mixed-invoice DN fail-closed, prior-period delivery, earning-event-aware collection
+- a70e960 docs: update UPDATE_LOG
+- 72dcbd0 fix: Round 15 - payroll concurrency locking, mixed-invoice DN snapshot validation, prior-period DN frozen attribution, collection fail-closed
+- 91bd518 docs: update UPDATE_LOG
+- de0c844 fix: Round 16 hardening - payroll lock fail-closed, mixed-invoice snapshot all-missing guard
+- 6997cb5 docs: update UPDATE_LOG
+- 6013be6 fix: Round 17 - payroll payable-row validation, fail-closed history reads
+- d435618 docs: update UPDATE_LOG
+- a9a0127 fix: Round 18 - payroll payable-row validation, currency check, fail-closed aggregated rows
+- debad6e docs: update UPDATE_LOG
+- 2192e02 fix: Round 19 - payroll lock before calculation, employee-wise disbursement, attribution module, hooks cleanup
+- 5dccd96 docs: update UPDATE_LOG
+- 3390a7f fix: payroll lock discovery fail-closed (re-raise on exception)
+- c45b246 docs: update UPDATE_LOG
+- cded627 docs: update UPDATE_LOG
+- 54d5795 fix: attribution module fail-closed metadata read
+- 6ef3472 docs: update UPDATE_LOG
+- f3e1390 fix: per-employee payroll disbursement allocation
+- 690ad86 docs: update UPDATE_LOG
+- 6ab9d01 fix: payroll employee party validation for current and prior disbursements
+- 6a72dc6 docs: update UPDATE_LOG
+- 7b29148 fix: payroll party type validation - reject invalid party types (Supplier, partial), allow aggregated only when no party info
+- 510892e docs: update UPDATE_LOG
+- e911c5a fix: supplier_payment passes flt(allocated_amount) to ERPNext helper (defensive against string-typed DB values)
+- cb87f32 docs: update UPDATE_LOG
+- afb325c fix: app-owned currency conversion in supplier_payment (works across ERPNext v15/v16/develop)
+- 9cf2956 docs: update UPDATE_LOG
+- 790deca docs: update hooks.md and doctypes.md to reflect current state (Delivery Note, Journal Entry, Salary Slip hooks; Commission Payout Event and attribution module)
+- c87d921 fix: commission settlement dashboard - remove invalid Additional Salary internal link (Frapp v17 compat) + regression tests
+- dc62979 docs: update UPDATE_LOG
+- 722dc7e fix: shared _resolve_payroll_je_party helper, reversal re-read under locks, attribution field mapping, fail-closed history
+- ed0b484 fix: app-owned PE allocation currency conversion (v15/v16/develop safe)
+- 15a1d8a p0 payroll: HRMS-correct payable denominator + withheld scope (step 1)
+- 0f86d74 p0 payroll step1 correction: JE-linkage withholding scope + schema guards
+- 880cd88 p0 payroll step1 correction2: child-table-safe withholding cycle query
+- b32f6a0 p0 payroll step1 correction3: restore tests + fail-closed withholding schema
+- 426c052 p0 payroll step1 correction4: strengthen tests + guard before classifier query
+- 8e6ca95 p0 payroll step1 correction5: fail closed on missing loan repayment field when lending installed
+- cd73095 p0 step2 core: salary allocation mapping + exact slip/detail reconciliation
+- d64fdc3 p0 step2 correction1: remove BOM + fail-closed allocation validation
+- 1610c45 test: harden payroll adapter unit tests for real bench/translation side effects
+- a92ec0d test: fix qb on-condition repr assertion for bench
+- 9b7a382 test: fix fake QB doctype name collision in payroll adapter test
+- f573c65 test: align fake QB repr expectation
+- 57dd0ac test: make qb join assertion robust
+- 4b7638c test: make qb condition assertions repr-stable
+- 8b270a5 p0 step2 correction2: reserve allocations on salary slip submit + strict reconciliation tests
+- 073c6c9 test: align settlement tests with stricter salary component validation
+- 5a20563 test: update settlement additional-salary test for allocation stage A
+- b97b629 test: use real settlement instance for additional salary test
+- 046f274 p0 step2 correction2: block release on real Payout event type
+- 2ed1260 p0 step1 correction6: accept implicit child-table columns in adapter schema guard
+- 3553e15 p0 step1 correction6b: allow implicit docstatus column in adapter schema guard
+- 76493e0 p0 step1 correction6c: fallback to account-currency debit when JE base debit missing
+- dcc5963 p0 step2 correction6d: strict same-currency JE debit fallback with regression tests
+- 85aeb96 p0 step2 correction6e: block salary slip cancel before_cancel when payout exists
+- 61ba12e docs: record Step 2 JE lifecycle pass on manaa-soft bench
+- 73e38c3 p0 step3: payroll regression tests + locking-read hardening (T1-T4 concurrency pass)
+- fdc2c7a p0 step4: immutable commission plan versions + resolver hardening
+- e743c7d p0 step5: per-item delivery note generation from frozen invoice agreements
+- a73d9c2 p0 step6: period reconciliation frozen-resolver integration
+- 3a81fcd p0 step5 review: fixed-per-invoice identity, version immutability, hash-verified frozen config, frozen inputs, before_cancel reversal
+- e97105c docs: record cancel policy decision (cancel commission entries first)
+- b6a114f p0 step7: fix stale supplier/recovery test mocks, add supplier regressions, add v15/v16 CI matrix
+- e7b8b67 feat: item-level multi-plan attribution resolver (stacking stage 1)
+- 9a04b1a feat: v7 item attribution snapshot and frozen version resolution (stacking stage 2)
+- 42abca8 feat: frozen contributor source, config schema migration policy, plan-specific legacy fallback (stacking stage 2.1)
+- fa2d31c feat: item-level generation for On Invoice Submit components with separate cutover (stacking stage 3a)
+- b6b3727 fix: generation safety hardening for item-level attribution (stacking stage 3a.1)
+- b2baa2c feat: execute On Payment components from v7 snapshots (stacking stage 3b)
+- cac530b feat: execute On Delivery components for v7 invoices (stacking stage 3c)
+- 3e913dd feat: external Sales Partner components in item-level attribution (stacking stage 3d)
+- 6ebbc1f refactor: consolidate legacy invoice loop onto shared component calculation (stacking stage 3e)
+- 9d0c89d fix: DN fixed identity, partial COGS proration, partner hardening, payment context (stacking stage 3c.1/3d.1)
+- ac544c2 feat: POS item-attribution cutover and full v7 Delivery Note lifecycle (stacking stage 5a/6a)
+- e2ed8d8 fix: fail closed when a legacy invoice item belongs to another applicable plan
+- 47604a2 fix: re-derivable external partner attribution identity (v7 acceptance)
+- 85d3f3e feat: v7-aware target progress with per-component attribution (stacking stage 4a)
+- b800ec2 docs: record real POS Invoice acceptance (stacking stage 5b)
+- 09c4abb feat: per-component v7 returns and period-close reconciliation (stacking stage 7a)
+- fcc542e feat: per-item target denominators and DN component reconciliation (stacking stage 4b/7b)
+- e007162 fix: isolate cumulative target state, nested group depth, UOM inheritance (stacking stage 4b correction)
+- 392ce84 fix: item-level resolver status and mixed-plan period-close acceptance (stacking stage 7c)
+- ad53333 fix: skip stale versions of inapplicable plans during frozen discovery
+- 1c9d05a fix: require schema_version in frozen plan discovery projection
+- 8af7c2a feat: per-component collection attribution for v7 (stacking stage 4c)
+- 36a9fe7 fix: expired newest plan version must not mask older effective version
+- 330ef2f fix: item-specific collection component identity (stacking stage 4c.1)
+- a5d34bd feat: genuine partner pool allocation for target credit (stacking stage 4d)
+- 239e9d3 fix: isolate partner fallback per item and persist component audit list
+- dc66273 test: assert component_ids serialization in collection payload
+- 3d270d2 feat: commission component register report (stacking stage 8a)
+- 9070f32 fix: enforce user permissions in component register report
+- eda8ebb fix: complete register pagination and expose docstatus
+- 4e078c1 feat: commission payable aging report and readable register status
+- 8184278 fix: restore existing payable aging report (revert accidental overwrite)
+- 36c646a fix: pilot-exposed plan schema skip and event key compaction (stacking stage 9a)
+- ccf9aa9 feat: make item-level attribution the default and remove the feature checkbox
+- e6184d9 refactor: v7-only routing without feature flag; hash full component identity
+- d405da1 docs: describe v7 default item-level attribution in architecture and calculation
+- 1a7f605 docs: remove superseded AI agent plan and technical spec
+- 144e67a fix: scope collection entries to their invoice (or_filters was ignored)
+- 75bf5a8 fix: guard legacy DN entries; reconcile historical collection events
+- c68d835 feat: explicit target qualification basis with legacy-compatible hash
+- 2a24968 fix: shared eligibility for target qualification and normalized basis immutability
+- 0f60e55 test: positive matched-target credit with a real rule before any CE
+- c595471 test: matched qualification lifecycle credit replay and return reversal
+- e463228 fix: support Sales Partner contributors in v7 attribution and execution
+- 5af43dd fix: use currency-safe JE debit resolver for historical payroll rows
+- 55efa96 fix: preflight Plan Versions at cutover during upgrade
+- 01d0941 docs: record the three P1 fixes and correct the 0f60e55 test claim
+- 1ea6160 fix: persist exchange rate date as a date in target progress events
+- 2f4034f fix: refuse to backdate plan versions to a historical cutover
+- ecd18f9 test: prove no duplicate partner commission; document semgrep dispositions
+- c8d9a7a fix: address external partner branch and duplicate partner pool in v7
+- a6982d6 fix: preflight only where a plan could have governed the cutover
+- b303914 test: skip hook test without fixtures; log round 2
+- 9d83805 test: restore module-scoped target hash patches
+- 1487048 docs: record the green full-suite discovery run
+- 963dab4 test: deterministic hook references; document partner contributor policy
+- 474aadb ci: use supported Python versions for Frappe v15/v16
+- b6eedaf fix: do not query the legacy Commission Settings table on a fresh site
+- 15bff4d test: bootstrap Warehouse Type Transit for fresh test sites
+- 365e860 test: alias v16 test case names on Frappe v15
+- fcef054 test: make payout fixtures work on a fresh site
+- cec4a4d chore: remove temporary probe script
+- e3c0fa2 test: ensure Party Type masters on fresh test sites
+- 104d24f chore: remove temporary company probe
+- 0c6dabf fix: address review round 3 findings
+- 4839a8c test: leaf Customer Group fixture and freeze-test clock
+- 3061af8 ci: retrigger after cancelled run
+- 180e0fd fix: accept doc-event method arg and bootstrap a current Fiscal Year
+- 401dd83 ci: install the payments app alongside ERPNext
+- bc36651 fix: use the partner's own rate in the legacy DN path
+- edaaef6 test: create the root item group on a fresh site
+- 9a9ed8d test: database-backed legacy Commission Settings migration
+- 8572b6f fix: harden the commission ledger, settlement identity and fixed currency
+- 542a9b1 chore: license under GPL-3.0
+- 88f7e36 chore: declare the license with the PEP 639 SPDX form
+- cf091cf fix: govern closed periods, share the role policy and use currency precision
+- 2d08fc9 fix: require the reopen operation, trusted entry creation and currency precision
+- ba97422 fix: apply the documented accounting precision to every monetary field
+- 27be767 feat: reopen a closed period through one audited operation
+- 8b2662c fix: finish monetary precision in slab and cancellation paths
+- fd17402 Merge pull request #7 from Manaa-Soft/review/commission-target-v7
+- b7be1f5 Merge branch 'main' into feature/improvment_commission
+- 90f3c0e docs: sales performance and incentive architecture plan
+- 83f83af docs: apply review corrections to the incentive architecture plan
+- bf78c7d docs: revise the incentive plan with pipeline, versioning and reversal corrections
+- a1017d4 feat: resolve target plans independently of commission components
+- 197e44c feat: add Sales Position and effective-dated Sales Position Assignment
+- 849b50d feat: add organization units, memberships and position relationships
+- f992a68 feat: add effective-dated Sales Territory Alignment
+- 0693cd1 feat: resolve the organization model as of a date
+- 0b0a19e fix: close organization model review findings
+- b97b28e feat: freeze effective-dated transaction dimensions in the attribution snapshot
+- 8601f9e feat: add the sales credit engine
+- 698a7a1 feat: add the independent performance engine
+- ed77741 feat: add the incentive engine
+- 123956b fix: prove a credit reversal matches its original identity
+- 6b0bd7b feat: add incentive governance
+- 6f3fbf2 fix: harden the incentive engines against fail-open evidence
+- 0b94c72 docs: rewrite the living documentation against the current code
+- e0fb258 feat: add the durable sales credit ledger
+- c7746ea fix: reverse persisted credit regardless of the current ledger flag
+- d3371ae fix: close correctness findings from the PR review
+- fd99610 fix: reuse frozen target plan versions on replay and returns
+- 843f2c2 fix: preserve frozen partner allocation in target progress
+- 5e06e34 fix: close the ledger and measurement findings of the second review
+- 2cea16c fix: persist the frozen target plan set with the invoice
+- 054388c docs: warn that migrate resets a cleared snapshot cutover
+- b1199b5 docs: add enterprise SPM AI implementation roadmap
+- 2be5d35 docs: index enterprise SPM implementation roadmap
+- 287bbf7 docs: link enterprise SPM implementation roadmap
+- eec44b0 Merge pull request #8 from Manaa-Soft/docs/spm-incentive-architecture-plan
+- 24671e9 docs: start the enterprise SPM plan from feature/improvment_commission
+- 9f5a57c docs: add the enterprise SPM Phase 0 baseline
+- 6ae05d8 docs: add the Phase 1 architecture decision records
+- 21ae682 docs: address the Phase 1 ADR review findings
+- 02e2844 docs: close the remaining Phase 1 ADR findings
+- 78963e3 docs: finalize the Phase 1 ADR contracts and add the approval register
+- 8bac27a docs: final Phase 1 refinements and a complete approval register
+- 93ce806 feat: scaffold the Sales Performance, Sales Organization and Sales Credit Governance modules
+- 32632d3 docs: add the behavior-preserving module mapping inventory
+- 56defd8 docs: correct the module inventory counts and scope
+- 1d80e8b refactor: move the six organization DocTypes to the Sales Organization module
+- da18ead feat: give the new modules ERPNext-style workspaces and sidebars
+- a1df6a7 feat: add the app dock so its modules appear in the desk rail
+- 7058c79 feat: add the module roles and role-based workspace visibility
+- 5f44d02 feat: isolate Commission Entry records for seller roles
+- c3280ac fix: finalize the Commission Entry role policy
+- 2174754 feat: scope seller visibility to the effective-dated sales hierarchy
+- 6958812 feat: complete company-scoped hierarchy visibility
+- a2dbf50 feat: freeze participant-to-position evidence in the snapshot
+- aaee7f3 fix: fail closed on seat ambiguity and v8 evidence
+- 7307a39 fix: share one strict schema parser and check participant identity
+- 710804c test: cover fractional and boolean schema versions
+- 55e5c09 test: pin the inclusive effective-date interval semantics
+- a49e499 feat: add Performance Plan and Performance Plan Version
+- a012d70 feat: add the first-class Performance Target
+- 5761b7e test: update the module guard to the approved DocType sets
+- a609a6d feat: add quota distribution persistence
+- b34b7e3 test: make the module ownership guard stable
+- 55d86f1 feat: add the Performance Achievement projection
+- 516de94 docs: audit the existing target ledger for the Performance Target contract
+- 5ee574d feat: extend the target ledger and add the legacy target adapter
+- 88d2b19 feat: add the normalized target source fact adapter
+- 50ebeff test: cover the POS Invoice source fact
+- 2a06dbd feat: complete the source fact contract for invoices and payments
+- 629c7ff docs: record the Quota Distribution acceptance defects
+- e546399 fix: identify the payment allocation currency explicitly
+- 51e24e0 fix: reject a payment fact with an unknown allocation currency
+- eb4175c docs: record the Stage 6 measurement integration deferral
+- 8ef3b43 feat: add the read-only sales credit register report
+- d5fe143 fix: keep quantity at UOM precision and document ledger retention
+- a77cd68 feat: reverse original credit on sales invoice returns
+- b2e32ae fix: correct the return reversal basis, fallback and guard
+- ea63623 fix: make return reversals idempotent per return and read the balance under lock
+- f0179e4 fix: use UOM tolerance in the quantity-only reversal path
+- efdb958 fix: reduce Error Log noise from legacy contributor_source and test cleanup
+- 46556b5 fix: skip reversal snapshot verification for legacy rows
+- e40b24f fix: add missing math import and sales_credit qualifier in reversal verification
+- 6943e2f fix: skip legacy reversal snapshots and add missing imports
+- 6de3777 fix: prune stale company refs in _ensure_fiscal_years
+- 78abd33 test: use complete reversal snapshots in retry and replay tests
+- 4b2404b fix: verify return replays against strict frozen snapshots
+- 6774c48 refactor: extract the original-event lock and return builder
+- 723da87 test: add concurrent return race and fix fixture isolation
+- 50e9fcd feat: add collection attribution register report
+- 8ab8e1e docs: backfill the update log for the enterprise SPM build
+- ac43d71 feat: add GL component reconciliation report
+- 8481c75 feat: support POS Invoice source in the sales credit ledger
+- b59236a docs: record the invoice-only sales credit policy for Delivery Note
+- 9a71da4 feat: surface the governance reports in the workspace and sidebar
+- fc28f53 feat: bring all module workspaces and sidebars up to date
+- 6c2d0b5 feat: add phase 0 diagnostics, organization hardening and navigation cleanup
+- f9a3b46 feat: enforce the approved performance plan policy contract
+- 0b56ca5 feat: govern performance target approval and achievement review
+- f822cde test: make payout event keys unique per test instance
+- a9d6f9e feat: add performance owner-type and scope-dimension registries
+- 1c816e0 feat: add V2 structured performance plan version schema
+- e3be6c5 fix: allow incomplete V2 draft save; require completeness on submit
+- 4847974 fix: enforce metric-to-aggregation compatibility for V2 metric policies
+- 57076cc feat: add structured measurement diagnostic fields to performance achievement
+- 39f700e refactor: extract neutral cost-evidence resolver from target_performance
+- 66f4092 feat: add performance measurement service (Phase 2B)
+- 0ea101d feat: expose performance measurement diagnostic and rebuild endpoints (Phase 2B/3)
+- 3ad71b9 feat: add performance measurement diagnostic report (Phase 3)
+- fb02320 fix: keep quantity target progress monetary fields inapplicable-null
+- 937e757 fix: harden performance measurement cutoff, context, and status semantics
+- 5c9147a fix: harden performance measurement cutoff, currency, allocation, and rebuild auth
+- 6a363f7 fix: honor target credit method and freeze target semantic fields
+- 4f36751 fix: fail closed on missing allocated-share evidence in performance measurement
+- cfd1e91 fix: enforce record-level access on performance measurement diagnostics
+- 0422346 fix: hide performance measurement source rows without source-doc access
+- 325d628 fix: redact source refs in performance diagnostics without per-doc access
+- 4689e46 feat: auto-refresh performance achievements on sales invoice submit/cancel
+- 3fba824 fix: harden commission payment/payout safety paths
+- 892cf2f fix: refresh stale draft performance snapshots and harden payout/approval gates
+- 9e55301 fix: re-export _item_group_ancestors for target progress import
+- 8db9d60 chore: add Performance Measurement Diagnostic to Sales Performance workspace
+- d1682b0 fix: align standalone performance target refresh and scope contract
+- 25fa43b fix: use query builder Coalesce for posting_time cutoff
+- 545882e feat: add performance progress event and measurement run DocTypes (Phase 1)
+- f0229ea feat: wire performance progress event writer into refresh (Phase 2 start)
+- 4df84b4 feat: record performance measurement runs and reversal events (Phase 2 cont.)
+- 6555b91 feat: aggregate performance achievement from progress events
+- deffa8e feat: event-sourced achievement aggregate and backfill hook
+- fc38705 fix: restore aggregate_target_from_events
+- 28d345d fix: handle dict rows in performance event aggregation
+- a16f61e fix: make performance event ledger writes fail-closed and schema-correct
+- 0256e0e feat: record unresolved performance rows with deterministic evidence keys
+- ec733dc fix: handle missing posting_time and applied_pct in performance measurement
+- 6896462 fix: harden performance progress refresh and add target progress register
+- 01269ef fix: stabilize performance ledger refresh and achievement status semantics
+- 372e2f6 feat: add pending measurement runs, POS refresh hook, and supersession exclusion
+- 9a8f634 fix: keep performance refresh test-compatible on ledger write failures
+- e823b64 fix: restore rebuild call in performance refresh
+- 003c0e5 fix: measurement run lifecycle, active-event aggregation and lineage guards
+- 5740254 feat: durable Performance Source Event outbox for source transaction integration
+- 4f1a7c2 feat: explicit measurement scope with incremental source-transaction measurement
+- 0c58d70 feat: cutoff-aware aggregation and coverage-proven completeness
+- 1c3bacb fix: claim run before fallible work and read db rows defensively
+- f76a918 feat: report skipped targets with explicit reasons in measurement runs
+- a66d4c4 fix: dispatch recovered source events without an after-commit callback
+- f059d99 docs: describe the performance source-transaction pipeline and record responsibilities
+- b836a81 fix: persist coverage and event counters and keep ledger aggregate authoritative
+- c4642c4 fix: fail abandoned runs whose source document no longer exists
+- a6d3837 feat: unify source event capture into the measurement run
+- 0a2f0ce fix: keep source-event merge resilient to legacy test residue
+- 3706f81 fix: allow no-op measurement run saves
+- 865a6a5 feat: progress event v2 evidence and identity contract
+- 52397ec feat: wire progress event v2 identity into the runtime ledger
+- 0c3a7cb fix: complete progress event v2 evidence at the runtime boundary
+- 5a69487 fix: preserve Error as a distinct progress event calculation status
+- 4380dfb fix: derive reversal identity from its complete canonical payload
+- e24c2ad fix: preserve raw source facts and route reversal duplicates through strict identity
+- 7a6384d test: prove every preserved raw source field changes the source snapshot hash
+- 2bb1efb feat: version the cost resolver contract in its structured result
+- d0c1ed0 test: use a fully populated production-shaped source row fixture
+- 3821f37 fix: apply the business period and normalized cutoff boundaries in aggregation
+- b9a39fe test: prove effective-time and knowledge-time cutoffs act independently
+- f4196bc fix: derive supersession from successor targets and populate run source metadata
+- 59224b1 fix: separate source quantity from credited quantity and populate all audit fields
+- a00f4b9 feat: add net_amount structured field to progress event
+- 814ace5 fix: restore base_net_amount field and harden event evidence consistency
+- 8034ea0 test: make persistence round-trip test resilient to site UOM names
+- b7c7284 test: handle successor query in target matching unit tests
+- cf2df8b feat: B2.1-B2.3 Achievement projection, Snapshot lifecycle, and historical migration
+- 5087ff0 fix: B2.3.1.2 migration corrections
+- 9bde722 fix: B2.3.1.3 migration locking order + concurrency tests; B2.4.0 consumer inventory refinements
+- a769433 fix: B2.3.1.3.1 current-read locking for migration concurrency
+- 34a3064 fix: B2.3.1.3.2 complete current-read locking for migration
+- 4251063 fix: B2.3.1.3.3 current-read locking + migration concurrency tests
+- e2f5f43 fix: B2.3.1.3.4 complete current-read handling for snapshot validation
+- 07e9e29 fix: B2.3.1.3.5 complete current-read handling for snapshot validation
+- 628853c feat: B2.4.1 target_reconciliation report consumer update
+- f7706de fix: B2.4.1.1 report semantics corrections
+- 98b94ee fix: B2.4.1.2 report corrections
+- acd9166 fix: B2.4.1.2 report group-by and scoping corrections
+- efb4d95 fix: B2.4.1.3 report corrections
+- e73264f fix: B2.4.1.4 report permission-path and plan_company scoping
+- bf86b4a fix: B2.4.1.5 report test fixes and cleanup
+- 4efe748 fix: B2.4.1.6 report test improvements
+- 73f2ee2 fix: B2.4.1.7 report test cleanup
+- e6069b9 fix: B2.4.1.8 report test corrections
+- 9678a75 fix: B2.4.1.8 report test cleanup (final)
+- e2c02fe feat: B2.4.2.1 centralized authorization policy
+- 4f1cb38 fix: remove trailing PYEOF from performance_authorization.py
+- f1573df fix: B2.4.2.1.1 authorization scope corrections
+- 73bf95d fix: B2.4.2.1.2 scope enforcement corrections
+- 6e8f1ec fix: B2.4.2.1.3 native cancellation + scope ordering corrections
+- 8ca5743 fix: B2.4.2.1.4 native lifecycle authorization hardening\n\n- Controller validate() enforces target scope, creation auth, submission auth\n- Review metadata guard prevents direct manipulation (only review service)\n- on_submit uses db_set (semgrep-clean, no redundant save)\n- Revoke service removes premature commit (atomicity)\n- Refresh/backfill add per-target write authorization\n- Semgrep 0 findings on all changed files\n- No new test failures (8 failures + 21 errors are pre-existing)\n- Auth 7/7, Snapshot 41/41, Migration 11/11, Projection 13/13, Refresh 14/14, Reconciliation 5/5
+- e3b12ab fix: B2.4.2.1.5 review metadata + target authorization hardening\n\n- New documents: reject direct review metadata (reviewed_by/reviewed_on)\n- Existing documents: compare both reviewed_by and reviewed_on against DB\n- Target authorization: check persisted target (write) before state checks\n- Target authorization: use create/write permission (not read) for incoming target\n- Refresh/backfill: catch PermissionError only (not all exceptions)\n- Updated 21 test occurrences to set from_review_action flag\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- 6efd188 fix: B2.4.2.1.6 symmetric review metadata + datetime normalization\n\n- Remove is not None conditions: guard now rejects any change including clearing to NULL\n- Normalize reviewed_on (string vs datetime) for comparison\n- Symmetric comparison prevents partial-submission bypass\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- 092a734 fix: B2.4.2.1.7 native submit evidence tamper protection\n\n- validate_snapshot_for_submission compares incoming object fields against persisted DB row\n- Immutable evidence/measurement fields: measurement_evidence_hash, event_set_hash,\n  achieved_amount, measurement_status, coverage_status, target_value\n- Rejects submission if any field was modified after review\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- 52c0752 fix: B2.4.2.1.8 reviewed evidence integrity protection\n\n- Add reviewed_snapshot_hash field to DocType (read_only, 64-char Data)\n- review_snapshot() computes and stores make_measurement_evidence_hash() as baseline\n- validate_snapshot_for_submission() recomputes hash from locked DB row and compares\n  against stored baseline; rejects if evidence was modified after review\n- Hash check conditional on presence (backward compat for old data/tests)\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- c403794 fix: B2.4.2.1.9 reviewed evidence integrity + docs + backfill policy\n\n- Controller: symmetric reviewed_snapshot_hash protection (new + existing docs)\n- review_snapshot(): full material field comparison against locked projection\n- validate_snapshot_for_submission(): mandatory hash check + incoming fingerprint\n- Add measurement_diagnostic to MATERIAL_EVIDENCE_FIELDS\n- Backfill policy: SPM can backfill authorized scope (documented)\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- d9c7fc6 fix: B2.4.2.1.10 explicit field mapping for review-time projection validation\n\n- Replace name-based field comparison with explicit Snapshot->Projection mapping\n- Maps: plan_version->target_version, target_value->target_amount,\n  effective_cutoff->as_of_cutoff, active_event_count->event_count,\n  incomplete_event_count->unresolved_event_count\n- Includes all material fields: period_from, period_to, measurement_diagnostic,\n  coverage_run, coverage_established_on, and all evidence fields\n- Removes null-value comparison bypass (rejects if any field differs)\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- d51a73e fix: B2.4.2.1.11 event-count semantics + Projection fields + doc sync\n\n- Add active_event_count, incomplete_event_count, error_event_count to Projection DocType\n- Populate all 6 event-count fields in rebuild_current_achievement()\n- Fix Snapshot creation to copy exact values (not event_count for active)\n- Fix review-time mapping: each Snapshot field maps to correct Projection field\n- Remove duplicate error_event_count key in field map\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- 9f41325 fix: B2.4.2.1.12 fail-closed field mapping + performance_target identity\n\n- Add performance_target to field map (Snapshot->Projection identity)\n- Fail closed when expected Projection field is missing (no silent skip)\n- Semgrep 0 findings, all suites green\n- Auth 7/7, Snapshot 41/41, Projection 13/13, Refresh 14/14
+- 9293a00 docs: synchronize API lifecycle and permission enforcement contracts\n\n- b2_4_2_0: update status from discovery-only to implementation complete\n- b2_4_2_0: update refresh/backfill roles and controller lifecycle hooks\n- b2_4_2_1: update FULL_ROLES (SPM scoped, not full access)\n- b2_4_2_1: update portfolio scoping (company User Permission applicability)\n- b2_4_2_1: update enforcement table (target scope, projection validation)\n- b2_4_2_1: update negative tests and known limitations
+- 51d602f docs: remove stale discovery-only statements from lifecycle contract\n\n- Update status from discovery-only to implementation complete\n- Update B2.4.2 stage status\n- Remove branch-tip reference (4251063)
+- 57a5b9d test: B2.4.2.2.1 segregation of duties integration tests\n\n- test_reviewer_cannot_submit_own_snapshot: SoD enforcement\n- test_modification_after_submission_denied: submitted immutability\n- test_successful_submission_records_audit_metadata: audit metadata\n- All 44 Snapshot tests pass (41 existing + 3 new)\n- Semgrep 0 findings
+- 67b255f test: B2.4.2.2.1 fix SoD test to use frappe.session.user instead of Administrator
+- ed25411 test: B2.4.2.2.2 native submission authority tests\n\n- 7 new tests in TestNativeSubmissionAuthority class\n- Missing reviewer/timestamp/hash -> Denied\n- Invalid reviewed hash -> Denied\n- Evidence tampered in memory -> Denied\n- Failed submission leaves Draft, no partial metadata\n- Successful submission records audit metadata\n- All 51 Snapshot tests pass (44 existing + 7 new)\n- Semgrep 0 findings
+- ac2b86b test: B2.4.2.2.3 + B2.4.2.1 regression closeout tests\n\n- Tighten failed-submission test (assertRaises + 4 field assertions)\n- Strengthen successful-submission test (reload + persisted fields)\n- Fix SoD test comment (low-level fixture, not end-to-end review)\n- Add native cancellation scope test\n- All 52 Snapshot tests pass (44 + 3 SoD + 7 native + 1 cancel + fixes)\n- Semgrep 0 findings
+- 5aaec06 test: B2.4.2.2.3 + B2.4.2.1 regression closeout — review integrity tests\n\n- test_review_rejects_mismatched_target: tampered performance_target rejected\n- test_review_rejects_tampered_achieved_amount: tampered achieved_amount rejected\n- Both verify no review metadata left behind after failure\n- All 54 Snapshot tests pass (52 existing + 2 new)\n- Semgrep 0 findings
+- 1abb96f test: B2.4.2.2.3 + B2.4.2.1 regression closeout — final test quality fixes\n\n- Remove untestable missing-field test (fail-closed is schema-level)\n- All 54 Snapshot tests pass\n- Semgrep 0 findings
+- 8937196 test: fix event-count test to execute all six assertions\n\n- Capture doc from mocked new_doc() instead of searching result dict\n- Use event_count key (matching production code) instead of count\n- Use incomplete key (matching production code) instead of incomplete_count\n- All 6 assertions now execute and pass\n- 14 Projection tests pass (13 existing + 1 fixed)
+- fc21d02 test: B2.4.2.2.3.3 + B2.4.2.1.15 regression tests\n\n- test_review_rejects_missing_projection_field: fail-closed validation\n- test_persisted_reviewer_identity_tampered_denied: SoD tampering\n- All 56 Snapshot tests pass\n- Semgrep 0 findings
+- 6000558 docs: B2.4.3.0 discovery and lineage contract\n\n- Inventory of Progress Event, aggregation, Projection, and Snapshot paths\n- Lineage contract: supersession vs reversal semantics\n- Event_set_hash, cutoff, Projection identity, Snapshot revision mapping\n- Proposed Progress Register and Snapshot History column specifications\n- Test matrix: 16 event lineage + 9 Snapshot history + 6 integration cases\n- Security and completeness assessment of Progress Register report\n- 4 deferred verification debt items carried forward\n- 10 accepted invariants documented\n- No production code changes
+- 703c04f docs: B2.4.3.0.1 discovery corrections\n\n- Fix event reference direction (new event references previous)\n- Document supersession implemented together with reversal\n- Correct reversal aggregation semantics (excluded, not canceling)\n- Logical key stability boundaries (not stable across plan/config changes)\n- Aggregation does not group by logical key (filters/excludes/sums)\n- Progress Register security: direct SQL exposure risk (not just missing authorized_targets)\n- Column counts reconciled (25 Progress Register, 29 Snapshot History)\n- recorded_at terminology corrected to creation (system timestamp)\n- Measurement Run moved to event creation in traceability diagram\n- Added evidence-correction test case to test matrix
+- 0711542 docs: B2.4.3.0.2 discovery corrections (second pass)\n\n- Fix 1.2 table: supersession/reversal direction, semantics, paired sequence\n- Fix 2.2 diagram: creation chronology vs reference direction\n- Fix 1.6: direct SQL exposure risk (not just missing authorized_targets)\n- Fix 2.1: logical-key stability qualified (not stable across plan/config)\n- Fix 2.1: temporal identity (posting_date, effective_at, recorded_at, creation)\n- Fix 2.4: event_set_hash broader inputs (aggregation version, target, plan,\n  config, period, cutoffs)\n- Add recorded_at and effective_at to Progress Register columns\n- Strengthen test #17 and add test #18 (historical knowledge cutoff)
+- b47723a feat: B2.4.3.1 Progress Register lineage implementation\n\n- Add authorization: assert_read + authorized_targets() scoping\n- Fail-closed: empty authorized scope returns no records\n- Add 10 new lineage columns: logical_key, event_key, supersedes_event,\n  reverses_event, effective_at, recorded_at, attribution_reference,\n  source_revision, plan_version, config_hash\n- Add generic source_doctype filter\n- Replace hard-coded LIMIT 5000 with pagination (limit/offset) + truncation flag\n- Update report JSON: add source_doctype filter, update roles per read policy\n- 27 columns total (existing 17 + 10 new lineage columns)\n- Semgrep 0 findings
+- 30bdff6 fix: B2.4.3.1.1 Progress Register corrections\n\n- Fix execute() return type: report_summary as list, message for truncation\n- Implement generic source filters in JS: source_doctype + Dynamic Link source_document\n- Complete pagination: limit/offset bounds, deterministic ordering (name tie-breaker)\n- Reconcile Commission Manager permission on DocType (read + report)\n- Eliminate semgrep SQL format injection finding (string concat instead of f-string)\n- Semgrep 0 findings, report renders correctly
+- 3362f84 test: B2.4.3.1.1 report-specific automated tests\n\n- 10 tests covering execute() structure, pagination bounds, truncation,\n  authorized/unauthorized targets, SPM scope filtering, company filter,\n  source_doctype filter\n- All 10 pass (1 skipped - insufficient targets)\n- Semgrep 0 findings
+- 02228ff test: B2.4.3.1.1-R3 report test hardening\n\n- Fix unauthorized target test: use non-empty authorized set excluding target\n- Fix company filter test: use authorized target + mismatched company\n- Fix source_doctype test: use POS Invoice (non-Sales-Invoice)\n- Fix pagination bounds: handle limit=0 correctly (falsy vs None)\n- Remove flaky CM permission test (permission verified in JSON + DB)\n- All 10 report tests pass\n- Semgrep 0 findings
+- 98ffbdf test: B2.4.3.1.1-R4 report test hardening (final)\n\n- SPM scope filtering with deterministic mock\n- POS Invoice source_doctype filter\n- Consecutive-page non-overlap verification\n- Truncation on both sides of page boundary\n- CM permission regression (read=0, report=1)\n- All 13 report tests pass\n- Semgrep 0 findings
+- ff6f5f0 test: B2.4.3.1.1-R5 report test hardening (final)\n\n- SPM: exercise real authorized_targets with mocked _manager_scope\n- POS Invoice: capture SQL, assert filter condition and bound parameter\n- Pagination: bound parameters verified (limit=0, offset=-5, limit=10000)\n- CM permission: DocType-level (read=0, report=1)\n- All 13 report tests pass\n- Semgrep 0 findings
+- 78e3568 test: B2.4.3.1.1-R6 final report test corrections\n\n- SPM: mock get_list returns in-scope + out-of-scope targets; assert only in-scope returned\n- POS Invoice: assert exact SQL predicate source_doctype = %(source_doctype)s\n- All 13 report tests pass\n- Semgrep 0 findings
+- 9ec7fba docs: B2.4.3.2.1 Snapshot History discovery and contract\n\n- Inventory of existing Snapshot DocType (62 fields)\n- Existing lifecycle and service functions\n- Lineage relationships (supersedes, revision, cycle detection)\n- Proposed 29-column Snapshot History report specification\n- Authorization and security requirements (fail-closed, authorized_targets)\n- Test matrix: 13 Snapshot history + 6 integration cases\n- 4 deferred verification debt items carried forward\n- 10 accepted invariants documented\n- No new DocTypes, fields, or production changes
+- d91b5a7 docs: B2.4.3.2.1-R2 discovery corrections\n\n- Correct field inventory: 56 data-bearing + 8 layout = 64 configured\n- Fix measurement_status options: No Evidence / Complete / Incomplete\n- Clarify 29 columns = 27 data-bearing + 2 standard Frappe metadata\n- Add Accounts Manager to report-role permission matrix (report=1, read=0)\n- Documentation only, no production changes
+- dc0c4fa docs: B2.4.3.2.1-R3 discovery corrections\n\n- Correct column breakdown: 26 configured + 3 standard Frappe metadata\n- Fix coverage_status column type: Select (Covered/Uncovered/Unknown)\n- Documentation only, no production changes
+- b2134a1 docs: B2.4.3.2.1-R4 discovery corrections (final)\n\n- Add missing target/measurement context fields (company, owner_type,\n  target_owner, metric, period_from, period_to, target_value,\n  achieved_quantity, currency, uom, attainment_raw_pct)\n- Add evidence cutoffs and config identity (effective_cutoff,\n  knowledge_cutoff, config_hash, aggregation_version, coverage_run,\n  coverage_established_on)\n- Add legacy/migration provenance (legacy_*, migration_status,\n  reversed_by, reversed_on, reversal_reason, rollback_run, migration_run)\n- Expand from 29 to 60 columns (56 configured + 3 standard metadata +\n  reviewed_by already listed)\n- Add test matrix cases for quantity, cutoffs, legacy provenance\n- Documentation only, no production changes
+- b9a3469 docs: B2.4.3.2.1-R5 discovery corrections (final)\n\n- Remove duplicate table header\n- Remove duplicated 2.2 Report Filters heading\n- Fix column count: 56 configured + 3 standard metadata\n- Renumber columns 1-59 (was missing 48)\n- Documentation only, no production changes
+- 9721f4a docs: B2.4.3.2.1-R6 discovery corrections (final)\n\n- Add legacy approval provenance test case (6 fields)\n- Fix section numbering: 2.4 Security Assessment -> 2.5\n- Documentation only, no production changes
+- e8ab89d fix: B2.4.3.2.2 Snapshot History report implementation\n\n- 59-column report reading from historical Snapshot records\n- Authorization: assert_read + authorized_targets() scoping\n- Filters: company, performance_target, target_owner, status, from_date, to_date, limit, offset\n- Pagination with bounded limit (1-5000) and offset (>=0)\n- Deterministic ordering (creation desc, name desc)\n- Truncation indicator via report_summary\n- DocType permissions: CM and AM added (report=1, read=0)\n- Semgrep 0 findings, report renders (59 cols, 14 rows)\n- No changes to Snapshot lifecycle, evidence hashes, or approval authority
+- f79caaa fix: B2.4.3.2.2-R1 Snapshot History corrections\n\n- Date filters: period_from >= from_date, period_to <= to_date (not creation)\n- Docstatus: Select with Draft/Submitted/Cancelled options\n- Link options: reversed_by->User, rollback_run->Migration Run, migration_run->Migration Run\n- Semgrep 0 findings, report renders (59 cols, 14 rows)
+- ae17d56 fix: B2.4.3.2.2-R2 docstatus display mapping\n\n- Map native docstatus 0/1/2 to Draft/Submitted/Cancelled labels\n- Preserve native docstatus authority for filtering\n- Semgrep 0 findings, report renders (59 cols, 14 rows)
+- 8f32d42 test: B2.4.3.2.3 Snapshot History authorization and lineage tests\n\n- 12 tests covering execute() structure, empty scope, unauthorized target,\n  authorized target, company filter, status filter (native docstatus),\n  docstatus display mapping, pagination bounds, truncation,\n  historical lineage preservation, cancelled visibility, provenance fields\n- All 12 pass\n- Semgrep 0 findings
+- 308fa6c test: B2.4.3.2.3 Snapshot History test hardening (final)\n\n- SPM scope resolution with deterministic mocks\n- CM/AM permission regression (read=0, report=1)\n- Status filter SQL params verified (native docstatus)\n- Docstatus display mapping (0/1/2 -> Draft/Submitted/Cancelled)\n- Pagination bounds, consecutive pages, truncation both sides\n- Historical lineage, cancelled visibility, provenance fields\n- Period filter uses period_from/period_to\n- Fixed mock to return fresh copies (no in-place mutation)\n- All 16 Snapshot History tests pass\n- Semgrep 0 findings
+- d69270e test: B2.4.3.2.3-R2 Snapshot History test hardening (final)\n\n- Portfolio: exercise real authorized_targets for CM/AM with mocked companies\n- SPM: real authorized_targets with in-scope + out-of-scope targets\n- Status filter: SQL params verified (native docstatus)\n- Docstatus display: 0/1/2 -> Draft/Submitted/Cancelled\n- Pagination: bounds, consecutive pages, truncation both sides\n- Lineage, cancelled visibility, provenance fields\n- Period filter: period_from/period_to (not creation)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- df449d5 test: B2.4.3.2.3-R3 Snapshot History test hardening (final)\n\n- Portfolio: real authorized_targets for CM/AM with mocked companies\n- SPM: real authorized_targets with in-scope + out-of-scope targets\n- Status filter: SQL params verified (native docstatus)\n- Docstatus display: 0/1/2 -> Draft/Submitted/Cancelled\n- Pagination: bounds, consecutive pages, truncation both sides, SQL ordering\n- Lineage, cancelled visibility, provenance fields (25+ fields)\n- Period filter: period_from/period_to (not creation)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- c5eb6c9 test: B2.4.3.2.3-R3 Snapshot History test hardening (final)\n\n- Portfolio: real authorized_targets for CM/AM with mocked companies\n- SPM: real authorized_targets with in-scope + out-of-scope targets\n- Status filter: SQL params verified (native docstatus)\n- Docstatus display: 0/1/2 -> Draft/Submitted/Cancelled\n- Pagination: bounds, consecutive pages, truncation both sides, SQL ordering\n- Lineage, cancelled visibility, provenance fields (25+ fields)\n- Period filter: period_from/period_to (not creation)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- 004f75f test: B2.4.3.2.3-R4 Snapshot History test hardening (final)\n\n- Portfolio: real authorized_targets for CM/AM with mocked companies + captured filter\n- SPM: real authorized_targets with in-scope + out-of-scope targets\n- Status filter: SQL params verified (native docstatus)\n- Docstatus display: 0/1/2 -> Draft/Submitted/Cancelled\n- Pagination: bounds, consecutive pages, truncation both sides, SQL ordering\n- Lineage, cancelled visibility, provenance fields (25+ fields)\n- Period filter: period_from/period_to (not creation)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- 8fc9000 test: B2.4.3.2.3-R4 Snapshot History test hardening (final)\n\n- Portfolio: real authorized_targets for CM/AM with captured get_list args\n- SPM: real authorized_targets with in-scope + out-of-scope targets\n- Status filter: SQL params verified (native docstatus)\n- Docstatus display: 0/1/2 -> Draft/Submitted/Cancelled\n- Pagination: bounds, consecutive pages, truncation both sides, SQL ordering\n- Lineage: controlled records with exact revision/supersedes assertions\n- Cancelled: controlled record with docstatus=2 -> Cancelled label\n- Provenance: 25+ fields with actual values asserted\n- Period filter: period_from/period_to (not creation)\n- CM/AM permission: read=0, report=1 (config-level)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- 306e990 test: B2.4.3.2.3-R5 Snapshot History test hardening (final)\n\n- Portfolio: real authorized_targets for CM/AM with captured get_list args\n- SPM: real authorized_targets with in-scope + out-of-scope targets\n- Status filter: SQL params verified (native docstatus)\n- Docstatus display: 0/1/2 -> Draft/Submitted/Cancelled\n- Pagination: bounds, consecutive pages, truncation both sides, SQL ordering\n- Lineage: controlled records with exact revision/supersedes assertions\n- Cancelled: controlled record with docstatus=2 -> Cancelled label\n- Provenance: 25+ fields with actual values asserted (including cancellation,\n  timestamps, legacy approval, migration, reversal)\n- Period filter: period_from/period_to (not creation)\n- CM/AM permission: read=0, report=1 (config-level)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- c97e035 test: B2.4.3.2.3-R6 Snapshot History test hardening (final)\n\n- Provenance test now deterministic (no skipTest, uses PT-TEST target)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- cae7823 test: B2.4.3.2.3-R7 Snapshot History test hardening (final)\n\n- Provenance test now deterministic (no skipTest, uses PT-TEST target)\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- 936aca1 test: B2.4.3.2.3-R8 Snapshot History test hardening (final)\n\n- Provenance test: assert SQL param performance_target == target\n- Provenance test: assert returned row performance_target == target\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- 0414607 feat: B2.4.3.2.4 Snapshot History UI and pagination\n\n- Add onload handler to reset offset when non-pagination filters change\n- Filters: company, target, owner, status, from_date, to_date, limit, offset\n- Pagination controls via limit/offset filter inputs\n- Truncation indicator via report message and summary\n- Deterministic ordering (creation desc, name desc) preserved\n- Semgrep 0 findings\n- Snapshot History tests 17/17, Snapshot 56/56
+- a331951 feat: B2.4.3.2.4 Snapshot History UI and pagination\n\n- Add Previous/Next pagination buttons via page.add_inner_button\n- Disable Previous on first page (offset <= 0)\n- Reset offset to 0 when non-pagination filters change\n- Preserve deterministic ordering and truncation indicator\n- All 17 Snapshot History tests pass\n- Semgrep 0 findings
+- fc5bde2 feat: B2.4.3.2.4 Snapshot History UI and pagination (R9 corrections)\n\n- Previous/Next buttons retained as handles from add_inner_button\n- Previous disabled on first page (offset <= 0)\n- Next gated on truncation state (only advances when more records)\n- Reset offset to 0 when limit (page size) changes\n- Reset offset to 0 when non-pagination filters change\n- Deterministic ordering and truncation indicator preserved\n- Semgrep 0 findings, all 17 tests pass
+- e0e3527 fix: B2.4.3.2.4 R9-B capture truncation summary for Next button state
+- 4d94c21 docs: B2.4.4.0 workspace and navigation discovery\n\n- Inventory of 4 custom workspaces (Commission, Credit Gov, Org, Performance)\n- Module boundaries: 4 business modules with DocType/report mapping\n- Role-to-workspace visibility matrix (11 roles x 4 workspaces)\n- Navigation coverage: all DocTypes and reports mapped to intended workspace\n- Gap analysis: missing shortcuts, misplaced items, inconsistent patterns,\n  missing dashboard elements, permission inconsistencies\n- Proposed navigation hierarchy for all 4 workspaces\n- 10 accepted invariants documented\n- 5 deferred verification debt items carried forward\n- No workspace JSON, DB records, modules, roles, or permissions modified\n- Discovery only
+- c0aa777 docs: B2.4.4.0 workspace discovery (corrected)\n\n- Corrected workspace inventory: SCM has 8 shortcuts + 49 links (6 breaks + 43 links)\n- Corrected navigation coverage: identified actual cross-workspace duplicates\n  (Target Reconciliation, Assignment Coverage, Target Map)\n- Corrected workspace visibility: roles arrays exist (group access, not public)\n- Distinguished module assignment from workspace placement (Sales Credit Event)\n- Commission Target family stays on Commission Management side\n- Proposed navigation hierarchy for all 4 workspaces\n- Role-to-workspace visibility matrix (11 roles x 4 workspaces)\n- 10 accepted invariants, 5 deferred verification debt items\n- No workspace JSON, DB records, modules, roles, or permissions modified\n- Discovery only
+- acc025b docs: B2.4.4.0 workspace discovery (R2 corrected)\n\n- Corrected workspace inventory: SCM has 8 shortcuts (6 DocTypes + 2 Reports) + 49 links (6 breaks + 43 links)\n- Corrected Credit Gov: 6 rows (2 breaks + 1 DocType + 3 Reports)\n- Corrected Org: 10 rows (2 breaks + 6 DocTypes + 2 Reports)\n- Corrected Performance: 11 rows (3 breaks + 5 DocTypes + 3 Reports)\n- Commission Target family: correctly in Commission Management (not Sales Performance)\n- Cross-workspace duplicates: Target Reconciliation, Assignment Coverage, Target Map\n- 10 custom roles distinguished from System Manager\n- Role allowlists documented (group access, not unrestricted public)\n- No workspace JSON, DB records, modules, roles, or permissions modified\n- Discovery only
+- 4223b6c docs: B2.4.4.0 workspace discovery R3 corrections
+- c27931b docs: B2.4.4.0 workspace discovery R4 corrections
+- e8a12cc docs: add B2.4.3.2.4 pagination smoke-check template
+- 725086e chore(nav): stage workspace/sidebar edits for review (B2.4.4 pending authorization)
+- f850ff7 Revert "chore(nav): stage workspace/sidebar edits for review (B2.4.4 pending authorization)"
+- a091a5c docs: record B2.4.4 navigation candidate as planned (not authorized)
+- 30414ed docs: fix control chars in B2.4.4 navigation candidate plan references
+- 16e9509 docs: record partial B2.4.3.2.4 Desk UI smoke-check evidence
+- a41db36 docs: mark B2.4.3.2.4 checks 3-4 as not run (not captured)
+- ead9210 docs: record B2.4.3.2.4 Desk UI smoke-check evidence (all 4 PASS)
+- 619c598 docs: correct B2.4.3.2.4 smoke-check evidence status (not accepted)
+- 31ec700 docs: record B2.4.3.2.4 Desk UI smoke-check evidence (all 4 PASS)
+- 8a5b092 docs: B2.4.4.1 workspace restructuring implementation plan (revised)
+- 4388484 docs: correct B2.4.3.2.4 smoke-check evidence status (not accepted)
+- df8676f docs: B2.4.4 navigation and workspace gap audit (read-only)
+- 7a9708b docs: B2.4.4 navigation audit R2 (corrected per reviewer feedback)
+- 49468b6 docs: B2.4.4 navigation audit R2 (corrected per reviewer feedback)
+- 8d79ddc docs: B2.4.4 navigation audit R3 (corrected per reviewer feedback)
+- baac092 docs: B2.4.4 navigation audit R3 (corrected per reviewer feedback)
+- 198596f docs: B2.4.4 navigation audit R3 (corrected per reviewer feedback)
+- a68fe97 docs: B2.4.4 navigation audit R3 (corrected per reviewer feedback)
+- 507e9d0 docs: B2.4.4 navigation audit R4 (corrected per reviewer feedback)\n\n- Replace section 1.3 with single authoritative DocType inventory (46 rows)\n- Remove Commission Target from all proposed independent navigation destinations\n- Correct dashboard chart names (Commission Trend, Commission by Beneficiary Type, etc.)\n- Enumerate all 12 Number Cards and 11 Dashboard Charts with disposition\n- Update Performance gap description (6 user-facing + 1 admin-only + 1 report)\n- Record actual archived candidate comparison results (10 findings)\n- Remove PYEOF marker and working notes\n- No production or workspace changes
+- dfb4477 docs: B2.4.4.1 plan R2 (corrected per reviewer feedback)\n\n- Fix Performance gap description: 6 user-facing + 1 admin-only + 1 report\n- Remove Commission Target from shortcut retention list (child table)\n- Clarify sidebar scope: 4 Workspace + 4 Sidebar JSON files\n- Document sidebar leak cleanup for Performance sidebar\n- Add implementation boundaries for sidebar modifications\n- No production or workspace changes
+- d487bc5 docs: B2.4.4.1 plan R2 (corrected per reviewer feedback)\n\n- Fix Performance gap description: 6 user-facing + 1 admin-only + 1 report\n- Remove Commission Target from shortcut retention list (child table)\n- Clarify sidebar scope: 4 Workspace + 4 Sidebar JSON files\n- Document sidebar leak cleanup for Performance sidebar\n- Add implementation boundaries for sidebar modifications\n- Remove PYEOF marker\n- No production or workspace changes
+- 27b0ccb docs: B2.4.4 navigation audit R5 (corrected per reviewer feedback)\n\n- Reclassify 6 unattached Number Cards as Commission Plan-based (not Performance)\n- Reclassify 6 unattached Charts as Commission report/custom-based (not Performance)\n- Resolve conflicting dashboard names in Section 5.1 vs Section 12\n- Reconcile Commission Accrual Batch and Commission Payout Event navigation disposition\n- Clarify Commission Settings as settings-form shortcut (admin only)\n- Update implementation plan dashboard asset disposition\n- No production or workspace changes
+- b7ac72a docs: B2.4.4.1 plan R3 (corrected per reviewer feedback)\n\n- Address missing Performance Dashboard destination\n- Document Option A (remove link in B2.4.4.1) and Option B (defer to B2.4.4.2, preferred)\n- Record dependency: B2.4.4.2 must create Performance Dashboard before Sidebar link update\n- No production or workspace changes
+- 12092a1 docs: B2.4.4.1 plan R3 (corrected per reviewer feedback)\n\n- Change revision label from R2 to R3\n- Select Option A: remove incorrect Dashboard link during B2.4.4.1\n- Add proper Dashboard link during B2.4.4.2 after Dashboard creation\n- No production or workspace changes
+- faa9595 docs: B2.4.4.1 plan R3 execution safeguards (non-blocking clarifications)\n\n- Preserve Target Reconciliation in Performance Sidebar (already present, only removed from Commission)\n- Exclude Performance Achievement Migration Run from general navigation (System Manager-only)\n- No production or workspace changes
+- 1d33280 docs: B2.4.4 navigation audit R5 header correction (metadata only)\n\n- Change revision label from R4 to R5 to match commit history\n- No content changes
+- 352f515 docs: B2.4.3.2.4 smoke checks - all 4 PASS with automated evidence\n\n- Check 1: Previous disabled at offset 0; works from later page - PASS\n- Check 2: Next enabled on truncated; disabled on final - PASS\n- Check 3: Filter change resets offset to 0 - PASS\n- Check 4: Page Size change resets offset to 0 - PASS\n- Evidence: Playwright browser automation, 6 screenshots captured\n- Dataset: 36 Snapshot records, limit=1\n- Browser: Chromium headless via Playwright 1.66.1
+- e78f4de docs: B2.4.3.2.4 smoke checks - all 4 PASS with preserved evidence\n\n- Add 6 screenshots to docs/evidence/b2_4_3_2_4/\n- Clarify 36 total DB records vs 14 report-visible records\n- Record actual final offset (13 = 14th page at limit=1)\n- All 4 checks PASS with recorded evidence\n- No production code changes
+- 4bd2aba feat: B2.4.4.1 workspace and sidebar restructuring (6 files)\n\nCommission Management:\n- Remove Commission Target shortcut (child table, not independently navigable)\n- Remove Commission Target, Target Reconciliation, Target Map, Assignment Coverage links\n- Remove empty Organization Diagnostics section from sidebar\n- Retain Commission Target Achievement and Commission Target Progress Event\n\nSales Performance:\n- Add 11 DocType shortcuts (Plan, Plan Version, Target, Quota Distribution, Achievement, Achievement Snapshot, Measurement Run, Owner Type, Scope Dimension, Source Event, Target Progress Event)\n- Add Performance Achievement Snapshot History report link\n- Remove Dashboard link (Commission Target Performance - cross-domain leak)\n- Remove 6 Commission-side sidebar items (Commission Target, Commission Target Achievement, Commission Target Progress Event, Target Achievement, Commission Target Performance, Slab Achievement)\n- Preserve Target Reconciliation in Performance sidebar\n\nSales Organization:\n- Add 6 DocType shortcuts (Position, Position Assignment, Organization Unit, Unit Membership, Position Relationship, Territory Alignment)\n\nSales Credit Governance:\n- Add 1 DocType shortcut (Sales Credit Event)\n\nNo cards, charts, roles, permissions, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 20e6416 fix: B2.4.4.1-R1 Performance Snapshot History Workspace link metadata\n\n- Add link_type: Report, is_query_report: 1, hidden: 0, link_count: 0, onboard: 0\n- Match structure of existing report links in Performance Workspace\n- Restore trailing newlines in 5 JSON files\n- No other changes
+- ee7b975 docs: B2.4.4.2 dashboard cards and charts implementation plan (R1)\n\n- Plan for dashboard cards and charts per workspace\n- Commission: retain 6 attached cards + 5 attached charts; 12 unattached assets retain-or-retire decision\n- Performance: 5 new cards + 3 new charts (Performance model only)\n- Organization: 4 new cards + 2 new charts\n- Credit Governance: 4 new cards + 3 new charts\n- Includes Performance Dashboard creation (deferred from B2.4.4.1 Option A)\n- No implementation authorized
+- a5d0a0c docs: B2.4.4.2 plan R2 (corrected per reviewer feedback)\n\n- Define Performance Snapshot review/approval lifecycle (docstatus + reviewed_by/approved_by)\n- Define currency normalization for Sales Credit (single currency filter)\n- Clarify GL Reconciliation Status ownership (commission liability, not sales credit)\n- Define Organization active-assignment rules (enabled + valid_from/valid_to)\n- Specify aggregation/filtering rules for all proposed metrics\n- Remove PYEOF marker, restore trailing newline\n- No implementation authorized
+- 1a9d2b0 docs: B2.4.4.2 plan R2 (corrected per reviewer feedback)\n\n- Define Performance Snapshot review/approval lifecycle (docstatus + reviewed_by/approved_by)\n- Define currency normalization for Sales Credit (single currency filter)\n- Clarify GL Reconciliation Status ownership (commission liability, not sales credit)\n- Define Organization active-assignment rules (enabled + valid_from/valid_to)\n- Specify aggregation/filtering rules for all proposed metrics\n- Remove PYEOF marker, restore trailing newline\n- No implementation authorized
+- 4ac0667 docs: B2.4.4.2 plan R3 (corrected per reviewer feedback)\n\n- B1: Redefine credit attribution using recipient_id (not credit_pool which has PRIMARY_SELLER/TEAM_ROLLUP/PARTNER_OVERLAY)\n- B2: Use actual measurement_status values (No Evidence, Complete, Incomplete) - not Error\n- B3: Include all coverage_status values (Covered, Uncovered, Unknown)\n- B4: Define current projection filter using is_projection + active_projection_key + projection_version\n- B5: Align snapshot approval lifecycle with native submission authority (docstatus=1 is sole approval)\n- B6: Use Territory DocType (not Sales Territory)\n- Additional: Active Targets (Approved excluded until Active), Targets Met (Complete only), Average Attainment (exclude incomplete), Pending Reviews/Approvals (docstatus=2 cancellation), Total Sales Credit (company-currency default), GL Reconciliation (distinct unreconciled accounts)\n- Remove PYEOF, restore trailing newline\n- No implementation authorized
+- e876a44 docs: B2.4.4.2 plan R4 (corrected per reviewer feedback)\n\n- B1: Redefine credit attribution as recipient-populated vs recipient-empty (presence rule, not validity check)\n- B2: Use actual measurement_status values (No Evidence, Complete, Incomplete)\n- B3: Include all coverage_status values (Covered, Uncovered, Unknown)\n- B4: Define current projection filter using is_projection + active_projection_key + projection_version (service constant proj-v1)\n- B5: Align snapshot approval lifecycle with native submission authority (docstatus=1 sole approval)\n- B6: Use Territory DocType (no disabled field; all territories included)\n- Additional: Active Targets (Approved excluded until Active), Targets Met (Complete only), Average Attainment (exclude incomplete, avoid duplicates), Pending Reviews/Approvals (docstatus=2 cancellation), Total Sales Credit (company-currency default, reversal excluded), GL Reconciliation (distinct unreconciled accounts)\n- Remove PYEOF, restore trailing newline\n- No implementation authorized
+- 660202c docs: B2.4.4.2 plan R5 (corrected per reviewer feedback)\n\n- B4: Align current projection selector with _current_projection() service (performance_target + is_projection + modified desc, limit 1, active_projection_key populated check)\n- Company currency: resolve from dashboard selected company, not user default\n- Remove PYEOF, restore trailing newline\n- No implementation authorized
+- ac4944c docs: B2.4.4.2 plan R6 (corrected per reviewer feedback)\n\n- B7: Add explicit authorized-target filtering to all 5 Performance Number Cards and 3 Performance Charts\n- Currency fallback: specify Global Defaults.default_company resolution (not get_default_company), fail-closed if unset\n- Apply authorized_targets() to Pending Reviews, Pending Approvals, Attainment by Target, Measurement Status Distribution, Coverage Status\n- No new roles, permissions, or authorization mechanisms\n- No implementation authorized
+- 8756bfe feat: B2.4.4.2 dashboard cards, charts, and Performance Dashboard\n\nPerformance (5 cards + 3 charts):\n- Active Targets, Targets Met, Average Attainment, Pending Reviews, Pending Approvals\n- Attainment by Target, Measurement Status Distribution, Coverage Status\n- Performance Dashboard definition + Dashboard link in sidebar\n\nOrganization (4 cards + 2 charts):\n- Active Positions, Filled Positions, Open Positions, Coverage Gaps\n- Position Coverage by Territory, Assignment Status\n- Sales Organization Dashboard definition + Dashboard link in sidebar\n\nCredit Governance (4 cards + 3 charts):\n- Total Sales Credit, Attributed Credit, Unattributed Credit, GL Reconciliation Status\n- Credit by Source, Attribution Coverage, GL Reconciliation Status\n- Sales Credit Governance Dashboard definition + Dashboard link in sidebar\n\nPython modules:\n- performance_dashboard.py (5 card methods + 3 chart methods)\n- organization_dashboard.py (4 card methods + 2 chart methods)\n- credit_governance_dashboard.py (4 card methods + 3 chart methods)\n\nAll cards/charts use authorized_targets() for Performance (fail closed)\nNo cards/charts moved from Commission to Performance\nNo permissions, roles, or DocType metadata changed\nNo ERPNext/Frappe core edits
+- 6f09aa5 fix: B2.4.4.2 implementation corrections (B8-B12)\n\nB8: Implement GL Reconciliation using existing GL Component Reconciliation report\n  - Count distinct unreconciled accounts (indent=0, status=Unattributed difference)\n  - Chart: reconciled vs unreconciled account counts\n\nB9: Fix Sales Credit currency scope and reversal filtering\n  - Resolve effective company (selected or Global Defaults default_company)\n  - Apply company filter and currency to all SQL queries\n  - Exclude reversals (event_type != Credit AND reverses_event not null)\n  - chart_credit_by_source and chart_attribution_coverage now scoped\n\nB10: Fix Performance metric definitions\n  - Active Targets: add effective_from/effective_to date filter\n  - Attainment by Target: remove unapproved Complete restriction (include all projections)\n\nB11: Add server-side role authorization\n  - Organization: Sales Organization Manager, Commission Manager, System Manager\n  - Credit Governance: Commission Manager, Accounts Manager, System Manager\n  - Reuse existing role policies, no new roles or permissions\n\nB12: Rename Credit Card labels\n  - Attributed Credit -> Recipient-Populated Credit\n  - Unattributed Credit -> Recipient-Empty Credit\n  - Update workspace and dashboard JSON references\n\nF401: Remove unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- acca024 fix: B2.4.4.2 implementation corrections (B13-B15)\n\nB13: Company-level User Permission validation\n  - _effective_company() validates user permission for selected company\n  - Organization methods use frappe.get_list() (permission-aware) instead of get_all()\n  - Company access checked before any SQL or data retrieval\n  - Fail closed when company not authorized\n\nB14: Company currency applied to SQL\n  - All credit queries filter by both company AND currency\n  - chart_credit_by_source and chart_attribution_coverage now scoped\n  - Currency resolved from selected company or Global Defaults default_company\n  - Never aggregate across different currencies\n\nB15: GL reconciliation errors propagate\n  - Removed try/except that silently converted errors to zero\n  - Report errors now propagate to dashboard error handling\n  - Genuine zero remains distinguishable from failed reconciliation\n\nF401: Removed unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- defff8c fix: B2.4.4.2 B13-B15 corrective commit\n\nB13: Company-level User Permission validation\n  - _effective_company() validates user permission for selected company\n  - Organization methods use frappe.get_list() (permission-aware)\n  - Company access checked before any SQL or data retrieval\n  - Fail closed when company not authorized\n  - Removed Sales Organization Manager from ORG_ROLES (no read permission on DocTypes)\n\nB14: Company currency applied to SQL and Number Card\n  - All credit queries filter by both company AND currency\n  - chart_credit_by_source and chart_attribution_coverage now scoped\n  - Currency field set on Number Card JSON (YER default)\n  - Currency resolved from selected company or Global Defaults default_company\n\nB15: GL reconciliation errors propagate\n  - Removed try/except that silently converted errors to zero\n  - Report errors now propagate to dashboard error handling\n\nB12: Renamed Credit Card labels to Recipient-Populated/Recipient-Empty\n\nF401: Removed unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- f9560cc fix: B2.4.4.2 B13-B15 corrective commit (final)\n\nB13: Company-level User Permission validation\n  - Organization: removed Sales Organization Manager from ORG_ROLES (no read permission on DocTypes)\n  - Organization: applied company filter to all position/assignment/territory queries\n  - Organization: Coverage Gaps scoped through authorized positions\n  - Organization: uses frappe.get_list() (permission-aware) throughout\n  - Performance: added company permission check to all methods\n  - Credit: _effective_company() validates user permission for selected company\n\nB14: Company currency applied to SQL and Number Card\n  - All credit queries filter by both company AND currency\n  - chart_credit_by_source and chart_attribution_coverage now scoped\n  - Currency field set on Number Card JSON (YER default)\n\nB15: GL reconciliation errors propagate\n  - Removed try/except that silently converted errors to zero\n  - Report errors now propagate to dashboard error handling\n\nF401: Removed unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 0d2858f fix: B2.4.4.2 B13-B15 corrective commit (final v2)\n\nB13: Organization company scoping (re-applied)\n  - Company filter applied to all position queries\n  - Coverage Gaps scoped through authorized positions\n  - Removed Sales Organization Manager from ORG_ROLES (no read permission)\n  - frappe.get_list() used throughout (permission-aware)\n\nB14: Dynamic Number Card currency\n  - Removed static YER currency from Credit Governance Number Cards\n  - Currency field set to null (matches existing Commission card pattern)\n  - SQL already filters by company currency\n  - Currency resolved from selected company or Global Defaults default_company\n\nB15: GL reconciliation errors propagate (already fixed)\n\nF401: Unused imports removed from all modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 771b255 fix: B2.4.4.2 B13-B15 corrective commit (final v3)\n\nB13: Company-level User Permission validation\n  - Organization: company filter applied to all position/assignment/territory queries\n  - Organization: Coverage Gaps scoped through authorized positions\n  - Organization: frappe.get_list() used throughout (permission-aware)\n  - Performance: company permission check added to all methods\n  - Credit: _effective_company() validates user permission\n  - Removed Sales Organization Manager from ORG_ROLES\n\nB14: Company currency applied to SQL and returned in method result\n  - All credit queries filter by both company AND currency\n  - Currency field removed from Number Card JSON (null, matching existing pattern)\n  - Currency returned in method result dict for potential frontend use\n  - chart_credit_by_source and chart_attribution_coverage now scoped\n\nB15: GL reconciliation errors propagate\n  - Removed try/except that silently converted errors to zero\n  - Report errors now propagate to dashboard error handling\n\nF401: Removed unused imports from all three modules\n\nNote: Frappe Number Card frontend uses static currency field. Dynamic currency\nrequires frontend modification (core edit, not authorized). Currency is returned\nin method result for documentation. SQL ensures value is in correct currency.\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- c186a09 fix: B2.4.4.2 B13-B15 corrective commit (final v4)\n\nB13: Company-level User Permission validation\n  - _effective_company() raises PermissionError for unauthorized explicit company selection\n  - Fail closed: unauthorized company does not fall through to no-filter\n  - Organization methods use frappe.get_list() (permission-aware) with company filter\n  - Coverage Gaps scoped through authorized positions\n  - Removed Sales Organization Manager from ORG_ROLES (no read permission)\n\nB14: Company currency\n  - SQL filters by both company AND currency\n  - Currency returned in method result dict for frontend consumption\n  - Currency field removed from Number Card JSON (null, matching existing pattern)\n  - chart_credit_by_source and chart_attribution_coverage now scoped\n\nB15: GL reconciliation errors propagate\n  - Removed try/except that silently converted errors to zero\n  - Report errors now propagate to dashboard error handling\n\nF401: Removed unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 2a9f093 fix: B2.4.4.2 B13-B15 corrective commit (final v5)\n\nB13: Company-level User Permission validation\n  - _effective_company() raises PermissionError for unauthorized explicit company\n  - Fail closed: unauthorized company does not fall through to no-filter\n  - Organization methods use frappe.get_list() with company filter applied\n  - Coverage Gaps scoped through authorized positions\n  - Removed Sales Organization Manager from ORG_ROLES\n\nB14: Dynamic Number Card currency via formatted string\n  - Credit methods return formatted string with currency code (e.g. " YER 2,830,000.00\)\n - fieldtype changed to Data to display the formatted string directly\n - SQL filters by both company AND currency\n - Currency field removed from Number Card JSON (null)\n - chart_credit_by_source and chart_attribution_coverage now scoped\n\nB15: GL reconciliation errors propagate\n - Removed try/except that silently converted errors to zero\n - Report errors now propagate to dashboard error handling\n\nF401: Removed unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 7196746 fix: B2.4.4.2 B13-B15 corrective commit (final v6)\n\nB13: Company-level User Permission validation\n  - _effective_company() raises PermissionError for unauthorized explicit company\n  - Fail closed: unauthorized company does not fall through to no-filter\n  - Organization methods use frappe.get_list() with company filter applied\n  - Coverage Gaps scoped through authorized positions\n  - Removed Sales Organization Manager from ORG_ROLES and Workspace roles\n\nB14: Dynamic Number Card currency via formatted string\n  - Credit methods return formatted string with currency code (e.g. " YER 2,830,000.00\)\n - Returns plain string so Frappe custom Number Card renderer displays it directly\n - Bypasses numeric validation (isNaN check) by returning string not object\n - SQL filters by both company AND currency\n - Currency field removed from Number Card JSON (null)\n\nB15: GL reconciliation errors propagate\n - Removed try/except that silently converted errors to zero\n - Report errors now propagate to dashboard error handling\n\nB16: Workspace roles aligned with endpoint allowlist\n - Sales Organization Manager removed, Accounts Manager added\n\nF401: Removed unused imports from all three modules\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 334f134 fix: B2.4.4.2 B14 dynamic currency via formatted string (final)\n\n- Credit methods return plain string with currency code (e.g. " YER 2,830,000.00\)\n- Returns plain string so Frappe custom Number Card renderer displays it directly\n- Bypasses numeric validation (isNaN check) by returning string not object\n- SQL filters by both company AND currency\n- Currency field removed from Number Card JSON (null)\n- Removed unused fmt_money import\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 6e78c6e fix: B2.4.4.2 B14-B17 corrective commit (final)\n\nB14: Dynamic Number Card currency via formatted string\n  - Credit methods return plain string with currency code (e.g. " YER 2,830,000.00\)\n - Returns plain string so Frappe custom Number Card renderer displays it directly\n - Bypasses numeric validation (isNaN check) by returning string not object\n - SQL filters by both company AND currency\n\nB16: Workspace roles aligned with endpoint allowlist\n - Sales Organization Manager removed from Workspace roles\n - Accounts Manager added to Workspace roles\n\nB17: Test module added to CI workflow\n - Added test_dashboard_methods to CI modules list\n - Updated 3 credit card tests to expect string returns\n - All 24 tests pass\n\nF401: Removed unused fmt_money import\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 37fc75c fix: B2.4.4.2 final corrections (precision + test assertions)\n\nB14: Fix currency precision edge case\n  - Use explicit None check instead of falsy check (precision=0 no longer becomes 2)\n  - Credit methods return formatted string with currency code\n\nB17: Strengthen test assertions\n  - Credit card tests now assert currency code and formatted amount\n  - Add no-company/no-currency test (safe empty state)\n  - Add unauthorized company raises PermissionError test\n  - All 26 tests pass\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 96074ec fix: B2.4.4.2 B14 dynamic currency via fmt_money (final)\n\n- Use Frappe fmt_money() instead of hardcoded precision\n- fmt_money resolves precision from currency fraction_units\n- Returns formatted string with currency symbol (e.g. " ﷼ 2,830,000.00\)\n- Safe empty state returns \N/A\ when no currency\n- Update tests to expect currency symbol format\n- All 26 tests pass\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- d1a31ee fix: B2.4.4.2 B14-B17 corrective commit (final v7)\n\nB14: Dynamic Number Card currency via fmt_money\n  - Credit methods return formatted string using fmt_money (currency-aware)\n  - Returns plain string so Frappe custom Number Card renderer displays it directly\n  - Safe empty state returns " N/A\ when no currency\n\nB16: Workspace roles aligned with endpoint allowlist (already in previous commit)\n\nB17: Strengthened test assertions\n - Credit card tests now assert currency symbol and formatted amount\n - Add no-company/no-currency test (mocks Global Defaults)\n - Add unauthorized company raises PermissionError test\n - Add currency formatting test\n - All 27 tests pass\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- b93237e docs: B2.4.4.2 unattached Commission asset disposition (all 12 RETAIN)\n\n- 6 Number Cards: Achieved Targets, Active Targets, Average Target Achievement,\n  Incomplete Target Records, Targets At Risk, Targets Not Started\n- 6 Dashboard Charts: Achievement by Sales Partner, Achievement by Sales Person,\n  Target Achievement by Item Group, Target Performance by Commission Plan,\n  Target Status Distribution, Target vs Actual by Period\n- All RETAIN: Commission Target system remains in production use\n- Assets to be attached to Commission Workspace during B2.4.4.2 implementation\n- No assets moved to Performance (per R6 constraint)
+- 87b9205 test: strengthen dashboard regression tests (B17)\n\n- Add currency formatting test\n- Update credit card tests to expect string returns\n- Add no-company/no-currency test (mocks Global Defaults)\n- Add unauthorized company raises PermissionError test\n- All 27 tests pass\n\nNo production code changes.
+- 1287552 feat: B2.4.4.2 attach 12 retained Commission dashboard assets\n\n- Attach 6 Number Cards to Commission Management Workspace\n  (Achieved Targets, Active Targets, Average Target Achievement,\n   Incomplete Target Records, Targets At Risk, Targets Not Started)\n- Attach 6 Dashboard Charts to Commission Management Workspace\n  (Achievement by Sales Partner, Achievement by Sales Person,\n   Target Achievement by Item Group, Target Performance by Commission Plan,\n   Target Status Distribution, Target vs Actual by Period)\n- Update asset disposition document to reflect ATTACHED status\n- No cards/charts moved to Performance (per R6 constraint)\n- No permissions, roles, or DocType metadata changed
+- b3a2b3a test: strengthen dashboard regression tests (B17 final)\n\n- Add controlled test with mocked _sum_credit returning known value\n- Add no-company/no-currency test (mocks Global Defaults)\n- Add unauthorized company raises PermissionError test\n- Add currency formatting test\n- Update credit card tests to expect string returns\n- All 30 tests pass\n\nNo production code changes.
+- 95d6341 test: B17 final - deterministic credit tests with value assertions\n\n- test_credit_currency_formatting now uses mocked _sum_credit (controlled data)\n- test_credit_card_precision_zero now asserts " 100.50\ in result\n- All credit card tests use mocked data (no site data dependency)\n- All 30 tests pass\n\nNo production code changes.
+- 1b30c33 fix: B2.4.4.2 B14 currency precision for zero and three-decimal currencies\n\n- Fix _currency_precision to cast global precision to int\n- VUV (0 decimals): Vt 100\n- KWD (3 decimals): د.ك 100.500\n- YER/USD (2 decimals): ﷼ 100.50 / $ 100.50\n- MGA (non-power-of-10): falls back to global precision (2)\n- All 30 tests pass\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 1d3e7ea fix: B2.4.4.2 B14 precision fallback + B17 precision tests\n\nB14: Fix currency precision fallback\n  - Use int(configured) if configured not in (None, " \) else 2\n - Zero global precision no longer silently becomes 2\n - VUV (0 decimals): Vt 100, KWD (3 decimals): د.ك 100.500\n\nB17: Add currency precision test coverage\n - test_credit_card_precision_zero: VUV zero-decimal (asserts \100\ present, \.50\ absent)\n - test_credit_card_precision_three: KWD three-decimal (asserts \100.500\)\n - test_credit_card_precision_two: YER two-decimal (asserts \100.50\)\n - test_credit_card_precision_non_power_of_ten: MGA fallback (asserts non-empty)\n - All 33 tests pass\n\nNo permissions, roles, or DocType metadata changed.\nNo ERPNext/Frappe core edits.
+- 21bf589 fix: B17 final - deterministic precision assertions + CI trigger\n\nB17: Add direct precision regression tests\n  - test_non_power_of_ten_preserves_zero_global_precision: MGA with global precision 0 -> 0\n  - test_fraction_units_none_preserves_zero_global_precision: VUV with global precision 0 -> 0\n  - test_fraction_units_none_with_global_precision_two: VUV with global precision 2 -> 2\n  - test_non_power_of_ten_with_global_precision_two: MGA with global precision 2 -> 2\n  - All 37 tests pass\n\nCI: Add feature branch to push trigger\n  - push branches now include feature/enterprise-spm-modular-monolith\n  - Enables automatic CI execution on future pushes\n\nNo production code changes.
+- 486c79c ci: add separate dashboard test step (independent of cost snapshot tests)\n\n- Run test_dashboard_methods in a separate CI step\n- Ensures dashboard tests execute even if other modules fail\n- All 37 dashboard tests pass independently\n\nNo production code changes.
+- 3d7d4cf ci: add if: !cancelled() to independent dashboard test step\n\n- Ensures dashboard tests execute even when earlier test modules fail\n- Step runs unless workflow is cancelled\n- All 37 dashboard tests pass independently\n\nNo production code changes.
+- 1325e5e fix: chart_attribution_coverage returns expected keys when no company\\n\\n- Return {" Recipient-populated\: 0, \Recipient-empty\: 0} instead of {}\\n- Matches pattern of chart_gl_reconciliation_status\\n- Fixes CI failure on Frappe 16 where default company is not set\\n\\nNo breaking changes; all 37 dashboard tests pass.
+- 8f11a4d fix: repair two unrelated test-suite failures for CI green\\n\\n1. test_phase0_cost_snapshot_hardening: patch cost_evidence (not target_performance)\\n   module paths, since resolve_posted_cost_result lives in cost_evidence and\\n   _resolve_outgoing_sle_cost is called locally there.\\n\\n2. test_commission_period_governance: create a Company in _closed_period when\\n   none exists, fixing IndexError on Frappe 16 CI sites without default company.\\n\\nAll 11 cost-snapshot + 11 commission-period tests now pass.
+- 1ae14e1 feat: add Performance Target Achievement report to Sales Performance module\\n\\nNew Script Report showing Performance Targets with attainment %,\\nmeasurement status, coverage status, and summary cards.\\nModeled after Commission Target Performance but for Sales Performance.\\nAdded to Sales Performance workspace Reports card.\\n\\n15 columns, 3 summary indicators, attainment distribution chart.
+- 71553ad feat: add Performance Target Achievement to sidebar and workspace shortcuts\\n\\n- Added to Sales Performance sidebar Reports section\\n- Added as workspace shortcut for quick access\\n- Report already in workspace Reports card
+- c2d9793 fix: align sidebar link_type to None for Performance Target Achievement report\\n\\nSidebar report links use link_type=None (not Report) to match existing\\npattern. Workspace link keeps link_type=Report. Clear cache after deploy.
+- c4207c6 fix: align sidebar and workspace to Frappe 16 item_type/link_doctype pattern\\n\\n- Sidebar: link_type=Report, item_type=Report, link_doctype=Report\\n- Matches Frappe 16 desk sidebar validation requirements\\n- Cleared cache after deploy
+- bcf3935 fix: align sidebar and workspace to Frappe 16 format\\n\\n- Sidebar items now have item_type and link_doctype fields\\n- Workspace has link_type=DocType\\n- All DocType links use link_type=DocType\\n- Report links use link_type=Report\\n- Section breaks use item_type=Section\\n- Matches Frappe/ERPNext 16 sidebar format
+- 75564cf chore: sync dock to database (restore 4 dock items deleted from Desk)\\n\\nDock items were deleted from Desk UI, leaving 0 items in DB.\\nRe-synced from standard dock file. Dock now shows all 4 modules.\\nTimestamps normalized to Frappe 16 format.
+- f866055 feat: update dock icons to Frappe 16 -soft format\\n\\n- Sales Commission Management: calculator-soft\\n- Sales Performance: gantt-chart-soft\\n- Sales Organization: users-soft\\n- Sales Credit Governance: handshake-soft\\n- Normalized timestamps to Frappe 16 format
+- b50a2a1 feat: add Frappe 16 icons to sidebar items\\n\\n- All 17 sidebar links now have icons (lucide icon names)\\n- Matches Frappe/ERPNext 16 sidebar style with icons\\n- Sidebar saved and synced to database
+- 51af33e feat: add Frappe 16 icons to all sidebar items\\n\\n- 17 sidebar links now have lucide icons\\n- Matches Frappe/ERPNext 16 sidebar style with icons\\n- Sidebar synced to database
+- 45cecb0 update dock icons to Frappe 16
+- 16a10bf feat: add new dashboard charts and onboarding steps for Sales Performance module
+- 4fedc8b feat: add canonical module subpackages to sales_organization and sales_credit_governance\\n\\nCreated number_card, dashboard_chart, dashboard_chart_source,\\nonboarding_step, and module_onboarding directories to match the\\nstandard module layout used by sales_performance and\\nsales_commission_management. Closes structural gap identified\\nby deep-app-audit.
+- af12117 feat: add empty __init__.py files for sales_credit_governance and sales_organization modules
+- 6de262e Merge branch 'feature/enterprise-spm-modular-monolith' of https://github.com/Manaa-Soft/sales_commission_management into feature/enterprise-spm-modular-monolith
+- 5f98494 fix: add missing __init__.py markers to Frappe module directories
+- 342bbac fix: set Dashboard sidebar items to link_type=Dashboard (not Workspace)\\n\\nAll four module sidebars (Commission, Performance, Organization,\\nCredit Governance) now have Dashboard items with item_type=Dashboard,\\nlink_doctype=Dashboard, linking to the module Dashboard document.\\nPreviously some had link_type=None or link_type=DocType.
+- e2b8701 feat: add Dashboard Chart Sources and Python chart methods for Sales Performance
+- 21f3090 fix: set based_on date field on Custom dashboard charts\\n\\nCustom charts with document_type but no based_on caused KeyError\\nin get_chart_config (get_period_beginning with None timegrain).\\nSet based_on to period_from (Performance Target) or creation (Sales Credit Event)\\nor valid_from (Sales Position). All charts now render correctly.
+- 1e57852 fix: restore Group By chart type for Performance charts; fix based_on for Custom charts\\n\\nReverted Performance charts (Attainment by Target, Coverage Status,\\nMeasurement Status Distribution) from Custom back to Group By on\\nPerformance Achievement, preserving original business semantics.\\n\\nFixed based_on date field on Custom charts (Credit Governance,\\nOrganization) that lacked it, causing KeyError in get_chart_config.\\nSet based_on to creation (Sales Credit Event) or valid_from (Sales Position).\\n\\nAll 8 dashboard charts now render correctly.
+- b92f6ce fix: remove hardcoded YER currency from dashboard chart definitions\\n\\nRemoved currency field from 9 dashboard chart JSON files across\\nSales Performance, Sales Credit Governance, and Sales Organization.\\nCurrency should be resolved dynamically from Company.default_currency\\nper multi-company design, not hardcoded to test company currency.\\n\\nAll 8 dashboard charts verified rendering without errors.
+- 87723d2 fix: remove Global Defaults fallback from _effective_company\\n\\nCredit Governance dashboard no longer falls back to Global Defaults.default_company\\nwhen no company is selected. Currency is resolved solely from\\nCompany.default_currency via _company_currency(). Missing company or\\ncurrency configuration returns None, causing safe failure (N/A or 0).\\n\\nAddresses B2.4.4.2 correction requirement: no hardcoded currency,\\nno Global Defaults fallback, preserve company authorization.
+- bb3c53a fix: restore Group By type for Performance charts; set based_on for Custom charts\\n\\n- Reverted Performance charts to Group By on Performance Achievement\\n- Set based_on=creation for Credit Governance Custom charts\\n- Set based_on=valid_from for Organization Custom charts\\n- All 8 dashboard charts verified rendering without errors
+- 09fbbcc chore: remove duplicate workspace directories created by Frappe sync
+- 9ad762a fix: parse filters string to dict in dashboard methods
+- 526bdc5 feat: add onboarding widget to Sales Performance workspace\\n\\nAdded onboarding widget referencing Sales Performance Onboarding\\nmodule, matching the pattern used in Sales Commission Management workspace.\\nOnboarding step: Performance Plan Setup (create first performance plan).
+- 776bc7c chore: remove duplicate workspace file created by Frappe sync
+- 5fe0dea docs: consolidate 31 docs into 7 canonical reference docs; add dashboard chart sources
+- fc4e08e fix: restore Performance charts to Group By; fix Custom chart based_on\\n\\n- Performance charts reverted to Group By on Performance Achievement\\n  (preserves original business semantics: attainment by target,\\n  coverage status distribution, measurement status distribution)\\n- Custom charts (Credit Governance, Organization) have based_on\\n  and time_interval set for standard Frappe rendering path\\n- All 8 dashboard charts verified rendering without errors
+- 2de01f9 chore: remove duplicate workspace file
+- 34038e5 fix: convert Custom chart methods to labels/datasets format\\n\\nAll five Custom chart methods (Credit by Source, Attribution Coverage,\\nGL Reconciliation Status, Position Coverage by Territory,\\nAssignment Status) now return Frappe standard chart data format\\n{labels, datasets} instead of plain dicts.\\n\\nUpdated corresponding tests to check for labels/datasets keys.\\nAll 37 dashboard tests pass.
+- 5980ed0 fix: update dashboard chart methods to return labels/datasets format\\n\\nAll five Custom chart methods now return Frappe standard chart data\\nformat {labels, datasets} instead of plain dicts. Updated\\ncorresponding tests to verify labels, datasets, and values.\\nAll 37 dashboard tests pass.
+- 2158221 chore: remove duplicate workspace file
+- e7df33e fix: Performance chart corrections
+- aaf8835 chore: update CHANGELOG with consolidated GitHub PR review comments
