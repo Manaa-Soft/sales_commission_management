@@ -36,7 +36,7 @@ bench --site <site_name> migrate
 
 ## Cutovers
 
-Commission Settings has three cutover controls:
+Commission Settings has the following controls:
 
 | Field | Effect when set |
 |---|---|

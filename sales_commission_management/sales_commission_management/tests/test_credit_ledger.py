@@ -445,9 +445,9 @@ class _LedgerFixture(_BaseTestCase):
                 ],
             }
         ).insert(ignore_permissions=True)
-        self._set_settings(enabled=0, cutover=None, snapshot_from="2020-01-01")
+        self._set_settings(enabled=0, snapshot_from="2020-01-01")
 
-    def _set_settings(self, enabled, cutover=None, snapshot_from=None):
+    def _set_settings(self, enabled, snapshot_from=None):
         settings = frappe.get_single("Commission Settings")
         settings.enable_sales_credit_ledger = 1 if enabled else 0
         if snapshot_from is not None:
@@ -542,7 +542,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         )
 
     def test_flag_on_generates_durable_events(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         events = self._events(invoice)
         self.assertGreater(len(events), 0)
@@ -569,7 +569,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         self.assertEqual(self._events(invoice), [])
 
     def test_cancel_posts_reversals_and_keeps_originals(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         originals = self._events(invoice, event_type="Credit")
         self.assertGreater(len(originals), 0)
@@ -595,7 +595,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         self.assertAlmostEqual(net or 0, 0, places=2)
 
     def test_retried_hooks_never_duplicate(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         count = len(self._events(invoice))
         doc = frappe.get_doc("Sales Invoice", invoice.name)
@@ -608,7 +608,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         self.assertEqual(len(self._events(invoice)), after_cancel)
 
     def test_generation_does_not_commit(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         doc = frappe.get_doc("Sales Invoice", invoice.name)
         with patch.object(frappe.db, "commit") as commit:
@@ -616,7 +616,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         commit.assert_not_called()
 
     def test_conflicting_payload_fails_closed(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         event = cl.build_credit_events_for_invoice(
             frappe.get_doc("Sales Invoice", invoice.name)
@@ -626,7 +626,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
             cl.persist_credit_event(conflicting)
 
     def test_database_rejects_duplicate_identity(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         event = cl.build_credit_events_for_invoice(
             frappe.get_doc("Sales Invoice", invoice.name)
@@ -642,7 +642,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
             duplicate.insert(ignore_permissions=True)
 
     def test_ledger_rows_are_immutable(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         stored = frappe.get_doc("Sales Credit Event", self._events(invoice)[0].name)
         with self.assertRaises(frappe.ValidationError):
@@ -653,7 +653,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
 
     def test_rollback_discards_generated_events(self):
         invoice = self._make_invoice()  # flag off: no events yet
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         doc = frappe.get_doc("Sales Invoice", invoice.name)
         real = cl.persist_credit_event
 
@@ -674,7 +674,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
     def test_legacy_path_isolated_from_flag(self):
         first = self._make_invoice()
         entries_off = frappe.db.count("Commission Entry", {"source_name": first.name})
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         second = self._make_invoice()
         entries_on = frappe.db.count("Commission Entry", {"source_name": second.name})
         self.assertEqual(entries_off, entries_on)
@@ -687,7 +687,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         # losing branch is exercised deterministically: the pre-check misses
         # the row, the insert hits the unique identity, and the recovery must
         # reload the winner and verify its payload.
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         event = cl.build_credit_events_for_invoice(
             frappe.get_doc("Sales Invoice", invoice.name)
@@ -717,7 +717,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         )
 
     def test_concurrent_identity_race_conflicting_payload_fails(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         event = dict(
             cl.build_credit_events_for_invoice(
@@ -753,7 +753,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         )
 
     def test_return_reverses_the_original_credit(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         originals = self._events(invoice, event_type="Credit")
         self.assertGreater(len(originals), 0)
@@ -775,7 +775,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         self.assertEqual(len(self._reversals_of(originals)), len(reversals))
 
     def test_partial_return_reverses_proportionally(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._new_invoice_doc()
         invoice.items[0].qty = 2
         invoice.submit()
@@ -788,7 +788,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         self.assertAlmostEqual(reversed_total, original_total / 2, places=2)
 
     def test_partial_return_retry_is_idempotent(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._new_invoice_doc()
         invoice.items[0].qty = 2
         invoice.submit()
@@ -802,15 +802,15 @@ class TestCreditLedgerIntegration(_LedgerFixture):
         self.assertEqual(len(self._reversals_of(originals)), len(first))
 
     def test_return_still_reverses_after_flag_disabled(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         originals = self._events(invoice, event_type="Credit")
-        self._set_settings(enabled=0, cutover=None)
+        self._set_settings(enabled=0)
         self._make_return_invoice(invoice)
         self.assertTrue(self._reversals_of(originals))
 
     def test_return_cancel_blocked_after_reversals(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         return_invoice = self._make_return_invoice(invoice)
         with self.assertRaises(frappe.ValidationError):
@@ -829,7 +829,7 @@ class TestCreditLedgerIntegration(_LedgerFixture):
             cl.create_return_credit_events(doc)
 
     def test_hook_failure_rolls_back_submit_and_events(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._new_invoice_doc()
         real = cl.persist_credit_event
 
@@ -869,7 +869,7 @@ class TestCreditLedgerCancellation(_LedgerFixture):
         invoice.cancel()
 
     def test_real_cancel_posts_reversals_and_keeps_originals(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         originals = self._events(invoice, event_type="Credit")
         self.assertGreater(len(originals), 0)
@@ -889,7 +889,7 @@ class TestCreditLedgerCancellation(_LedgerFixture):
             )
 
     def test_real_return_cancel_blocked_after_reversals(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         return_invoice = self._make_return_invoice(invoice)
         self.assertGreater(
@@ -927,11 +927,11 @@ class TestCreditLedgerCancellation(_LedgerFixture):
         )
 
     def test_real_cancel_reverses_after_flag_disabled(self):
-        self._set_settings(enabled=1, cutover=frappe.utils.nowdate())
+        self._set_settings(enabled=1)
         invoice = self._make_invoice()
         originals = self._events(invoice, event_type="Credit")
         self.assertGreater(len(originals), 0)
-        self._set_settings(enabled=0, cutover=None)
+        self._set_settings(enabled=0)
         self._cancel(invoice)
         reversals = self._events(invoice, event_type="Reversal")
         self.assertEqual(

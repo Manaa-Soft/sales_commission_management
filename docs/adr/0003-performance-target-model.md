@@ -102,4 +102,4 @@ A target being migrated has exactly one active measurement path at a time, recor
 
 Revision 2026-12-18: attainment ownership is stated explicitly, and the legacy/new measurement compatibility matrix is added.
 
-Revision 2026-12-30: the `target_progress_cutover_date` selection is removed by ADR-0004. Legacy measurement compatibility is now: Legacy Commission Target (not migrated) uses Commission Entry aggregation by default; explicit Event aggregation remains available for diagnostics and controlled evaluation.
+Revision 2026-12-30: the `target_progress_cutover_date` selection is removed by ADR-0009. Legacy measurement compatibility is now: Legacy Commission Target (not migrated) uses Commission Entry aggregation by default; explicit Event aggregation remains available for diagnostics and controlled evaluation.

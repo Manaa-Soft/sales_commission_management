@@ -26,14 +26,27 @@ def execute():
         print("cleanup_commission_settings_cutover_fields: tabSingles absent; nothing to do")
         return
 
-    # Record existing values for the migration audit before deleting them.
+    # Record existing values for the migration audit BEFORE deleting them.
+    # Read directly from tabSingles: after model sync the fields no longer exist
+    # in the DocType metadata, so frappe.db.get_single_value() would reject them.
     audit = {}
+    placeholders = ", ".join(["%s"] * len(OBSOLETE_FIELDS))
+    try:
+        rows = frappe.db.sql(
+            "SELECT field, value FROM `tabSingles` "
+            "WHERE doctype = %s AND field IN (%s)" % placeholders,
+            ("Commission Settings",) + tuple(OBSOLETE_FIELDS),
+            as_dict=True,
+        )
+    except Exception as e:
+        frappe.throw(
+            "cleanup_commission_settings_cutover_fields: cannot read obsolete "
+            "Commission Settings values before deletion ({0}). Aborting.".format(e)
+        )
     for field in OBSOLETE_FIELDS:
-        try:
-            value = frappe.db.get_single_value("Commission Settings", field)
-        except Exception:
-            value = None
-        audit[field] = value
+        audit[field] = None
+    for row in rows or []:
+        audit[row.get("field")] = row.get("value")
 
     # Remove obsolete Single entries (idempotent).
     for field in OBSOLETE_FIELDS:

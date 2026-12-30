@@ -1,4 +1,4 @@
-# ADR-0004: Remove cutover-date settings; legacy default for target progress
+# ADR-0009: Remove cutover-date settings; legacy default for target progress
 
 **Date**: 2026-12-30
 **Status**: accepted

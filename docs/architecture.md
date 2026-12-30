@@ -592,7 +592,7 @@ The verified branch at `054388c6262f50efa81ed41008c0e9c56c202bdd` currently has:
 - Stage 5 performance calculation service.
 - Stage 6 incentive calculation service.
 - Stage 7 governance calculation service.
-- `credit_ledger.py` hooked to Sales Invoice submit and cancel. The ledger is feature-flag/cutover gated and currently documents a missing participant-to-position-assignment snapshot mapping.
+- `credit_ledger.py` hooked to Sales Invoice submit and cancel. The ledger is feature-flag gated (enable_sales_credit_ledger) and currently documents a missing participant-to-position-assignment snapshot mapping.
 - Existing Commission workspace and separate Commission Target Performance dashboard.
 
 The new engines are not all complete user-facing workflows. `Performance Target` is still not a first-class independent DocType; the current `Commission Target` remains a child table under `Commission Plan`. The newer `performance_engine.py` and `incentive_engine.py` remain calculation services, not complete user-facing target/incentive workflows. The durable Sales Credit Event path is currently wired to Sales Invoice, while broader POS/Delivery Note/payment/return source support must be individually assessed and tested before being advertised. Do not document the future architecture as fully delivered until the corresponding DocTypes, persistence, hooks, permissions, reports, dashboards and integration tests exist.
@@ -3002,7 +3002,7 @@ The verified branch at `054388c6262f50efa81ed41008c0e9c56c202bdd` currently has:
 - Stage 5 performance calculation service.
 - Stage 6 incentive calculation service.
 - Stage 7 governance calculation service.
-- `credit_ledger.py` hooked to Sales Invoice submit and cancel. The ledger is feature-flag/cutover gated and currently documents a missing participant-to-position-assignment snapshot mapping.
+- `credit_ledger.py` hooked to Sales Invoice submit and cancel. The ledger is feature-flag gated (enable_sales_credit_ledger) and currently documents a missing participant-to-position-assignment snapshot mapping.
 - Existing Commission workspace and separate Commission Target Performance dashboard.
 
 The new engines are not all complete user-facing workflows. `Performance Target` is still not a first-class independent DocType; the current `Commission Target` remains a child table under `Commission Plan`. The newer `performance_engine.py` and `incentive_engine.py` remain calculation services, not complete user-facing target/incentive workflows. The durable Sales Credit Event path is currently wired to Sales Invoice, while broader POS/Delivery Note/payment/return source support must be individually assessed and tested before being advertised. Do not document the future architecture as fully delivered until the corresponding DocTypes, persistence, hooks, permissions, reports, dashboards and integration tests exist.
