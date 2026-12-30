@@ -189,6 +189,10 @@ class TestQuotaDistribution(_BaseTestCase):
         dist = self._distribution(
             [(self.child_a.name, 60), (self.child_b.name, 40)]
         ).insert(ignore_permissions=True)
+        # prepared_by was auto-set to the creating user (Administrator); use a
+        # distinct preparer identity so the maker-checker gate is satisfied.
+        dist.prepared_by = "test-preparer"
+        dist.save(ignore_permissions=True)
         dist.submit()
         dist.reload()
         dist.notes = "changed"
