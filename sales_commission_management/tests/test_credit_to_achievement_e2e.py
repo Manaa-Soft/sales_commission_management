@@ -13,6 +13,7 @@ included in the Progress Event logical key.
 """
 
 import frappe
+import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
