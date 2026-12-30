@@ -595,11 +595,17 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
                 "event_type": "Credit",
             },
             fields=["name", "logical_key"],
-            limit_page_length=1,
+            limit_page_length=2,
         )
-        if originals:
-            reverses_event = originals[0].get("name")
-            original_logical_key = originals[0].get("logical_key")
+        if len(originals) != 1:
+            # Fail closed: a reversal must reference exactly one original
+            # Performance Credit Event.
+            raise ValueError(
+                "Expected exactly one original Performance Credit Event for "
+                "attribution_reference {0}, found {1}.".format(source_reverses, len(originals))
+            )
+        reverses_event = originals[0].get("name")
+        original_logical_key = originals[0].get("logical_key")
     # attribution_reference uses the resolved source identity for reversals.
     if progress_event_type == "Reversal" and source_reverses:
         attribution_reference = source_reverses
@@ -679,9 +685,12 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "evidence_json": json.dumps(row, sort_keys=True, default=str),
     }
     # Lineage is part of identity: decide supersession before hashing.
-    latest = _find_latest_credit(logical_key)
+    # Supersession applies to Credit events only. A Reversal uses its explicit
+    # reverses_event lineage and must not supersede or auto-reverse the original
+    # a second time.
+    latest = _find_latest_credit(logical_key) if progress_event_type == "Credit" else None
     supersedes = None
-    if latest and not _is_reversed(latest.get("name")):
+    if progress_event_type == "Credit" and latest and not _is_reversed(latest.get("name")):
         latest_modified = str(latest.get("source_modified") or "")
         incoming_modified = str(row.get("source_modified") or "")
         if latest_modified and incoming_modified and incoming_modified < latest_modified:
@@ -702,7 +711,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
     payload["name"] = event_key
     payload["event_key"] = event_key
     payload["evidence_hash"] = ev_hash
-    if supersedes:
+    if progress_event_type == "Credit" and supersedes:
         # Evidence changed: reverse only this logical contribution, then insert new revision.
         _reverse_event_row(
             latest,
