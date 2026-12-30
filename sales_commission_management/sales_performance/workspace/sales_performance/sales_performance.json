@@ -1,0 +1,281 @@
+{
+ "charts": [
+  {
+   "chart_name": "Performance Attainment by Target"
+  },
+  {
+   "chart_name": "Performance Attainment Distribution"
+  },
+  {
+   "chart_name": "Performance Measurement Status Distribution"
+  },
+  {
+   "chart_name": "Performance Top Attainment"
+  },
+  {
+   "chart_name": "Performance Coverage Status"
+  }
+ ],
+ "content": "[{\"id\": \"ob0\", \"type\": \"onboarding\", \"data\": {\"onboarding_name\": \"Sales Performance Onboarding\", \"col\": 12}}, {\"id\": \"card-plans\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance Plans\", \"col\": 4}}, {\"id\": \"card-targets\", \"type\": \"card\", \"data\": {\"card_name\": \"Targets & Achievements\", \"col\": 4}}, {\"id\": \"card-reports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}]",
+ "creation": "2026-12-18 00:00:00",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "percent",
+ "idx": 0,
+ "indicator_color": "blue",
+ "is_hidden": 0,
+ "label": "Sales Performance",
+ "link_type": "DocType",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Performance Plans",
+   "link_count": 2,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Performance Plan",
+   "link_count": 0,
+   "link_to": "Performance Plan",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Performance Plan Version",
+   "link_count": 0,
+   "link_to": "Performance Plan Version",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Targets & Achievements",
+   "link_count": 3,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Performance Target",
+   "link_count": 0,
+   "link_to": "Performance Target",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Performance Achievement",
+   "link_count": 0,
+   "link_to": "Performance Achievement",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Quota Distribution",
+   "link_count": 0,
+   "link_to": "Quota Distribution",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Reports",
+   "link_count": 4,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Performance Measurement Diagnostic",
+   "link_count": 0,
+   "link_to": "Performance Measurement Diagnostic",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Performance Target Progress Register",
+   "link_count": 0,
+   "link_to": "Performance Target Progress Register",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Performance Achievement Snapshot History",
+   "link_count": 0,
+   "link_to": "Performance Achievement Snapshot History",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Target Reconciliation",
+   "link_count": 0,
+   "link_to": "Target Reconciliation",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Performance Target Achievement",
+   "link_count": 0,
+   "link_to": "Performance Target Achievement",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-30 14:45:30.410439",
+ "modified_by": "Administrator",
+ "module": "Sales Performance",
+ "module_onboarding": "Sales Performance Onboarding",
+ "name": "Sales Performance",
+ "number_cards": [
+  {
+   "number_card_name": "Performance Active Targets"
+  },
+  {
+   "number_card_name": "Performance Targets Met"
+  },
+  {
+   "number_card_name": "Performance Average Attainment"
+  },
+  {
+   "number_card_name": "Performance Pending Reviews"
+  },
+  {
+   "number_card_name": "Performance Pending Approvals"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [
+  {
+   "role": "Sales Performance User"
+  },
+  {
+   "role": "Sales Performance Manager"
+  },
+  {
+   "role": "Commission Manager"
+  },
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
+ "sequence_id": 2.0,
+ "shortcuts": [
+  {
+   "doc_view": "List",
+   "label": "Performance Plan",
+   "link_to": "Performance Plan",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Plan Version",
+   "link_to": "Performance Plan Version",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Target",
+   "link_to": "Performance Target",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Quota Distribution",
+   "link_to": "Quota Distribution",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Achievement",
+   "link_to": "Performance Achievement",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Achievement Snapshot",
+   "link_to": "Performance Achievement Snapshot",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Measurement Run",
+   "link_to": "Performance Measurement Run",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Owner Type",
+   "link_to": "Performance Owner Type",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Scope Dimension",
+   "link_to": "Performance Scope Dimension",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Source Event",
+   "link_to": "Performance Source Event",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Target Progress Event",
+   "link_to": "Performance Target Progress Event",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Performance Target Achievement",
+   "link_to": "Performance Target Achievement",
+   "report_ref_doctype": "Performance Target",
+   "type": "Report"
+  }
+ ],
+ "standard": 1,
+ "title": "Sales Performance",
+ "type": "Workspace"
+}

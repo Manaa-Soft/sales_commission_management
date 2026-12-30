@@ -1,7 +1,7 @@
 {
  "chart_name": "Performance Measurement Status Distribution",
  "chart_type": "Group By",
- "creation": "2026-12-30 12:55:15.334793",
+ "creation": "2026-12-30 14:45:30.370482",
  "currency": "YER",
  "docstatus": 0,
  "doctype": "Dashboard Chart",
@@ -13,7 +13,7 @@
  "idx": 0,
  "is_public": 1,
  "is_standard": 1,
- "modified": "2026-12-30 12:55:15.334793",
+ "modified": "2026-12-30 14:45:30.370482",
  "modified_by": "Administrator",
  "module": "Sales Performance",
  "name": "Performance Measurement Status Distribution",
