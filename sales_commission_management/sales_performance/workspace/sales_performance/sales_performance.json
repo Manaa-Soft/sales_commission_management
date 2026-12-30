@@ -16,7 +16,7 @@
    "chart_name": "Performance Coverage Status"
   }
  ],
- "content": "[{\"id\": \"card-plans\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance Plans\", \"col\": 4}}, {\"id\": \"card-targets\", \"type\": \"card\", \"data\": {\"card_name\": \"Targets & Achievements\", \"col\": 4}}, {\"id\": \"card-reports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}]",
+ "content": "[{\"id\": \"ob0\", \"type\": \"onboarding\", \"data\": {\"onboarding_name\": \"Sales Performance Onboarding\", \"col\": 12}}, {\"id\": \"card-plans\", \"type\": \"card\", \"data\": {\"card_name\": \"Performance Plans\", \"col\": 4}}, {\"id\": \"card-targets\", \"type\": \"card\", \"data\": {\"card_name\": \"Targets & Achievements\", \"col\": 4}}, {\"id\": \"card-reports\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}]",
  "creation": "2026-12-18 00:00:00",
  "custom_blocks": [],
  "docstatus": 0,
@@ -155,9 +155,10 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-30 12:55:15.384799",
+ "modified": "2026-12-30 13:29:15.590116",
  "modified_by": "Administrator",
  "module": "Sales Performance",
+ "module_onboarding": "Sales Performance Onboarding",
  "name": "Sales Performance",
  "number_cards": [
   {
