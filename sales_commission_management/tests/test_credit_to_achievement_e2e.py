@@ -13,7 +13,8 @@ included in the Progress Event logical key.
 """
 
 import frappe
-from unittest.mock import patch, SimpleNamespace
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import sales_commission_management.sales_performance.performance_measurement as pm
 from sales_commission_management.sales_performance import performance_engine as pe
