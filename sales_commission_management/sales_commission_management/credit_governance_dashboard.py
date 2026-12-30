@@ -22,7 +22,9 @@ def _effective_company(filters):
     Returns None when no company is selected.
     Raises PermissionError when an explicitly selected company is unauthorized.
     """
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     explicitly_selected = bool(company)
 
@@ -52,7 +54,9 @@ def _sum_credit(filters):
     Applies company filter, currency filter, and reversal exclusion.
     Returns (total, currency) tuple.
     """
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     if not company:
         return 0.0, None
@@ -126,7 +130,9 @@ def _format_currency(total, currency):
 def number_card_total_sales_credit(filters=None):
     """Total Sales Credit: sum of credited_amount for submitted, non-reversal events."""
     _require_credit_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     total, currency = _sum_credit(filters)
     if not currency:
         return "N/A"
@@ -138,7 +144,10 @@ def number_card_total_sales_credit(filters=None):
 def number_card_attributed_credit(filters=None):
     """Recipient-populated credit sum."""
     _require_credit_access()
-    filters = (filters or {}).copy()
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+    if not isinstance(filters, dict):
+        filters = {}
+    filters = filters.copy()
     filters["recipient_id"] = True
     total, currency = _sum_credit(filters)
     if not currency:
@@ -150,7 +159,10 @@ def number_card_attributed_credit(filters=None):
 def number_card_unattributed_credit(filters=None):
     """Recipient-empty credit sum."""
     _require_credit_access()
-    filters = (filters or {}).copy()
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else (filters or {})
+    if not isinstance(filters, dict):
+        filters = {}
+    filters = filters.copy()
     filters["recipient_id"] = False
     total, currency = _sum_credit(filters)
     if not currency:
@@ -162,7 +174,9 @@ def number_card_unattributed_credit(filters=None):
 def number_card_gl_reconciliation_status(filters=None):
     """Count of distinct unreconciled accounts from GL Component Reconciliation report."""
     _require_credit_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     if not company:
         return 0
@@ -183,7 +197,9 @@ def number_card_gl_reconciliation_status(filters=None):
 def chart_credit_by_source(filters=None):
     """Group By credit_type for submitted, non-reversal credit events."""
     _require_credit_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     if not company:
         return {}
@@ -208,7 +224,9 @@ def chart_credit_by_source(filters=None):
 def chart_attribution_coverage(filters=None):
     """Recipient-populated vs recipient-empty credit amounts."""
     _require_credit_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     if not company:
         return {"Recipient-populated": 0, "Recipient-empty": 0}
@@ -221,7 +239,9 @@ def chart_attribution_coverage(filters=None):
 def chart_gl_reconciliation_status(filters=None):
     """Reconciled vs unreconciled counts from GL Component Reconciliation."""
     _require_credit_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     if not company:
         return {"Reconciled": 0, "Unreconciled": 0}

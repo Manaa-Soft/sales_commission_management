@@ -26,7 +26,9 @@ def _effective_company(filters):
     Returns None when no company is selected.
     Raises PermissionError when an explicitly selected company is unauthorized.
     """
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     if not company:
         return None
@@ -44,7 +46,9 @@ def _effective_company(filters):
 def number_card_active_positions(filters=None):
     """Count of enabled Sales Positions, scoped by company."""
     _require_org_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     flt = {"enabled": 1}
     if company:
@@ -57,7 +61,9 @@ def number_card_active_positions(filters=None):
 def number_card_filled_positions(filters=None):
     """Count of enabled positions with an active assignment."""
     _require_org_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     today = _today()
     flt = {"enabled": 1}
@@ -88,7 +94,9 @@ def number_card_filled_positions(filters=None):
 def number_card_open_positions(filters=None):
     """Count of enabled positions without an active assignment."""
     _require_org_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     today = _today()
     flt = {"enabled": 1}
@@ -127,7 +135,9 @@ def number_card_coverage_gaps(filters=None):
     are considered.
     """
     _require_org_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     today = _today()
 
@@ -167,7 +177,9 @@ def number_card_coverage_gaps(filters=None):
 def chart_position_coverage_by_territory(filters=None):
     """Distribution of enabled positions across territories."""
     _require_org_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     today = _today()
     pos_filters = {"enabled": 1}
@@ -198,7 +210,9 @@ def chart_position_coverage_by_territory(filters=None):
 def chart_assignment_status(filters=None):
     """Count of enabled positions by filled/open status."""
     _require_org_access()
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = _effective_company(filters)
     filled = number_card_filled_positions(filters)
     open_pos = number_card_open_positions(filters)

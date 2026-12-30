@@ -44,7 +44,9 @@ def _current_projection_for_target(target_name):
 @frappe.whitelist()
 def number_card_active_targets(filters=None):
     """Count of Active Performance Targets within effective period and authorization scope."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     if not authorized:
@@ -73,7 +75,9 @@ def number_card_active_targets(filters=None):
 @frappe.whitelist()
 def number_card_targets_met(filters=None):
     """Count of Performance Targets with attainment >= 100% (Complete measurement)."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     if not authorized:
@@ -97,7 +101,9 @@ def number_card_targets_met(filters=None):
 @frappe.whitelist()
 def number_card_average_attainment(filters=None):
     """Simple average attainment_pct across authorized Active targets with Complete measurement."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     if not authorized:
@@ -124,7 +130,9 @@ def number_card_average_attainment(filters=None):
 @frappe.whitelist()
 def number_card_pending_reviews(filters=None):
     """Count of Draft snapshots pending review, for authorized targets."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     if not authorized:
@@ -143,7 +151,9 @@ def number_card_pending_reviews(filters=None):
 @frappe.whitelist()
 def number_card_pending_approvals(filters=None):
     """Count of Draft snapshots pending approval, for authorized targets."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     if not authorized:
@@ -165,7 +175,9 @@ def number_card_pending_approvals(filters=None):
 @frappe.whitelist()
 def chart_attainment_by_target(filters=None):
     """Distribution of attainment_pct across authorized Active targets."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     buckets = {"0-25%": 0, "26-50%": 0, "51-75%": 0, "76-100%": 0, ">100%": 0}
@@ -199,7 +211,9 @@ def chart_attainment_by_target(filters=None):
 @frappe.whitelist()
 def chart_measurement_status(filters=None):
     """Group By measurement_status for authorized Active targets."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     result = {"No Evidence": 0, "Complete": 0, "Incomplete": 0}
@@ -225,7 +239,9 @@ def chart_measurement_status(filters=None):
 @frappe.whitelist()
 def chart_coverage_status(filters=None):
     """Group By coverage_status for authorized Active targets."""
-    filters = filters or {}
+    filters = frappe.parse_json(filters) if isinstance(filters, str) else filters
+    if not isinstance(filters, dict):
+        filters = {}
     company = filters.get("company")
     authorized = _authorized_target_names(company=company)
     result = {"Covered": 0, "Uncovered": 0, "Unknown": 0}
