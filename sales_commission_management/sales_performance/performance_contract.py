@@ -85,6 +85,20 @@ CREDIT_BASES = (
     "Partner Credit",
 )
 
+# Supported (metric, basis) combinations with a wired runtime adapter.
+# Advertised-but-unimplemented combinations are rejected at approval time.
+SUPPORTED_MEASUREMENT_COMBINATIONS = {
+    ("Gross Profit", "Gross Profit"),
+    ("Net Sales", "Direct Sales Credit"),
+    ("Net Sales", "Team Roll-up"),
+    ("Net Sales", "Management Roll-up"),
+    ("Net Sales", "Partner Credit"),
+    ("Quantity", "Direct Sales Credit"),
+    ("Quantity", "Team Roll-up"),
+    ("Quantity", "Management Roll-up"),
+    ("Quantity", "Partner Credit"),
+}
+
 # The fact metric each fact-based basis requires. None accepts any fact
 # metric; the target metric still has to match the measurement metric.
 FACT_BASIS_REQUIRED_METRIC = {
@@ -199,6 +213,14 @@ def measurement_contract_errors(metric, basis, currency=None, uom=None, owner_ty
             "Actual Transaction does not attribute facts by owner; an "
             "owner-scoped target must use a credit basis."
         )
+    # Supported-measurement registry: only (metric, basis) combinations with a
+    # wired runtime adapter may be approved. Advertised-but-unimplemented
+    # combinations are rejected at approval time, not at runtime.
+    if metric in METRICS and basis in MEASUREMENT_BASES:
+        if (metric, basis) not in SUPPORTED_MEASUREMENT_COMBINATIONS:
+            errors.append(
+                "Measurement basis {0} is not yet supported for metric {1}.".format(basis, metric)
+            )
     return errors
 
 

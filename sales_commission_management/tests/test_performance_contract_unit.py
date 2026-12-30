@@ -72,12 +72,12 @@ class TestMeasurementContract(unittest.TestCase):
         )
         self.assertTrue(any("does not attribute facts by owner" in error for error in errors))
 
-    def test_actual_transaction_is_allowed_without_an_owner(self):
-        self.assertEqual(
-            contract.measurement_contract_errors(
-                "Net Sales", "Actual Transaction", currency="USD"
-            ),
-            [],
+    def test_actual_transaction_is_rejected_as_unsupported(self):
+        errors = contract.measurement_contract_errors(
+            "Net Sales", "Actual Transaction", currency="USD"
+        )
+        self.assertTrue(
+            any("not yet supported" in error for error in errors)
         )
 
 
