@@ -121,7 +121,9 @@ jobs:
             sales_commission_management.sales_commission_management.report.commission_component_register.test_commission_component_register
             sales_commission_management.sales_commission_management.tests.test_dashboard_methods
             sales_commission_management.sales_commission_management.tests.test_credit_ledger
+            sales_commission_management.sales_commission_management.tests.test_credit_ledger_pos
             sales_commission_management.sales_commission_management.tests.test_return_race
+            sales_commission_management.sales_commission_management.tests.test_performance_ledger_unit
             sales_commission_management.sales_commission_management.tests.test_cleanup_commission_settings_cutover_fields
             sales_commission_management.tests.test_credit_to_achievement_e2e
             sales_commission_management.tests.test_phase0_diagnostics_unit

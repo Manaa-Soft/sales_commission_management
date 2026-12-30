@@ -77,14 +77,16 @@ class PerformanceTargetProgressEvent(Document):
 			)
 			original_amount = abs(flt(original.get("credited_amount") or original.get("metric_amount") or 0))
 			original_quantity = abs(flt(original.get("credited_quantity") or 0))
-			existing_reversals = frappe.get_all(
-				"Performance Target Progress Event",
-				filters={
-					"reverses_event": self.reverses_event,
-					"event_type": "Reversal",
-					"name": ["!=", self.name or self.event_key or ""],
-				},
-				fields=["credited_amount", "credited_quantity"],
+			# Use a locking current read so the cumulative calculation observes
+			# reversals committed by a transaction that held the original-event
+			# lock before us (avoids stale snapshot under REPEATABLE READ).
+			existing_reversals = frappe.db.sql(
+				"SELECT credited_amount, credited_quantity "
+				"FROM `tabPerformance Target Progress Event` "
+				"WHERE reverses_event = %s AND event_type = 'Reversal' "
+				"AND name != %s FOR UPDATE",
+				(self.reverses_event, self.name or self.event_key or ""),
+				as_dict=True,
 			)
 			cumulative_amount = sum(abs(flt(r.get("credited_amount") or 0)) for r in existing_reversals)
 			cumulative_quantity = sum(abs(flt(r.get("credited_quantity") or 0)) for r in existing_reversals)
