@@ -87,8 +87,6 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         return_inv = self._make_return_invoice(invoice, qty=-0.4)
         sce = frappe.get_all("Sales Credit Event", filters={"source_document": return_inv.name}, fields=["name","event_type","event_key","reverses_event","credited_amount"])
         print("RETURN SCE:", sce)
-        ce = pm._credit_events_for_target(self.perf_target)
-        print("CREDIT EVENTS FOR TARGET (return):", len(ce[0]) if isinstance(ce, tuple) else ce, ce)
         res = self._refresh(return_inv)
         print("REFRESH:", res)
         print("REFRESH:", res)
