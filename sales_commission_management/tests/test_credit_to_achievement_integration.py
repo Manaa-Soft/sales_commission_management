@@ -67,10 +67,41 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
             fields=["name", "event_key", "logical_key", "reverses_event", "credited_amount", "credited_quantity", "adjustment_reference"],
         )
 
-    def _build_return_invoice(self, original, qty=None):
-        ri = super()._build_return_invoice(original, qty)
-        ri.sales_team = [{"sales_person": self.sales_person, "allocated_percentage": 100}]
-        return ri
+    def _make_return_invoice(self, original, qty=None):
+        original_row = original.items[0]
+        return_invoice = frappe.get_doc(
+            {
+                "doctype": "Sales Invoice",
+                "customer": original.customer,
+                "company": original.company,
+                "is_return": 1,
+                "return_against": original.name,
+                "posting_date": original.posting_date,
+                "set_posting_time": 1,
+                "currency": original.currency,
+                "conversion_rate": 1,
+                "selling_price_list": "Standard Selling",
+                "price_list_currency": original.currency,
+                "plc_conversion_rate": 1,
+                "items": [
+                    {
+                        "item_code": original_row.item_code,
+                        "qty": qty if qty is not None else -original_row.qty,
+                        "rate": original_row.rate,
+                        "sales_invoice_item": original_row.name,
+                        "cost_center": original_row.cost_center,
+                        "income_account": original_row.income_account,
+                        "expense_account": original_row.expense_account,
+                    }
+                ],
+                "sales_team": [
+                    {"sales_person": self.sales_person, "allocated_percentage": 100}
+                ],
+            }
+        )
+        return_invoice.insert(ignore_permissions=True)
+        return_invoice.submit()
+        return return_invoice
 
     def _refresh(self, invoice):
         return pr.refresh_for_invoice("Sales Invoice", invoice.name)
