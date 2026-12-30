@@ -209,7 +209,7 @@ class TestPhase0DiagnosticsUnit(unittest.TestCase):
             "_plan_company": lambda *a, **k: {},
             "_fiscal_year_cache": lambda targets, filters: {},
             "_progress_event_counts": lambda company=None: ({"CT-1": 2}, {"PT-ADAPTED": 1}, {}),
-            "_achievement_counts": lambda: {"PT-ADAPTED": 1},
+            "_achievement_counts": lambda *a, **k: {"PT-ADAPTED": 1},
         }
         originals = {name: getattr(self.reconciliation, name) for name in patches}
         for name, value in patches.items():
