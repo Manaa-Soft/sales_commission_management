@@ -559,6 +559,23 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
     source_doctype_row = row.get("source_doctype") or source_doctype or "Sales Invoice"
     source_document_row = row.get("source_document") or source_name or ""
     source_row_name = row.get("source_row") or ""
+    # Sales Credit Event rows expose credited_amount / credited_quantity rather
+    # than the generic amount / quantity keys. Fall back so persisted progress
+    # events carry the correct amounts. The source Sales Credit Event identity
+    # (row "name") is part of the logical key so distinct credit contributions
+    # on the same invoice row/target are not collapsed.
+    amount = row.get("amount")
+    if amount is None:
+        amount = row.get("credited_amount")
+    qty = row.get("quantity")
+    if qty is None:
+        qty = row.get("credited_quantity")
+    attribution_reference = (
+        row.get("attribution_reference")
+        or row.get("name")
+        or row.get("sales_credit_event")
+        or ""
+    )
     logical_key = make_logical_key(
         target_name=target.name,
         plan_version=target.plan_version,
@@ -570,10 +587,8 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         source_row=source_row_name,
         metric=target.metric,
         measurement_basis=target.measurement_basis,
-        attribution_reference=row.get("attribution_reference") or "",
+        attribution_reference=attribution_reference,
     )
-    amount = row.get("amount")
-    qty = row.get("quantity")
     payload = {
         "logical_key": logical_key,
         "event_type": "Credit",
@@ -616,7 +631,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "customer": row.get("customer"),
         "source_modified": row.get("source_modified"),
         "source_revision": row.get("source_revision") or str(row.get("source_modified") or ""),
-        "attribution_reference": row.get("attribution_reference") or "",
+        "attribution_reference": attribution_reference,
         "source_snapshot_hash": make_source_snapshot_hash(row),
         "cost_evidence_hash": make_cost_evidence_hash(row.get("cost_evidence") or row),
         "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
