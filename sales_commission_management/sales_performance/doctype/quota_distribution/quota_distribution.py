@@ -220,16 +220,17 @@ class QuotaDistribution(Document):
 
 
 def _windows_overlap(a_from, a_to, b_from, b_to):
-    a_start = getdate(a_from) if a_from else None
-    a_end = getdate(a_to) if a_to else None
-    b_start = getdate(b_from) if b_from else None
-    b_end = getdate(b_to) if b_to else None
+    from datetime import date
+    a_start = getdate(a_from) if a_from else date.min
+    a_end = getdate(a_to) if a_to else date.max
+    b_start = getdate(b_from) if b_from else date.min
+    b_end = getdate(b_to) if b_to else date.max
     if a_start is None:
-        a_start = getdate("0001-01-01")
+        a_start = date.min
     if a_end is None:
-        a_end = getdate("9999-12-31")
+        a_end = date.max
     if b_start is None:
-        b_start = getdate("0001-01-01")
+        b_start = date.min
     if b_end is None:
-        b_end = getdate("9999-12-31")
+        b_end = date.max
     return a_start <= b_end and b_start <= a_end
