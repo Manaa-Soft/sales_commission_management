@@ -551,7 +551,10 @@ def refresh_open_gross_profit_targets(company: str | None = None) -> list[str]:
 		except frappe.PermissionError:
 			continue
 	for name in authorized:
-		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.REBUILD)
+		try:
+			_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.REBUILD)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {name}")
 	return authorized
 
 
@@ -582,7 +585,10 @@ def backfill_performance_progress_events(company: str | None = None) -> list[str
 		except frappe.PermissionError:
 			continue
 	for name in authorized:
-		_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.BACKFILL)
+		try:
+			_rebuild_target_snapshot(name, source_doctype="Performance Target", source_name=name, trigger=Trigger.BACKFILL)
+		except Exception:
+			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {name}")
 	return authorized
 
 
@@ -766,8 +772,10 @@ def refresh_for_target(target_name: str):
 	target = frappe.db.get_value("Performance Target", target_name, ["name", "docstatus"], as_dict=True)
 	if not target or int(target.get("docstatus") or 0) != 1:
 		return
-	_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
-
+	try:
+		_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
 
 def _measurement_request(target_name, *, trigger, source_doctype=None, source_name=None, knowledge_cutoff=None):
 	"""Build the explicit measurement scope for one target.
@@ -894,6 +902,7 @@ def _rebuild_target_snapshot(
 					events_created = int(ledger_result or 0)
 		except Exception:
 			frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
+			raise
 
 		# Event-sourced aggregate overrides measured totals when the ledger has
 		# active events. Bounded to this target's version and configuration.

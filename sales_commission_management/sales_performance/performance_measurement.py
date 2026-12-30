@@ -816,6 +816,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
                 diagnostics=diagnostics,
             )
             result["measurement"] = measurement
+            result["measurement_rows"] = clean_rows
             return result
         except Exception as e:
             diagnostics.append(_diag("measurement_error", resolution_status="Error", message=str(e)))
@@ -830,7 +831,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
                 uom=target.uom,
                 diagnostics=diagnostics,
             )
-
+ 
     if basis in pe._FACT_BASIS_METRICS:
         rows = facts
         cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
