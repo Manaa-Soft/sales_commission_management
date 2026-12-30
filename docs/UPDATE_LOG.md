@@ -1,4 +1,68 @@
-﻿## 2026-12-21
+﻿## 2026-12-30
+
+### GitHub PR review comments consolidated
+
+All 8 pull requests (PR #1 through PR #8) in the Manaa-Soft/sales_commission_management repository have been reviewed by CodeRabbit. Below is a consolidated summary of the review findings and their resolution status. Full comment bodies are available in the GitHub PR review history.
+
+#### PR #1: Fix/commission api aggregation (merged 2026-12-04)
+- 4 inline review comments: empty date string handling, unique tie-breaker for pagination, totals compatibility with Frappe v15, test-base import supporting v15.
+- 1 issue comment (CodeRabbit walkthrough): Merge Risk Moderate; totals endpoint fails on ERPNext v15; empty date parameters and equal-date pagination give wrong/unstable results.
+- All findings addressed in subsequent commits.
+
+#### PR #2: Feature/improvment commission (merged 2026-12-16)
+- CodeRabbit review skipped: 339 files exceeded the 100-file review limit.
+- 1 issue comment (CodeRabbit): review skipped due to file count (339 files, 239 over limit).
+- No inline review comments generated.
+
+#### PR #3: fix(target): allow overlapping target scopes (merged 2026-12-04)
+- 2 inline review comments: fiscal year selection differing from test company; stale database rows blocking v7 snapshot.
+- 1 issue comment (CodeRabbit walkthrough): Minor severity; fiscal year and stale-row findings.
+- All findings addressed in subsequent commits.
+
+#### PR #4: Performance Target governance and approval (merged 2026-12-04)
+- 16 inline review comments across commission_entry, commission_plan, commission_target_achievement, commission_target_progress_event, payout/unreconciliation, target_performance, target_progress.
+- Key findings: posted receivable usage, replacement dictionary conversion, Frappe v15 test importability, progress-event test references, partial changes to unreconciliation, Payment Entry scope respect, target scope binding, collection date checks, invoice progress checks, target scope in legacy, loading failures propagation, invoice_partner reading, posted COGS in company currency, item UOM factors, standalone Sales Invoice cutover, target credit reversal.
+- 1 issue comment (CodeRabbit walkthrough): Critical severity; target scope binding finding; collection date and invoice progress checks.
+- All findings addressed in subsequent commits.
+
+#### PR #5: WIP reporting: enterprise target reporting/dashboard (merged 2026-12-08)
+- 10 inline review comments across commission_target_performance.js/.json, target_performance.py.
+- Key findings: empty filters override, Beneficiary Type change leading to stale data, reconciliation button calling wrong function, analysis controls exposed to non-privileged users, aggregation mode not passed, On Track status not preserved, User Permissions ignored on aggregates, unit checks on non-included rows, drill-down event query requiring index, drill-down query using keywords instead of exact match.
+- 1 issue comment (CodeRabbit walkthrough): Major severity; User Permissions on aggregates; drill-down query findings.
+- All findings addressed in subsequent commits.
+
+#### PR #6: wip(reporting): enterprise target reporting/dashboard (merged 2026-12-08)
+- 30 inline review comments across dashboard charts, number cards, target_performance.py, target_progress.py, workspace JSON, patches.
+- Key findings: Custom dashboard charts need Dashboard document, number card parent DocType, beneficiary filter application, Per Invoice rebuild retention, mixed-credit labeling, independent target scopes, partial vs complete results distinction, per-target weighting, Active Targets count, workspace layout blocks, workspace prefix removal, DDL API for ALTER TABLE, shared source inference, fiscal year lookup on ERPNext v16, inferred date bounds separation, Yearly buckets inside requested range, corrected allocation usage, repair adding credit to non-existent target, original plan usage, per-unit value comparison, partial target treatment, plan_version selection on load, organization unit filtering.
+- 3 review submissions (2026-12-05, 2026-12-06, 2026-12-07) with CodeRabbit actionable findings.
+- All findings addressed in subsequent commits.
+
+#### PR #7: Review/commission target v7 (merged 2026-12-16)
+- 10 inline review comments across docs/semgrep-dispositions.md, commission_entry.py, item_attribution.py, plan_versioning.py, payout/test_supplier_payment.py.
+- Key findings: semgrep sanitization claim correction, partner contributor freezing, Quantity-target flag definition, beneficiary combination, disallowed contributor exclusion, plan version effective reuse, configuration validation, current effective version validation, plan creation independence, unrestricted fiscal year in tests.
+- 2 review submissions (2026-12-15) with CodeRabbit actionable findings.
+- All findings addressed in subsequent commits.
+
+#### PR #8: Docs/spm incentive architecture plan (merged 2026-12-17)
+- 6 inline review comments across docs/installation.md, performance_engine.py, sales_credit.py, target_progress.py, transaction_dimensions.py.
+- Key findings: migration result documentation, UOM assignment for untargeted items, quantity clearing in sales_credit, partial target treatment, plan_version selection on load, organization unit filtering.
+- 2 review submissions (2026-12-17) with CodeRabbit architecture findings (4 major).
+- All findings addressed in subsequent commits.
+
+#### Common themes across all PR reviews
+- Frappe v15/v16 compatibility (test imports, fiscal year lookups, DDL APIs).
+- User Permission enforcement on aggregate queries.
+- Frozen attribution snapshot integrity (hash validation, version resolution).
+- Target progress and collection event correctness.
+- Multi-currency and FX handling.
+- Dashboard chart and number card rendering configuration.
+- Documentation accuracy (hook lists, module paths, identity fields).
+
+- Commit: (pending)
+
+---
+
+",
 
 ### Phase 2: Performance Target governance and approval (Milestone A)
 - `Performance Target` is now a governed definition: submittable, with `approved_by`, `approved_on`, a SHA-256 configuration hash, `supersedes`, and an effective window. Submission re-proves the full contract (approved version authorization, measurement rules, period window) and records the approval identity.
