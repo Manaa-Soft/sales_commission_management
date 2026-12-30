@@ -84,9 +84,10 @@ class TestCreditToAchievementE2E(unittest.TestCase):
         self.assertIn("measurement_rows", result)
         self.assertEqual(len(result["measurement_rows"]), 1)
         row = result["measurement_rows"][0]
-        # Amounts must be populated from credited_amount / credited_quantity.
-        self.assertEqual(row.get("amount"), 250.0)
-        self.assertEqual(row.get("quantity"), 12.0)
+        # Credit rows carry credited_amount / credited_quantity (mapped to
+        # amount / quantity by the Progress Event writer).
+        self.assertEqual(row.get("credited_amount"), 250.0)
+        self.assertEqual(row.get("credited_quantity"), 12.0)
         # Source identity must be preserved.
         self.assertEqual(row.get("source_document"), "SINV-1")
         self.assertEqual(row.get("source_row"), "ROW-1")
@@ -132,7 +133,8 @@ class TestCreditToAchievementE2E(unittest.TestCase):
         # Patch the DB write to capture the payload instead of persisting.
         captured = []
         original_insert = ledger.frappe.get_doc
-        def fake_get_doc(doc):
+        def fake_get_doc(*args, **kwargs):
+            doc = args[0] if args else kwargs
             captured.append(doc)
             class _D:
                 def insert(self, *a, **k):
