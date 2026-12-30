@@ -310,25 +310,27 @@ def _legacy_targets(filters):
         # Sales Performance User and other read-only roles have no Commission
         # Plan access; show only the performance side for them.
         return []
+    # Commission Target is a child table of Commission Plan and carries no
+    # DocPerm of its own, so frappe.get_list's select-permission check on the
+    # child doctype always raises "Insufficient Permission for Commission
+    # Target" even for users who legitimately read the parent plan.  Access is
+    # already gated above by the Commission Plan read check, so fetch the child
+    # rows without an extra (always-failing) permission check, consistent with
+    # target_performance / the rest of the module.
     query_filters = {"parenttype": "Commission Plan"}
     if filters.get("fiscal_year"):
         query_filters["fiscal_year"] = filters.fiscal_year
-    try:
-        return frappe.get_list(
-            "Commission Target",
-            filters=query_filters,
-            fields=[
-                "name", "parent", "beneficiary_type", "sales_person", "sales_partner",
-                "item_group", "item_code", "target_metric", "target_value",
-                "target_currency", "target_uom", "fiscal_year", "period_type",
-            ],
-            order_by="parent asc, name asc",
-            limit_page_length=0,
-        )
-    except frappe.PermissionError:
-        # Users without read access to Commission Target (or Commission Plan)
-        # see only the performance side.
-        return []
+    return frappe.get_all(
+        "Commission Target",
+        filters=query_filters,
+        fields=[
+            "name", "parent", "beneficiary_type", "sales_person", "sales_partner",
+            "item_group", "item_code", "target_metric", "target_value",
+            "target_currency", "target_uom", "fiscal_year", "period_type",
+        ],
+        order_by="parent asc, name asc",
+        limit_page_length=0,
+    )
 
 
 def _performance_targets(filters):
