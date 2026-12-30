@@ -14,8 +14,15 @@ included in the Progress Event logical key.
 
 import frappe
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
+
+
+class _Target:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+    def get(self, key, default=None):
+        return self.__dict__.get(key, default)
 
 import sales_commission_management.sales_performance.performance_measurement as pm
 from sales_commission_management.sales_commission_management import performance_engine as pe
@@ -45,7 +52,7 @@ def _credit_event(name, credited_amount=100.0, credited_quantity=5.0):
 
 class TestCreditToAchievementE2E(unittest.TestCase):
     def _target(self, **kwargs):
-        t = SimpleNamespace(
+        t = _Target(
             name="PT-1",
             plan_version="PV-1",
             company="ACME",
@@ -64,7 +71,7 @@ class TestCreditToAchievementE2E(unittest.TestCase):
 
     def test_credit_basis_result_includes_measurement_rows_with_amounts(self):
         target = self._target()
-        version = SimpleNamespace(plan="PLAN-1")
+        version = _Target(plan="PLAN-1")
         contract = {"warnings": []}
         credit_events = [_credit_event("SCE-1", credited_amount=250.0, credited_quantity=12.0)]
 
@@ -86,7 +93,7 @@ class TestCreditToAchievementE2E(unittest.TestCase):
 
     def test_two_distinct_credit_events_are_not_collapsed(self):
         target = self._target()
-        version = SimpleNamespace(plan="PLAN-1")
+        version = _Target(plan="PLAN-1")
         contract = {"warnings": []}
         credit_events = [
             _credit_event("SCE-A", credited_amount=100.0, credited_quantity=4.0),
