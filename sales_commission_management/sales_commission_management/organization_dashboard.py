@@ -2,6 +2,7 @@
 # Sales Organization Dashboard metrics for B2.4.4.2.
 
 import frappe
+from frappe import _
 from frappe.utils import getdate, nowdate
 
 ORG_ROLES = ("System Manager", "Commission Manager", "Accounts Manager")
@@ -203,7 +204,12 @@ def chart_position_coverage_by_territory(filters=None):
             vt = a.get("valid_to") if isinstance(a, dict) else getattr(a, "valid_to", None)
             if vt is None or getdate(vt) >= today:
                 result[t] = result.get(t, 0) + 1
-    return result
+    labels = list(result.keys())
+    values = list(result.values())
+    return {
+        "labels": labels,
+        "datasets": [{"name": _("Positions"), "values": values}],
+    }
 
 
 @frappe.whitelist()
@@ -216,4 +222,7 @@ def chart_assignment_status(filters=None):
     company = _effective_company(filters)
     filled = number_card_filled_positions(filters)
     open_pos = number_card_open_positions(filters)
-    return {"Filled": filled, "Open": open_pos}
+    return {
+        "labels": [_("Filled"), _("Open")],
+        "datasets": [{"name": _("Positions"), "values": [filled, open_pos]}],
+    }

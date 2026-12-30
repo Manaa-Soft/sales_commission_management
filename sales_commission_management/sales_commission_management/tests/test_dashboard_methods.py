@@ -100,8 +100,10 @@ class TestOrganizationDashboard(unittest.TestCase):
         from sales_commission_management.sales_commission_management import organization_dashboard as od
         result = od.chart_assignment_status()
         self.assertIsInstance(result, dict)
-        self.assertIn("Filled", result)
-        self.assertIn("Open", result)
+        self.assertIn("labels", result)
+        self.assertIn("datasets", result)
+        self.assertIn("Filled", result.get("labels", []))
+        self.assertIn("Open", result.get("labels", []))
 
     def test_unauthorized_company_raises(self):
         from sales_commission_management.sales_commission_management import organization_dashboard as od
@@ -184,15 +186,17 @@ class TestCreditGovernanceDashboard(unittest.TestCase):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.chart_attribution_coverage()
         self.assertIsInstance(result, dict)
-        self.assertIn("Recipient-populated", result)
-        self.assertIn("Recipient-empty", result)
+        self.assertIn("labels", result)
+        self.assertIn("datasets", result)
 
     def test_gl_reconciliation_status_returns_dict(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd
         result = cgd.chart_gl_reconciliation_status()
         self.assertIsInstance(result, dict)
-        self.assertIn("Reconciled", result)
-        self.assertIn("Unreconciled", result)
+        self.assertIn("labels", result)
+        self.assertIn("datasets", result)
+        self.assertIn("Reconciled", result.get("labels", []))
+        self.assertIn("Unreconciled", result.get("labels", []))
 
     def test_credit_currency_formatting(self):
         from sales_commission_management.sales_commission_management import credit_governance_dashboard as cgd

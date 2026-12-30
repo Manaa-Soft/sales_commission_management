@@ -2,6 +2,7 @@
 # Sales Credit Governance Dashboard metrics for B2.4.4.2.
 
 import frappe
+from frappe import _
 from frappe.utils import flt
 
 CREDIT_ROLES = ("System Manager", "Commission Manager", "Accounts Manager")
@@ -202,10 +203,10 @@ def chart_credit_by_source(filters=None):
         filters = {}
     company = _effective_company(filters)
     if not company:
-        return {}
+        return {"labels": [], "datasets": []}
     currency = _company_currency(company)
     if not currency:
-        return {}
+        return {"labels": [], "datasets": []}
     conditions = ["docstatus = 1", "event_type = 'Credit'", "reverses_event IS NULL", "company = %(company)s", "currency = %(currency)s"]
     values = {"company": company, "currency": currency}
     where = " AND ".join(conditions)
@@ -217,7 +218,12 @@ def chart_credit_by_source(filters=None):
     result = {}
     for r in rows:
         result[r["credit_type"] or "Unknown"] = flt(r["total"])
-    return result
+    labels = list(result.keys())
+    values = list(result.values())
+    return {
+        "labels": labels,
+        "datasets": [{"name": _("Credit"), "values": values}],
+    }
 
 
 @frappe.whitelist()
@@ -229,10 +235,13 @@ def chart_attribution_coverage(filters=None):
         filters = {}
     company = _effective_company(filters)
     if not company:
-        return {"Recipient-populated": 0, "Recipient-empty": 0}
+        return {"labels": [_("Recipient-populated"), _("Recipient-empty")], "datasets": [{"name": _("Credit"), "values": [0, 0]}]}
     populated = _sum_credit({**filters, "recipient_id": True})[0]
     empty = _sum_credit({**filters, "recipient_id": False})[0]
-    return {"Recipient-populated": populated, "Recipient-empty": empty}
+    return {
+        "labels": [_("Recipient-populated"), _("Recipient-empty")],
+        "datasets": [{"name": _("Credit"), "values": [populated, empty]}],
+    }
 
 
 @frappe.whitelist()
@@ -244,7 +253,7 @@ def chart_gl_reconciliation_status(filters=None):
         filters = {}
     company = _effective_company(filters)
     if not company:
-        return {"Reconciled": 0, "Unreconciled": 0}
+        return {"labels": [_("Reconciled"), _("Unreconciled")], "datasets": [{"name": _("Accounts"), "values": [0, 0]}]}
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
     from sales_commission_management.sales_credit_governance.report.gl_component_reconciliation.gl_component_reconciliation import get_data
@@ -258,4 +267,7 @@ def chart_gl_reconciliation_status(filters=None):
                 reconciled.add(account)
             elif row.get("status") == "Unattributed difference":
                 unreconciled.add(account)
-    return {"Reconciled": len(reconciled), "Unreconciled": len(unreconciled)}
+    return {
+        "labels": [_("Reconciled"), _("Unreconciled")],
+        "datasets": [{"name": _("Accounts"), "values": [len(reconciled), len(unreconciled)]}],
+    }
