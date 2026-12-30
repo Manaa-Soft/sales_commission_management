@@ -132,16 +132,11 @@ class TestCreditToAchievementE2E(unittest.TestCase):
         }
         # Patch the DB write to capture the payload instead of persisting.
         captured = []
-        original_insert = ledger.frappe.get_doc
-        def fake_get_doc(*args, **kwargs):
-            doc = args[0] if args else kwargs
-            captured.append(doc)
-            class _D:
-                def insert(self, *a, **k):
-                    return self
-                name = "PE-1"
-            return _D()
-        with patch.object(ledger.frappe, "get_doc", side_effect=fake_get_doc), \
+        original_create = ledger.create_progress_event
+        def fake_create(values, *a, **k):
+            captured.append(dict(values))
+            return "PE-1"
+        with patch.object(ledger, "create_progress_event", side_effect=fake_create), \
              patch.object(ledger, "_find_latest_credit", return_value=None):
             out = ledger.record_target_measurement(target, result, source_doctype="Sales Invoice", source_name="SINV-1")
         self.assertEqual(out["events_created"], 1)
