@@ -75,7 +75,8 @@ class QuotaDistribution(Document):
         if not self.items:
             frappe.throw(_("A quota distribution needs at least one child target."))
         # Maker-checker: preparer cannot approve their own distribution.
-        pass
+        if self.prepared_by and self.prepared_by == frappe.session.user:
+            frappe.throw(_("The preparer cannot approve their own quota distribution."))
         self.validate_distribution(for_approval=True)
         self.approved_by = frappe.session.user
         self.approved_on = now()
@@ -117,6 +118,9 @@ class QuotaDistribution(Document):
                 frappe.throw(_("Effective To cannot be before Effective From."))
 
     def validate_version_number(self):
+        # Already assigned (e.g. on submit re-validation): keep it.
+        if self.version_no and not self.is_new():
+            return
         # Always assign server-side; ignore caller-supplied values.
         # Lock the parent target to serialize concurrent numbering.
         if self.parent_target:
