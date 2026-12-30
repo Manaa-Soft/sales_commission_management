@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import sales_commission_management.sales_performance.performance_measurement as pm
-from sales_commission_management.sales_performance import performance_engine as pe
+from sales_commission_management.sales_commission_management import performance_engine as pe
 
 
 def _credit_event(name, credited_amount=100.0, credited_quantity=5.0):
