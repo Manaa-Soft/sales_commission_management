@@ -72,7 +72,9 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         )
 
     def _refresh(self, invoice):
-        pr.refresh_for_invoice("Sales Invoice", invoice.name)
+        res = pr.refresh_for_invoice("Sales Invoice", invoice.name)
+        print("REFRESH RESULT:", res)
+        return res
 
     def test_original_invoice_creates_performance_credit(self):
         invoice = self._make_invoice()
@@ -81,6 +83,11 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         print("SCE count", len(sce))
         pts = frappe.get_all("Performance Target", pluck="name")
         print("PT count", len(pts))
+        try:
+            targets, skipped = pr.select_affected_targets(invoice)
+            print("AFFECTED", targets, "SKIPPED", skipped[:3] if skipped else None)
+        except Exception as e:
+            import traceback; traceback.print_exc()
         res = self._refresh(invoice)
         print("REFRESH", res)
         pe = frappe.get_all("Performance Target Progress Event", filters={"source_document": invoice.name})
