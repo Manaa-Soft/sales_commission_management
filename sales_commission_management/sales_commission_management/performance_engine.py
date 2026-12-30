@@ -503,6 +503,16 @@ def validate_quota_distribution(parent, children, precision=None):
     """
     precision = _precision(precision)
     distributed = _distributed_children(parent, children)
+    # Cumulative ceiling: even an incomplete group must not exceed 100%.
+    allocated = [_distribution_pct(child) for child in distributed if _distribution_pct(child) is not None]
+    if allocated:
+        total = sum(allocated)
+        if total > 100.0 + _tolerance(precision):
+            frappe.throw(
+                _("Quota distribution totals {0}%, exceeding 100%.").format(
+                    flt(total, precision)
+                )
+            )
     if all(_distribution_pct(child) is not None for child in distributed):
         total = sum(_distribution_pct(child) for child in distributed)
         if abs(total - 100.0) > _tolerance(precision):

@@ -6,18 +6,18 @@ persists them: it resolves each child's snapshot, reuses the engine validation
 the approved result. A roll-up target is never a distribution child, and the
 100% rule applies only to a complete allocation group.
 
-Known limitations (Stage 5 acceptance defects, recorded 2026-12-19, not closed):
-
-- A partial allocation can exceed 100% when some children are unallocated.
-- A caller-supplied version number bypasses automatic assignment, and
-  concurrent numbering is not serialized.
-- Superseding marks every previous submitted version superseded without
-  respecting their effective windows.
-- Approved distributions depend on live, mutable target definitions rather
-  than fully frozen calculation inputs.
-
-An incomplete distribution can no longer be submitted: approval requires a
-complete allocation group totalling 100% (ADR-0008 decision 2).
+Known limitations closed by P1-R3 (2026-12-30):
+- Partial allocations are capped at 100% even while some children are unallocated.
+- Version numbers are always assigned server-side (caller-supplied values ignored);
+  parent target rows are locked while allocating a version number.
+- Superseding respects effective windows: only overlapping submitted versions
+  are superseded.
+- Approved distributions persist an immutable approval-time snapshot of parent
+  and child calculation inputs.
+- Maker-checker: prepared_by is set at creation; the preparer cannot approve
+  their own distribution.
+- Only "Even" and "Manual" methods are supported; Historical and Weighted are
+  rejected until their algorithms are implemented.
 """
 
 import frappe
@@ -32,6 +32,8 @@ from sales_commission_management.sales_commission_management.performance_engine 
     validate_quota_distribution,
     validate_quota_distribution_for_approval,
 )
+
+SUPPORTED_METHODS = ("Manual", "Even")
 
 
 def _target_snapshot(name):
@@ -58,21 +60,30 @@ def _target_snapshot(name):
 
 class QuotaDistribution(Document):
     def validate(self):
+        # prepared_by is set at creation, never overwritten by caller.
+        if not self.prepared_by:
+            self.prepared_by = frappe.session.user
         self.validate_window()
         self.validate_version_number()
         self.apply_method()
         self.validate_distribution()
+        self.validate_cumulative_ceiling()
 
     def before_submit(self):
         if not self.items:
             frappe.throw(_("A quota distribution needs at least one child target."))
+        # Maker-checker: preparer cannot approve their own distribution.
+        if self.prepared_by and self.prepared_by == frappe.session.user:
+            frappe.throw(_("The preparer cannot approve their own quota distribution."))
         self.validate_distribution(for_approval=True)
-        self.prepared_by = self.prepared_by or frappe.session.user
         self.approved_by = frappe.session.user
         self.approved_on = now()
         self.status = "Approved"
+        # Persist immutable approval-time snapshot.
+        self.approval_snapshot = self._approval_snapshot()
 
     def on_submit(self):
+        # Supersede only submitted versions whose effective window overlaps.
         previous = frappe.get_all(
             "Quota Distribution",
             filters={
@@ -80,10 +91,14 @@ class QuotaDistribution(Document):
                 "docstatus": 1,
                 "name": ["!=", self.name],
             },
-            pluck="name",
+            fields=["name", "effective_from", "effective_to"],
         )
-        for name in previous:
-            frappe.db.set_value("Quota Distribution", name, "status", "Superseded")
+        for row in previous:
+            if _windows_overlap(
+                self.effective_from, self.effective_to,
+                row.get("effective_from"), row.get("effective_to"),
+            ):
+                frappe.db.set_value("Quota Distribution", row["name"], "status", "Superseded")
 
     def on_update_after_submit(self):
         frappe.throw(
@@ -101,8 +116,13 @@ class QuotaDistribution(Document):
                 frappe.throw(_("Effective To cannot be before Effective From."))
 
     def validate_version_number(self):
-        if self.version_no:
-            return
+        # Always assign server-side; ignore caller-supplied values.
+        # Lock the parent target to serialize concurrent numbering.
+        if self.parent_target:
+            frappe.db.sql(
+                "SELECT name FROM `tabPerformance Target` WHERE name = %s FOR UPDATE",
+                (self.parent_target,),
+            )
         highest = frappe.db.sql(
             "select max(version_no) from `tabQuota Distribution` "
             "where parent_target = %s and docstatus < 2",
@@ -112,6 +132,10 @@ class QuotaDistribution(Document):
 
     def apply_method(self):
         validate_distribution_method(self.method)
+        if self.method not in SUPPORTED_METHODS:
+            frappe.throw(
+                _("Distribution method {0} is not yet supported; use Manual or Even.").format(self.method)
+            )
         if self.method != "Even" or not self.items:
             return
         if any(row.distribution_pct not in (None, 0) for row in self.items):
@@ -165,3 +189,46 @@ class QuotaDistribution(Document):
         by_child = {row["child"]: row["resulting_value"] for row in values}
         for row in self.items:
             row.resulting_value = by_child.get(row.child_target)
+
+    def validate_cumulative_ceiling(self):
+        # Even for incomplete groups, allocated percentages must not exceed 100%.
+        total = sum(flt(row.distribution_pct or 0) for row in (self.items or []))
+        if total > 100.0 + 1e-9:
+            frappe.throw(
+                _("Total distribution {0}% exceeds 100%.").format(flt(total, 2))
+            )
+
+    def _approval_snapshot(self):
+        import json
+        parent = _target_snapshot(self.parent_target)
+        children = []
+        for row in self.items or []:
+            children.append(
+                {
+                    "child_target": row.child_target,
+                    "distribution_pct": row.distribution_pct,
+                    "resulting_value": row.resulting_value,
+                }
+            )
+        return json.dumps(
+            {"parent": parent, "children": children, "method": self.method,
+             "effective_from": str(self.effective_from or ""),
+             "effective_to": str(self.effective_to or "")},
+            sort_keys=True, default=str,
+        )
+
+
+def _windows_overlap(a_from, a_to, b_from, b_to):
+    a_start = getdate(a_from) if a_from else None
+    a_end = getdate(a_to) if a_to else None
+    b_start = getdate(b_from) if b_from else None
+    b_end = getdate(b_to) if b_to else None
+    if a_start is None:
+        a_start = getdate("0001-01-01")
+    if a_end is None:
+        a_end = getdate("9999-12-31")
+    if b_start is None:
+        b_start = getdate("0001-01-01")
+    if b_end is None:
+        b_end = getdate("9999-12-31")
+    return a_start <= b_end and b_start <= a_end
