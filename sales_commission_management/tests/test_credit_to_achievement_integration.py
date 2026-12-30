@@ -53,9 +53,12 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
                 "currency": self.currency,
                 "period_from": "2020-01-01",
                 "period_to": "2030-12-31",
+                "company": self.company,
             }
         ).insert(ignore_permissions=True)
+        print("CREATED TARGET:", self.perf_target.name, self.perf_target.docstatus, self.perf_target.status, self.perf_target.company, self.perf_target.target_owner)
         self.perf_target.submit()
+        print("SUBMITTED:", self.perf_target.name, self.perf_target.docstatus)
 
     def _perf_credits(self, invoice):
         return frappe.get_all(
