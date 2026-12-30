@@ -134,7 +134,9 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
         self.assertEqual(rev["logical_key"], original_pe["logical_key"])
         self.assertEqual(rev["credited_amount"], -40.0)
         orig = frappe.get_doc("Performance Target Progress Event", original_pe["name"])
-        self.assertEqual(orig.docstatus, 1)
+        # Original credit must remain immutable: amount unchanged after reversal.
+        self.assertEqual(orig.credited_amount, 100.0)
+        self.assertEqual(orig.event_type, "Credit")
 
     def test_second_partial_return_creates_second_reversal(self):
         invoice = self._make_invoice()
