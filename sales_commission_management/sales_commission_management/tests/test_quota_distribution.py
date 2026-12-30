@@ -191,8 +191,8 @@ class TestQuotaDistribution(_BaseTestCase):
         ).insert(ignore_permissions=True)
         # prepared_by was auto-set to the creating user (Administrator); use a
         # distinct preparer identity so the maker-checker gate is satisfied.
-        dist.prepared_by = "test-preparer"
-        dist.save(ignore_permissions=True)
+        frappe.db.set_value("Quota Distribution", dist.name, "prepared_by", "test-preparer", update_modified=False)
+        dist.reload()
         dist.submit()
         dist.reload()
         dist.notes = "changed"
