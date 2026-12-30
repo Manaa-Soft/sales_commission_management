@@ -53,7 +53,7 @@ class PerformanceTargetProgressEvent(Document):
 			original = frappe.db.get_value(
 				"Performance Target Progress Event",
 				self.reverses_event,
-				["name", "event_type", "performance_target", "logical_key"],
+				["name", "event_type", "performance_target", "logical_key", "credited_amount", "credited_quantity", "metric_amount"],
 				as_dict=True,
 			)
 			if not original:
@@ -64,18 +64,44 @@ class PerformanceTargetProgressEvent(Document):
 				frappe.throw(_("Reversal must reference an event for the same Performance Target."))
 			if original.logical_key != self.logical_key:
 				frappe.throw(_("Reversal must reference an event with the same logical key."))
-			duplicate = frappe.db.exists(
+		elif self.event_type == "Reversal":
+			frappe.throw(_("Reversal events must reference reverses_event."))
+		# Cumulative reversal cap (with row-level locking for concurrency):
+		# the sum of all reversal amounts/quantities against one original credit
+		# may not exceed the original contribution.
+		if self.reverses_event and self.event_type == "Reversal":
+			# Lock the original row to serialize concurrent reversal inserts.
+			frappe.db.sql(
+				"SELECT name FROM `tabPerformance Target Progress Event` WHERE name = %s FOR UPDATE",
+				(self.reverses_event,),
+			)
+			original_amount = abs(flt(original.get("credited_amount") or original.get("metric_amount") or 0))
+			original_quantity = abs(flt(original.get("credited_quantity") or 0))
+			existing_reversals = frappe.get_all(
 				"Performance Target Progress Event",
-				{
+				filters={
 					"reverses_event": self.reverses_event,
 					"event_type": "Reversal",
 					"name": ["!=", self.name or self.event_key or ""],
 				},
+				fields=["credited_amount", "credited_quantity"],
 			)
-			if duplicate:
-				frappe.throw(_("Event {0} has already been reversed by {1}.").format(self.reverses_event, duplicate))
-		elif self.event_type == "Reversal":
-			frappe.throw(_("Reversal events must reference reverses_event."))
+			cumulative_amount = sum(abs(flt(r.get("credited_amount") or 0)) for r in existing_reversals)
+			cumulative_quantity = sum(abs(flt(r.get("credited_quantity") or 0)) for r in existing_reversals)
+			this_amount = abs(flt(self.credited_amount or self.metric_amount or 0))
+			this_quantity = abs(flt(self.credited_quantity or 0))
+			if original_amount > 0 and cumulative_amount + this_amount > original_amount + 1e-9:
+				frappe.throw(
+					_("Cumulative reversal amount {0} exceeds original credit {1}.").format(
+						cumulative_amount + this_amount, original_amount
+					)
+				)
+			if original_quantity > 0 and cumulative_quantity + this_quantity > original_quantity + 1e-9:
+				frappe.throw(
+					_("Cumulative reversal quantity {0} exceeds original credit {1}.").format(
+						cumulative_quantity + this_quantity, original_quantity
+					)
+				)
 
 		if self.supersedes_event:
 			if self.supersedes_event == self.name or self.supersedes_event == self.event_key:

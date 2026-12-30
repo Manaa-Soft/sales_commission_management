@@ -679,6 +679,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         "source_snapshot_hash": make_source_snapshot_hash(row),
         "cost_evidence_hash": make_cost_evidence_hash(row.get("cost_evidence") or row),
         "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
+        "adjustment_reference": (row.get("event_key") or row.get("name")) if progress_event_type == "Reversal" else None,
         "measurement_run": measurement_run,
         "effective_at": row.get("effective_at") or row.get("posting_date") or result.get("as_of_cutoff") or now_datetime(),
         "recorded_at": now_datetime(),
@@ -707,6 +708,7 @@ def _record_credit_for_row(target, result, row, *, measurement_run=None, source_
         evidence_hash=ev_hash,
         reverses_event=reverses_event,
         supersedes_event=supersedes,
+        adjustment_reference=payload.get("adjustment_reference"),
     )
     payload["name"] = event_key
     payload["event_key"] = event_key
