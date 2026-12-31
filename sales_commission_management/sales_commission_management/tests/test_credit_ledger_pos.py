@@ -291,7 +291,10 @@ class TestPosCreditLifecycle(_LedgerFixture):
         # Replace any profile-generated payment rows (ERPNext 15 recalculates
         # paid_amount from the payments table before checking full payment).
         return_doc.set("payments", [])
+        # Calculate the actual return totals before constructing payment rows.
+        return_doc.calculate_taxes_and_totals()
         invoice_total = flt(return_doc.rounded_total) or flt(return_doc.grand_total)
+        self.assertLess(invoice_total, 0)
         return_doc.append(
             "payments", {"mode_of_payment": "Cash", "amount": invoice_total}
         )
