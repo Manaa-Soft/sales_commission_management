@@ -34,6 +34,9 @@ doc_events = {
             # cannot link a cancelled document. Same transaction, so a failed
             # cancel rolls the reversal back.
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reverse_commission_entries",
+            # Return-cancellation guard: a return with posted credit reversals
+            # cannot be cancelled. Must run before docstatus changes.
+            "sales_commission_management.sales_commission_management.credit_ledger._ensure_return_cancel_allowed",
         ],
         "on_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reconcile_return_cancellation",

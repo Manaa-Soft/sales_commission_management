@@ -830,8 +830,6 @@ def validate_credit_ledger(events, precision=None):
         if _get(original, "event_type") != EVENT_TYPE_CREDIT:
             frappe.throw(_("A reversal must reference an original credit event."))
         for field in (
-            "source_doctype",
-            "source_document",
             "source_row",
             "credit_stream_key",
             "recipient_type",
