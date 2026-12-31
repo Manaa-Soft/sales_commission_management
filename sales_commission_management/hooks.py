@@ -5,7 +5,7 @@ app_description = "Advanced multi-tier commission engine for ERPNext v15/v16"
 app_icon = "fa fa-percent"
 app_color = "#2980b9"
 app_email = "manaamnaa2018@gmail.com"
-app_license = "mit"
+app_license = "gpl-3.0"
 
 required_apps = ["frappe/erpnext"]
 
