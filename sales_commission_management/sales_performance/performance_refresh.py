@@ -774,8 +774,9 @@ def refresh_for_target(target_name: str):
 		return
 	try:
 		_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
-	except Exception:
+	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
+		raise
 
 def _measurement_request(target_name, *, trigger, source_doctype=None, source_name=None, knowledge_cutoff=None):
 	"""Build the explicit measurement scope for one target.

@@ -25,9 +25,21 @@ class TestBackfillService(IntegrationTestCase):
         with self.assertRaises(Exception):
             bs.backfill_execute({}, approved_by=None)
 
+    def test_execute_rejects_invalid_approver(self):
+        from sales_commission_management.sales_performance import backfill_service as bs
+        with self.assertRaises(Exception):
+            bs.backfill_execute({}, approved_by="nonexistent_user@example.com")
+
+    def test_execute_rejects_self_approval(self):
+        from sales_commission_management.sales_performance import backfill_service as bs
+        with self.assertRaises(Exception):
+            bs.backfill_execute({}, approved_by=frappe.session.user)
+
     def test_execute_returns_audit_record(self):
         from sales_commission_management.sales_performance import backfill_service as bs
         audit = bs.backfill_execute({}, approved_by="Administrator")
         self.assertIsInstance(audit, dict)
         self.assertIn("approved_by", audit)
         self.assertEqual(audit["approved_by"], "Administrator")
+        for key in ("created", "skipped", "rejected", "failed"):
+            self.assertIn(key, audit)

@@ -20,7 +20,6 @@ def _permission_aware_targets(filters):
     if filters.get("performance_target"):
         query_filters["name"] = filters.get("performance_target")
 
-    # Permission scope: portfolio roles see only authorized companies.
     from sales_commission_management.sales_performance.performance_authorization import (
         user_roles, _portfolio_companies, PORTFOLIO_ROLES,
     )
@@ -61,6 +60,31 @@ def _permission_aware_targets(filters):
     return targets
 
 
+def _verify_approval(approved_by):
+    """Verify approved_by identifies a real, authorized approver."""
+    if not approved_by:
+        frappe.throw(_("approved_by is required for backfill execution."))
+    if not frappe.db.exists("User", approved_by):
+        frappe.throw(_("approved_by {0} is not a valid user.").format(approved_by))
+    roles = frappe.get_roles(approved_by)
+    if not (set(roles) & {"System Manager", "Sales Performance Manager", "Commission Manager", "Accounts Manager"}):
+        frappe.throw(_("User {0} is not authorized to approve backfill.").format(approved_by))
+    # Must differ from the executing user (maker-checker).
+    if approved_by == frappe.session.user:
+        frappe.throw(_("The approver must differ from the executing user."))
+
+
+def _has_completed_measurement(target_name):
+    """Check if a target has completed measurement (not just any events)."""
+    events = frappe.get_all(
+        "Performance Target Progress Event",
+        filters={"performance_target": target_name, "calculation_status": "Complete"},
+        fields=["name"],
+        limit_page_length=1,
+    )
+    return len(events) > 0
+
+
 def backfill_preview(filters=None):
     """Dry-run: return what would be created without writing anything.
 
@@ -80,18 +104,15 @@ def backfill_preview(filters=None):
     targets = _permission_aware_targets(filters)
     for t in targets:
         pt_name = t.name if hasattr(t, "name") else t.get("name")
-        # Check if events already exist (skip if so).
-        existing = frappe.db.count(
-            "Performance Target Progress Event",
-            filters={"performance_target": pt_name},
-        )
-        if existing:
-            to_skip.append({"performance_target": pt_name, "reason": "events_already_exist"})
+        # Check if completed measurement already exists (skip if so).
+        if _has_completed_measurement(pt_name):
+            to_skip.append({"performance_target": pt_name, "reason": "measurement_already_complete"})
             continue
         # For credit basis, check if sales credit events exist.
         basis = t.measurement_basis if hasattr(t, "measurement_basis") else t.get("measurement_basis")
+        company = t.company if hasattr(t, "company") else t.get("company")
         if basis and ("Credit" in basis):
-            sce_count = frappe.db.count("Sales Credit Event", filters={"company": t.get("company") if hasattr(t, "get") else t.company}) if frappe.db.table_exists("Sales Credit Event") else 0
+            sce_count = frappe.db.count("Sales Credit Event", filters={"company": company}) if frappe.db.table_exists("Sales Credit Event") else 0
             if sce_count == 0:
                 to_reject.append({"performance_target": pt_name, "reason": "no_source_credit_events"})
                 continue
@@ -103,13 +124,11 @@ def backfill_preview(filters=None):
 def backfill_execute(filters=None, approved_by=None):
     """Authorized execution: append-only, idempotent.
 
-    Requires approved_by. Returns audit record dict.
-    Persists a durable audit record in the Error Log / print output.
+    Requires approved_by (verified approver). Returns audit record dict.
+    Persists a durable audit record.
     """
-    if not approved_by:
-        frappe.throw(_("approved_by is required for backfill execution."))
+    _verify_approval(approved_by)
 
-    # Permission check.
     if not frappe.has_permission("Performance Target", "write"):
         frappe.throw(_("Not permitted to run backfill."))
 
@@ -124,41 +143,39 @@ def backfill_execute(filters=None, approved_by=None):
 
     for entry in preview["to_create"]:
         pt_name = entry.get("performance_target")
+        savepoint = "backfill_" + (pt_name or "target")[:20]
+        frappe.db.savepoint(savepoint)
         try:
-            # Idempotency: skip if events already exist (race safety).
-            existing = frappe.db.count(
-                "Performance Target Progress Event",
-                filters={"performance_target": pt_name},
-            )
-            if existing:
+            # Idempotency: skip if completed measurement already exists.
+            if _has_completed_measurement(pt_name):
                 audit["skipped"].append(pt_name)
                 continue
-            # Trigger the standard measurement path to create progress events.
+            # Trigger the standard measurement path.
             from sales_commission_management.sales_performance import performance_refresh as pr
             pr.refresh_for_target(pt_name)
             after = frappe.db.count(
                 "Performance Target Progress Event",
-                filters={"performance_target": pt_name},
+                filters={"performance_target": pt_name, "calculation_status": "Complete"},
             )
-            if after > existing:
+            if after > 0:
                 audit["created"].append(pt_name)
             else:
                 audit["skipped"].append(pt_name)
         except Exception as e:
             audit["failed"].append({"target": pt_name, "error": str(e)})
             frappe.log_error(frappe.get_traceback(), f"Backfill failed for {pt_name}")
-            # Rollback any partial writes from this target.
-            frappe.db.rollback()
+            # Rollback only this target's writes.
+            frappe.db.rollback(savepoint=savepoint)
 
-    # Durable audit record.
+    # Durable audit record — fail explicitly if persistence fails.
     try:
         frappe.get_doc({
             "doctype": "Error Log",
             "method": "backfill_execute",
             "error": json.dumps(audit, default=str),
         }).insert(ignore_permissions=True)
-    except Exception:
-        pass
+    except Exception as e:
+        frappe.throw(_("Failed to persist backfill audit record: {0}").format(str(e)))
 
     frappe.db.commit()
     return audit
