@@ -60,9 +60,16 @@ def _target_snapshot(name):
 
 class QuotaDistribution(Document):
     def validate(self):
-        # prepared_by is set at creation, never overwritten by caller.
-        if not self.prepared_by:
-            self.prepared_by = frappe.session.user
+        # prepared_by is immutable after creation (maker-checker enforcement).
+        if self.is_new():
+            if not self.prepared_by:
+                self.prepared_by = frappe.session.user
+        else:
+            # Preserve the original preparer; reject caller attempts to change it.
+            original = frappe.db.get_value("Quota Distribution", self.name, "prepared_by")
+            if original and self.prepared_by != original:
+                frappe.throw(_("prepared_by cannot be changed after creation."))
+            self.prepared_by = original or self.prepared_by or frappe.session.user
         self.validate_window()
         self.validate_version_number()
         self.apply_method()

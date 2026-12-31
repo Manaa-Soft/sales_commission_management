@@ -173,16 +173,12 @@ class TestQuotaDistribution(_BaseTestCase):
 
     def test_version_numbers_sequential_and_previous_superseded(self):
         first = self._distribution(
-            [(self.child_a.name, 60), (self.child_b.name, 40)]
+            [(self.child_a.name, 60), (self.child_b.name, 40)], prepared_by="Guest"
         ).insert(ignore_permissions=True)
-        first.prepared_by = "Guest"
-        first.save(ignore_permissions=True)
         first.submit()
         second = self._distribution(
-            [(self.child_a.name, 50), (self.child_b.name, 50)]
+            [(self.child_a.name, 50), (self.child_b.name, 50)], prepared_by="Guest"
         ).insert(ignore_permissions=True)
-        second.prepared_by = "Guest"
-        second.save(ignore_permissions=True)
         second.submit()
         self.assertEqual(first.version_no, 1)
         self.assertEqual(second.version_no, 2)
