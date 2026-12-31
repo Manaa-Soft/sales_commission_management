@@ -170,7 +170,7 @@ def backfill_execute(filters=None, approved_by=None):
 
     for entry in preview["to_create"]:
         pt_name = entry.get("performance_target")
-        savepoint = "backfill_" + (pt_name or "target")[:20]
+        savepoint = "backfill_" + (pt_name or "target").replace("-", "_")[:20]
         frappe.db.savepoint(savepoint)
         try:
             # Idempotency: skip if completed measurement already exists.
