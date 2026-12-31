@@ -97,6 +97,18 @@ class TestPosSourceMapping(unittest.TestCase):
 class TestPosCreditLifecycle(_LedgerFixture):
     """A real POS Invoice submit and return on the site."""
 
+    def setUp(self):
+        super().setUp()
+        from sales_commission_management.sales_commission_management.plan_versioning import (
+            freeze_commission_plan_version,
+        )
+        freeze_commission_plan_version(self.plan, effective_from="2020-01-01")
+        settings = frappe.get_single("Commission Settings")
+        settings.enabled = 0
+        settings.enable_sales_credit_ledger = 1
+        settings.save(ignore_permissions=True)
+        frappe.clear_document_cache("Commission Settings", "Commission Settings")
+
     def _account(self, root_type=None, account_type=None):
         filters = {"company": self.company, "is_group": 0}
         if root_type:
