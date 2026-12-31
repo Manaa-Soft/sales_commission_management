@@ -60,8 +60,8 @@ def _permission_aware_targets(filters):
     return targets
 
 
-def _verify_approval(approved_by):
-    """Verify approved_by identifies a real, authorized approver."""
+def _verify_approval(approved_by, filters=None):
+    """Verify approved_by identifies a real, authorized approver with scope."""
     if not approved_by:
         frappe.throw(_("approved_by is required for backfill execution."))
     if not frappe.db.exists("User", approved_by):
@@ -72,17 +72,41 @@ def _verify_approval(approved_by):
     # Must differ from the executing user (maker-checker).
     if approved_by == frappe.session.user:
         frappe.throw(_("The approver must differ from the executing user."))
+    # Scope check: if filters specify a company, the approver must have access.
+    filters = frappe._dict(filters or {})
+    if filters.get("company"):
+        from sales_commission_management.sales_performance.performance_authorization import _portfolio_companies
+        if "System Manager" not in roles:
+            companies = _portfolio_companies(approved_by)
+            if filters.get("company") not in companies and "Sales Performance Manager" not in roles:
+                # Sales Performance Manager scope is checked separately; for
+                # portfolio roles, enforce company membership.
+                if roles & {"Commission Manager", "Accounts Manager"}:
+                    if filters.get("company") not in companies:
+                        frappe.throw(
+                            _("Approver {0} is not authorized for company {1}.").format(
+                                approved_by, filters.get("company")
+                            )
+                        )
 
 
 def _has_completed_measurement(target_name):
-    """Check if a target has completed measurement (not just any events)."""
-    events = frappe.get_all(
+    """Check if a target has completed measurement (not just any events).
+
+    A target is considered fully measured when it has at least one Complete
+    event and no events in Error or Incomplete status.
+    """
+    complete = frappe.db.count(
         "Performance Target Progress Event",
         filters={"performance_target": target_name, "calculation_status": "Complete"},
-        fields=["name"],
-        limit_page_length=1,
     )
-    return len(events) > 0
+    if complete == 0:
+        return False
+    incomplete = frappe.db.count(
+        "Performance Target Progress Event",
+        filters={"performance_target": target_name, "calculation_status": ["in", ["Incomplete", "Error"]]},
+    )
+    return incomplete == 0
 
 
 def backfill_preview(filters=None):
@@ -127,7 +151,7 @@ def backfill_execute(filters=None, approved_by=None):
     Requires approved_by (verified approver). Returns audit record dict.
     Persists a durable audit record.
     """
-    _verify_approval(approved_by)
+    _verify_approval(approved_by, filters)
 
     if not frappe.has_permission("Performance Target", "write"):
         frappe.throw(_("Not permitted to run backfill."))
