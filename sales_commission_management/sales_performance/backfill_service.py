@@ -5,15 +5,67 @@ Dry-run-first, append-only, idempotent. Never modifies existing events.
 
 from __future__ import annotations
 
+import json
+
 import frappe
 from frappe import _
+
+
+def _permission_aware_targets(filters):
+    """Return submitted Performance Targets within scope, applying filters."""
+    filters = frappe._dict(filters or {})
+    query_filters = {"docstatus": 1}
+    if filters.get("company"):
+        query_filters["company"] = filters.get("company")
+    if filters.get("performance_target"):
+        query_filters["name"] = filters.get("performance_target")
+
+    # Permission scope: portfolio roles see only authorized companies.
+    from sales_commission_management.sales_performance.performance_authorization import (
+        user_roles, _portfolio_companies, PORTFOLIO_ROLES,
+    )
+    roles = user_roles()
+    if "System Manager" not in roles and "Administrator" != frappe.session.user:
+        if roles & PORTFOLIO_ROLES:
+            companies = _portfolio_companies()
+            if not companies:
+                return []
+            if "company" in query_filters:
+                if query_filters["company"] not in companies:
+                    return []
+            else:
+                query_filters["company"] = ["in", list(companies)]
+        elif "Sales Performance Manager" in roles:
+            from sales_commission_management.sales_performance.performance_authorization import _manager_scope
+            scope = _manager_scope()
+            if not scope:
+                return []
+            owners = {s[1] for s in scope if s[1]}
+            if owners:
+                query_filters["target_owner"] = ["in", list(owners)]
+        elif "Sales Performance User" in roles:
+            from sales_commission_management.sales_commission_management.permissions import get_user_sales_person
+            own = get_user_sales_person()
+            if not own:
+                return []
+            query_filters["target_owner"] = own
+        else:
+            return []
+
+    targets = frappe.get_list(
+        "Performance Target",
+        filters=query_filters,
+        fields=["name", "measurement_basis", "company", "period_from", "period_to"],
+        limit_page_length=0,
+    )
+    return targets
 
 
 def backfill_preview(filters=None):
     """Dry-run: return what would be created without writing anything.
 
     Returns dict: {to_create: [...], to_skip: [...], to_reject: [...], to_fail: [...]}
-    Each entry is a dict with at minimum {source_doctype, source_name, reason}.
+    Each entry is a dict with at minimum {performance_target, reason}.
     Performs no writes, no cache side effects.
     """
     filters = frappe._dict(filters or {})
@@ -25,28 +77,25 @@ def backfill_preview(filters=None):
     if not frappe.db.table_exists("Performance Target"):
         return {"to_create": to_create, "to_skip": to_skip, "to_reject": to_reject, "to_fail": to_fail}
 
-    targets = frappe.get_all(
-        "Performance Target",
-        filters={"docstatus": 1},
-        fields=["name", "measurement_basis", "company", "period_from", "period_to"],
-        limit_page_length=0,
-    )
+    targets = _permission_aware_targets(filters)
     for t in targets:
+        pt_name = t.name if hasattr(t, "name") else t.get("name")
         # Check if events already exist (skip if so).
         existing = frappe.db.count(
             "Performance Target Progress Event",
-            filters={"performance_target": t.name},
+            filters={"performance_target": pt_name},
         )
         if existing:
-            to_skip.append({"performance_target": t.name, "reason": "events_already_exist"})
+            to_skip.append({"performance_target": pt_name, "reason": "events_already_exist"})
             continue
         # For credit basis, check if sales credit events exist.
-        if t.get("measurement_basis", "").endswith("Sales Credit") or "Credit" in (t.get("measurement_basis") or ""):
-            sce_count = frappe.db.count("Sales Credit Event", filters={"company": t.get("company")}) if frappe.db.table_exists("Sales Credit Event") else 0
+        basis = t.measurement_basis if hasattr(t, "measurement_basis") else t.get("measurement_basis")
+        if basis and ("Credit" in basis):
+            sce_count = frappe.db.count("Sales Credit Event", filters={"company": t.get("company") if hasattr(t, "get") else t.company}) if frappe.db.table_exists("Sales Credit Event") else 0
             if sce_count == 0:
-                to_reject.append({"performance_target": t.name, "reason": "no_source_credit_events"})
+                to_reject.append({"performance_target": pt_name, "reason": "no_source_credit_events"})
                 continue
-        to_create.append({"performance_target": t.name, "reason": "eligible"})
+        to_create.append({"performance_target": pt_name, "reason": "eligible"})
 
     return {"to_create": to_create, "to_skip": to_skip, "to_reject": to_reject, "to_fail": to_fail}
 
@@ -55,6 +104,7 @@ def backfill_execute(filters=None, approved_by=None):
     """Authorized execution: append-only, idempotent.
 
     Requires approved_by. Returns audit record dict.
+    Persists a durable audit record in the Error Log / print output.
     """
     if not approved_by:
         frappe.throw(_("approved_by is required for backfill execution."))
@@ -86,7 +136,6 @@ def backfill_execute(filters=None, approved_by=None):
             # Trigger the standard measurement path to create progress events.
             from sales_commission_management.sales_performance import performance_refresh as pr
             pr.refresh_for_target(pt_name)
-            # Verify events were created.
             after = frappe.db.count(
                 "Performance Target Progress Event",
                 filters={"performance_target": pt_name},
@@ -98,6 +147,18 @@ def backfill_execute(filters=None, approved_by=None):
         except Exception as e:
             audit["failed"].append({"target": pt_name, "error": str(e)})
             frappe.log_error(frappe.get_traceback(), f"Backfill failed for {pt_name}")
+            # Rollback any partial writes from this target.
+            frappe.db.rollback()
+
+    # Durable audit record.
+    try:
+        frappe.get_doc({
+            "doctype": "Error Log",
+            "method": "backfill_execute",
+            "error": json.dumps(audit, default=str),
+        }).insert(ignore_permissions=True)
+    except Exception:
+        pass
 
     frappe.db.commit()
     return audit
