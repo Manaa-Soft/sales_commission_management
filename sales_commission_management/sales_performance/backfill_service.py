@@ -188,7 +188,7 @@ def backfill_execute(filters=None, approved_by=None):
             audit["failed"].append({"target": pt_name, "error": str(e)})
             frappe.log_error(frappe.get_traceback(), f"Backfill failed for {pt_name}")
             # Rollback only this target's writes.
-            frappe.db.rollback(savepoint=savepoint)
+            frappe.db.rollback(save_point=savepoint)
 
     # Durable audit record — fail explicitly if persistence fails.
     try:
