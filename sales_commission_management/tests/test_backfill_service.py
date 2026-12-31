@@ -48,8 +48,8 @@ class _BackfillFixture(IntegrationTestCase):
                 "measurement_basis": "Direct Sales Credit",
                 "target_value": 1000,
                 "currency": "USD",
-                "period_from": "2020-01-01",
-                "period_to": "2030-12-31",
+                "period_from": "2026-01-01",
+                "period_to": "2026-12-31",
                 "company": self.company,
             }
         ).insert(ignore_permissions=True)
@@ -65,8 +65,8 @@ class _BackfillFixture(IntegrationTestCase):
                 "measurement_basis": "Direct Sales Credit",
                 "target_value": 500,
                 "currency": "USD",
-                "period_from": "2020-01-01",
-                "period_to": "2030-12-31",
+                "period_from": "2026-01-01",
+                "period_to": "2026-12-31",
                 "company": self.company,
             }
         ).insert(ignore_permissions=True)
