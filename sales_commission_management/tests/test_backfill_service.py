@@ -37,7 +37,11 @@ class TestBackfillService(IntegrationTestCase):
 
     def test_execute_returns_audit_record(self):
         from sales_commission_management.sales_performance import backfill_service as bs
-        audit = bs.backfill_execute({}, approved_by="Administrator")
+        import unittest.mock as mock
+        with mock.patch.object(bs.frappe, "session", mock.MagicMock(user="other_user")), \
+             mock.patch.object(bs.frappe, "has_permission", return_value=True), \
+             mock.patch.object(bs.frappe, "get_roles", return_value=["System Manager"]):
+            audit = bs.backfill_execute({}, approved_by="Administrator")
         self.assertIsInstance(audit, dict)
         self.assertIn("approved_by", audit)
         self.assertEqual(audit["approved_by"], "Administrator")
