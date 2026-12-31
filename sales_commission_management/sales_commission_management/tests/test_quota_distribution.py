@@ -191,6 +191,7 @@ class TestQuotaDistribution(_BaseTestCase):
             [(self.child_a.name, 60), (self.child_b.name, 40)], prepared_by="Guest"
         ).insert(ignore_permissions=True)
         print("AFTER INSERT prepared_by=", dist.prepared_by)
+        print("DB prepared_by=", frappe.db.get_value("Quota Distribution", dist.name, "prepared_by"))
         dist.reload()
         print("AFTER RELOAD prepared_by=", dist.prepared_by)
         dist.submit()
