@@ -22,6 +22,10 @@ def before_tests():
             frappe.get_doc({"doctype": "Warehouse Type", "name": name}).insert(
                 ignore_permissions=True
             )
+    # Frappe v16 ERPNext bootstrap requires "Test Customer Group" to be a
+    # group node; ensure it is one if it already exists (compatibility fix).
+    if frappe.db.exists("Customer Group", "Test Customer Group"):
+        frappe.db.set_value("Customer Group", "Test Customer Group", "is_group", 1)
     # ERPNext's own test bootstrap creates stock documents dated today; a
     # fresh site has no Fiscal Year covering it.
     today = getdate(nowdate())
