@@ -17,7 +17,34 @@ class TestCreditToAchievementIntegration(_LedgerFixture):
     def setUp(self):
         super().setUp()
         self._set_settings(enabled=1)
+        # Use a fractional UOM so partial returns (0.4, 0.3) are allowed.
+        self._ensure_fractional_item()
         self._ensure_performance_target()
+
+    def _ensure_fractional_item(self):
+        uom_name = "FracUOM"
+        if not frappe.db.exists("UOM", uom_name):
+            frappe.get_doc(
+                {"doctype": "UOM", "uom_name": uom_name, "must_be_whole_number": 0}
+            ).insert(ignore_permissions=True)
+        item_group = self._first("Item Group", is_group=1) or self._first("Item Group")
+        if not item_group:
+            item_group = frappe.get_doc(
+                {"doctype": "Item Group", "item_group_name": "All Item Groups", "is_group": 1, "parent_item_group": ""}
+            ).insert(ignore_permissions=True).name
+        item_code = "FRAC-TEST-ITEM"
+        if not frappe.db.exists("Item", item_code):
+            frappe.get_doc(
+                {
+                    "doctype": "Item",
+                    "item_code": item_code,
+                    "item_name": "Fractional Test Item",
+                    "item_group": item_group,
+                    "stock_uom": uom_name,
+                    "is_stock_item": 0,
+                }
+            ).insert(ignore_permissions=True)
+        self.item = item_code
 
     def _ensure_performance_target(self):
         plan = frappe.get_doc(

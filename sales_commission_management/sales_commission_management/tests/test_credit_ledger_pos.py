@@ -288,11 +288,20 @@ class TestPosCreditLifecycle(_LedgerFixture):
             }
         )
         return_doc.set_missing_values()
+        # Replace any profile-generated payment rows (ERPNext 15 recalculates
+        # paid_amount from the payments table before checking full payment).
+        return_doc.set("payments", [])
         invoice_total = flt(return_doc.rounded_total) or flt(return_doc.grand_total)
         return_doc.append(
             "payments", {"mode_of_payment": "Cash", "amount": invoice_total}
         )
         return_doc.paid_amount = invoice_total
+        self.assertEqual(len(return_doc.payments), 1)
+        self.assertAlmostEqual(
+            sum(flt(row.amount) for row in return_doc.payments),
+            invoice_total,
+            places=2,
+        )
         return_doc.insert(ignore_permissions=True)
         return return_doc
 
