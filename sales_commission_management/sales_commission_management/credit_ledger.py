@@ -291,14 +291,10 @@ def create_sales_credit_events(doc, method=None):
         return
     # Ensure the V7 attribution snapshot exists independently of the Commission
     # engine, so Sales Credit does not depend on Commission generation.
-    try:
-        from sales_commission_management.sales_commission_management.item_attribution import (
-            ensure_item_attribution_snapshot,
-        )
-        ensure_item_attribution_snapshot(doc)
-    except Exception:
-        # Fail closed: do not invent credit without a valid snapshot.
-        return
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        ensure_item_attribution_snapshot,
+    )
+    ensure_item_attribution_snapshot(doc)
     for event in build_credit_events_for_invoice(doc):
         persist_credit_event(event)
 
