@@ -130,6 +130,7 @@ jobs:
             sales_commission_management.tests.test_credit_to_achievement_integration
             sales_commission_management.tests.test_phase0_diagnostics_unit
             sales_commission_management.tests.test_performance_row_security
+            sales_commission_management.tests.test_target_progress_source_item_diagnostic
             sales_commission_management.tests.test_performance_contract_unit
           )
           for m in "${modules[@]}"; do
