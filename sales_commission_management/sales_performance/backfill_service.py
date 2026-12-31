@@ -60,8 +60,12 @@ def _permission_aware_targets(filters):
     return targets
 
 
-def _verify_approval(approved_by, filters=None):
-    """Verify approved_by identifies a real, authorized approver with scope."""
+def _verify_approval(approved_by, filters=None, preview=None):
+    """Verify approved_by identifies a real, authorized approver with scope.
+
+    Validates against every target in the execution scope, not just an optional
+    company filter.
+    """
     if not approved_by:
         frappe.throw(_("approved_by is required for backfill execution."))
     if not frappe.db.exists("User", approved_by):
@@ -72,22 +76,22 @@ def _verify_approval(approved_by, filters=None):
     # Must differ from the executing user (maker-checker).
     if approved_by == frappe.session.user:
         frappe.throw(_("The approver must differ from the executing user."))
-    # Scope check: if filters specify a company, the approver must have access.
-    filters = frappe._dict(filters or {})
-    if filters.get("company"):
-        from sales_commission_management.sales_performance.performance_authorization import _portfolio_companies
-        if "System Manager" not in roles:
-            companies = _portfolio_companies(approved_by)
-            if filters.get("company") not in companies and "Sales Performance Manager" not in roles:
-                # Sales Performance Manager scope is checked separately; for
-                # portfolio roles, enforce company membership.
-                if roles & {"Commission Manager", "Accounts Manager"}:
-                    if filters.get("company") not in companies:
-                        frappe.throw(
-                            _("Approver {0} is not authorized for company {1}.").format(
-                                approved_by, filters.get("company")
-                            )
-                        )
+    # Scope check against every target in the execution preview.
+    preview = preview or {}
+    targets = [e.get("performance_target") for e in (preview.get("to_create") or [])]
+    # Also include skipped (already-measured) targets for scope validation.
+    targets += [e if isinstance(e, str) else e.get("performance_target") for e in (preview.get("to_skip") or [])]
+    targets = [t for t in targets if t]
+    if targets and "System Manager" not in roles:
+        from sales_commission_management.sales_performance.performance_authorization import authorized_targets
+        allowed = set(authorized_targets(approved_by))
+        for t in targets:
+            if t not in allowed:
+                frappe.throw(
+                    _("Approver {0} is not authorized for Performance Target {1}.").format(
+                        approved_by, t
+                    )
+                )
 
 
 def _has_completed_measurement(target_name):
@@ -151,12 +155,11 @@ def backfill_execute(filters=None, approved_by=None):
     Requires approved_by (verified approver). Returns audit record dict.
     Persists a durable audit record.
     """
-    _verify_approval(approved_by, filters)
+    preview = backfill_preview(filters)
+    _verify_approval(approved_by, filters, preview)
 
     if not frappe.has_permission("Performance Target", "write"):
         frappe.throw(_("Not permitted to run backfill."))
-
-    preview = backfill_preview(filters)
     audit = {
         "approved_by": approved_by,
         "created": [],
@@ -177,11 +180,7 @@ def backfill_execute(filters=None, approved_by=None):
             # Trigger the standard measurement path.
             from sales_commission_management.sales_performance import performance_refresh as pr
             pr.refresh_for_target(pt_name)
-            after = frappe.db.count(
-                "Performance Target Progress Event",
-                filters={"performance_target": pt_name, "calculation_status": "Complete"},
-            )
-            if after > 0:
+            if _has_completed_measurement(pt_name):
                 audit["created"].append(pt_name)
             else:
                 audit["skipped"].append(pt_name)
