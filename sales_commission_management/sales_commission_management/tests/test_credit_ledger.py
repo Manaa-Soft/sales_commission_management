@@ -763,10 +763,15 @@ class TestCreditLedgerIntegration(_LedgerFixture):
             {row.reverses_event for row in reversals},
             {original.event_key for original in originals},
         )
-        net = frappe.db.sql(
-            "select sum(credited_amount) from `tabSales Credit Event` where source_document = %s",
-            (invoice.name,),
-        )[0][0]
+        # Net across the original credits and their reversals (reversals are
+        # persisted against the return invoice, so filter by reverses_event).
+        original_keys = [o.event_key for o in originals]
+        placeholders = ", ".join(["%s"] * len(original_keys))
+        query = (
+            "select coalesce(sum(credited_amount), 0) from `tabSales Credit Event` "
+            "where source_document = %s or reverses_event in (" + placeholders + ")"
+        )
+        net = frappe.db.sql(query, (invoice.name,) + tuple(original_keys))[0][0]
         self.assertAlmostEqual(flt(net), 0, places=2)
         # Retry never duplicates.
         cl.create_return_credit_events(
