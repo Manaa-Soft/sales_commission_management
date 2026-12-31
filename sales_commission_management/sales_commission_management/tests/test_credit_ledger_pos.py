@@ -288,9 +288,11 @@ class TestPosCreditLifecycle(_LedgerFixture):
             }
         )
         return_doc.set_missing_values()
+        invoice_total = flt(return_doc.rounded_total) or flt(return_doc.grand_total)
         return_doc.append(
-            "payments", {"mode_of_payment": "Cash", "amount": return_doc.grand_total}
+            "payments", {"mode_of_payment": "Cash", "amount": invoice_total}
         )
+        return_doc.paid_amount = invoice_total
         return_doc.insert(ignore_permissions=True)
         return return_doc
 
