@@ -97,8 +97,8 @@ def _verify_approval(approved_by, filters=None, preview=None):
 def _has_completed_measurement(target_name):
     """Check if a target has completed measurement (not just any events).
 
-    A target is considered fully measured when it has at least one Complete
-    event and no events in Error or Incomplete status.
+    Status-based check: at least one Complete event, zero Incomplete/Error.
+    Does NOT prove all source documents were measured (future enhancement).
     """
     complete = frappe.db.count(
         "Performance Target Progress Event",
