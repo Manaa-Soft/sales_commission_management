@@ -71,6 +71,29 @@ class _BackfillFixture(IntegrationTestCase):
         ).insert(ignore_permissions=True)
         self.target_b.submit()
         # Create a source Sales Credit Event so targets are eligible for backfill.
+        from sales_commission_management.sales_commission_management.sales_credit import build_credit_event_key
+        event_data = frappe._dict(
+            {
+                "source_doctype": "Sales Invoice",
+                "source_document": "SI-TEST-1",
+                "source_row": "ROW-1",
+                "credit_rule_version": None,
+                "rollup_policy_version": None,
+                "recipient_type": "Sales Person",
+                "recipient_id": self.sales_person,
+                "position_assignment": None,
+                "credit_pool": "PRIMARY_SELLER",
+                "credit_type": "PRIMARY_SELLER",
+                "metric": "Net Sales",
+                "credit_stream_key": "BASE:SP-1",
+                "event_type": "CREDIT",
+                "derived_from_credit_event": None,
+                "reverses_event": None,
+                "cumulative_reversed_amount": None,
+                "cumulative_reversed_quantity": None,
+            }
+        )
+        event_key = build_credit_event_key(event_data)
         frappe.get_doc(
             {
                 "doctype": "Sales Credit Event",
@@ -87,7 +110,7 @@ class _BackfillFixture(IntegrationTestCase):
                 "credited_amount": 1000.0,
                 "credited_quantity": 10.0,
                 "currency": "USD",
-                "event_key": "TEST-EVENT-1",
+                "event_key": event_key,
                 "event_type": "CREDIT",
             }
         ).insert(ignore_permissions=True)
