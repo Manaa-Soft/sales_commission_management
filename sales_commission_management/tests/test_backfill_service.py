@@ -70,6 +70,27 @@ class _BackfillFixture(IntegrationTestCase):
             }
         ).insert(ignore_permissions=True)
         self.target_b.submit()
+        # Create a source Sales Credit Event so targets are eligible for backfill.
+        frappe.get_doc(
+            {
+                "doctype": "Sales Credit Event",
+                "source_doctype": "Sales Invoice",
+                "source_document": "SI-TEST-1",
+                "source_row": "ROW-1",
+                "credit_type": "PRIMARY_SELLER",
+                "credit_pool": "PRIMARY_SELLER",
+                "credit_stream_key": "BASE:SP-1",
+                "recipient_type": "Sales Person",
+                "recipient_id": self.sales_person,
+                "company": self.company,
+                "metric": "Net Sales",
+                "credited_amount": 1000.0,
+                "credited_quantity": 10.0,
+                "currency": "USD",
+                "event_key": "TEST-EVENT-1",
+                "event_type": "CREDIT",
+            }
+        ).insert(ignore_permissions=True)
 
 
 class TestBackfillService(_BackfillFixture):

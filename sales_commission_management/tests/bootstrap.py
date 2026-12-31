@@ -35,14 +35,18 @@ def before_tests():
         limit=1,
     )
     if not covering:
-        frappe.get_doc(
+        fy = frappe.get_doc(
             {
                 "doctype": "Fiscal Year",
                 "year": str(today.year),
                 "year_start_date": "{0}-01-01".format(today.year),
                 "year_end_date": "{0}-12-31".format(today.year),
             }
-        ).insert(ignore_permissions=True)
+        )
+        # Link to all existing companies so ERPNext's FiscalYearError is avoided.
+        for comp in frappe.get_all("Company", pluck="name"):
+            fy.append("companies", {"company": comp})
+        fy.insert(ignore_permissions=True)
     # A fresh site may have no Party Type masters; GL entries then reject a
     # perfectly valid Customer/Supplier party.
     if frappe.db.exists("DocType", "Party Type"):
