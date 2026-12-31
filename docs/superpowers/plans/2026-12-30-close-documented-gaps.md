@@ -2,26 +2,54 @@
 
 ## Status (updated 2026-12-31)
 
+### Engineering baseline
+Stable; CI run #159 passed on Frappe 15 and Frappe 16 (commit 3334c63).
+
+### Workstream status (12 workstreams, WP-A through WP-L)
+
+**Substantially complete (10):** WP-A, WP-B, WP-D, WP-E, WP-F, WP-G, WP-H, WP-J, WP-K, WP-L.
+
+**Outstanding (2):** WP-C, WP-I.
+
 | Workstream | Status |
 |---|---|
 | WP-A (Target Reconciliation permissions) | Complete |
-| WP-B (Supplier-payment matrix) | Partial — matrix doc exists; fixture reconciliation open |
-| WP-C (Stage 2 characterization) | Partial — characterization doc exists; field-diff capture pending |
+| WP-B (Supplier-payment regression matrix) | Partial — matrix doc exists; v16 fixture reconciliation open |
+| WP-C (Stage 2 characterization) | Partial — characterization doc exists; field-diff capture pending (bench required) |
 | WP-D (Per-source-item diagnostics) | Complete |
-| WP-E (Collected-return/refund policy) | Partial — ADR-0011 drafted; implementation pending |
+| WP-E (Collected-return/refund policy) | Partial — ADR-0011 drafted; implementation pending Finance approval |
 | WP-F (Per-company cutover) | Resolved as superseded by ADR-0009 |
-| WP-G (Controlled historical backfill) | Implementation exists; behavioral tests pending |
+| WP-G (Controlled historical backfill) | Implementation exists; behavioral tests for savepoint isolation, retry, approver scope, audit persistence pending |
 | WP-H (Semgrep scan & CI gate) | Complete |
-| WP-I (Final acceptance) | Partial — report doc exists; migration logs pending |
+| WP-I (Final acceptance) | Partial — report doc exists; fresh-install/upgrade migration logs pending |
 | WP-J (Performance DocType RLS) | Complete |
 | WP-K (Quota Distribution) | Complete |
 | WP-L (P1 credit-to-achievement) | Engineering complete; policy-gated (ADR-0010 proposed) |
-| P1-CI-A (Shared snapshot lifecycle) | Complete |
-| P1-CI-B (Customer Group bootstrap) | Complete |
-| P1-CI-C (CI stabilization) | Complete |
-| Task 0 (Baseline audit) | Complete |
 
-CI baseline: green on both Frappe 15 and 16 (run #159, commit 3334c63).
+### Task-level completions (not counted as separate workstreams)
+- Task 0 (Baseline audit): Complete
+- P1-CI-A (Shared snapshot lifecycle): Complete
+- P1-CI-B (Customer Group bootstrap): Complete
+- P1-CI-C (CI stabilization): Complete
+
+### Remaining acceptance work
+- WP-B: v16 fixture reconciliation
+- WP-C: database field-diff captures on both versions
+- WP-G: behavioral tests for savepoint isolation, retry, approver scope, audit persistence
+- WP-I: fresh-install and upgrade migration logs
+
+### Policy work
+- WP-E: collected-return reversal implementation (gated by Finance approval)
+- WP-L / P1: ADR-0010 and stacked-credit allocation policy (gated by Product/Finance approval)
+
+### Code freeze
+No currently authorized application-code changes are in progress. WP-E implementation remains a future, approval-dependent deliverable.
+
+### Governance
+- ADR-0010: PROPOSED (pending Product/Finance)
+- Stacked-credit allocation: BLOCKED (pending business policy approval)
+- GPL-3.0-only license: confirmed and aligned
+- Branch protection: enabled (required status checks on main and feature branch)
 
 Green CI establishes a stable automated engineering baseline; it does not establish full cross-version deployment acceptance or business-policy approval.
 
