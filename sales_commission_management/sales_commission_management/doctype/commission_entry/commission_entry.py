@@ -3387,25 +3387,10 @@ def generate_item_attribution_entries(doc, earning_events=None):
             )
         return None
 
-    snapshot = _resolve_existing_snapshot()
-    if snapshot is None:
-        # Serialize first-time creation: a retry must never replace a frozen
-        # agreement written by a concurrent transaction.
-        frappe.db.sql(
-            "SELECT name FROM `tab{0}` WHERE name = %s FOR UPDATE".format(doc.doctype),
-            (doc.name,),
-        )
-        snapshot = _resolve_existing_snapshot()
-    if snapshot is None:
-        snapshot = build_item_attribution_snapshot(doc)
-        validate_item_attribution_snapshot(snapshot, doc=doc)
-        frappe.db.set_value(
-            doc.doctype,
-            doc.name,
-            "commission_attribution_snapshot",
-            frappe.as_json(snapshot),
-            update_modified=False,
-        )
+    from sales_commission_management.sales_commission_management.item_attribution import (
+        ensure_item_attribution_snapshot,
+    )
+    snapshot = ensure_item_attribution_snapshot(doc)
 
     _execute_frozen_components(doc, snapshot, earning_events)
 

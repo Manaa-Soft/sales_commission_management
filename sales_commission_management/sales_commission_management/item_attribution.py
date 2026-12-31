@@ -767,6 +767,59 @@ def _find_item(doc, row_name):
     return None
 
 
+def ensure_item_attribution_snapshot(doc):
+    """Shared V7 snapshot lifecycle.
+
+    Loads and validates an existing snapshot; returns it unchanged when valid.
+    On first creation, locks the source document, builds the snapshot, validates
+    it, and persists it once within the source document transaction.
+
+    Idempotent: repeated calls reuse the existing valid snapshot. Never
+    replaces a frozen agreement. Fails closed on missing/malformed/incompatible
+    historical attribution.
+
+    Does not depend on Commission generation being enabled.
+    """
+    def _read_raw_snapshot():
+        return frappe.db.get_value(
+            doc.doctype, doc.name, "commission_attribution_snapshot"
+        )
+
+    def _resolve_existing_snapshot():
+        existing = load_item_attribution_snapshot(doc)
+        if existing:
+            return existing
+        raw = _read_raw_snapshot()
+        if raw:
+            frappe.throw(
+                _(
+                    "{0} {1} already has a non-item-level attribution "
+                    "snapshot; item-level generation requires controlled "
+                    "resolution of the existing agreement."
+                ).format(doc.doctype, doc.name)
+            )
+        return None
+
+    snapshot = _resolve_existing_snapshot()
+    if snapshot is None:
+        frappe.db.sql(
+            "SELECT name FROM `tab{0}` WHERE name = %s FOR UPDATE".format(doc.doctype),
+            (doc.name,),
+        )
+        snapshot = _resolve_existing_snapshot()
+    if snapshot is None:
+        snapshot = build_item_attribution_snapshot(doc)
+        validate_item_attribution_snapshot(snapshot, doc=doc)
+        frappe.db.set_value(
+            doc.doctype,
+            doc.name,
+            "commission_attribution_snapshot",
+            frappe.as_json(snapshot),
+            update_modified=False,
+        )
+    return snapshot
+
+
 def build_item_attribution_snapshot(
     doc,
     cost_resolver=None,

@@ -289,6 +289,16 @@ def create_sales_credit_events(doc, method=None):
         return
     if not should_generate_for(doc):
         return
+    # Ensure the V7 attribution snapshot exists independently of the Commission
+    # engine, so Sales Credit does not depend on Commission generation.
+    try:
+        from sales_commission_management.sales_commission_management.item_attribution import (
+            ensure_item_attribution_snapshot,
+        )
+        ensure_item_attribution_snapshot(doc)
+    except Exception:
+        # Fail closed: do not invent credit without a valid snapshot.
+        return
     for event in build_credit_events_for_invoice(doc):
         persist_credit_event(event)
 
@@ -684,7 +694,7 @@ def create_return_credit_events(doc):
             persist_credit_event(reversal, precision=precision)
 
 
-def _ensure_return_cancel_allowed(doc):
+def _ensure_return_cancel_allowed(doc, method=None):
     """A return with its own posted credit reversals cannot be cancelled.
 
     Only reversals created by *this* return block it: the reversal's immutable
