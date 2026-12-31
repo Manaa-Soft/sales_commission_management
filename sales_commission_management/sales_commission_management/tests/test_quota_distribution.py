@@ -175,12 +175,15 @@ class TestQuotaDistribution(_BaseTestCase):
         first = self._distribution(
             [(self.child_a.name, 60), (self.child_b.name, 40)]
         ).insert(ignore_permissions=True)
+        first.prepared_by = "Guest"
+        first.save(ignore_permissions=True)
         first.submit()
         second = self._distribution(
             [(self.child_a.name, 50), (self.child_b.name, 50)]
         ).insert(ignore_permissions=True)
+        second.prepared_by = "Guest"
+        second.save(ignore_permissions=True)
         second.submit()
-        print("DEBUG first.version_no=", first.version_no, "second.version_no=", second.version_no)
         self.assertEqual(first.version_no, 1)
         self.assertEqual(second.version_no, 2)
         first.reload()
