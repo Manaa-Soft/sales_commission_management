@@ -15,6 +15,7 @@ Phase 1 of the enterprise SPM implementation plan. Each ADR states a decision, i
 | [0009](0009-remove-cutover-date-settings.md) | Remove cutover-date settings from Commission Settings | accepted | 2026-12-30 |
 | [0010](0010-credit-basis-eventization.md) | Credit-basis measurement eventization | proposed | 2026-12-30 |
 | [0011](0011-collected-return-refund-policy.md) | Collected-return and refund reversal policy | proposed | 2026-12-31 |
+| [0012](0012-stacked-credit-allocation-policy.md) | Stacked-credit allocation policy | proposed | 2026-12-31 |
 
 Status lifecycle: proposed, accepted, deprecated, or superseded by a later ADR. An ADR is accepted only after the listed deciders approve it. The open questions in each ADR are business decisions that code must not invent.
 
