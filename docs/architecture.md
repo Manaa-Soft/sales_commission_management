@@ -4782,7 +4782,7 @@ WIP code slices implemented and pushed. **Not release-ready. Do not enable cutov
 - DB integration tests/migrations not run in this environment (no bench). Need v15/v16 migrate + runtime evidence.
 - Dry-run missing-source diagnostic is best-effort; collection check is per target-row (not per source item row) and may miss some per-item gaps.
 - Collected-return/refund reversal policy for collected targets needs Finance/Product definition (no automatic invoice-return collection reversal created).
-- Cutover is global (not per-company).
+- Cutover is global (not per-company). Resolved as superseded by ADR-0009: the `target_progress_cutover_date` and `sales_credit_cutover_date` settings were removed; legacy Commission Entry aggregation is the default path and explicit Event aggregation remains available for diagnostics. No per-company transition control is currently required.
 - No automatic backfill/history reconciliation write path.
 - Semgrep rules-loaded scan not completed in this environment.
 

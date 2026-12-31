@@ -45,7 +45,7 @@
 - [ ] **Step 4: Baseline audit** — record current HEAD SHA, CI run status, and the pre-existing v16 `TestCommissionPlan` failure.
 - [ ] **Step 5: Commit** — `git commit -m "docs: amend umbrella plan - P1 first gate, corrected paths, missing workstreams"`.
 
-### Task 1: P1 — End-to-end credit-to-achievement lifecycle (FIRST ENGINEERING GATE)
+### WP-L: P1 — End-to-end credit-to-achievement lifecycle (ENGINEERING COMPLETE, POLICY-GATED):
 
 **Files:**
 - Create: `sales_commission_management/sales_commission_management/tests/test_credit_to_achievement_e2e.py`
@@ -68,7 +68,7 @@
 - [ ] **Step 8: Run end-to-end test to verify it passes** — expect PASS.
 - [ ] **Step 9: Commit** — `git commit -m "feat: credit-to-achievement lifecycle end-to-end with eventization"`.
 
-### Task 2: Fix Target Reconciliation permission scope
+### WP-A: Target Reconciliation permission scope (COMPLETE)
 
 **Files:**
 - Modify: `sales_commission_management/sales_commission_management/sales_performance/report/target_reconciliation/target_reconciliation.py`
@@ -86,7 +86,7 @@
 - [ ] **Step 5: Add module to CI** — append `sales_commission_management.sales_commission_management.tests.test_target_reconciliation_report` to the `modules` array in `.github/workflows/ci.yml`.
 - [ ] **Step 6: Commit** — `git commit -m "fix: restrict Target Reconciliation child targets to permission-aware plan list"`.
 
-### Task 2: WP1 — Supplier-payment regression matrix and CI acceptance
+### WP-B: Supplier-payment regression matrix and CI acceptance (PARTIAL)
 
 **Files:**
 - Create: `docs/superpowers/plans/2026-12-30-supplier-payment-regression-matrix.md` (matrix document)
@@ -104,7 +104,7 @@
 - [ ] **Step 4: Add Target Reconciliation module to CI** — already done in Task 1; verify the full module list runs green on both versions.
 - [ ] **Step 5: Commit** — `git commit -m "test: complete supplier-payment regression matrix and v16 fixture fix"`.
 
-### Task 3: WP2 — Stage 2 characterization and v15/v16 field-diff evidence
+### WP-C: Stage 2 characterization and v15/v16 field-diff evidence (OUTSTANDING):
 
 **Files:**
 - Create: `docs/superpowers/specs/2026-12-30-stage2-characterization.md`
@@ -118,7 +118,7 @@
 - [ ] **Step 3: Migration evidence** — record fresh-install and upgrade (from prior release state) migration logs for both versions, including any patch execution output.
 - [ ] **Step 4: Commit** — `git commit -m "docs: add Stage 2 characterization and v15/v16 field-diff evidence"`.
 
-### Task 4: WP3 — Per-source-item-row target-progress diagnostics
+### WP-D: Per-source-item-row target-progress diagnostics (OUTSTANDING):
 
 **Files:**
 - Modify: `sales_commission_management/sales_commission_management/sales_performance/performance_dashboard.py` (or the diagnostic module identified during characterization) — add per-source-item-row diagnostic function
@@ -134,38 +134,38 @@
 - [ ] **Step 4: Run tests to verify they pass** — expect PASS.
 - [ ] **Step 5: Add module to CI** and commit — `git commit -m "feat: per-source-item-row target-progress diagnostic (read-only)"`.
 
-### Task 5: WP4 — Collected-return and refund policy
+### WP-E: Collected-return and refund policy (PARTIALLY IMPLEMENTED):
 
 **Files:**
-- Create: `docs/adr/0010-collected-return-refund-policy.md` (policy decision record)
+- Create: `docs/adr/0011-collected-return-refund-policy.md` (policy decision record)
 - Modify (after approval): collection-event reversal code in `sales_commission_management/sales_commission_management/sales_commission_management/credit_ledger.py` and `target_progress.py`
 - Test: extend `test_return_race.py` and add `test_collected_return_reversal.py`
 
 **Interfaces:**
 - Produces: signed ADR defining trigger (return vs refund), partial handling, cumulative caps, cancellation behavior, currency/rounding rules.
 
-- [ ] **Step 1: Draft policy decision** — write ADR-0010 proposing the trigger and handling rules; mark status “proposed” pending Finance/Product sign-off. Do not change code.
+- [ ] **Step 1: Draft policy decision** — write ADR-0011 proposing the trigger and handling rules; mark status “proposed” pending Finance/Product sign-off. Do not change code.
 - [ ] **Step 2: Obtain sign-off** — record approver and date in the ADR; change status to “accepted”. (Human gate; no code until accepted.)
 - [ ] **Step 3: Write failing tests** — partial return, partial refund, multiple payments, cumulative reversal cap, cancellation of return/refund, currency mismatch fail-closed.
 - [ ] **Step 4: Run tests to verify they fail** — expect FAIL.
 - [ ] **Step 5: Implement** — add reversal events using the existing immutable, linked, idempotent event machinery; no duplicate reversals; fail closed on ambiguity.
 - [ ] **Step 6: Run tests to verify they pass** and commit — `git commit -m "feat: implement approved collected-return/refund reversal policy"`.
 
-### Task 6: WP5 — Reconcile per-company cutover with ADR-0009
+### WP-F: Reconcile per-company cutover with ADR-0009 (RESOLVED AS SUPERSEDED):
 
 **Files:**
 - Modify: `docs/architecture.md` (Known gaps / pending: mark item resolved or superseded)
-- Create or modify: `docs/adr/0011-per-company-transition-control.md` (only if a new control is approved)
+- Create or modify: `docs/adr/0012-per-company-transition-control.md` (only if a new control is approved)
 
 **Interfaces:**
 - Produces: either an ADR superseding the relevant part of ADR-0009, or a documentation note resolving the gap as “superseded by ADR-0009”.
 
 - [ ] **Step 1: Decide** — determine whether a per-company transition control is still a business requirement given ADR-0009’s legacy-default design. Record the decision in `docs/architecture.md`.
-- [ ] **Step 2: If approved, draft ADR-0011** — define Company-level behavior, authorization, and the explicit removal of any date-based fields. Do not reintroduce `target_progress_cutover_date` or `sales_credit_cutover_date`.
+- [ ] **Step 2: If approved, draft ADR-0012** — define Company-level behavior, authorization, and the explicit removal of any date-based fields. Do not reintroduce `target_progress_cutover_date` or `sales_credit_cutover_date`.
 - [ ] **Step 3: If approved, implement** behind the approved control with tests; otherwise mark the gap “resolved as superseded by ADR-0009” and close.
 - [ ] **Step 4: Commit** — `git commit -m "docs/feat: resolve per-company cutover gap per ADR-0009/0011"`.
 
-### Task 7: WP6 — Controlled historical backfill and reconciliation write path
+### WP-G: Controlled historical backfill and reconciliation write path (OUTSTANDING):
 
 **Files:**
 - Create: `sales_commission_management/sales_commission_management/sales_performance/backfill_service.py`
@@ -182,7 +182,7 @@
 - [ ] **Step 4: Implement execute** — require `approved_by`; use deterministic identity keys; append-only inserts; record audit; fail closed on ambiguity; never modify original events.
 - [ ] **Step 5: Run tests to verify they pass** and commit — `git commit -m "feat: controlled historical backfill with dry-run-first and append-only events"`.
 
-### Task 8: WP7 — Semgrep rules-loaded security scan
+### WP-H: Semgrep rules-loaded security scan (OUTSTANDING):
 
 **Files:**
 - Create: `docs/semgrep-scan-report.md`
@@ -198,7 +198,7 @@
 - [ ] **Step 4: Add CI gate** — add a semgrep step to `.github/workflows/ci.yml` with the pinned revision and a defined failure threshold (block on ERROR, warn on WARNING).
 - [ ] **Step 5: Commit** — `git commit -m "docs/ci: add reproducible semgrep scan report and gate"`.
 
-### Task 10: Performance DocType row-level security
+### WP-J: Performance DocType row-level security (COMPLETE):
 
 **Files:**
 - Modify: `sales_commission_management/sales_commission_management/hooks.py` (add `permission_query_conditions` and `has_permission` for Performance Target, Performance Achievement, Performance Achievement Snapshot, Performance Target Progress Event)
@@ -214,7 +214,7 @@
 - [ ] **Step 4: Run tests to verify they pass** — expect PASS.
 - [ ] **Step 5: Add module to CI** and commit — `git commit -m "feat: row-level security for Performance DocTypes"`.
 
-### Task 11: Quota Distribution closure
+### WP-K: Quota Distribution closure (COMPLETE):
 
 **Files:**
 - Modify: `sales_commission_management/sales_commission_management/doctype/quota_distribution/quota_distribution.py`
@@ -230,7 +230,7 @@
 - [ ] **Step 4: Run tests to verify they pass** — expect PASS.
 - [ ] **Step 5: Add module to CI** and commit — `git commit -m "feat: close Quota Distribution acceptance defects"`.
 
-### Task 9: WP8 — Final v15/v16 migration and runtime acceptance
+### WP-I: Final v15/v16 migration and runtime acceptance (PARTIAL):
 
 **Files:**
 - Create: `docs/superpowers/evidence/2026-12-30-final-acceptance.md`
