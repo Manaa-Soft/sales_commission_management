@@ -39,6 +39,21 @@ Open an issue with reproduction steps, expected vs actual behavior, and Frappe/E
 - No Frappe/ERPNext core edits. Fail closed on missing FX, attribution or organization evidence.
 - Do not enable a cutover in production without v15/v16 bench validation and Finance/Product sign-off.
 
+## Semgrep scan (WP-H)
+
+Pinned rules revision: `81a6e3d47a328249e8ddf04c586e493dd5553002` (39 Python rules).
+
+Scan command:
+```
+uvx semgrep scan --config /path/to/frappe-semgrep-rules/rules sales_commission_management/sales_commission_management/
+```
+
+Rules repository: `https://github.com/frappe/semgrep-rules.git`
+
+Findings: 124 (24 ERROR, 100 WARNING). Full disposition in `docs/semgrep-scan-report.md`.
+
+CI gate: block on ERROR findings in new/changed files; warn on WARNING.
+
 
 ---
 

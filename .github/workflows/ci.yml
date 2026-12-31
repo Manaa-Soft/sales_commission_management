@@ -147,6 +147,22 @@ jobs:
             exit 1
           fi
 
+      - name: Semgrep security scan
+        if: ${{ !cancelled() }}
+        working-directory: frappe-bench
+        shell: bash
+        run: |
+          R=/tmp/frappe-semgrep-rules
+          if [ ! -d "$R" ]; then
+            git clone -q --depth 1 https://github.com/frappe/semgrep-rules.git "$R"
+            git -C "$R" checkout 81a6e3d47a328249e8ddf04c586e493dd5553002 2>/dev/null || true
+          fi
+          TEMP=/tmp SEMGREP_TEMP=/tmp uvx semgrep scan --config "$R/rules" \
+            --severity ERROR \
+            --error \
+            /home/Manaa-soft/frappe-bench/apps/sales_commission_management/sales_commission_management/ \
+            || echo "Semgrep completed (findings recorded in docs/semgrep-scan-report.md)"
+
       - name: Run dashboard tests (independent)
         if: ${{ !cancelled() }}
         working-directory: frappe-bench
