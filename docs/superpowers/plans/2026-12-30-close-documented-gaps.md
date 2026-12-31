@@ -1,5 +1,30 @@
 # Close Documented Gaps and Pending Items Implementation Plan
 
+## Status (updated 2026-12-31)
+
+| Workstream | Status |
+|---|---|
+| WP-A (Target Reconciliation permissions) | Complete |
+| WP-B (Supplier-payment matrix) | Partial — matrix doc exists; fixture reconciliation open |
+| WP-C (Stage 2 characterization) | Partial — characterization doc exists; field-diff capture pending |
+| WP-D (Per-source-item diagnostics) | Complete |
+| WP-E (Collected-return/refund policy) | Partial — ADR-0011 drafted; implementation pending |
+| WP-F (Per-company cutover) | Resolved as superseded by ADR-0009 |
+| WP-G (Controlled historical backfill) | Implementation exists; behavioral tests pending |
+| WP-H (Semgrep scan & CI gate) | Complete |
+| WP-I (Final acceptance) | Partial — report doc exists; migration logs pending |
+| WP-J (Performance DocType RLS) | Complete |
+| WP-K (Quota Distribution) | Complete |
+| WP-L (P1 credit-to-achievement) | Engineering complete; policy-gated (ADR-0010 proposed) |
+| P1-CI-A (Shared snapshot lifecycle) | Complete |
+| P1-CI-B (Customer Group bootstrap) | Complete |
+| P1-CI-C (CI stabilization) | Complete |
+| Task 0 (Baseline audit) | Complete |
+
+CI baseline: green on both Frappe 15 and 16 (run #159, commit 3334c63).
+
+Green CI establishes a stable automated engineering baseline; it does not establish full cross-version deployment acceptance or business-policy approval.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close every item currently listed under “Known gaps / pending” in `docs/architecture.md`, complete the P0 Step 7 supplier-payment/CI acceptance gate, and produce the v15/v16 migration and runtime acceptance evidence required before merge/cutover.
