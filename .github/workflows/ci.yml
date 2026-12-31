@@ -98,7 +98,7 @@ jobs:
         working-directory: frappe-bench
         shell: bash
         run: |
-          set -e
+          failed=0
           modules=(
             sales_commission_management.sales_commission_management.payout.test_hrms_payroll_adapter
             sales_commission_management.sales_commission_management.payout.test_payroll_payment
@@ -134,9 +134,17 @@ jobs:
           )
           for m in "${modules[@]}"; do
             echo "::group::$m"
-            bench --site test.localhost run-tests --module "$m"
-            echo "::endgroup::"
+            if bench --site test.localhost run-tests --module "$m"; then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              failed=1
+            fi
           done
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more test modules failed."
+            exit 1
+          fi
 
       - name: Run dashboard tests (independent)
         if: ${{ !cancelled() }}

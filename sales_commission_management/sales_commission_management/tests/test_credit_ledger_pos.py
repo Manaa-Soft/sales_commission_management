@@ -326,9 +326,18 @@ class TestPosCreditLifecycle(_LedgerFixture):
             fields=["name", "credited_amount", "reverses_event"],
         )
         self.assertEqual(len(reversals), len(originals))
-        net = frappe.db.sql(
-            "select sum(credited_amount) from `tabSales Credit Event` "
-            "where source_document = %s",
-            (pos_invoice.name,),
-        )[0][0]
+        originals = frappe.get_all(
+            "Sales Credit Event",
+            filters={"source_doctype": "POS Invoice", "source_document": pos_invoice.name, "event_type": "Credit"},
+            fields=["event_key"],
+        )
+        original_keys = [o.event_key for o in originals]
+        placeholders = ", ".join(["%s"] * len(original_keys)) if original_keys else "%s"
+        params = (pos_invoice.name,) + tuple(original_keys) if original_keys else (pos_invoice.name,)
+        query = (
+            "select coalesce(sum(credited_amount), 0) from `tabSales Credit Event` "
+            "where source_document = %s"
+            + (" or reverses_event in (" + placeholders + ")" if original_keys else "")
+        )
+        net = frappe.db.sql(query, params)[0][0]
         self.assertAlmostEqual(flt(net), 0, places=2)
