@@ -83,11 +83,21 @@ def backfill_execute(filters=None, approved_by=None):
             if existing:
                 audit["skipped"].append(pt_name)
                 continue
-            # Actual measurement would be triggered via the standard refresh path.
-            # Here we just record the intent; the refresh service handles event creation.
-            audit["created"].append(pt_name)
+            # Trigger the standard measurement path to create progress events.
+            from sales_commission_management.sales_performance import performance_refresh as pr
+            pr.refresh_for_target(pt_name)
+            # Verify events were created.
+            after = frappe.db.count(
+                "Performance Target Progress Event",
+                filters={"performance_target": pt_name},
+            )
+            if after > existing:
+                audit["created"].append(pt_name)
+            else:
+                audit["skipped"].append(pt_name)
         except Exception as e:
             audit["failed"].append({"target": pt_name, "error": str(e)})
+            frappe.log_error(frappe.get_traceback(), f"Backfill failed for {pt_name}")
 
     frappe.db.commit()
     return audit

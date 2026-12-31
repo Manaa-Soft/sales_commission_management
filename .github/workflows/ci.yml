@@ -52,7 +52,8 @@ jobs:
           --health-retries=30
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python_version }}
@@ -160,8 +161,8 @@ jobs:
           TEMP=/tmp SEMGREP_TEMP=/tmp uvx semgrep scan --config "$R/rules" \
             --severity ERROR \
             --error \
-            /home/Manaa-soft/frappe-bench/apps/sales_commission_management/sales_commission_management/ \
-            || echo "Semgrep completed (findings recorded in docs/semgrep-scan-report.md)"
+            --baseline-commit HEAD~1 \
+            /home/Manaa-soft/frappe-bench/apps/sales_commission_management/sales_commission_management/
 
       - name: Run dashboard tests (independent)
         if: ${{ !cancelled() }}
