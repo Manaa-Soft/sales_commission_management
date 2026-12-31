@@ -86,7 +86,7 @@ class _BackfillFixture(IntegrationTestCase):
                 "credit_type": "PRIMARY_SELLER",
                 "metric": "Net Sales",
                 "credit_stream_key": "BASE:SP-1",
-                "event_type": "CREDIT",
+                "event_type": "Credit",
                 "derived_from_credit_event": None,
                 "reverses_event": None,
                 "cumulative_reversed_amount": None,
@@ -111,7 +111,7 @@ class _BackfillFixture(IntegrationTestCase):
                 "credited_quantity": 10.0,
                 "currency": "USD",
                 "event_key": event_key,
-                "event_type": "CREDIT",
+                "event_type": "Credit",
             }
         ).insert(ignore_permissions=True)
 
