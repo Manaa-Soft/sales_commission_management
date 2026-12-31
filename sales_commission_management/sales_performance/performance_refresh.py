@@ -885,9 +885,19 @@ def _rebuild_target_snapshot(
 		result = _measure_performance_target(target_name, as_of_cutoff=cutoff, request=measurement_request)
 		result["scope_mode"] = measurement_request.scope_mode
 
-		# Immutable ledger record.
+		# Immutable ledger record — only when measurement succeeded (no Error
+		# diagnostics). Preserve existing events on measurement failure.
+		_measurement_failed = any(
+			(isinstance(d, dict) and d.get("resolution_status") == "Error")
+			or (hasattr(d, "get") and d.get("resolution_status") == "Error")
+			for d in (result.get("diagnostics") or [])
+		)
 		try:
-			if frappe.db.table_exists("Performance Target Progress Event") and int(source_docstatus or 0) != 2:
+			if (
+				not _measurement_failed
+				and frappe.db.table_exists("Performance Target Progress Event")
+				and int(source_docstatus or 0) != 2
+			):
 				target = frappe.get_doc("Performance Target", target_name)
 				from sales_commission_management.sales_performance.performance_ledger import (
 					record_target_measurement,
