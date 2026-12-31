@@ -29,14 +29,13 @@ class _BackfillFixture(IntegrationTestCase):
             }
         ).insert(ignore_permissions=True)
         self.version.submit()
-        self.sales_person = frappe.get_all("Sales Person", pluck="name", limit=1)
-        if not self.sales_person:
-            self.sales_person = [
-                frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "BF SP"})
-                .insert(ignore_permissions=True)
-                .name
-            ]
-        self.sales_person = self.sales_person[0]
+        sp_group = frappe.get_all("Sales Person", filters={"is_group": 1}, pluck="name", limit=1)
+        if not sp_group:
+            frappe.get_doc({"doctype": "Sales Person", "sales_person_name": "BF Group", "is_group": 1}).insert(ignore_permissions=True)
+        self.sales_person = frappe.get_doc(
+            {"doctype": "Sales Person", "sales_person_name": "BF SP " + frappe.generate_hash(length=6),
+             "parent_sales_person": frappe.get_all("Sales Person", filters={"is_group": 1}, pluck="name", limit=1)[0]}
+        ).insert(ignore_permissions=True).name
         self.target_a = frappe.get_doc(
             {
                 "doctype": "Performance Target",
