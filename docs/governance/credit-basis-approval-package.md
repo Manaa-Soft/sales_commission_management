@@ -16,13 +16,19 @@
 - Fail-closed event persistence (no stale Achievement from failed writes).
 - Supported-measurement registry (only implemented source/basis combinations approvable).
 
-**Acceptance criteria (all met in code):**
+**Engineering implementation and validation — completed; allocation-dependent acceptance criteria — pending Product/Finance policy approval.**
+
+Engineering implementation completed:
 - [x] Credit-basis measurement produces Progress Events with correct amounts.
-- [x] Two distinct credit events are not collapsed.
+- [x] Two distinct credit events are not collapsed (two-event identity/idempotency).
 - [x] Reversal events reference the original Performance Credit (not Sales Credit).
 - [x] Multiple partial reversals allowed with cumulative cap.
-- [x] Event-write failure propagates (no stale Achievement).
+- [x] Event-write failure propagates (no stale Achievement from failed writes).
 - [x] Cross-version CI passes (run #156, both Frappe 15/16).
+
+Allocation-dependent acceptance criteria (pending Product/Finance policy approval):
+- [ ] No duplicate credit across stack groups (requires approved allocation policy).
+- [ ] Credit allocation policy approved (BASE/SPECIALIST precedence, split percentages, rounding, partner overlays, returns, cumulative reversal limits, audit treatment).
 - [ ] Product/Finance approval (pending).
 
 ## Decision 2: Credit allocation policy (separate decision, different owner)
