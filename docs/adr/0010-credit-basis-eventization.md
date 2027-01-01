@@ -61,5 +61,3 @@ legacy Commission Target and an adapted Performance Target covering the same own
 - Approval of ADR-0010 by Product and Finance (human gate).
 - Whether credit attribution needs its own approved source policy independent of Commission Plan participation
   (domain distinction noted in the enterprise review).
-PYEOF
-echo created
