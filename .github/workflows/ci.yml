@@ -95,6 +95,17 @@ jobs:
             --mariadb-user-host-login-scope='%'
           bench --site test.localhost set-config allow_tests true
 
+      - name: Prepare test fiscal years
+        working-directory: frappe-bench
+        run: |
+          # ERPNext's before_tests creates "Wind Power LLC" with a Fiscal Year
+          # from now_datetime().year while HRMS's before_tests asks
+          # get_fiscal_year(nowdate()). Around New Year's these can disagree
+          # when the site timezone differs from the runner clock. Create the
+          # adjacent Fiscal Years before any test hook runs.
+          bench --site test.localhost execute erpnext.setup.utils.before_tests
+          bench --site test.localhost execute sales_commission_management.tests.bootstrap.ensure_fiscal_years
+
       - name: Run app tests
         working-directory: frappe-bench
         shell: bash

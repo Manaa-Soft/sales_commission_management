@@ -14,6 +14,49 @@ Two version gaps are closed here, once per test run:
 import frappe
 
 
+def ensure_fiscal_years():
+    """Ensure active Fiscal Years cover both system and site-local dates.
+
+    ERPNext's test bootstrap creates ``Wind Power LLC`` with a Fiscal Year built
+    from ``now_datetime().year`` while HRMS's ``before_tests`` asks
+    ``get_fiscal_year(nowdate())``. Around a calendar-year boundary these two
+    dates can belong to different years when the site timezone differs from the
+    runner timezone, causing ``FiscalYearError`` before this app's own
+    ``before_tests`` hook runs. Creating both years idempotently closes that gap.
+    """
+    from frappe.utils import getdate, now_datetime, nowdate
+
+    if not frappe.db.table_exists("Fiscal Year"):
+        return
+    today = getdate(nowdate())
+    # Cover the adjacent years as well: when the runner clock and the site
+    # timezone straddle New Year's Eve, ``nowdate()`` and ``now_datetime()``
+    # can disagree by one day/year (ERPNext creates a FY from one, HRMS asks
+    # the other in ``before_tests``).
+    years = {today.year - 1, today.year, today.year + 1, now_datetime().year}
+    for year in sorted(years):
+        start = "{0}-01-01".format(year)
+        end = "{0}-12-31".format(year)
+        overlapping = frappe.get_all(
+            "Fiscal Year",
+            filters={
+                "year_start_date": ["<=", end],
+                "year_end_date": [">=", start],
+            },
+            limit=1,
+        )
+        if overlapping:
+            continue
+        frappe.get_doc(
+            {
+                "doctype": "Fiscal Year",
+                "year": str(year),
+                "year_start_date": start,
+                "year_end_date": end,
+            }
+        ).insert(ignore_permissions=True)
+
+
 def before_tests():
     from frappe.utils import getdate, nowdate
 
@@ -28,21 +71,7 @@ def before_tests():
         frappe.db.set_value("Customer Group", "Test Customer Group", "is_group", 1)
     # ERPNext's own test bootstrap creates stock documents dated today; a
     # fresh site has no Fiscal Year covering it.
-    today = getdate(nowdate())
-    covering = frappe.get_all(
-        "Fiscal Year",
-        filters={"year_start_date": ["<=", today], "year_end_date": [">=", today]},
-        limit=1,
-    )
-    if not covering:
-        frappe.get_doc(
-            {
-                "doctype": "Fiscal Year",
-                "year": str(today.year),
-                "year_start_date": "{0}-01-01".format(today.year),
-                "year_end_date": "{0}-12-31".format(today.year),
-            }
-        ).insert(ignore_permissions=True)
+    ensure_fiscal_years()
     # A fresh site may have no Party Type masters; GL entries then reject a
     # perfectly valid Customer/Supplier party.
     if frappe.db.exists("DocType", "Party Type"):
