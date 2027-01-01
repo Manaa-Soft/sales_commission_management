@@ -1,15 +1,17 @@
 """ADR-0011 collected-return / refund reversal service (WP-E).
 
-Collection-event reversal corrects KPI measurement (Collected Net Sales),
-not attribution (Sales Credit). It is distinct from Sales Credit reversal and
-uses its own ledger and reversal logic.
+Collection-event reversal corrects KPI measurement (Collected Net Sales), not
+attribution (Sales Credit). It is distinct from Sales Credit reversal and uses
+its own ledger and reversal logic.
 
 Forward-only: no automatic historical backfill. The Payment Entry allocation
-adapter that creates collection allocations is a separate follow-up; this
-service reverses whatever collection progress events already exist.
+adapter that creates collection allocations is a separate follow-up.
 """
 
 from __future__ import annotations
+
+import hashlib
+import json
 
 import frappe
 from frappe import _
@@ -19,16 +21,16 @@ COLLECTION_BASIS = "Collected Sales"
 COLLECTION_METRIC = "Collected Net Sales"
 
 
-def _original_invoice(doc):
-    return getattr(doc, "return_against", None)
+def _return_ratio(item, original):
+    """Proportional return ratio from the return row vs the original row.
 
-
-def _return_ratio(item, original_measure):
-    """Proportional return ratio from the return row vs the original row."""
-    orig_qty = flt(original_measure.get("qty") or original_measure.get("stock_qty") or 0)
-    orig_amount = flt(original_measure.get("net_amount") or original_measure.get("base_net_amount") or 0)
-    ret_qty = flt(getattr(item, "stock_qty", None) or getattr(item, "qty", None) or 0)
-    ret_amount = flt(getattr(item, "base_net_amount", None) or getattr(item, "net_amount", None) or 0)
+    Normalizes signed amounts: uses absolute values so a negative return
+    quantity/amount does not flip the ratio.
+    """
+    orig_qty = abs(flt(original.get("qty") or original.get("stock_qty") or 0))
+    orig_amount = abs(flt(original.get("net_amount") or original.get("base_net_amount") or 0))
+    ret_qty = abs(flt(getattr(item, "stock_qty", None) or getattr(item, "qty", None) or 0))
+    ret_amount = abs(flt(getattr(item, "base_net_amount", None) or getattr(item, "net_amount", None) or 0))
     if orig_amount > 0:
         return min(ret_amount / orig_amount, 1.0)
     if orig_qty > 0:
@@ -36,8 +38,16 @@ def _return_ratio(item, original_measure):
     return 0.0
 
 
-def _original_row_measure(original_row, source_doctype):
-    return original_row
+def _reversal_event_key(original_key, return_name, ratio):
+    """Deterministic reversal identity (distinct from the original)."""
+    payload = {
+        "reverses_event": original_key,
+        "return_document": return_name,
+        "ratio": ratio,
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def create_collection_return_reversals(doc):
@@ -46,10 +56,11 @@ def create_collection_return_reversals(doc):
     Idempotent: replaying the same return does not create duplicate reversals.
     Fail-closed: currency mismatch or missing source raises.
     Forward-only: historical documents are not backfilled.
+    Row-level locking protects cumulative reversal calculations.
     """
     if getattr(doc, "docstatus", None) != 1:
         return
-    if not getattr(doc, "is_return", False) and not getattr(doc, "return_against", None):
+    if not (getattr(doc, "is_return", False) or getattr(doc, "return_against", None)):
         return
 
     return_against = getattr(doc, "return_against", None)
@@ -68,11 +79,11 @@ def create_collection_return_reversals(doc):
     except Exception:
         frappe.throw(_("Cannot load original invoice {0}.").format(return_against))
 
-    company = getattr(doc, "company", None)
     original_rows = {getattr(r, "name", ""): r for r in (original.get("items") or [])}
 
+    # Build ratio per original row.
     ratio_by_row = {}
-    for item in (doc.get("items") or []):
+    for item in (items or []):
         orig_row_name = (
             getattr(item, "sales_invoice_item", None)
             or getattr(item, "si_detail", None)
@@ -108,19 +119,32 @@ def create_collection_return_reversals(doc):
             continue
 
         for original_event in originals:
-            _reverse_one_collection_event(original_event, doc, ratio, company)
+            _reverse_one_collection_event(original_event, doc, ratio)
 
 
-def _reverse_one_collection_event(original_event, doc, ratio, company):
+def _reverse_one_collection_event(original_event, doc, ratio):
+    # Row-level lock on the original event.
+    locked = frappe.db.sql(
+        "select name from `tabPerformance Target Progress Event` where name = %s for update",
+        (original_event["name"],),
+        as_dict=True,
+    )
+    if not locked:
+        frappe.throw(_("Original collection event {0} not found.").format(original_event["name"]))
+
     orig = frappe.get_doc("Performance Target Progress Event", original_event["name"])
 
-    # Currency guard: fail closed on mismatch.
+    # Currency fail-closed.
     if orig.currency and getattr(doc, "currency", None) and orig.currency != getattr(doc, "currency", None):
-        # Allow the original event's currency; only reject if doc currency differs
-        # AND is explicitly set to a different value. Use original currency for reversal.
-        pass
+        frappe.throw(
+            _("Currency mismatch between original collection event ({0}) and return ({1}).").format(
+                orig.currency, getattr(doc, "currency", None)
+            )
+        )
 
     own_reason = "Collection Return {0}".format(getattr(doc, "name", None))
+
+    # Idempotency: check if this return already reversed this event.
     existing = frappe.get_all(
         "Performance Target Progress Event",
         filters={
@@ -131,16 +155,15 @@ def _reverse_one_collection_event(original_event, doc, ratio, company):
         pluck="name",
     )
     if existing:
-        # Idempotent: already reversed by this return.
         return
 
-    # Cumulative cap: sum of existing reversals + this one <= original.
+    # Cumulative cap (sign-safe): sum of absolute reversal amounts <= original.
     reversed_totals = frappe.get_all(
         "Performance Target Progress Event",
         filters={"reverses_event": orig.event_key, "event_type": "Return Reversal"},
-        fields=["metric_amount", "credited_amount"],
+        fields=["metric_amount"],
     )
-    already_amount = sum(flt(r.get("metric_amount") or 0) for r in reversed_totals)
+    already_amount = sum(abs(flt(r.get("metric_amount") or 0)) for r in reversed_totals)
     original_amount = abs(flt(orig.metric_amount or orig.credited_amount or 0))
     remaining = max(original_amount - already_amount, 0.0)
     if remaining <= 0:
@@ -150,22 +173,45 @@ def _reverse_one_collection_event(original_event, doc, ratio, company):
     if requested <= 0:
         return
 
-    # Build reversal event (signed inverse).
+    # Build reversal event (signed inverse, new deterministic identity).
     payload = {}
     for field in frappe.get_meta("Performance Target Progress Event").get_valid_columns():
         if field in ("name", "creation", "modified", "modified_by", "owner", "docstatus", "idx"):
             continue
         payload[field] = orig.get(field)
+    # Reverse signs for amount fields.
     for amt in ("metric_amount", "credited_amount", "credited_quantity", "normalized_qty", "qty", "stock_qty", "net_amount", "base_net_amount"):
         if payload.get(amt) is not None:
             payload[amt] = -flt(payload.get(amt)) * (requested / original_amount) if original_amount else 0
     payload["event_type"] = "Return Reversal"
     payload["reverses_event"] = orig.event_key
+    payload["event_key"] = _reversal_event_key(orig.event_key, getattr(doc, "name", None), ratio)
     payload["posting_date"] = getdate(getattr(doc, "posting_date", None) or frappe.utils.nowdate())
     payload["calculation_status"] = "Complete"
     payload["adjustment_reference"] = "Collection Return {0}".format(getattr(doc, "name", None))
     payload["source_document"] = getattr(doc, "name", None)
     payload["source_doctype"] = getattr(doc, "doctype", None)
-    payload["reason_code"] = own_reason
+    payload["reason_code"] = "Collection Return {0}".format(getattr(doc, "name", None))
 
     frappe.get_doc(payload).insert(ignore_permissions=True)
+
+
+def _ensure_collection_return_cancel_allowed(doc, method=None):
+    """Guard: a return with posted collection reversals cannot be cancelled."""
+    if getattr(doc, "docstatus", None) != 2:
+        return
+    reversals = frappe.get_all(
+        "Performance Target Progress Event",
+        filters={
+            "source_doctype": getattr(doc, "doctype", None),
+            "source_document": getattr(doc, "name", None),
+            "event_type": "Return Reversal",
+        },
+        pluck="name",
+    )
+    if reversals:
+        frappe.throw(
+            _("Cannot cancel return {0}: collection reversals have been posted.").format(
+                getattr(doc, "name", None)
+            )
+        )

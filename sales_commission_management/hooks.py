@@ -38,6 +38,8 @@ doc_events = {
             # Return-cancellation guard: a return with posted credit reversals
             # cannot be cancelled. Must run before docstatus changes.
             "sales_commission_management.sales_commission_management.credit_ledger._ensure_return_cancel_allowed",
+            # Collection-event return-cancellation guard (ADR-0011).
+            "sales_commission_management.sales_performance.collection_event_reversal._ensure_collection_return_cancel_allowed",
         ],
         "on_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reconcile_return_cancellation",
