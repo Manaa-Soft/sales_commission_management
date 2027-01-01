@@ -1,7 +1,7 @@
 # ADR-0011: Collected-return and refund reversal policy
 
 **Date:** 2026-12-31
-**Status:** Accepted — Conservative package (recorded 2027-01-01)
+**Status:** Proposed — technical direction selected 2027-01-01; pending formal approval by named Finance approver
 **Depends on:** ADR-0003, ADR-0009, ADR-0010
 
 ## Context
@@ -69,9 +69,11 @@ business behaviors that must not be conflated.
 - [ ] Fail-closed on ambiguity, currency mismatch, or missing source.
 - [ ] Cross-version CI passes.
 
-## Recorded decisions (2027-01-01)
+## Technical direction selected (2027-01-01 — NOT formal approval)
 
-1. **Trigger and proportional partial-handling rules accepted as drafted** (all 8 rules in the Decision section).
+1. **Trigger and proportional partial-handling rules as drafted** (all 8 rules in the Decision section).
 2. **Collection reversals do NOT update Commission Entry.** KPI measurement stays separate from commission payable; no commission-policy change is introduced.
 
-**Boundary:** Acceptance authorizes the WP-E implementation work package (collection-event reversal service + cross-version tests). No implementation code is written until that work package is explicitly started; no automatic historical backfill.
+**Governance safeguard:** The options above are technical input only, **not** formal business approval from an authorized Finance approver. Status remains `proposed` until a named authorized Finance approver records approval in `approval-register.md`. ChatGPT recommendations must never be recorded as business approval.
+
+**Boundary:** Formal approval authorizes the WP-E implementation work package (collection-event reversal service + cross-version tests). No implementation code is written until that work package is explicitly started; no automatic historical backfill.

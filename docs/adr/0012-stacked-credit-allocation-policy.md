@@ -1,7 +1,7 @@
 # ADR-0012: Stacked-credit allocation policy
 
 **Date:** 2026-12-31
-**Status:** Accepted — Conservative package (recorded 2027-01-01; implementation pending)
+**Status:** Proposed — technical direction selected 2027-01-01; pending formal approval by named Product and Finance approvers
 **Depends on:** ADR-0003, ADR-0009, ADR-0010
 
 ## Context
@@ -128,7 +128,7 @@ All credit-basis combinations use the same allocation logic. Enabling stacked-cr
 - [ ] Regression tests for stacked attribution, returns, and audit evidence.
 - [ ] Cross-version CI passes.
 
-## Recorded decisions (2027-01-01 — Conservative package)
+## Technical direction selected (2027-01-01 — Conservative package; NOT formal approval)
 
 | # | Decision area | Selected option | Effect |
 |---|---|---|---|
@@ -142,6 +142,8 @@ All credit-basis combinations use the same allocation logic. Enabling stacked-cr
 
 **Historical correction:** forward-only; no automatic re-measurement of historical documents (consistent with ADR-0009).
 
+**Governance safeguard:** The selected options above are technical input only, **not** formal business approval from authorized Product and Finance approvers. Status remains `proposed` until named authorized approvers record their approval in `approval-register.md`. ChatGPT recommendations must never be recorded as business approval.
+
 ## Important boundary
 
-**Accepting this ADR does not itself enable stacked-credit production processing.** Implementation requires a dedicated work package (`credit_ledger.build_credit_events_for_invoice`, `performance_engine.measure_credit_basis`, audit fields, regression tests for stacked attribution/returns) with its own acceptance gate and green v15/v16 CI. The current interim behavior (full value per component) remains until that work package is completed and accepted.
+**Even after formal acceptance, this ADR does not itself enable stacked-credit production processing.** Implementation requires a dedicated work package (`credit_ledger.build_credit_events_for_invoice`, `performance_engine.measure_credit_basis`, audit fields, regression tests for stacked attribution/returns) with its own acceptance gate and green v15/v16 CI. Production activation stays disabled until that gate passes. The current interim behavior (full value per component) remains until that work package is completed and accepted.

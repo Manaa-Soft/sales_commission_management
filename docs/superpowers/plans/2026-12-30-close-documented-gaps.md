@@ -5,7 +5,9 @@ Stable; CI run #195 passed on Frappe 15 (Python 3.11) and Frappe 16 (Python 3.14
 
 ### Workstream status (12 workstreams, WP-A through WP-L)
 
-**Complete (12):** WP-A, WP-B, WP-C, WP-D, WP-E (policy accepted; implementation authorized), WP-F, WP-G, WP-H, WP-I, WP-J, WP-K, WP-L.
+**Complete (10):** WP-A, WP-B, WP-C, WP-D, WP-F, WP-G, WP-H, WP-I, WP-J, WP-K.
+
+**Partial / policy-gated (2):** WP-E, WP-L (formal approval pending).
 
 | Workstream | Status |
 |---|---|
@@ -13,14 +15,14 @@ Stable; CI run #195 passed on Frappe 15 (Python 3.11) and Frappe 16 (Python 3.14
 | WP-B (Supplier-payment regression matrix) | Documented exception (`docs/compatibility/frappe-v16-customer-group-fixture.md`); not reproduced in CI |
 | WP-C (Stage 2 characterization) | Complete — `docs/superpowers/evidence/2027-01-01-v15-v16-schema-diff.md` (46 DocTypes, 0 column/index differences) |
 | WP-D (Per-source-item diagnostics) | Complete |
-| WP-E (Collected-return/refund policy) | ADR-0011 accepted 2027-01-01; implementation authorized as a scoped work package |
+| WP-E (Collected-return/refund policy) | ADR-0011 proposed; technical direction selected 2027-01-01; formal approval pending |
 | WP-F (Per-company cutover) | Resolved as superseded by ADR-0009 |
 | WP-G (Controlled historical backfill) | Complete — 10 behavioral tests (savepoint isolation, retry, approver scope, audit persistence) |
 | WP-H (Semgrep scan & CI gate) | Complete |
 | WP-I (Final acceptance) | Complete — fresh-install CI run #195 + local v15/v16 `bench migrate` logs recorded in schema-diff evidence |
 | WP-J (Performance DocType RLS) | Complete |
 | WP-K (Quota Distribution) | Complete |
-| WP-L (P1 credit-to-achievement) | Engineering complete; ADR-0010 accepted 2027-01-01 |
+| WP-L (P1 credit-to-achievement) | Engineering complete; ADR-0010 proposed (technical direction selected 2027-01-01) |
 
 ### Task-level completions (not counted as separate workstreams)
 - Task 0 (Baseline audit): Complete
@@ -28,16 +30,20 @@ Stable; CI run #195 passed on Frappe 15 (Python 3.11) and Frappe 16 (Python 3.14
 - P1-CI-B (Customer Group bootstrap): Complete
 - P1-CI-C (CI stabilization): Complete
 
-### Governance decisions recorded (2027-01-01 — Conservative package)
-- **ADR-0010: Accepted** — new Performance Progress Event ledger only; independent approved credit source policy. Does not alone activate production credit sources.
-- **ADR-0011: Accepted** — 8 collected-return reversal rules as drafted; collection reversals do NOT update Commission Entry.
-- **ADR-0012: Accepted (implementation pending)** — #1B BASE primary only, #2D BASE 100% + specialist overlay, #3A largest remainder, #4C partner separate stream, #5C follow original allocation, #6 store allocation % and method, #7 enable after implementation + CI; forward-only.
-- Approval register rows 11–13 record the above decisions.
+### Governance status (2027-01-01)
+
+All three ADRs remain **proposed** pending formal approval by named authorized Product and Finance approvers. Conservative-package options were selected on 2027-01-01 as **technical input only**, not formal business approval; ChatGPT recommendations must not be recorded as approval.
+
+- **ADR-0010 (proposed):** new Performance Progress Event ledger only; independent credit source policy (technical direction).
+- **ADR-0011 (proposed):** 8 collected-return reversal rules as drafted; collection reversals do NOT update Commission Entry (technical direction).
+- **ADR-0012 (proposed):** #1B BASE primary only, #2D BASE 100% + specialist overlay, #3A largest remainder, #4C partner separate stream, #5C follow original allocation, #6 store allocation % + method, #7 enable after implementation + CI; forward-only (technical direction).
+- Approval register rows 11–13 are **Open** and name the required approver roles; named approvers TBD.
 - GPL-3.0-only license confirmed and aligned; branch protection enabled.
 
-### Authorized future implementation work packages (not started)
-1. **WP-E implementation** — collection-event reversal service + cross-version tests (per accepted ADR-0011).
-2. **Stacked-credit allocation implementation** — `credit_ledger.build_credit_events_for_invoice`, `performance_engine.measure_credit_basis`, allocation audit fields, regression tests (per accepted ADR-0012 Conservative package). Production enablement only after implementation + green v15/v16 CI and dedicated acceptance gate.
+### Implementation work packages (stacked-credit first; WP-E next; production activation disabled)
+
+1. **Stacked-credit allocation implementation (in progress):** `credit_ledger.build_credit_events_for_invoice`, `performance_engine.measure_credit_basis`, allocation audit fields, regression tests (per ADR-0012 technical direction). Production activation disabled until CI and acceptance gate pass.
+2. **WP-E implementation (next, separate):** collection-event reversal service + cross-version tests (per ADR-0011 technical direction), without changing Commission Entry.
 
 Green CI establishes a stable automated engineering baseline and cross-version schema compatibility; production activation of newly approved policies still requires their separate implementation work packages and acceptance gates.
 

@@ -1,7 +1,7 @@
 # ADR-0010: Credit-basis measurement eventization and Progress Event model
 
 **Date:** 2026-12-30
-**Status:** Accepted — Conservative package (recorded 2027-01-01)
+**Status:** Proposed — technical direction selected 2027-01-01; pending formal approval by named Product and Finance approvers
 **Depends on:** ADR-0003, ADR-0008, ADR-0009
 
 ## Context
@@ -56,9 +56,11 @@ legacy Commission Target and an adapted Performance Target covering the same own
 - [ ] Achievement rebuild agrees with immutable event evidence.
 - [ ] No Commission Entry dependency in the credit path.
 
-## Recorded decisions (2027-01-01)
+## Technical direction selected (2027-01-01 — NOT formal approval)
 
-1. **New-ledger-only architecture accepted.** Credit-basis measurement uses the Performance Target Progress Event ledger exclusively; no integration with the legacy Commission Target Progress Event writer.
-2. **Independent credit source policy: YES.** Credit attribution has its own approved source policy, independent of Commission Plan participation.
+1. **New-ledger-only architecture:** Credit-basis measurement uses the Performance Target Progress Event ledger exclusively; no integration with the legacy Commission Target Progress Event writer.
+2. **Independent credit source policy: YES** — credit attribution should have its own approved source policy, independent of Commission Plan participation.
 
-**Boundary:** Acceptance of ADR-0010 does not by itself activate credit-basis sources in production. Production enablement requires the approved allocation policy in ADR-0012 and a dedicated implementation/acceptance gate.
+**Governance safeguard:** The options above are technical input only. They are **not** formal business approval from authorized Product and Finance approvers. Status remains `proposed` until named authorized approvers record their approval in `approval-register.md`. ChatGPT recommendations must never be recorded as business approval.
+
+**Boundary:** Even after formal approval, ADR-0010 does not by itself activate credit-basis sources in production; production enablement requires the approved allocation policy in ADR-0012 and a dedicated implementation/acceptance gate.

@@ -1,6 +1,6 @@
 # Product/Finance Submission Checklist
 
-> **Decision recorded 2027-01-01 (Conservative package):** ADR-0010 accepted (new ledger only + independent credit source policy); ADR-0011 accepted (8 rules as drafted, no Commission Entry update); ADR-0012 accepted with #1B / #2D / #3A / #4C / #5C / #6 yes / #7 after implementation + CI, forward-only. See `docs/adr/approval-register.md` rows 11–13. Production activation of ADR-0011/0012 still requires their separate implementation work packages and acceptance gates.
+> **Technical direction selected 2027-01-01 (Conservative package) — NOT formal approval:** ADR-0010 (new ledger only + independent credit source policy); ADR-0011 (8 rules as drafted, no Commission Entry update); ADR-0012 (#1B / #2D / #3A / #4C / #5C / #6 yes / #7 after implementation + CI, forward-only). All three ADRs remain `proposed` pending formal sign-off by named authorized Product and Finance approvers (`docs/adr/approval-register.md` rows 11–13). ChatGPT recommendations are technical input only.
 
 **Date:** 2026-12-31
 **Baseline commit:** `c70d4c813dc946803fbc68390fe9636a835d0564`
