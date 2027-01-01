@@ -158,22 +158,20 @@ def build_credit_events_for_invoice(
             "currency": company_currency,
             "uom": _get(item, "stock_uom"),
         }
-        for component in row.get("components") or []:
-            contributors = component.get("contributors") or []
-            if not contributors:
-                continue
+        from sales_commission_management.sales_commission_management import (
+            stacked_credit_allocation as sca,
+        )
+
+        if sca.is_enabled():
             events.extend(
-                sales_credit.build_primary_credit_events(
+                sca.allocate_row_components(
                     {
                         "source_doctype": _get(doc, "doctype"),
                         "source_document": _get(doc, "name"),
                         "source_row": row_name,
                     },
                     measurement,
-                    contributors,
-                    credit_rule=component.get("rule"),
-                    credit_rule_version=component.get("plan_version"),
-                    credit_stream_key=component.get("attribution_id"),
+                    row.get("components") or [],
                     dimensions={
                         "company": _get(doc, "company"),
                         "region": dimensions.get("region"),
@@ -181,13 +179,42 @@ def build_credit_events_for_invoice(
                         "item_group": row.get("item_group"),
                         "customer": _get(doc, "customer"),
                     },
-                    partner_policy=sales_credit.PARTNER_POLICY_SHARED_PRIMARY,
-                    # Frozen evidence only: no live position/assignment lookup.
                     recipient_resolver=frozen_recipient,
                     on_date=_get(doc, "posting_date"),
                     precision=precision,
                 )
             )
+        else:
+            for component in row.get("components") or []:
+                contributors = component.get("contributors") or []
+                if not contributors:
+                    continue
+                events.extend(
+                    sales_credit.build_primary_credit_events(
+                        {
+                            "source_doctype": _get(doc, "doctype"),
+                            "source_document": _get(doc, "name"),
+                            "source_row": row_name,
+                        },
+                        measurement,
+                        contributors,
+                        credit_rule=component.get("rule"),
+                        credit_rule_version=component.get("plan_version"),
+                        credit_stream_key=component.get("attribution_id"),
+                        dimensions={
+                            "company": _get(doc, "company"),
+                            "region": dimensions.get("region"),
+                            "item_code": row.get("item_code"),
+                            "item_group": row.get("item_group"),
+                            "customer": _get(doc, "customer"),
+                        },
+                        partner_policy=sales_credit.PARTNER_POLICY_SHARED_PRIMARY,
+                        # Frozen evidence only: no live position/assignment lookup.
+                        recipient_resolver=frozen_recipient,
+                        on_date=_get(doc, "posting_date"),
+                        precision=precision,
+                    )
+                )
     return events
 
 

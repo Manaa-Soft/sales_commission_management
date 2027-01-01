@@ -43,10 +43,12 @@ CREDIT_TYPE_SPLIT = "Split"
 CREDIT_TYPE_TEAM_ROLLUP = "Team Roll-up"
 CREDIT_TYPE_MANAGEMENT_ROLLUP = "Management Roll-up"
 CREDIT_TYPE_PARTNER_OVERLAY = "Partner Overlay"
+CREDIT_TYPE_SPECIALIST_OVERLAY = "Specialist Overlay"
 
 CREDIT_POOL_PRIMARY = "PRIMARY_SELLER"
 CREDIT_POOL_TEAM_ROLLUP = "TEAM_ROLLUP"
 CREDIT_POOL_PARTNER_OVERLAY = "PARTNER_OVERLAY"
+CREDIT_POOL_SPECIALIST_OVERLAY = "SPECIALIST_OVERLAY"
 
 PARTNER_POLICY_ADDITIVE_OVERLAY = "ADDITIVE_OVERLAY"
 PARTNER_POLICY_SHARED_PRIMARY = "SHARED_PRIMARY"
@@ -654,6 +656,26 @@ def reverse_credit_event(
     else:
         frappe.throw(_("The original credit has nothing to reverse."))
 
+    original_snapshot = _calculation_snapshot(original)
+    reversal_snapshot = dict(original_snapshot)
+    reversal_snapshot.update(
+        {
+            "reverses_event": _get(original, "event_key"),
+            "original_credited_amount": original_amount,
+            "original_credited_quantity": original_quantity,
+            "already_reversed": already_reversed,
+            "already_reversed_quantity": already_reversed_quantity,
+            "reversed_amount": abs(flt(reversed_amount))
+            if reversed_amount is not None
+            else None,
+            "reversed_quantity": abs(flt(reversed_quantity))
+            if reversed_quantity is not None
+            else None,
+            "remaining_balance": remaining_balance,
+            "balance_unit": balance_unit,
+            "reason": reason,
+        }
+    )
     reversal = dict(original)
     reversal.update(
         {
@@ -666,22 +688,7 @@ def reverse_credit_event(
             "credited_quantity": credited_quantity,
             "cumulative_reversed_amount": cumulative_amount,
             "cumulative_reversed_quantity": cumulative_quantity,
-            "calculation_snapshot": {
-                "reverses_event": _get(original, "event_key"),
-                "original_credited_amount": original_amount,
-                "original_credited_quantity": original_quantity,
-                "already_reversed": already_reversed,
-                "already_reversed_quantity": already_reversed_quantity,
-                "reversed_amount": abs(flt(reversed_amount))
-                if reversed_amount is not None
-                else None,
-                "reversed_quantity": abs(flt(reversed_quantity))
-                if reversed_quantity is not None
-                else None,
-                "remaining_balance": remaining_balance,
-                "balance_unit": balance_unit,
-                "reason": reason,
-            },
+            "calculation_snapshot": reversal_snapshot,
         }
     )
     reversal["event_key"] = build_credit_event_key(reversal)
@@ -750,6 +757,7 @@ def validate_credit_ledger(events, precision=None):
             CREDIT_POOL_PRIMARY,
             CREDIT_POOL_TEAM_ROLLUP,
             CREDIT_POOL_PARTNER_OVERLAY,
+            CREDIT_POOL_SPECIALIST_OVERLAY,
         ):
             frappe.throw(_("Credit pool {0} is invalid.").format(pool))
         if pool == CREDIT_POOL_PRIMARY and ctype not in (
@@ -762,6 +770,10 @@ def validate_credit_ledger(events, precision=None):
         if pool == CREDIT_POOL_PARTNER_OVERLAY and ctype != CREDIT_TYPE_PARTNER_OVERLAY:
             frappe.throw(
                 _("Partner overlay credit cannot have credit type {0}.").format(ctype)
+            )
+        if pool == CREDIT_POOL_SPECIALIST_OVERLAY and ctype != CREDIT_TYPE_SPECIALIST_OVERLAY:
+            frappe.throw(
+                _("Specialist overlay credit cannot have credit type {0}.").format(ctype)
             )
         if pool == CREDIT_POOL_TEAM_ROLLUP and ctype not in (
             CREDIT_TYPE_TEAM_ROLLUP,
