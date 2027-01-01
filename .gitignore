@@ -36,3 +36,6 @@ Thumbs.db
 
 # Agent workspace (SDD ledger and scratch)
 .superpowers/
+
+bench-v15/
+frappe-bench/
