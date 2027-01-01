@@ -103,8 +103,7 @@ jobs:
           # get_fiscal_year(nowdate()). Around New Year's these can disagree
           # when the site timezone differs from the runner clock. Create the
           # adjacent Fiscal Years before any test hook runs.
-          bench --site test.localhost execute erpnext.setup.utils.before_tests
-          bench --site test.localhost execute sales_commission_management.tests.bootstrap.ensure_fiscal_years
+          bench --site test.localhost execute sales_commission_management.tests.bootstrap.prepare_test_fiscal_years
 
       - name: Run app tests
         working-directory: frappe-bench

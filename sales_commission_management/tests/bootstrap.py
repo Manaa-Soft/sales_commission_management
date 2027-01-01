@@ -57,6 +57,19 @@ def ensure_fiscal_years():
         ).insert(ignore_permissions=True)
 
 
+def prepare_test_fiscal_years():
+    """CI pre-step: run ERPNext's before_tests hook (v15 only), then ensure FYs.
+
+    Frappe v15's ``erpnext.setup.utils.before_tests`` creates the default test
+    company with a Fiscal Year derived from ``now_datetime().year``; v16 has no
+    such hook. Calling it through ``get_hooks`` keeps this version-agnostic.
+    """
+    for hook in frappe.get_hooks("before_tests", app_name="erpnext") or []:
+        frappe.get_attr(hook)()
+    ensure_fiscal_years()
+    frappe.db.commit()
+
+
 def before_tests():
     from frappe.utils import getdate, nowdate
 
