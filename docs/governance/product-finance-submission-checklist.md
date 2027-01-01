@@ -1,5 +1,7 @@
 # Product/Finance Submission Checklist
 
+> **Decision recorded 2027-01-01 (Conservative package):** ADR-0010 accepted (new ledger only + independent credit source policy); ADR-0011 accepted (8 rules as drafted, no Commission Entry update); ADR-0012 accepted with #1B / #2D / #3A / #4C / #5C / #6 yes / #7 after implementation + CI, forward-only. See `docs/adr/approval-register.md` rows 11–13. Production activation of ADR-0011/0012 still requires their separate implementation work packages and acceptance gates.
+
 **Date:** 2026-12-31
 **Baseline commit:** `c70d4c813dc946803fbc68390fe9636a835d0564`
 **CI evidence:** GitHub Actions run #159 — both Frappe 15 and 16 passed.

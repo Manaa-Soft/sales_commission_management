@@ -16,6 +16,9 @@ The **accountable owner** is the person responsible for obtaining the decision. 
 | 8 | Close sign-off and evidence retention | 0006 | - | Finance / audit governance | - | Open | Period close automation | - | - | - |
 | 9 | Policy version scope and rollback authorization | 0007 | - | Architecture and accountable operations | - | Open | Version models, rollback procedure | - | - | - |
 | 10 | Stage 6 measurement integration (normalized facts into the single target-progress writer) | 0003, 0005 | Product owner | Product and Finance | - | Deferred by owner decision | Any further target measurement wiring | Integration deferred. Stage 6 accepted as adapter boundary plus single-ledger decision. Phase 0 does not connect `Performance Target` to the legacy progress writer; one authoritative measurement path per target remains the rule | 2026-12-19 | 0008 |
+| 11 | Credit-basis eventization architecture and independent source policy | 0010 | Product owner | Product and Finance | 2027-01-01 | Approved | Credit-basis architecture sign-off (production activation still gated on 0012 implementation) | New Performance Target Progress Event ledger only; independent approved credit source policy (no Commission Plan dependency) | 2027-01-01 | 0010 |
+| 12 | Collected-return / refund reversal policy | 0011 | Finance | Finance | 2027-01-01 | Approved (implementation pending) | WP-E collection-event reversal implementation | 8 rules as drafted (proportional partial reversal, cumulative caps, fail-closed cancellation, currency/rounding, idempotency, forward-only, separate ledger); collection reversals do NOT update Commission Entry | 2027-01-01 | 0011 |
+| 13 | Stacked-credit allocation policy (Conservative package) | 0012 | Product owner | Product and Finance | 2027-01-01 | Approved (implementation pending) | Stacked-credit implementation and production enablement | #1B BASE primary only, #2D BASE 100% + specialist overlay, #3A largest remainder, #4C partner separate stream, #5C follow original allocation, #6 store allocation % and method, #7 enable after implementation + CI; forward-only | 2027-01-01 | 0012 |
 
 Each deferred decision must record an owner, a deadline and an explicit statement of what it blocks before Phase 2 can depend on it. Some decisions block only one capability. Manager override generation, for example, can stay disabled while independently approved functionality proceeds. A decision gate is not a global feature switch.
 
@@ -53,3 +56,30 @@ Until then the decision stays visibly open.
 - Example scenarios: a legacy Commission Target and an adapted Performance Target covering the same owner, metric and period must not both generate progress events; Target Reconciliation flags the pair instead of choosing a path.
 - ADR revision containing it: 0008
 - Effective date: 2026-12-19
+
+### 11 - Credit-basis eventization with independent source policy
+- Accountable owner: Product owner
+- Approver: Product and Finance
+- Date: 2027-01-01
+- Rationale: new Performance ledger avoids duplicate measurement with the legacy writer; credit attribution should not depend on Commission Plan participation.
+- Example scenarios: a Sales Credit Event produces deterministic, idempotent Performance Target Progress Events; a return appends a linked Reversal; a failed event write fails the measurement run; an unsupported (metric, basis) combination is rejected at approval.
+- ADR revision containing it: 0010
+- Effective date: 2027-01-01
+
+### 12 - Collected-return reversal policy (no Commission Entry update)
+- Accountable owner: Finance
+- Approver: Finance
+- Date: 2027-01-01
+- Rationale: proportional reversal with cumulative caps and fail-closed rules mirrors existing Sales Credit reversal semantics; keeping Commission Entry unchanged preserves the boundary between KPI measurement and commission payable.
+- Example scenarios: a 20% return against a fully collected invoice reverses 20% of each original collection allocation; the sum of reversals cannot exceed the original; cancellation is blocked after reversals exist.
+- ADR revision containing it: 0011
+- Effective date: 2027-01-01
+
+### 13 - Stacked-credit allocation (Conservative package)
+- Accountable owner: Product owner
+- Approver: Product and Finance
+- Date: 2027-01-01
+- Rationale: guarantees company sales are counted once while keeping specialist and partner contributions visible as separate overlays/streams; requires audit evidence of allocation and forward-only application.
+- Example scenarios: a 1,000 invoice row with BASE and SPECIALIST components produces 1,000 primary BASE credit and a separate specialist overlay; largest-remainder rounding ensures splits sum exactly to source value; a return reverses following the recorded original allocation.
+- ADR revision containing it: 0012
+- Effective date: 2027-01-01 (policy approval; production enablement pending implementation and cross-version CI)

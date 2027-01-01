@@ -1,7 +1,7 @@
 # ADR-0012: Stacked-credit allocation policy
 
 **Date:** 2026-12-31
-**Status:** Proposed — pending Product and Finance approval
+**Status:** Accepted — Conservative package (recorded 2027-01-01; implementation pending)
 **Depends on:** ADR-0003, ADR-0009, ADR-0010
 
 ## Context
@@ -128,13 +128,20 @@ All credit-basis combinations use the same allocation logic. Enabling stacked-cr
 - [ ] Regression tests for stacked attribution, returns, and audit evidence.
 - [ ] Cross-version CI passes.
 
-## Open questions
+## Recorded decisions (2027-01-01 — Conservative package)
 
-- Product decision on BASE vs SPECIALIST precedence (Option A/B/C).
-- Finance decision on rounding/residual handling.
-- Whether partner overlays are additive, exclusive, or separate streams.
-- Whether historical documents need re-measurement after policy change (recommendation: no, forward-only).
+| # | Decision area | Selected option | Effect |
+|---|---|---|---|
+| 1 | BASE vs SPECIALIST eligibility | **B — Primary component only** | BASE generates primary credit; specialists generate overlay credits |
+| 2 | Split-credit method | **D — Primary + overlay** | BASE receives 100%; specialists receive 0% primary, independent overlay stream |
+| 3 | Rounding / residual | **A — Largest remainder** | Deterministic; splits sum exactly to source value |
+| 4 | Partner overlays | **C — Separate stream** | Partner credit measured against its own target, never summed into company sales |
+| 5 | Return / reversal treatment | **C — Follow original allocation** | Reversal mirrors the recorded original allocation |
+| 6 | Audit evidence | **Yes — required** | Store allocation percentage and method in each Sales Credit Event |
+| 7 | Stream enablement | **After implementation + CI** | No production enablement before implementation and cross-version validation |
+
+**Historical correction:** forward-only; no automatic re-measurement of historical documents (consistent with ADR-0009).
 
 ## Important boundary
 
-**Drafting or accepting this ADR does not itself enable stacked-credit production processing.** Implementation requires a separately approved allocation policy and a dedicated implementation work package with its own acceptance gate.
+**Accepting this ADR does not itself enable stacked-credit production processing.** Implementation requires a dedicated work package (`credit_ledger.build_credit_events_for_invoice`, `performance_engine.measure_credit_basis`, audit fields, regression tests for stacked attribution/returns) with its own acceptance gate and green v15/v16 CI. The current interim behavior (full value per component) remains until that work package is completed and accepted.

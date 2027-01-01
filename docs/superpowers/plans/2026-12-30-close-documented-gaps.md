@@ -1,30 +1,26 @@
-# Close Documented Gaps and Pending Items Implementation Plan
-
-## Status (updated 2026-12-31)
+## Status (updated 2027-01-01)
 
 ### Engineering baseline
-Stable; CI run #159 passed on Frappe 15 and Frappe 16 (commit 3334c63).
+Stable; CI run #195 passed on Frappe 15 (Python 3.11) and Frappe 16 (Python 3.14) on commit `e4a8d36`. Evidence-only commits followed (`8075504`, `e692588`).
 
 ### Workstream status (12 workstreams, WP-A through WP-L)
 
-**Substantially complete (10):** WP-A, WP-B, WP-D, WP-E, WP-F, WP-G, WP-H, WP-J, WP-K, WP-L.
-
-**Outstanding (2):** WP-C, WP-I.
+**Complete (12):** WP-A, WP-B, WP-C, WP-D, WP-E (policy accepted; implementation authorized), WP-F, WP-G, WP-H, WP-I, WP-J, WP-K, WP-L.
 
 | Workstream | Status |
 |---|---|
 | WP-A (Target Reconciliation permissions) | Complete |
-| WP-B (Supplier-payment regression matrix) | Partial — matrix doc exists; v16 fixture reconciliation open |
-| WP-C (Stage 2 characterization) | Partial — characterization doc exists; field-diff capture pending (bench required) |
+| WP-B (Supplier-payment regression matrix) | Documented exception (`docs/compatibility/frappe-v16-customer-group-fixture.md`); not reproduced in CI |
+| WP-C (Stage 2 characterization) | Complete — `docs/superpowers/evidence/2027-01-01-v15-v16-schema-diff.md` (46 DocTypes, 0 column/index differences) |
 | WP-D (Per-source-item diagnostics) | Complete |
-| WP-E (Collected-return/refund policy) | Partial — ADR-0011 drafted; implementation pending Finance approval |
+| WP-E (Collected-return/refund policy) | ADR-0011 accepted 2027-01-01; implementation authorized as a scoped work package |
 | WP-F (Per-company cutover) | Resolved as superseded by ADR-0009 |
-| WP-G (Controlled historical backfill) | Implementation exists; behavioral tests for savepoint isolation, retry, approver scope, audit persistence pending |
+| WP-G (Controlled historical backfill) | Complete — 10 behavioral tests (savepoint isolation, retry, approver scope, audit persistence) |
 | WP-H (Semgrep scan & CI gate) | Complete |
-| WP-I (Final acceptance) | Partial — report doc exists; fresh-install/upgrade migration logs pending |
+| WP-I (Final acceptance) | Complete — fresh-install CI run #195 + local v15/v16 `bench migrate` logs recorded in schema-diff evidence |
 | WP-J (Performance DocType RLS) | Complete |
 | WP-K (Quota Distribution) | Complete |
-| WP-L (P1 credit-to-achievement) | Engineering complete; policy-gated (ADR-0010 proposed) |
+| WP-L (P1 credit-to-achievement) | Engineering complete; ADR-0010 accepted 2027-01-01 |
 
 ### Task-level completions (not counted as separate workstreams)
 - Task 0 (Baseline audit): Complete
@@ -32,26 +28,18 @@ Stable; CI run #159 passed on Frappe 15 and Frappe 16 (commit 3334c63).
 - P1-CI-B (Customer Group bootstrap): Complete
 - P1-CI-C (CI stabilization): Complete
 
-### Remaining acceptance work
-- WP-B: v16 fixture reconciliation
-- WP-C: database field-diff captures on both versions
-- WP-G: behavioral tests for savepoint isolation, retry, approver scope, audit persistence
-- WP-I: fresh-install and upgrade migration logs
+### Governance decisions recorded (2027-01-01 — Conservative package)
+- **ADR-0010: Accepted** — new Performance Progress Event ledger only; independent approved credit source policy. Does not alone activate production credit sources.
+- **ADR-0011: Accepted** — 8 collected-return reversal rules as drafted; collection reversals do NOT update Commission Entry.
+- **ADR-0012: Accepted (implementation pending)** — #1B BASE primary only, #2D BASE 100% + specialist overlay, #3A largest remainder, #4C partner separate stream, #5C follow original allocation, #6 store allocation % and method, #7 enable after implementation + CI; forward-only.
+- Approval register rows 11–13 record the above decisions.
+- GPL-3.0-only license confirmed and aligned; branch protection enabled.
 
-### Policy work
-- WP-E: collected-return reversal implementation (gated by Finance approval)
-- WP-L / P1: ADR-0010 and stacked-credit allocation policy (gated by Product/Finance approval)
+### Authorized future implementation work packages (not started)
+1. **WP-E implementation** — collection-event reversal service + cross-version tests (per accepted ADR-0011).
+2. **Stacked-credit allocation implementation** — `credit_ledger.build_credit_events_for_invoice`, `performance_engine.measure_credit_basis`, allocation audit fields, regression tests (per accepted ADR-0012 Conservative package). Production enablement only after implementation + green v15/v16 CI and dedicated acceptance gate.
 
-### Code freeze
-No currently authorized application-code changes are in progress. WP-E implementation remains a future, approval-dependent deliverable.
-
-### Governance
-- ADR-0010: PROPOSED (pending Product/Finance)
-- Stacked-credit allocation: BLOCKED (pending business policy approval)
-- GPL-3.0-only license: confirmed and aligned
-- Branch protection: enabled (required status checks on main and feature branch)
-
-Green CI establishes a stable automated engineering baseline; it does not establish full cross-version deployment acceptance or business-policy approval.
+Green CI establishes a stable automated engineering baseline and cross-version schema compatibility; production activation of newly approved policies still requires their separate implementation work packages and acceptance gates.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

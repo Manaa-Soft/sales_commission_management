@@ -1,7 +1,7 @@
 # ADR-0011: Collected-return and refund reversal policy
 
 **Date:** 2026-12-31
-**Status:** proposed
+**Status:** Accepted — Conservative package (recorded 2027-01-01)
 **Depends on:** ADR-0003, ADR-0009, ADR-0010
 
 ## Context
@@ -69,7 +69,9 @@ business behaviors that must not be conflated.
 - [ ] Fail-closed on ambiguity, currency mismatch, or missing source.
 - [ ] Cross-version CI passes.
 
-## Open questions
+## Recorded decisions (2027-01-01)
 
-- Finance approval of trigger and partial-handling rules.
-- Whether collection reversals should also update Commission Entry (currently they do not).
+1. **Trigger and proportional partial-handling rules accepted as drafted** (all 8 rules in the Decision section).
+2. **Collection reversals do NOT update Commission Entry.** KPI measurement stays separate from commission payable; no commission-policy change is introduced.
+
+**Boundary:** Acceptance authorizes the WP-E implementation work package (collection-event reversal service + cross-version tests). No implementation code is written until that work package is explicitly started; no automatic historical backfill.

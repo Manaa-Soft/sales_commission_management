@@ -1,7 +1,7 @@
 # ADR-0010: Credit-basis measurement eventization and Progress Event model
 
 **Date:** 2026-12-30
-**Status:** proposed
+**Status:** Accepted — Conservative package (recorded 2027-01-01)
 **Depends on:** ADR-0003, ADR-0008, ADR-0009
 
 ## Context
@@ -56,8 +56,9 @@ legacy Commission Target and an adapted Performance Target covering the same own
 - [ ] Achievement rebuild agrees with immutable event evidence.
 - [ ] No Commission Entry dependency in the credit path.
 
-## Open questions
+## Recorded decisions (2027-01-01)
 
-- Approval of ADR-0010 by Product and Finance (human gate).
-- Whether credit attribution needs its own approved source policy independent of Commission Plan participation
-  (domain distinction noted in the enterprise review).
+1. **New-ledger-only architecture accepted.** Credit-basis measurement uses the Performance Target Progress Event ledger exclusively; no integration with the legacy Commission Target Progress Event writer.
+2. **Independent credit source policy: YES.** Credit attribution has its own approved source policy, independent of Commission Plan participation.
+
+**Boundary:** Acceptance of ADR-0010 does not by itself activate credit-basis sources in production. Production enablement requires the approved allocation policy in ADR-0012 and a dedicated implementation/acceptance gate.
