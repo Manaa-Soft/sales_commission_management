@@ -26,6 +26,7 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
             "sales_commission_management.sales_commission_management.credit_ledger.create_sales_credit_events",
+            "sales_commission_management.sales_performance.collection_event_reversal.create_collection_return_reversals",
             "sales_commission_management.sales_performance.performance_refresh.enqueue_invoice_refresh",
         ],
         "before_cancel": [
