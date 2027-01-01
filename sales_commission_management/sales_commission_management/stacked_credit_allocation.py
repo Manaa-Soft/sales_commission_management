@@ -18,7 +18,8 @@ from __future__ import annotations
 import math
 
 import frappe
-from frappe import _, flt
+from frappe import _
+from frappe.utils import flt
 
 from sales_commission_management.sales_commission_management import sales_credit
 from sales_commission_management.sales_commission_management.item_attribution import (
