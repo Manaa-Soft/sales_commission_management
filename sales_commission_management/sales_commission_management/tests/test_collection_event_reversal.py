@@ -2,6 +2,7 @@
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import flt
 
 from sales_commission_management.sales_performance import collection_event_reversal as cer
 
@@ -16,7 +17,12 @@ def _ensure_collection_fixture(company):
             "doctype": "Performance Plan Version",
             "plan": plan.name,
             "effective_from": "2020-01-01",
-            "metrics_policy": '[{"metric": "Collected Net Sales"}]',
+            # Use a supported (metric, basis) combination for the fixture target.
+            # "Collected Net Sales" / "Collected Sales" is NOT supported yet
+            # (Payment Entry adapter not implemented). The synthetic progress
+            # event below uses the collected values to exercise the reversal
+            # service independently of the forward measurement adapter.
+            "metrics_policy": '[{"metric": "Net Sales", "basis": "Direct Sales Credit"}]',
             "owner_types": '["Sales Person"]',
             "scope_policy": "{}",
         }
@@ -32,8 +38,8 @@ def _ensure_collection_fixture(company):
             "plan_version": version.name,
             "owner_type": "Sales Person",
             "target_owner": sp_name[0],
-            "metric": "Collected Net Sales",
-            "measurement_basis": "Collected Sales",
+            "metric": "Net Sales",
+            "measurement_basis": "Direct Sales Credit",
             "target_value": 1000,
             "currency": "USD",
             "period_from": "2020-01-01",
