@@ -50,7 +50,7 @@ def _reversal_event_key(original_key, return_name, ratio):
     ).hexdigest()
 
 
-def create_collection_return_reversals(doc):
+def create_collection_return_reversals(doc, method=None):
     """Create proportional reversal progress events for a Sales Invoice return.
 
     Idempotent: replaying the same return does not create duplicate reversals.
@@ -146,24 +146,15 @@ def _reverse_one_collection_event(original_event, doc, ratio):
 
     own_reason = "Collection Return {0}".format(getattr(doc, "name", None))
 
-    # Idempotency: check if this return already reversed this event.
+    # Idempotency: replay of the SAME return must not create a duplicate.
+    # A new (distinct) return against the same original event is allowed, up
+    # to the cumulative cap enforced below.
     reversal_key = _reversal_event_key(orig.event_key, getattr(doc, "name", None), ratio)
-    # Idempotency: check by deterministic key first, then by reverses_event.
     if frappe.db.exists("Performance Target Progress Event", reversal_key):
         return
     existing = frappe.get_all(
         "Performance Target Progress Event",
         filters={"event_key": reversal_key},
-        pluck="name",
-    )
-    if existing:
-        return
-    existing = frappe.get_all(
-        "Performance Target Progress Event",
-        filters={
-            "reverses_event": orig.event_key,
-            "event_type": "Reversal",
-        },
         pluck="name",
     )
     if existing:
