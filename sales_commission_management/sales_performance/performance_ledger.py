@@ -1116,7 +1116,7 @@ def record_company_pl_measurement(target, result, *, measurement_run=None):
     )
 
     latest = _find_latest_credit(logical_key)
-    if latest and (latest.get("source_snapshot_hash") or latest.get("cost_evidence_hash")) == evidence_hash:
+    if latest and latest.get("source_snapshot_hash") == evidence_hash:
         return {"events_created": 0, "events_reversed_stale": 0}
 
     reversed_count = 0

@@ -154,8 +154,12 @@ class PerformanceTargetProgressEvent(Document):
 							self.reverses_event,
 							"metric_amount",
 						)
-					if original is not None and flt(original) != 0 and (flt(value) > 0) == (flt(original) > 0):
-						frappe.throw(_("Reversal must carry the inverse sign of the original contribution."))
+					if original is not None:
+						if flt(original) == 0:
+							if flt(value) != 0:
+								frappe.throw(_("A zero contribution cannot be reversed by a non-zero amount."))
+						elif (flt(value) > 0) == (flt(original) > 0):
+							frappe.throw(_("Reversal must carry the inverse sign of the original contribution."))
 			else:
 				if value is not None and flt(value) > 0:
 					frappe.throw(_("Reversal events must not carry a positive credited value."))
