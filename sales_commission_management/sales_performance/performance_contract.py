@@ -75,6 +75,7 @@ MEASUREMENT_BASES = (
     "Partner Credit",
     "Collected Sales",
     "Gross Profit",
+    "Company P&L",
 )
 
 # Bases that measure the sales credit ledger instead of raw transaction facts.
@@ -89,6 +90,7 @@ CREDIT_BASES = (
 # Advertised-but-unimplemented combinations are rejected at approval time.
 SUPPORTED_MEASUREMENT_COMBINATIONS = {
     ("Gross Profit", "Gross Profit"),
+    ("Net Profit", "Company P&L"),
     ("Net Sales", "Direct Sales Credit"),
     ("Net Sales", "Team Roll-up"),
     ("Net Sales", "Management Roll-up"),
@@ -105,6 +107,7 @@ FACT_BASIS_REQUIRED_METRIC = {
     "Actual Transaction": None,
     "Gross Profit": "Gross Profit",
     "Collected Sales": "Collected Net Sales",
+    "Company P&L": "Net Profit",
 }
 
 # Which measurement basis can serve which target metric. Derived from what the
@@ -118,7 +121,7 @@ METRIC_BASIS_COMPATIBILITY = {
         "Partner Credit",
     ),
     "Gross Profit": ("Actual Transaction", "Gross Profit"),
-    "Net Profit": ("Actual Transaction",),
+    "Net Profit": ("Company P&L",),
     "Quantity": (
         "Actual Transaction",
         "Direct Sales Credit",
@@ -135,6 +138,7 @@ SCOPE_DIMENSIONS = ("company", "region", "item_group", "item_code", "customer", 
 
 # Owner types the app can resolve as a Dynamic Link owner.
 OWNER_TYPES = (
+    "Company",
     "Sales Person",
     "Sales Partner",
     "Sales Position",
@@ -168,6 +172,7 @@ SOURCE_ADAPTERS = (
     "Partner Credit",
     "Collected Sales",
     "Gross Profit",
+    "Company P&L",
 )
 
 SCHEMA_V1 = 1

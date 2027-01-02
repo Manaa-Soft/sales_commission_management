@@ -33,8 +33,8 @@ from sales_commission_management.sales_performance.doctype.performance_plan_vers
 from sales_commission_management.sales_performance.performance_constants import (
     ScopeMode,
 )
-from sales_commission_management.sales_performance.performance_contract import (
-    MeasurementRequest,
+from sales_commission_management.sales_performance.net_profit_resolver import (
+    resolve_net_profit,
 )
 
 MEASUREMENT_STATUSES = ("Complete", "Incomplete", "No Evidence")
@@ -762,6 +762,93 @@ def _gross_profit_facts(target, as_of_cutoff=None, *, request=None):
     return facts, diagnostics, covered
 
 
+def _company_pl_facts(target, as_of_cutoff=None, *, request=None):
+    """Period-level Net Profit fact from ERPNext P&L (company currency)."""
+    diagnostics = []
+    if target.owner_type != "Company":
+        diagnostics.append(_diag(
+            "owner_attribution_not_implemented",
+            resolution_status="Unresolved",
+            message="Net Profit (Company P&L) requires a Company owner.",
+        ))
+        return [], diagnostics, "Unknown"
+    if target.target_owner and target.target_owner != target.company:
+        diagnostics.append(_diag(
+            "owner_mismatch",
+            resolution_status="Unresolved",
+            message="Company P&L target owner must equal the target company.",
+        ))
+        return [], diagnostics, "Unknown"
+
+    company_currency = None
+    if target.company:
+        try:
+            company_currency = frappe.get_cached_value("Company", target.company, "default_currency")
+        except Exception:
+            company_currency = frappe.db.get_value("Company", target.company, "default_currency")
+    if not company_currency:
+        diagnostics.append(_diag(
+            "missing_company_currency",
+            resolution_status="Unresolved",
+            message="Company currency is required for Company P&L measurement.",
+        ))
+        return [], diagnostics, "Covered"
+
+    if target.currency and target.currency != company_currency:
+        diagnostics.append(_diag(
+            "currency_conversion_not_supported",
+            resolution_status="Unresolved",
+            message="Company P&L is company-currency only in v1; target currency differs.",
+        ))
+        return [], diagnostics, "Covered"
+
+    period_from = getattr(target, "period_from", None)
+    period_to = getattr(target, "period_to", None)
+    if not period_from or not period_to:
+        diagnostics.append(_diag(
+            "missing_period",
+            resolution_status="Unresolved",
+            message="Company P&L requires a target period.",
+        ))
+        return [], diagnostics, "Unknown"
+
+    try:
+        result = resolve_net_profit(target.company, period_from, period_to)
+    except Exception as e:
+        diagnostics.append(_diag("resolver_error", resolution_status="Error", message=str(e)))
+        return [], diagnostics, "Unknown"
+
+    if (result.get("resolution_status") or "") != "Resolved":
+        diagnostics.append(_diag(
+            result.get("reason_code") or "unresolved",
+            resolution_status=result.get("resolution_status") or "Unresolved",
+            message=result.get("message") or "Net Profit could not be resolved.",
+        ))
+        return [], diagnostics, "Unknown"
+
+    facts = [{
+        "metric": "Net Profit",
+        "amount": flt(result.get("amount")),
+        "quantity": None,
+        "currency": result.get("currency") or company_currency,
+        "uom": None,
+        "company": target.company,
+        "item_code": None,
+        "item_group": None,
+        "customer": None,
+        "source_doctype": "GL Entry",
+        "source_document": None,
+        "source_row": None,
+        "posting_date": str(period_to),
+        "source_modified": None,
+        "source_revision": result.get("evidence_hash"),
+        "cost_evidence": {},
+        "resolver_version": result.get("resolver_version"),
+        "evidence_hash": result.get("evidence_hash"),
+    }]
+    return facts, diagnostics, "Covered"
+
+
 def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events=None, facts=None, coverage_status=None, request=None):
     """Authoritative measurement for one approved Performance Target."""
     request = (request or MeasurementRequest(target=target_name)).validate()
@@ -838,6 +925,9 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
         if rows is None:
             if basis == "Gross Profit":
                 rows, row_diags, cov = _gross_profit_facts(target, as_of_cutoff=as_of_cutoff, request=request)
+                diagnostics.extend(row_diags)
+            elif basis == "Company P&L":
+                rows, row_diags, cov = _company_pl_facts(target, as_of_cutoff=as_of_cutoff, request=request)
                 diagnostics.extend(row_diags)
             else:
                 diagnostics.append(_diag(

@@ -225,6 +225,11 @@ class PerformanceTarget(Document):
             uom=self.uom,
             owner_type=self.owner_type,
         )
+        if self.measurement_basis == "Company P&L":
+            if self.owner_type != "Company":
+                errors.append("Company P&L requires a Company owner.")
+            if self.target_owner and self.target_owner != self.company:
+                errors.append("Company P&L target owner must equal the target company.")
         if not self.target_value or self.target_value <= 0:
             errors.append("Target Value must be greater than zero.")
         if errors:
