@@ -769,11 +769,18 @@ def refresh_for_target(target_name: str):
 		return
 	if not frappe.db.table_exists("Performance Target"):
 		return
-	target = frappe.db.get_value("Performance Target", target_name, ["name", "docstatus"], as_dict=True)
+	target = frappe.db.get_value("Performance Target", target_name, ["name", "docstatus", "company"], as_dict=True)
 	if not target or int(target.get("docstatus") or 0) != 1:
 		return
 	try:
-		_rebuild_target_snapshot(target_name, source_doctype="Performance Target", source_name=target_name)
+		result = _rebuild_target_snapshot(
+			target_name,
+			source_doctype="Performance Target",
+			source_name=target_name,
+			company=target.get("company"),
+			trigger=Trigger.REBUILD,
+		)
+		return result
 	except Exception as e:
 		frappe.log_error(frappe.get_traceback(), f"Performance progress event write failed for {target_name}")
 		raise
@@ -1047,7 +1054,7 @@ def recover_stalled_measurement_runs():
 	return recovered
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reconcile_company_pl_targets(company, from_date=None, to_date=None):
     """Durable full-period reconciliation for Company P&L Performance Targets.
 
@@ -1057,32 +1064,86 @@ def reconcile_company_pl_targets(company, from_date=None, to_date=None):
     """
     if not company:
         frappe.throw(_("Company is required for Company P&L reconciliation."))
-    # Company-scoped authorization: User Permissions must still apply.
-    if not frappe.has_permission("Company", "read", company):
-        roles = set(frappe.get_roles(frappe.session.user))
-        if not (roles & {"System Manager", "Commission Manager", "Accounts Manager", "Accounts User", "Auditor"}):
+
+    # System Manager may reconcile any company; other users need both an
+    # approved accounting role and company read access (no role fallback).
+    roles = set(frappe.get_roles(frappe.session.user))
+    is_system_manager = "System Manager" in roles or frappe.session.user == "Administrator"
+    accounting_roles = {"Commission Manager", "Accounts Manager", "Accounts User", "Auditor"}
+    if not is_system_manager:
+        if not (roles & accounting_roles):
             frappe.throw(_("Not permitted to reconcile Company P&L for {0}.").format(company), frappe.PermissionError)
+        if not frappe.has_permission("Company", "read", company):
+            frappe.throw(_("Not permitted to reconcile Company P&L for {0}.").format(company), frappe.PermissionError)
+
+    # Validate period inputs.
+    parsed_from = None
+    parsed_to = None
+    if from_date:
+        try:
+            parsed_from = getdate(from_date)
+        except Exception:
+            frappe.throw(_("Invalid From Date."))
+    if to_date:
+        try:
+            parsed_to = getdate(to_date)
+        except Exception:
+            frappe.throw(_("Invalid To Date."))
+    if parsed_from and parsed_to and parsed_to < parsed_from:
+        frappe.throw(_("From Date cannot be after To Date."))
+
     if not frappe.db.table_exists("Performance Target"):
-        return {"reconciled": 0, "targets": []}
+        return {"reconciled": 0, "selected": [], "completed": [], "incomplete": [], "failed": [], "skipped": [], "errors": []}
 
     filters = {"docstatus": 1, "company": company, "owner_type": "Company", "measurement_basis": "Company P&L"}
-    targets = frappe.get_all("Performance Target", filters=filters, pluck="name") or []
-    reconciled = 0
+    candidates = frappe.get_all("Performance Target", filters=filters, pluck="name") or []
+
+    selected = []
+    skipped = []
+    completed = []
+    incomplete = []
+    failed = []
     errors = []
-    for name in targets:
+
+    for name in candidates:
+        pt = frappe.db.get_value("Performance Target", name, ["period_from", "period_to"], as_dict=True) or {}
+        p_from = pt.get("period_from")
+        p_to = pt.get("period_to")
+        if parsed_from and p_to and getdate(p_to) < parsed_from:
+            skipped.append(name)
+            continue
+        if parsed_to and p_from and getdate(p_from) > parsed_to:
+            skipped.append(name)
+            continue
+        selected.append(name)
+
+    for name in selected:
         try:
-            # Optional period intersection.
-            if from_date or to_date:
-                pt = frappe.db.get_value("Performance Target", name, ["period_from", "period_to"], as_dict=True) or {}
-                p_from = pt.get("period_from")
-                p_to = pt.get("period_to")
-                if from_date and p_to and str(p_to) < str(from_date):
-                    continue
-                if to_date and p_from and str(p_from) > str(to_date):
-                    continue
-            refresh_for_target(name)
-            reconciled += 1
+            result = refresh_for_target(name)
+            outcome = None
+            if isinstance(result, dict):
+                outcome = (result.get("outcome") or ((result.get("result") or {}).get("measurement_status")))
+            if outcome == "Complete":
+                completed.append(name)
+            elif outcome == "Incomplete":
+                incomplete.append(name)
+            elif result is None:
+                failed.append(name)
+                errors.append({"target": name, "error": "Refresh returned no result."})
+            else:
+                # Treat unknown outcome as incomplete, not success.
+                incomplete.append(name)
         except Exception as e:
             frappe.log_error(frappe.get_traceback(), "Company P&L reconciliation failed for {0}".format(name))
+            failed.append(name)
             errors.append({"target": name, "error": str(e)})
-    return {"reconciled": reconciled, "targets": targets, "errors": errors}
+
+    return {
+        "reconciled": len(completed),
+        "selected": selected,
+        "completed": completed,
+        "incomplete": incomplete,
+        "failed": failed,
+        "skipped": skipped,
+        "errors": errors,
+    }

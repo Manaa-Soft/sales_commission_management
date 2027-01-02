@@ -937,7 +937,7 @@ def _measure_performance_target(target_name, as_of_cutoff=None, *, credit_events
                 uom=target.uom,
                 diagnostics=diagnostics,
             )
- 
+
     if basis in pe._FACT_BASIS_METRICS:
         rows = facts
         cov = "Covered" if coverage_status in (None, "Covered") else coverage_status
