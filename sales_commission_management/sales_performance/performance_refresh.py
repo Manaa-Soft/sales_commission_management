@@ -899,13 +899,21 @@ def _rebuild_target_snapshot(
 				and int(source_docstatus or 0) != 2
 			):
 				target = frappe.get_doc("Performance Target", target_name)
-				from sales_commission_management.sales_performance.performance_ledger import (
-					record_target_measurement,
-				)
-				ledger_result = record_target_measurement(
-					target, result, measurement_run=run_name,
-					source_doctype=source_doctype, source_name=source_name,
-				)
+				if target.measurement_basis == "Company P&L":
+					from sales_commission_management.sales_performance.performance_ledger import (
+						record_company_pl_measurement,
+					)
+					ledger_result = record_company_pl_measurement(
+						target, result, measurement_run=run_name,
+					)
+				else:
+					from sales_commission_management.sales_performance.performance_ledger import (
+						record_target_measurement,
+					)
+					ledger_result = record_target_measurement(
+						target, result, measurement_run=run_name,
+						source_doctype=source_doctype, source_name=source_name,
+					)
 				if isinstance(ledger_result, dict):
 					events_created = int(ledger_result.get("events_created") or 0)
 					events_reversed += int(ledger_result.get("events_reversed_stale") or 0)

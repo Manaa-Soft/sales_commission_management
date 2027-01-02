@@ -1064,3 +1064,104 @@ def aggregate_target_from_events(target_name: str, *, plan_version: str | None =
         "effective_cutoff": str(effective_cutoff or ""),
         "knowledge_cutoff": str(knowledge_cutoff or ""),
     }
+
+
+def record_company_pl_measurement(target, result, *, measurement_run=None):
+    """Record a company-period Net Profit measurement as an immutable event.
+
+    This is a dedicated lifecycle for Company P&L targets. It does not use the
+    generic invoice/credit writer, supports signed (positive/negative/zero)
+    amounts, and is idempotent when the resolver evidence is unchanged.
+    """
+    if not frappe.db.table_exists("Performance Target Progress Event"):
+        return {"events_created": 0, "events_reversed_stale": 0}
+
+    target_name = target.name if hasattr(target, "name") else target
+    target = frappe.get_doc("Performance Target", target_name) if not hasattr(target, "plan_version") else target
+
+    if any(
+        (isinstance(d, dict) and d.get("resolution_status") == "Error")
+        or (hasattr(d, "get") and d.get("resolution_status") == "Error")
+        for d in (result.get("diagnostics") or [])
+    ):
+        return {"events_created": 0, "events_reversed_stale": 0}
+
+    company = target.company
+    period_from = str(target.period_from)
+    period_to = str(target.period_to)
+    amount = flt(result.get("achieved_amount"))
+    currency = result.get("currency") or target.currency
+    measurement_rows = result.get("measurement_rows") or []
+    row = measurement_rows[0] if measurement_rows else {}
+    evidence_hash = row.get("evidence_hash") or result.get("evidence_hash")
+    if not evidence_hash:
+        evidence_hash = make_evidence_hash({"metric": target.metric, "amount": amount, "period_from": period_from, "period_to": period_to})
+
+    logical_key = make_logical_key(
+        target_name=target.name,
+        plan_version=target.plan_version,
+        config_hash=getattr(target, "config_hash", "") or "",
+        owner_type=target.owner_type,
+        target_owner=target.target_owner,
+        source_doctype="Company",
+        source_document=company,
+        source_row="{0}..{1}".format(period_from, period_to),
+        metric=target.metric,
+        measurement_basis=target.measurement_basis,
+        attribution_reference=evidence_hash,
+    )
+
+    latest = _find_latest_credit(logical_key)
+    if latest and latest.get("evidence_hash") == evidence_hash:
+        return {"events_created": 0, "events_reversed_stale": 0}
+
+    reversed_count = 0
+    if latest and not _is_reversed(latest.get("name")):
+        _reverse_event_row(latest, reason_code="evidence_changed", measurement_run=measurement_run)
+        reversed_count = 1
+
+    payload = {
+        "logical_key": logical_key,
+        "event_type": "Credit",
+        "company": company,
+        "performance_target": target.name,
+        "plan_version": target.plan_version,
+        "config_hash": getattr(target, "config_hash", None),
+        "owner_type": target.owner_type,
+        "target_owner": target.target_owner,
+        "source_doctype": "Company",
+        "source_document": company,
+        "source_row": "{0}..{1}".format(period_from, period_to),
+        "posting_date": period_to[:10],
+        "metric": target.metric,
+        "measurement_basis": target.measurement_basis,
+        "period_from": target.period_from,
+        "period_to": target.period_to,
+        "calculation_status": _calculation_status_for(result.get("measurement_status")),
+        "reason_code": "",
+        "metric_amount": amount,
+        "credited_amount": amount if target.metric != "Quantity" else None,
+        "credited_quantity": None,
+        "currency": currency,
+        "uom": target.uom,
+        "effective_at": result.get("as_of_cutoff") or period_to,
+        "recorded_at": frappe.utils.now_datetime(),
+        "measurement_run": measurement_run,
+        "evidence_hash": evidence_hash,
+        "evidence_json": json.dumps(result, sort_keys=True, default=str),
+        "source_snapshot_hash": evidence_hash,
+        "cost_evidence_hash": evidence_hash,
+        "attribution_reference": evidence_hash,
+        "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
+    }
+    ev_hash = make_evidence_hash(payload)
+    event_key = make_event_key_v2(
+        logical_key=logical_key,
+        event_type="Credit",
+        evidence_hash=ev_hash,
+    )
+    payload["name"] = event_key
+    payload["event_key"] = event_key
+    payload["evidence_hash"] = ev_hash
+    created = 1 if create_progress_event(payload) else 0
+    return {"events_created": created, "events_reversed_stale": reversed_count}

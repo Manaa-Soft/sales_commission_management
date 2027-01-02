@@ -829,7 +829,7 @@ def _company_pl_facts(target, as_of_cutoff=None, *, request=None):
         return [], diagnostics, "Unknown"
 
     try:
-        result = resolve_net_profit(target.company, period_from, period_to)
+        result = resolve_net_profit(target.company, period_from, period_to, as_of_cutoff=as_of_cutoff)
     except Exception as e:
         diagnostics.append(_diag("resolver_error", resolution_status="Error", message=str(e)))
         return [], diagnostics, "Unknown"
