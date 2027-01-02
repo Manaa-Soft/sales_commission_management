@@ -7,7 +7,7 @@ Achievements. This module never reads Commission Plan/Entry/Target Progress.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import getdate, now_datetime
 
 from sales_commission_management.sales_performance.performance_constants import (
 	MeasurementOutcome,
@@ -760,7 +760,7 @@ def _current_draft_snapshot(target_name: str):
 	return rows[0] if rows else None
 
 
-def refresh_for_target(target_name: str):
+def refresh_for_target(target_name: str, require_measurement_run: bool = False):
 	"""Rebuild a single approved Performance Target's current draft achievement.
 
 	Used when a target is approved after historical source facts already exist.
@@ -779,6 +779,7 @@ def refresh_for_target(target_name: str):
 			source_name=target_name,
 			company=target.get("company"),
 			trigger=Trigger.REBUILD,
+			require_measurement_run=require_measurement_run,
 		)
 		return result
 	except Exception as e:
@@ -816,6 +817,7 @@ def _rebuild_target_snapshot(
 	company: str | None = None,
 	trigger: str = Trigger.SUBMIT,
 	measurement_run: str | None = None,
+	require_measurement_run: bool = False,
 ):
 	"""Refresh the current draft Performance Achievement without touching approved ones.
 
@@ -849,25 +851,32 @@ def _rebuild_target_snapshot(
 		evaluation_cutoff = now_datetime()
 		cutoff = evaluation_cutoff
 
-		if owns_run and frappe.db.table_exists("Performance Measurement Run"):
+		if owns_run:
+			if require_measurement_run and not frappe.db.table_exists("Performance Measurement Run"):
+				frappe.throw(_("Measurement Run infrastructure is required for durable reconciliation."), frappe.ValidationError)
 			run_cutoff = _stable_measurement_cutoff(source_modified) if source_doctype and source_name else evaluation_cutoff
-			try:
-				from sales_commission_management.sales_performance.performance_ledger import (
-					start_measurement_run,
-				)
-				run_name = start_measurement_run(
-					source_doctype=source_doctype or SourceDoctype.MANUAL,
-					source_name=source_name or target_name,
-					source_docstatus=source_docstatus,
-					source_modified=source_modified,
-					company=company,
-					cutoff=run_cutoff,
-					trigger=trigger,
-					status=RunStatus.RUNNING,
-					job_id=getattr(frappe.local, "job_id", None),
-				)
-			except Exception:
-				run_name = None
+			if frappe.db.table_exists("Performance Measurement Run"):
+				try:
+					from sales_commission_management.sales_performance.performance_ledger import (
+						start_measurement_run,
+					)
+					run_name = start_measurement_run(
+						source_doctype=source_doctype or SourceDoctype.MANUAL,
+						source_name=source_name or target_name,
+						source_docstatus=source_docstatus,
+						source_modified=source_modified,
+						company=company,
+						cutoff=run_cutoff,
+						trigger=trigger,
+						status=RunStatus.RUNNING,
+						job_id=getattr(frappe.local, "job_id", None),
+					)
+				except Exception:
+					if require_measurement_run:
+						raise
+					run_name = None
+				if require_measurement_run and not run_name:
+					frappe.throw(_("Measurement Run could not be created for durable reconciliation."), frappe.ValidationError)
 
 		# On cancellation, append reversals for existing source credit events.
 		if int(source_docstatus or 0) == 2 and source_doctype and source_name:
@@ -1119,7 +1128,7 @@ def reconcile_company_pl_targets(company, from_date=None, to_date=None):
 
     for name in selected:
         try:
-            result = refresh_for_target(name)
+            result = refresh_for_target(name, require_measurement_run=True)
             outcome = None
             if isinstance(result, dict):
                 outcome = (result.get("outcome") or ((result.get("result") or {}).get("measurement_status")))
