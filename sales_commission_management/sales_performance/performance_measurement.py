@@ -772,6 +772,22 @@ def _company_pl_facts(target, as_of_cutoff=None, *, request=None):
             message="Net Profit (Company P&L) requires a Company owner.",
         ))
         return [], diagnostics, "Unknown"
+    # Accounting permission gate.
+    allowed = False
+    try:
+        allowed = bool(frappe.has_permission("GL Entry", "read"))
+    except Exception:
+        allowed = False
+    if not allowed:
+        roles = set(frappe.get_roles(frappe.session.user))
+        allowed = bool(roles & {"Accounts Manager", "Accounts User", "System Manager", "Auditor"})
+    if not allowed:
+        diagnostics.append(_diag(
+            "accounting_permission_denied",
+            resolution_status="Unresolved",
+            message="Net Profit (Company P&L) requires accounting read access.",
+        ))
+        return [], diagnostics, "Unknown"
     if target.target_owner and target.target_owner != target.company:
         diagnostics.append(_diag(
             "owner_mismatch",

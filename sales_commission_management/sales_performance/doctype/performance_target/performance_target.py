@@ -230,6 +230,9 @@ class PerformanceTarget(Document):
                 errors.append("Company P&L requires a Company owner.")
             if self.target_owner and self.target_owner != self.company:
                 errors.append("Company P&L target owner must equal the target company.")
+            for field in ("region", "item_group", "item_code", "customer", "customer_group", "channel"):
+                if self.get(field):
+                    errors.append("Company P&L does not support {0} scope in v1.".format(field))
         if not self.target_value or self.target_value <= 0:
             errors.append("Target Value must be greater than zero.")
         if errors:

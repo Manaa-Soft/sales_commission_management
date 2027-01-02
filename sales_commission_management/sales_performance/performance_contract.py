@@ -218,6 +218,12 @@ def measurement_contract_errors(metric, basis, currency=None, uom=None, owner_ty
             "Actual Transaction does not attribute facts by owner; an "
             "owner-scoped target must use a credit basis."
         )
+    # Company P&L / Net Profit is company-level only.
+    if owner_type == "Company":
+        if metric != "Net Profit":
+            errors.append("A Company owner is only supported for Net Profit.")
+        if basis != "Company P&L":
+            errors.append("A Company owner requires the Company P&L measurement basis.")
     # Supported-measurement registry: only (metric, basis) combinations with a
     # wired runtime adapter may be approved. Advertised-but-unimplemented
     # combinations are rejected at approval time, not at runtime.

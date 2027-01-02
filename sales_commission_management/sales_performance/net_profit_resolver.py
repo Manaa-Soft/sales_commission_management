@@ -45,9 +45,34 @@ def resolve_net_profit(
 
     from_date = getdate(from_date)
     to_date = getdate(to_date)
+    if as_of_cutoff:
+        cutoff = getdate(as_of_cutoff)
+        if cutoff < to_date:
+            to_date = cutoff
     if to_date < from_date:
         frappe.throw(_("Invalid Net Profit period: From Date is after To Date."))
 
+    if dimensions:
+        return {
+            "metric": "Net Profit",
+            "company": company,
+            "period_from": str(from_date),
+            "period_to": str(to_date),
+            "amount": 0.0,
+            "currency": _company_currency(company),
+            "resolution_status": "Unresolved",
+            "resolver_version": "net-profit-v1",
+            "evidence_hash": None,
+            "reason_code": "unsupported_dimensions",
+            "message": "Accounting dimensions are not supported by the Net Profit resolver in v1.",
+            "filters": {
+                "company": company,
+                "from_date": str(from_date),
+                "to_date": str(to_date),
+                "finance_book": finance_book,
+                "dimensions": dimensions or {},
+            },
+        }
     currency = _company_currency(company)
     if not currency:
         return {

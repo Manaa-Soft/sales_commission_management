@@ -112,7 +112,7 @@
    "fieldname": "measurement_basis",
    "fieldtype": "Select",
    "label": "Measurement Basis",
-   "options": "Actual Transaction\nDirect Sales Credit\nTeam Roll-up\nManagement Roll-up\nPartner Credit\nCollected Sales\nGross Profit",
+   "options": "Actual Transaction\nDirect Sales Credit\nTeam Roll-up\nManagement Roll-up\nPartner Credit\nCollected Sales\nGross Profit\nCompany P&L",
    "reqd": 1
   },
   {
