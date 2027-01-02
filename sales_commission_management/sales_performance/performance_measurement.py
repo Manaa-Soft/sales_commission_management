@@ -36,6 +36,9 @@ from sales_commission_management.sales_performance.performance_constants import 
 from sales_commission_management.sales_performance.net_profit_resolver import (
     resolve_net_profit,
 )
+from sales_commission_management.sales_performance.performance_contract import (
+    MeasurementRequest,
+)
 
 MEASUREMENT_STATUSES = ("Complete", "Incomplete", "No Evidence")
 COVERAGE_STATUSES = ("Covered", "Uncovered", "Unknown")

@@ -1079,6 +1079,8 @@ def record_company_pl_measurement(target, result, *, measurement_run=None):
     target_name = target.name if hasattr(target, "name") else target
     target = frappe.get_doc("Performance Target", target_name) if not hasattr(target, "plan_version") else target
 
+    if result.get("measurement_status") not in ("Complete", "Incomplete"):
+        return {"events_created": 0, "events_reversed_stale": 0}
     if any(
         (isinstance(d, dict) and d.get("resolution_status") == "Error")
         or (hasattr(d, "get") and d.get("resolution_status") == "Error")
@@ -1108,11 +1110,11 @@ def record_company_pl_measurement(target, result, *, measurement_run=None):
         source_row="{0}..{1}".format(period_from, period_to),
         metric=target.metric,
         measurement_basis=target.measurement_basis,
-        attribution_reference=evidence_hash,
+        attribution_reference="",
     )
 
     latest = _find_latest_credit(logical_key)
-    if latest and latest.get("evidence_hash") == evidence_hash:
+    if latest and (latest.get("source_snapshot_hash") or latest.get("cost_evidence_hash")) == evidence_hash:
         return {"events_created": 0, "events_reversed_stale": 0}
 
     reversed_count = 0
@@ -1137,7 +1139,11 @@ def record_company_pl_measurement(target, result, *, measurement_run=None):
         "measurement_basis": target.measurement_basis,
         "period_from": target.period_from,
         "period_to": target.period_to,
-        "calculation_status": _calculation_status_for(result.get("measurement_status")),
+        "calculation_status": (
+            CalculationStatus.COMPLETE
+            if result.get("measurement_status") == "Complete"
+            else (CalculationStatus.ERROR if result.get("measurement_status") == "Error" else CalculationStatus.INCOMPLETE)
+        ),
         "reason_code": "",
         "metric_amount": amount,
         "credited_amount": amount if target.metric != "Quantity" else None,
