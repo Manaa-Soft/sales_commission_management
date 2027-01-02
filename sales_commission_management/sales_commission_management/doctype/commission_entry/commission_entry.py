@@ -1461,6 +1461,17 @@ def neutralize_native_commission_on_update(doc, method=None):
             pass
 
 
+def _is_pos_source(doc):
+    """True when the document is a POS transaction, including a Sales Invoice
+    created from POS (``is_pos = 1``)."""
+    dt = getattr(doc, "doctype", None)
+    if dt == "POS Invoice":
+        return True
+    if dt == "Sales Invoice" and cint(getattr(doc, "is_pos", 0)):
+        return True
+    return False
+
+
 def _source_enabled(doc):
     """Check if commission generation is enabled for the given source document."""
     if not frappe.db.exists("DocType", "Commission Settings"):
@@ -1468,10 +1479,10 @@ def _source_enabled(doc):
     settings = frappe.get_single("Commission Settings")
     if not cint(getattr(settings, "enabled", 1)):
         return False
+    if _is_pos_source(doc):
+        return bool(cint(getattr(settings, "enable_pos_invoice", 1)))
     dt = getattr(doc, "doctype", None)
     if dt == "Sales Invoice" and not cint(getattr(settings, "enable_sales_invoice", 1)):
-        return False
-    if dt == "POS Invoice" and not cint(getattr(settings, "enable_pos_invoice", 1)):
         return False
     return True
 
@@ -3688,7 +3699,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
     # Multi-plan stacking: separately controlled v7 cutover. When it is off,
     # the legacy single-plan path below is used unchanged.
     if _item_attribution_applies(doc):
-        if getattr(doc, "doctype", "") == "POS Invoice":
+        if _is_pos_source(doc):
             # POS settles payment at submission: execute both earning events
             # in one pass (legacy POS forced generation the same way).
             generate_item_attribution_entries(
@@ -3795,7 +3806,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
             )
         )
 
-    _is_pos_invoice = getattr(doc, "doctype", "") == "POS Invoice"
+    _is_pos_invoice = _is_pos_source(doc)
     _is_delivery_note = getattr(doc, "doctype", "") == "Delivery Note"
 
     # Delivery Notes only generate commission for On Delivery plans.
@@ -4482,7 +4493,7 @@ def generate_commission_entries(doc, method=None, force=False, payment_entry=Non
                 getattr(doc, "name", None),
             )
 
-    if getattr(doc, "doctype", "") == "POS Invoice":
+    if _is_pos_source(doc):
         _update_pos_collection_eligibility(doc)
 
 def _update_pos_collection_eligibility(doc):
