@@ -78,7 +78,7 @@ def resolve_net_profit(
 
     # Income and expense totals from posted GL entries, excluding closing entries.
     # Income is credited; Expense is debited.
-    conditions = ["company = %(company)s", "posting_date between %(from_date)s and %(to_date)s", "is_cancelled = 0"]
+    conditions = ["ge.company = %(company)s", "ge.posting_date between %(from_date)s and %(to_date)s", "ge.is_cancelled = 0"]
     if finance_book:
         conditions.append("finance_book = %(finance_book)s")
     where = " and ".join(conditions)
