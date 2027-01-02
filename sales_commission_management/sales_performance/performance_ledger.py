@@ -773,7 +773,9 @@ def _reverse_event_row(row, *, measurement_run=None, reason_code="source_cancell
     signed = _get("credited_amount") if metric != "Quantity" else _get("credited_quantity")
     if signed is None:
         signed = _get("metric_amount")
-    signed = -abs(flt(signed))
+    # Carry the exact inverse of the original signed contribution. This keeps
+    # negative-profit reversals positive and positive-profit reversals negative.
+    signed = -flt(signed)
 
     payload = {
         "logical_key": logical_key,
@@ -1079,7 +1081,7 @@ def record_company_pl_measurement(target, result, *, measurement_run=None):
     target_name = target.name if hasattr(target, "name") else target
     target = frappe.get_doc("Performance Target", target_name) if not hasattr(target, "plan_version") else target
 
-    if result.get("measurement_status") not in ("Complete", "Incomplete"):
+    if result.get("measurement_status") != "Complete":
         return {"events_created": 0, "events_reversed_stale": 0}
     if any(
         (isinstance(d, dict) and d.get("resolution_status") == "Error")
@@ -1156,7 +1158,7 @@ def record_company_pl_measurement(target, result, *, measurement_run=None):
         "evidence_hash": evidence_hash,
         "evidence_json": json.dumps(result, sort_keys=True, default=str),
         "source_snapshot_hash": evidence_hash,
-        "cost_evidence_hash": evidence_hash,
+        "cost_evidence_hash": None,
         "attribution_reference": evidence_hash,
         "evidence_schema_version": EVIDENCE_SCHEMA_VERSION,
     }
