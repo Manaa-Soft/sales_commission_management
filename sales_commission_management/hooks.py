@@ -26,7 +26,6 @@ doc_events = {
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.generate_commission_entries",
             "sales_commission_management.sales_commission_management.target_progress.create_invoice_target_progress_events",
             "sales_commission_management.sales_commission_management.credit_ledger.create_sales_credit_events",
-            "collection_reversal_hook.create_collection_return_reversals",
             "sales_commission_management.sales_performance.performance_refresh.enqueue_invoice_refresh",
         ],
         "before_cancel": [
@@ -38,8 +37,6 @@ doc_events = {
             # Return-cancellation guard: a return with posted credit reversals
             # cannot be cancelled. Must run before docstatus changes.
             "sales_commission_management.sales_commission_management.credit_ledger._ensure_return_cancel_allowed",
-            # Collection-event return-cancellation guard (ADR-0011).
-            "collection_reversal_hook._ensure_collection_return_cancel_allowed",
         ],
         "on_cancel": [
             "sales_commission_management.sales_commission_management.doctype.commission_entry.commission_entry.reconcile_return_cancellation",
