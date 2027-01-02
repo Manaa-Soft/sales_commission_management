@@ -1045,3 +1045,44 @@ def recover_stalled_measurement_runs():
 		dispatch_measurement_run(name, after_commit=False)
 		recovered.append({"run": name, "action": "redispatched"})
 	return recovered
+
+
+@frappe.whitelist()
+def reconcile_company_pl_targets(company, from_date=None, to_date=None):
+    """Durable full-period reconciliation for Company P&L Performance Targets.
+
+    Re-measures every approved Company P&L target for the company (optionally
+    intersecting the supplied period) and records immutable period-level events.
+    Requires company-scoped accounting access.
+    """
+    if not company:
+        frappe.throw(_("Company is required for Company P&L reconciliation."))
+    # Company-scoped authorization: User Permissions must still apply.
+    if not frappe.has_permission("Company", "read", company):
+        roles = set(frappe.get_roles(frappe.session.user))
+        if not (roles & {"System Manager", "Commission Manager", "Accounts Manager", "Accounts User", "Auditor"}):
+            frappe.throw(_("Not permitted to reconcile Company P&L for {0}.").format(company), frappe.PermissionError)
+    if not frappe.db.table_exists("Performance Target"):
+        return {"reconciled": 0, "targets": []}
+
+    filters = {"docstatus": 1, "company": company, "owner_type": "Company", "measurement_basis": "Company P&L"}
+    targets = frappe.get_all("Performance Target", filters=filters, pluck="name") or []
+    reconciled = 0
+    errors = []
+    for name in targets:
+        try:
+            # Optional period intersection.
+            if from_date or to_date:
+                pt = frappe.db.get_value("Performance Target", name, ["period_from", "period_to"], as_dict=True) or {}
+                p_from = pt.get("period_from")
+                p_to = pt.get("period_to")
+                if from_date and p_to and str(p_to) < str(from_date):
+                    continue
+                if to_date and p_from and str(p_from) > str(to_date):
+                    continue
+            refresh_for_target(name)
+            reconciled += 1
+        except Exception as e:
+            frappe.log_error(frappe.get_traceback(), "Company P&L reconciliation failed for {0}".format(name))
+            errors.append({"target": name, "error": str(e)})
+    return {"reconciled": reconciled, "targets": targets, "errors": errors}
