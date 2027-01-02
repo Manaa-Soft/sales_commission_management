@@ -25,6 +25,9 @@
   "rounding_policy",
   "default_cost_center",
   "default_salary_component",
+  "section_sales_credit_ledger",
+  "enable_stacked_credit_allocation",
+  "enable_sales_credit_ledger",
   "section_defaults",
   "default_commission_item",
   "default_commission_payable_account",
@@ -35,9 +38,7 @@
   "default_commission_currency",
   "default_payout_account",
   "section_mappings",
-  "account_mappings",
-  "section_sales_credit_ledger",
-  "enable_sales_credit_ledger"
+  "account_mappings"
  ],
  "fields": [
   {
@@ -152,6 +153,24 @@
    "description": "Required when using the Additional Salary settlement method. Select an enabled Earning Salary Component. It does not need to be included in the employee's Salary Structure."
   },
   {
+   "fieldname": "section_sales_credit_ledger",
+   "label": "Sales Credit Ledger (Stage 4-6)",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "enable_stacked_credit_allocation",
+   "fieldtype": "Check",
+   "label": "Enable Stacked Credit Allocation (ADR-0012)",
+   "default": "1"
+  },
+  {
+   "fieldname": "enable_sales_credit_ledger",
+   "label": "Enable Sales Credit Ledger",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "When enabled, newly submitted supported source documents write immutable Sales Credit Events from their frozen attribution snapshot. Historical submitted documents are not backfilled. The existing commission path is unchanged either way."
+  },
+  {
    "fieldname": "section_defaults",
    "fieldtype": "Section Break",
    "label": "Defaults"
@@ -214,24 +233,6 @@
    "fieldtype": "Table",
    "label": "Account Mappings",
    "options": "Commission Account Mapping"
-  },
-  {
-   "fieldname": "section_sales_credit_ledger",
-   "label": "Sales Credit Ledger (Stage 4-6)",
-   "fieldtype": "Section Break"
-  },
-  {
-   "fieldname": "enable_stacked_credit_allocation",
-   "fieldtype": "Check",
-   "label": "Enable Stacked Credit Allocation (ADR-0012)",
-   "default": "0"
-  },
-  {
-   "fieldname": "enable_sales_credit_ledger",
-   "label": "Enable Sales Credit Ledger",
-   "fieldtype": "Check",
-   "default": "0",
-   "description": "When enabled, newly submitted supported source documents write immutable Sales Credit Events from their frozen attribution snapshot. Historical submitted documents are not backfilled. The existing commission path is unchanged either way."
   }
  ],
  "index_web_pages_for_search": 1,
